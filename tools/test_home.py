@@ -16,7 +16,7 @@ FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # 
 T0 = FIX.timestamp(); MS = int(T0 * 1000)
 GALE = {"features": [{"properties": {"event": "Gale Warning", "onset": iso(T0 - 3600), "ends": iso(T0 + 86400), "headline": "test",
     "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ745"]}}}]}
-NONE = {"features": []}
+NONE = {"type": "FeatureCollection", "updated": FIX.isoformat(), "features": []}   # the Weather Service dates every list, an empty one too
 # NOAA's tide predictions, a stand-in: the next one after 12:15 PM is the 2:05 PM high
 TIDES = {"predictions": [{"t": "2026-12-10 20:10", "v": "0.2", "type": "L"}, {"t": "2026-12-11 02:30", "v": "3.9", "type": "H"}, {"t": "2026-12-11 07:44", "v": "2.1", "type": "L"},
     {"t": "2026-12-11 14:05", "v": "3.1", "type": "H"}, {"t": "2026-12-11 20:40", "v": "0.4", "type": "L"}, {"t": "2026-12-12 03:02", "v": "4.2", "type": "H"}, {"t": "2026-12-12 08:31", "v": "2.0", "type": "L"}]}
@@ -113,7 +113,7 @@ async def main():
         await pg.screenshot(path=f"{OUT}/ports-new-phone.png")
         await pg.click('#portList button:has-text("Mission Bay")'); await pg.wait_for_timeout(700)
         h = await pg.evaluate("""(() => ({ port: document.querySelector('#portBtn .hpn').textContent, picker: !document.querySelector('#ports').hidden,
-          tiles: [...document.querySelectorAll('#tiles .htile')].map(t => t.querySelector('.hnum').textContent + ' ' + t.querySelector('.htname').textContent),
+          tiles: [...document.querySelectorAll('#mapTile, #tiles .htile')].map(t => [t.dataset.go || t.id, t.querySelector('.htname').textContent]),
           labs: [...document.querySelectorAll('#line .hlab')].map(x => x.textContent), vals: [...document.querySelectorAll('#line .hval')].map(x => x.textContent),
           line: document.querySelector('#line').getAttribute('aria-label'), chip: document.querySelector('#warnChip').hidden ? null : document.querySelector('#warnChip').innerText.trim(),
           chipBg: getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor, age: document.querySelector('#ageChip').hidden ? null : document.querySelector('#ageChip').innerText.trim(),
@@ -121,7 +121,11 @@ async def main():
           pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hpic-land').trim(); document.body.appendChild(p); const [lr, lg] = getComputedStyle(p).color.match(/\d+/g).map(Number); p.remove(); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== lr || d[i + 1] !== lg) n++; return n / (d.length / 4); })(),   // (not land: the style's land color, v0.34.0)
           portIdx: sfcT.S.port }))()""")
         check("then_home_the_port_the_map_tile_and_four_sections_in_kyles_order", h["port"] == "Mission Bay" and not h["picker"] and h["portIdx"] == 2
-              and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Tide"], h)
+              and h["tiles"] == [["mapTile", "Map"], ["groups", "Groups"], ["plan", "Plan"], ["log", "Log book"], ["settings", "Settings"]]
+              and h["labs"] == ["Wind", "Waves", "Water", "Next tide"], h)
+        check("home_tile_names_and_icons_replace_the_ordinals", await pg.evaluate("""!document.querySelector('#home .hnum') &&
+          document.querySelector('#mapTile .htrow').firstElementChild.matches('.htname') &&
+          [...document.querySelectorAll('#tiles .htile')].every(t => t.querySelector('.htop .ic[aria-hidden=true]'))"""))
         check("the_one_line_reads_the_buoys_and_next_harbor_tide_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
         # (Tester fixes 1: a banner above the picture for each of the harbor's waters; it was a chip on the picture)
@@ -265,9 +269,9 @@ async def main():
 
         # ---- 8. the switches (the own-piece rule): a section's tile off; Home off is the app as in v0.28
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[PLAN_TILE_OFF])
-        t = await pg.evaluate("[...document.querySelectorAll('#tiles .htile')].map(t => t.querySelector('.hnum').textContent + ' ' + t.querySelector('.htname').textContent)")
+        t = await pg.evaluate("[...document.querySelectorAll('#mapTile, #tiles .htile')].map(t => [t.dataset.go || t.id, t.querySelector('.htname').textContent])")
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(400); s = await st(pg)
-        check("a_tile_switched_off_is_gone_and_its_address_opens_home", t == ["2 Groups", "3 Log book", "4 Settings"] and s["home"], {"tiles": t, "s": s})
+        check("a_tile_switched_off_is_gone_and_its_address_opens_home", t == [["mapTile", "Map"], ["groups", "Groups"], ["log", "Log book"], ["settings", "Settings"]] and s["home"], {"tiles": t, "s": s})
         check("no_page_errors_tile_off", not errs, errs)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one, tides=TIDES, patch=[SMART_OFF])
@@ -599,8 +603,9 @@ async def main():
             ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=extra, aborts=[f"**/data/{f}"], ready=False, wait=0)
             await pg.wait_for_selector('#line .hfail', timeout=60000); await pg.wait_for_timeout(400)
             h = await pg.evaluate("({ line: document.querySelector('#line .hfail').textContent, again: (b => !!b && !b.hidden && b.offsetHeight >= 44)(document.querySelector('#homeRetry')), port: document.querySelector('#portBtn .hpn').textContent })")
-            await pg.click('#portBtn'); await pg.wait_for_timeout(300); picker = await pg.evaluate("!document.querySelector('#ports').hidden")
-            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == "Couldn’t load today’s data. The map still works." and h["again"] and h["port"] == want and not picker, {"h": h, "picker": picker})
+            await pg.click('#portBtn'); await pg.wait_for_timeout(300); picker = await pg.evaluate("document.querySelector('#ports').hidden ? 0 : document.querySelectorAll('#portList button').length")   # never an empty list: the harbors' own file came, or nothing opens
+            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == "Couldn’t load today’s data. The map still works." and h["again"] and h["port"] == want and (picker > 5 if f == "app.json" else picker == 0), {"h": h, "picker": picker})
+            if picker: await pg.click('#portsClose'); await pg.wait_for_timeout(300)
             await pg.unroute(f"**/data/{f}"); await pg.click('#homeRetry')
             await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
             h2 = await pg.evaluate("({ cells: document.querySelectorAll('#line .hcell').length, port: document.querySelector('#portBtn .hpn').textContent, kept: JSON.parse(localStorage.getItem('sfc.homePortName')) })")

@@ -8,7 +8,12 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 SHOTS = os.environ.get("DEPTH_SHOTS", "")
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PLACES = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json")))["uncertain"]["places"]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PJ = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json"))); ALL = PJ["uncertain"]["places"] + PJ["noaaWrong"]["places"]
+# The places on a phone that can't open the app's own tiles, so without the ship sonar that settles most of Osborn Bank and the 60 Mile (Dec 28, 2026): the fifteen, and
+# one the sonar leaves open that lies beyond them. With the sonar: test_ship_sonar_app.py.
+PLACES = [p for p in PJ["uncertain"]["places"] if not p.get("left")] + [p for p in PJ["noaaWrong"]["places"] if not p.get("more")] + [p for p in PJ["uncertain"]["places"] if p["name"] == "Osborn Bank, northwest slope"]
+ALONE = len(PJ["noaaWrong"]["places"]) + sum(not any(all(d >= -.0002 for d in (a["box"][0] - b["box"][0], a["box"][1] - b["box"][1], b["box"][2] - a["box"][2], b["box"][3] - a["box"][3])) for b in PJ["noaaWrong"]["places"]) for a in PJ["uncertain"]["places"])   # one inside another is drawn once
+OLD_PHONE = "delete window.DecompressionStream;"
 IN = {"mid-channel": (34.10, -119.50), "Santa Rosa": (33.80, -120.20), "Santa Monica Bay": (33.90, -118.75), "off Santa Barbara Island": (33.60, -119.03), "just north of 33.85": (33.852, -118.75), "just west of 118.90": (33.50, -118.902)}
 OUT = {"off La Jolla": (32.90, -117.60), "off Catalina": (33.20, -118.65), "west of San Nicolas": (33.40, -119.90), "Cortes": (32.45, -119.20), "just south of 33.85": (33.848, -118.75), "just east of 118.90": (33.50, -118.898), "just south of 33.77": (33.768, -119.80)}
 HUMP_IN, HUMP_OUT, ISLET = (32.418, -117.290), (32.470, -117.350), (32.4405, -117.2975)
@@ -53,15 +58,18 @@ MARKS = """() => { const pane = document.querySelector('.leaflet-doubt-pane'), v
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, log=None, mode="lerc", hold=False):
+        async def page(vp=(390, 844), state=None, log=None, mode="lerc", hold=False, old=False, wide=True):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block")
             st = {"port": 0, "mode": "gray", "cur": "off", "places": False, "spots": False, "buoys": False, "mpa": False, **(state or {})}
-            await ctx.add_init_script(GPS + PENS + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(st))}); }} }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs, pg.asked, pg.mode, pg.hold = [], [], mode, asyncio.Event(); pg.go = asyncio.Event(); pg.hold.clear() if hold else pg.hold.set(); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300])); await pg.clock.set_system_time(FIX)
+            await ctx.add_init_script((OLD_PHONE if old else '') + GPS + PENS + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(st))}); }} }} catch (e) {{}}")
+            pg = await ctx.new_page(); pg.set_default_timeout(6000); pg.errs, pg.asked, pg.mode, pg.hold = [], [], mode, asyncio.Event(); pg.go = asyncio.Event(); pg.wide = wide; pg.hold.clear() if hold else pg.hold.set(); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300])); await pg.clock.set_system_time(FIX)
             async def net(r):
                 u = r.request.url
                 if u.startswith(BASE):
-                    if "/tiles/usgs/1" in u:
+                    if any(f"/tiles/usgs/{z}/" in u for z in range(9, 14)):   # wide tiles with ship sonar (test_ship_sonar_app.py): there only when the rest of the new ones are
+                        await pg.hold.wait()
+                        if not pg.wide or pg.mode in ("no-new", "hang-new", "one-bad"): return await r.abort()
+                    elif "/tiles/usgs/1" in u:
                         pg.asked.append(u)
                         if pg.mode == "no-new" and "?" in u: return await r.abort()
                         if pg.mode == "hang-new" and "?" in u: await pg.go.wait()
@@ -78,6 +86,12 @@ async def main():
             await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900); return ctx, pg
         T = lambda pg, s: pg.evaluate(TEXT, s)
         async def see(pg, la, lo, z, ms=1500): await pg.evaluate("([a, o, z]) => { sfcT.mapNow.stop().setView([a, o], z, { animate: false }); }", [la, lo, z]); await pg.wait_for_timeout(ms)
+        async def lines(pg, ms=20000):   # the depth lines once they're all drawn: on a slow machine none were yet after 2.5 seconds (GitHub, Dec 30, 2026)
+            a, was = await pg.evaluate(PENNED), -1
+            for _ in range(ms // 500):
+                if len(a) > 2 and len(a) == was: break
+                was = len(a); await pg.wait_for_timeout(500); a = await pg.evaluate(PENNED)
+            return a
         async def tap(pg, la, lo, ms=500): await pg.evaluate("([a, o]) => { sfcT.num.tap(a, o); }", [la, lo]); await pg.wait_for_timeout(ms); return await T(pg, "#rdDeep"), await pg.evaluate("(document.querySelector('#rdDepth') || {}).innerText || ''")
         async def shot(pg, n):
             if SHOTS: os.makedirs(SHOTS, exist_ok=True); await pg.screenshot(path=f"{SHOTS}/{n}.png")
@@ -85,9 +99,9 @@ async def main():
         # ---------- 1 and 3: the numbers, at every zoom ----------
         ctx, pg = await page()
         for name, (la, lo) in IN.items():
-            r = {z: await pg.evaluate(AT, [la, lo, z]) for z in range(9, 17)}; check(f"1_shallower_at_every_zoom {name}", all(abs(v["ft"] - 74 / 4 * 3.28084) < .05 and not v["own"] for v in r.values()), r)
+            r = {z: await pg.evaluate(AT, [la, lo, z]) for z in range(9, 17)}; check(f"1_shallower_at_every_zoom {name}", all(z == 9 if v["own"] else abs(v["ft"] - 74 / 4 * 3.28084) < .05 for z, v in r.items()), r)   # (a zoom-9 tile is 40 miles wide: some hold a bank's sonar, and NOAA's real depths around it)
         for name, (la, lo) in OUT.items():
-            r = {z: await pg.evaluate(AT, [la, lo, z]) for z in range(9, 17)}; check(f"3_unchanged {name}", all(abs(v["ft"] - 20 * 3.28084) < .05 and not v["own"] for v in r.values()), r)
+            r = {z: await pg.evaluate(AT, [la, lo, z]) for z in range(9, 17)}; check(f"3_unchanged {name}", all(z == 9 if v["own"] else abs(v["ft"] - 20 * 3.28084) < .05 for z, v in r.items()), r)
         r = [(await pg.evaluate(AT, [34.11, -119.40, z]))["ft"] for z in (9, 11, 13)]; check("1_never_less_than_1_ft", all(.8 < f < 1 for f in r), r)
         r = [(await pg.evaluate(AT, [34.14, -119.40, z]))["ft"] for z in (9, 11, 13)]; check("1_land_stays_as_it_was", all(abs(f + 3 * 3.28084) < .05 for f in r), r)
         await see(pg, 34.10, -119.50, 12); d = await tap(pg, 34.10, -119.50); check("1_the_tap_card", d[0] == "Depth 61 ft" and d[1].startswith("61 ft · 10 fm") and "NOAA depth survey" in d[1], d)
@@ -107,7 +121,7 @@ async def main():
         kids = lambda x, y: [f"tiles/usgs/14/{x}/{y}.bin"] + [f"tiles/usgs/15/{2 * x + a}/{2 * y + b}.bin" for a in (0, 1) for b in (0, 1)]
         PEEK = "([la, lo, z]) => { const D = SFCDepth, n = 2 ** z, x = Math.floor((lo + 180) / 360 * n), y = Math.floor((1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * n); return D.peek(z, x, y) ? [D.isOld(z, x, y), D.peek(z, x, y)[5000], [...D.peek(z, x, y)].filter(v => v === D.NODATA).length] : null; }"
         async def saved(mode):
-            c, g = await page(mode="lerc"); await g.evaluate(SAVE, [body, kids(*sq) + kids(*f43) + kids(f43[0] - 1, f43[1])]); g.mode = mode; g.asked[:] = []; return c, g
+            c, g = await page(mode="lerc", wide=False); await g.evaluate(SAVE, [body, kids(*sq) + kids(*f43) + kids(f43[0] - 1, f43[1])]); g.mode = mode; g.asked[:] = []; return c, g
         own_ft = json.load(open(os.path.join(ROOT, "pipeline", "depth_places.json")))["noaaInstead"]["places"]; near = lambda la, lo: any(q["box"][0] <= la <= q["box"][2] and q["box"][1] <= lo <= q["box"][3] for q in own_ft)
         card = "(document.querySelector('#rdDepth') || {}).innerText || ''"
         raw = lambda lo, z: (400 + 2 * ((lo + 180) / 360 * 2 ** z % 1 * 256 + .5)) / 4 * 3.28084   # what the saved copy itself says here, zoom 14 or 15
@@ -115,11 +129,11 @@ async def main():
         check("9_with_no_signal_the_saved_close_up_still_opens", abs(ft_ - low) < 2 and "older saved copy" in d[1], [d, low]); check("9_and_is_brought_to_low_water", low < raw(at[1], 15) - 4.5, [low, raw(at[1], 15)]); r = await pg.evaluate(AT, [*at, 16]); check("9_at_the_closest_zoom_too", abs(r["ft"] - low) < 2 and r["own"], r)
         check("9_the_old_address_is_never_asked_for", pg.asked and all("?" in u for u in pg.asked), pg.asked[:4])
         pg.mode = "lerc"; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(2500); d = await pg.evaluate("[document.querySelector('#rdDeep').innerText, " + card + "]"); r = [await pg.evaluate(PEEK, [*at, z]) for z in (15, 16)]; check("9_signal_back_the_open_card_follows", str(round(ft_)) not in d[0] and "older" not in d[1] and "ft" in d[1], d); check("9_and_the_map_at_every_zoom", all(x and not x[0] for x in r), r)
-        await ctx.close(); ctx, pg = await saved("no-new"); await see(pg, F43[0], -117.9745, 15, 2500); a = await pg.evaluate(PENNED); d = await tap(pg, *F43); hud = await T(pg, "#hud"); check("9_an_old_copy_of_the_43_gives_way_to_noaas", d[0] == "Depth 66 ft" and "NOAA depth survey" in d[1], [d, hud]); check("9_nor_along_its_lines", len(a) > 2 and not any(near(x[1], x[2]) for x in a), [len(a), [x for x in a if near(x[1], x[2])][:5]]); pg.mode = "lerc"
+        await ctx.close(); ctx, pg = await saved("no-new"); await see(pg, F43[0], -117.9745, 15, 2500); a = await lines(pg); d = await tap(pg, *F43); hud = await T(pg, "#hud"); check("9_an_old_copy_of_the_43_gives_way_to_noaas", d[0] == "Depth 66 ft" and "NOAA depth survey" in d[1], [d, hud]); check("9_nor_along_its_lines", len(a) > 2 and not any(near(x[1], x[2]) for x in a), [len(a), [x for x in a if near(x[1], x[2])][:5]]); pg.mode = "lerc"
         for _ in range(80):   # no "online" from the phone: it asks again by itself, every 30 seconds
             if "66" not in await T(pg, "#rdDeep"): break
             await pg.wait_for_timeout(500)
-        d = [await T(pg, "#rdDeep"), await pg.evaluate(card)]; check("9_it_asks_again_by_itself", d[0].startswith("Depth 3") and "NOAA depth survey" in d[1], d); check("no_page_errors_old_copies", not pg.errs, pg.errs); await ctx.close()
+        d = [await T(pg, "#rdDeep"), await pg.evaluate(card)]; check("9_it_asks_again_by_itself", d[0].startswith("Depth 3") and "ship sonar (2013 to 2024), cleaned by us" in d[1], d); check("no_page_errors_old_copies", not pg.errs, pg.errs); await ctx.close()
         ctx, pg = await saved("hang-new"); await see(pg, *at, 15, 4500); d = await tap(pg, *at); check("9_a_signal_that_hangs_shows_the_saved_one", d[0] == f"Depth {ft_:.0f} ft" and "older" in d[1], d); n = len(pg.asked); pg.mode = "lerc"; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(2500); d = await T(pg, "#rdDeep"); check("9_then_the_new_one_though_the_first_request_still_hangs", d.startswith("Depth") and f"{ft_:.0f}" not in d and len(pg.asked) > n, [d, n, len(pg.asked)]); pg.go.set(); await pg.wait_for_timeout(300); await ctx.close()
         ctx, pg = await saved("no-new"); await see(pg, *at, 15, 2500); await pg.evaluate("SFCDepth.get(14, %d, %d).then(() => 0)" % f43); pg.asked[:] = []; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1200); check("9_a_dead_signal_costs_one_request_a_time", len(pg.asked) == 1, pg.asked)
         first = pg.asked[0].split("?")[0]; pg.bad = first; pg.mode = "one-bad"
@@ -141,16 +155,16 @@ async def main():
         await see(pg, 32.40, -117.29, 12, 300); d = await tap(pg, 32.40, -117.29, 200); check("8_no_rough_number_in_an_uncertain_place", d[0] == "Depth uncertain" and not any(c.isdigit() for c in d[1]), d)
         pg.hold.set(); await pg.wait_for_timeout(1500); d = [await T(pg, "#rdDeep"), await pg.evaluate("document.querySelector('#rdDepth').innerText")]; check("8_nor_when_noaas_arrives", d[0] == "Depth uncertain" and "66" not in d[1], d); check("no_page_errors_rough", not pg.errs, pg.errs); await ctx.close()
 
-        # ---------- 6: the ten places on the map, a tap and the crosshair ----------
-        inn = lambda x: any(q["box"][0] <= x["lat"] <= q["box"][2] and q["box"][1] <= x["lon"] <= q["box"][3] for q in PLACES)
-        ctx, pg = await page(state={"cross": True}); m = await pg.evaluate(MARKS); await pg.evaluate("sfcT.mapNow.fitBounds([[32.3, -120.5], [34.2, -117.2]], { animate: false }), 0"); await pg.wait_for_timeout(900); m = await pg.evaluate(MARKS)
-        check("6_ten_striped_places", m["paths"] == 10 and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
+        # ---------- 6: the fifteen places on the map, a tap and the crosshair ----------
+        inn = lambda x: any(q["box"][0] <= x["lat"] <= q["box"][2] and q["box"][1] <= x["lon"] <= q["box"][3] for q in ALL)
+        ctx, pg = await page(state={"cross": True}, old=True); m = await pg.evaluate(MARKS); await pg.evaluate("sfcT.mapNow.fitBounds([[32.3, -120.5], [34.2, -117.2]], { animate: false }), 0"); await pg.wait_for_timeout(900); m = await pg.evaluate(MARKS)
+        check("6_every_place_is_striped", m["paths"] == ALONE and m["striped"] and m["taps"] == "none", m); check("6_no_words_when_zoomed_out", not m["labs"], m["labs"])
         for q in PLACES:
             s, w, n, e = q["box"]; la, lo = (s + n) / 2, (w + e) / 2; await see(pg, la, lo, 12, 900); m = await pg.evaluate(MARKS); hud = await T(pg, "#hud"); d = await tap(pg, la, lo)
             check(f"6_on_the_map {q['name']}", m["onscreen"] >= 1 and any(x["t"] == "Depth uncertain" for x in m["labs"]) and not any(x["cut"] or x["over"] for x in m["labs"]), m)
             check(f"6_a_tap {q['name']}", d[0] == "Depth uncertain" and "Uncertain" in d[1] and "NOAA’s depth sources disagree here. Use the chart and your sounder." in d[1] and not any(c.isdigit() for c in d[1]), d)
             check(f"6_the_crosshair {q['name']}", "depth uncertain" in hud and "66 ft" not in hud, hud); await pg.evaluate("document.querySelector('#readout .x').click()")
-            near = await tap(pg, n + .004, lo); check(f"6_just_outside {q['name']}", near[0].startswith("Depth 6"), near); await pg.evaluate("document.querySelector('#readout .x').click()")
+            out = next((a, o) for a, o in ((n + .004, lo), (s - .004, lo), (la, e + .005), (la, w - .005)) if not inn({"lat": a, "lon": o})); near = await tap(pg, *out); check(f"6_just_outside {q['name']}", near[0].startswith("Depth 6"), near); await pg.evaluate("document.querySelector('#readout .x').click()")
         for z in (13, 14, 15):   # the numbers along the contour lines
             await see(pg, 32.445, -117.32, z, 1800) if z < 15 else await see(pg, *HUMP_IN, z, 1800); a = await pg.evaluate(PENNED); await see(pg, *HUMP_OUT, z, 1800); a += await pg.evaluate(PENNED); i = [x for x in a if inn({"lat": x[1], "lon": x[2]})]
             check(f"6_no_contour_numbers_inside_one z{z}", len(a) > 0 and not i, [len(a), i[:6]])
@@ -158,7 +172,14 @@ async def main():
 
         # ---------- 6: a named spot whose depth was read from NOAA's survey ----------
         await pg.evaluate("sfcT.layers.S.spots = true, sfcT.layers.apply()"); await see(pg, 32.0772, -118.2555, 13); d = await pg.evaluate("[...document.querySelectorAll('.leaflet-container .lbl')].map(e => e.innerText).filter(t => /Sixtymile/.test(t))"); p_ = await pg.evaluate("(() => { const p = sfcT.mapNow.latLngToContainerPoint([32.07703, -118.25552]), b = sfcT.mapNow.getContainer().getBoundingClientRect(); return [b.left + p.x, b.top + p.y]; })()"); await pg.touchscreen.tap(*p_); await pg.wait_for_timeout(700); c = await T(pg, "#readout"); check("6_a_named_spot_there_has_no_depth", d and not any("fm" in t for t in d) and "Sixtymile Bank" in c and "fm" not in c, [d, c]); await pg.evaluate("document.querySelector('#readout .x').click()")
-        await see(pg, 32.0772, -118.2555, 13); l = await pg.evaluate("[...document.querySelectorAll('#spotList li')].map(e => e.textContent).filter(t => /Sixtymile|Osborn/.test(t))"); check("6_nor_in_the_list", len(l) == 2 and not any("Sixtymile" in t and "fm" in t for t in l) and any("Osborn" in t and "fm" in t for t in l), l)
+        await see(pg, 32.0772, -118.2555, 13); l = await pg.evaluate("[...document.querySelectorAll('#spotList li')].map(e => e.textContent).filter(t => /Sixtymile|Osborn|Butterfly/.test(t))"); check("6_nor_in_the_list", len(l) == 3 and not any(("Sixtymile" in t or "Osborn" in t) and "fm" in t for t in l) and any("Butterfly" in t and "fm" in t for t in l), l)
+        o = [33.35963, -119.0431]; await see(pg, *o, 13); d = await pg.evaluate("[...document.querySelectorAll('.leaflet-container .lbl')].map(e => e.innerText).filter(t => /Osborn/.test(t))"); p_ = await pg.evaluate("o => { const p = sfcT.mapNow.latLngToContainerPoint(o), b = sfcT.mapNow.getContainer().getBoundingClientRect(); return [b.left + p.x, b.top + p.y]; }", o); await pg.touchscreen.tap(*p_); await pg.wait_for_timeout(700); c = await T(pg, "#readout"); check("6_osborn_bank_has_no_depth_either", d and not any("fm" in t for t in d) and "Osborn Bank" in c and "fm" not in c and "uncertain" in c.lower(), [d, c]); await shot(pg, "osborn"); await pg.evaluate("document.querySelector('#readout .x').click()")
+        NAMES = "() => [...document.querySelectorAll('.leaflet-container .lbl')].filter(e => e.checkVisibility()).map(e => e.innerText)"   # zoomed out, the bank's name and the words both show, wherever it lies on the screen
+        await ctx.close(); ctx, pg = await page(state={"mode": "gray", "ov": "temp", "spots": True, "mpa": True}, old=True)   # with the protected areas' outlines beside Osborn, which no label may cross
+        for n, (la, lo) in {"Osborn": o, "Sixtymile": (32.07703, -118.25552)}.items():
+            r = []   # (four places on the screen)
+            for a_, b_ in ((0, 0), (.05, 0), (-.05, .03), (.02, -.06)): await see(pg, la + a_, lo + b_, 11, 900); r.append(await pg.evaluate(NAMES))
+            check(f"6_zoomed_out_the_name_stays {n}", all(any(n in t for t in x) and "Depth uncertain" in x for x in r), r)
         # ---------- 1 and 6: a charted reef's depth in the Trip Plan comes from the rough chart ----------
         r = await pg.evaluate("sfcT.plan.charted().then(l => l.map(c => ({ lat: c.lat, lon: c.lon, dep: c.dep, own: c.rough, raw: sfcT.num.depthM(c.lat, c.lon) * 3.28084, now: SFCDepth.lowWaterFt(sfcT.num.depthM(c.lat, c.lon) * 3.28084, c.lat, c.lon) })))")
         rough_ = [x for x in r if x["own"] is not None]; high = [x for x in rough_ if x["now"] < x["raw"] - 1 and not inn(x)]; dbt = [x for x in rough_ if inn(x)]
@@ -170,7 +191,7 @@ async def main():
 
         # ---------- 6: at the helm ----------
         ctx, pg = await page(state={"navDash": True}); await see(pg, 32.40, -117.29, 12); await pg.evaluate("window.__fix(32.40, -117.29)"); await tap(pg, 32.36, -117.29); await pg.click("#goIt"); await pg.wait_for_timeout(1300); await pg.evaluate("window.__fix(32.40, -117.29)"); await pg.wait_for_timeout(600)
-        G = "(() => { const d = [...document.querySelectorAll('#navDash .nd')].find(e => e.querySelector('small').textContent === 'DEPTH'); return d ? [d.querySelector('b').textContent, d.querySelector('i').textContent, d.checkVisibility()] : null; })()"
+        G = "(() => { const d = [...document.querySelectorAll('#navDash .nd')].find(e => e.querySelector('small').textContent === 'CHART DEPTH'); return d ? [d.querySelector('b').textContent, d.querySelector('i').textContent, d.checkVisibility()] : null; })()"
         d = await pg.evaluate(G); check("6_the_helm_shows_no_number", d and d[2] and d[0] == "—" and d[1] == "uncertain", d); await shot(pg, "helm")
         await pg.evaluate("window.__fix(32.37, -117.29)"); await pg.wait_for_timeout(900); d = await pg.evaluate(G); check("6_and_the_number_is_back_outside", d and d[0] == "66", d); check("no_page_errors_helm", not pg.errs, pg.errs); await ctx.close()
 

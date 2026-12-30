@@ -131,7 +131,7 @@ async def main():
             await row(one, "Alpha", "del"); g = await gone(one); t = await one.evaluate("k => localStorage.getItem(k)", g[0]) if g else ""; now = await one.evaluate("Date.now()")
             check("delete_leaves_its_own_note", g == ["sfc.gone.marks." + ID_A] and t.isdigit() and 0 <= now - int(t) < 60000, (g, t))
             await put(old, "marks", [*LA, C]); await old.wait_for_timeout(300); m = N(await saved(old)); check("an_old_list_brings_no_deleted_spot_back_and_loses_none", len(m) == 3 and "Alpha" not in m and "Coral" in m, m)
-            s = [await shows(x) for x in (one, two)]; check("nor_on_screen", all(len(x) == 3 and "Alpha" not in x for x in s), s); check("no_id_is_stored_in_the_list", not any("id" in x for x in await saved(one)), await saved(one))
+            s = [await shows(x) for x in (one, two)]; check("nor_on_screen", all(len(x) == 3 and "Alpha" not in x for x in s), s); m = await saved(one); check("the_ids_in_the_list_are_the_ones_notes_use", len(m) == 3 and all(x["id"] == "m" + cyrb(f"{x['lat']},{x['lon']}|{x['t']}") for x in m), m)
             await sleep(one); await sleep(two); await put(old, "marks", [x for x in LA if x["name"] != "Alpha"]); three = await copy(ctx); await three.wait_for_timeout(300); s = await shows(three); m = N(await saved(three)); check("a_copy_opened_on_a_short_list_shows_what_is_there", s == ["Bravo"] and m == ["Bravo"], (s, m))
             await wake(one); await wake(two); await one.wait_for_timeout(300); m = N(await saved(one)); check("the_copies_that_slept_put_the_rest_back", len(m) == 3 and "Alpha" not in m and "Coral" in m, m)
             await row(one, "Run out", "rdel", "route"); g = await gone(one); await put(old, "routes", LR); await old.wait_for_timeout(300); r = N(await saved(old, "routes")); check("routes_too", r == ["Run back"] and "sfc.gone.routes.r1" in g, (r, g))
@@ -168,10 +168,10 @@ async def main():
             await sleep(one); await sleep(two); await put(old, "marks", [X, Y]); three = await copy(ctx); s = await shows(three); check("a_copy_that_cant_tell_which_keeps_both", s == ["Twin", "Other twin"], s); await ctx.close()
 
         async def same_ids():
-            # --- the id in a note is the one a later version stores in its list (its giveIds): worked out here by hand, and both kinds of list are understood
+            # --- the id in a note is the one stored in the list: worked out here by hand, and both kinds of list are understood
             X, Y = mark("Twin", 33.25, t=""), mark("Other twin", 33.25, t=""); NR = {"name": "No id", "pts": [[33.7, -118.2], [33.6, -118.3]], "t": "2026-12-03T00:00:00.000Z"}
             ctx, one, two = await phone(marks=[X, Y, A], routes=[NR, R1]); base = "m" + cyrb("33.25,-118.27|"); rid = "r" + cyrb(json.dumps([NR["pts"], NR["t"]], separators=(",", ":")))
-            await row(one, "Twin", "del"); await row(one, "No id", "rdel", "route"); g = sorted(await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))")); check("ids_are_the_other_versions", g == ["sfc.gone.marks." + base + "x2", "sfc.gone.routes." + rid], (g, base, rid))
+            await row(one, "Twin", "del"); await row(one, "No id", "rdel", "route"); g = sorted(await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))")); check("ids_are_the_other_versions", g == ["sfc.gone.marks." + base, "sfc.gone.routes." + rid], (g, base, rid))
             ids = [{**X, "id": base}, {**Y, "id": base + "x2"}, {**A, "id": ID_A}]; await two.close(); await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.')).forEach(k => localStorage.removeItem(k))"); await put(one, "marks", ids)
             await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400); two = await copy(ctx)
             await two.evaluate("i => { localStorage.setItem('sfc.gone.marks.' + i, String(Date.now())); localStorage.setItem('sfc.marks', JSON.stringify(JSON.parse(localStorage.getItem('sfc.marks')).filter(x => x.id !== i))); }", base); await one.wait_for_timeout(300)

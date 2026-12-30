@@ -1,6 +1,7 @@
 """v0.6.1 phone test: labels when zoomed in (spots with depth, wrecks/reefs say what they are, bottom samples spelled out, rock labels), Other… fish in the catch log, rockfish rule text."""
 import asyncio, json, sys
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8791/index.html"
 OUT = "/tmp/v03test"
 async def view(pg, lat, lon, z):
@@ -14,6 +15,7 @@ async def run():
         pg = await ctx.new_page(); pg.set_default_timeout(15000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.type + ": " + m.text) if m.type == "error" else None)
+        await enable_targets(pg)
         await pg.goto(URL, wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(5000)
         try:
             # spots: name only at 11, name + depth at 13

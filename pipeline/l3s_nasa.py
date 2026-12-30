@@ -18,7 +18,7 @@ Needs h5py besides numpy; ensure_h5py() installs it on a build that gets this fa
 import contextlib, datetime as dt, json, math, os, re, signal, subprocess, sys, tempfile, urllib.parse, urllib.request
 import numpy as np
 from big_cfg import LON0, LAT0, LON1, LAT1
-import pace, polite; polite.install()   # NASA requests: our user agent with the contact, and counted (polite.py)
+import nasa_files, pace, polite; polite.install()   # NASA requests: our user agent with the contact, and counted (polite.py)
 
 SWITCH = "SFC_L3S_NASA"
 SHORT_NAME = "L3S_LEO_DY-STAR-v2.81"
@@ -55,27 +55,50 @@ def wall(seconds):
     try: yield
     finally: signal.setitimer(signal.ITIMER_REAL, 0); signal.signal(signal.SIGALRM, old)
 
+listed = {}   # each map's last catalog answer in this build, so baja_nasa.py needn't ask again for the blend's
 def catalog(now, http, clock, src):
-    """The newest DAYS maps NASA lists: [{day, name, url, updated}], oldest first."""
+    """The newest DAYS maps NASA lists: [{day, name, url, file, updated}], oldest first. url: the cutting service's; file: the archive's (nasa_files.py)."""
+    listed.pop(src.SHORT_NAME, None)
     q = urllib.parse.urlencode({"short_name": src.SHORT_NAME, "temporal": f"{pace.iso(now - dt.timedelta(days=BACK_D))},", "sort_key": "-start_date", "page_size": 20})
     body = http(urllib.request.Request(f"{CMR}?{q}", headers={"User-Agent": polite.UA}), clock.left(30)).read(5_000_000)
     out = {}
     try:
         for it in json.loads(body)["items"]:
             u = it["umm"]; m = src.NAME.fullmatch(u["GranuleUR"])
-            url = next((r["URL"] for r in u.get("RelatedUrls", []) if r["URL"].startswith("https://opendap.earthdata.nasa.gov/") and r["URL"].endswith(u["GranuleUR"])), None)
-            if not m or not url: continue
+            links = [r["URL"] for r in (u.get("RelatedUrls") if isinstance(u.get("RelatedUrls"), list) else []) if isinstance(r, dict) and isinstance(r.get("URL"), str)]   # (one without an address isn't ours, and spoils nothing)
+            url = next((x for x in links if x.startswith("https://opendap.earthdata.nasa.gov/") and x.endswith(u["GranuleUR"])), None)
+            whole = next((x for x in links if re.fullmatch(r"https://archive\.podaac\.earthdata\.nasa\.gov/\S+", x) and x.endswith("/" + u["GranuleUR"] + ".nc")), None)
+            if not m or not (whole if nasa_files.on() else url): continue
             d = m.group(1); day = f"{d[:4]}-{d[4:6]}-{d[6:]}T{src.HOUR}:00:00Z"
             if day > pace.iso(now): continue
-            out[day] = {"day": day, "name": u["GranuleUR"], "url": url, "updated": max(p["Date"] for p in u["ProviderDates"])}
+            out[day] = {"day": day, "name": u["GranuleUR"], "url": url, "file": whole, "updated": max(p["Date"] for p in u["ProviderDates"])}
     except (ValueError, KeyError, TypeError) as e:
         raise NasaError(f"NASA's catalog answered with something unreadable ({type(e).__name__})") from None
-    return [out[d] for d in sorted(out)][-DAYS:]
+    listed[src.SHORT_NAME] = [out[d] for d in sorted(out)][-DAYS:]
+    return listed[src.SHORT_NAME]
 
 def box_url(url):
     b = f"[{I0}:1:{I1}][{J0}:1:{J1}]"
     ce = f"/time;/lat[{I0}:1:{I1}];/lon[{J0}:1:{J1}];/sea_surface_temperature[0:1:0]{b};/quality_level[0:1:0]{b}"
     return f"{url}.dap.nc4?dap4.ce=" + urllib.parse.quote(ce, safe="")
+
+def parts():
+    b = (slice(0, 1), (I0, I1, 1), (J0, J1, 1))
+    return [("time", None), ("lat", (b[1],)), ("lon", (b[2],)), ("sea_surface_temperature", b), ("quality_level", b)]
+
+capped = set()   # the maps whose files needed too many requests in this build: not tried again (Baja's are the blend's)
+def get_box(src, d, dest, token, http, clock):
+    """Day d's box: from NASA's cutting service, or (SFC_NASA_WAY=files) out of the file in its archive."""
+    if not nasa_files.on(): pace.download(src.box_url(d["url"]), dest, token, http, clock, src.MAX_BYTES); return
+    if src.SHORT_NAME in capped: raise NasaError(f"over {nasa_files.MOST_ASKS} requests for one file earlier in this build; not tried again")
+    try: n = nasa_files.cut(d["file"], dest, src.parts(), token, http, clock, src.MAX_BYTES)
+    except nasa_files.TooMany: capped.add(src.SHORT_NAME); raise
+    except nasa_files.Changed as e: raise Damaged(str(e)) from None
+    print(f"     {src.FEED} (NASA) {d['day'][:10]}: {n['requests']} pieces, {n['bytes'] / 1e6:.1f} MB")
+
+def in_order(ny, nx, *sets):
+    """Every (1 x) ny x nx, rows south to north or north to south first: the same count of cells the other way round isn't the same map."""
+    return all(x.shape in ((ny, nx), (1, ny, nx)) for x in sets)
 
 def _one(ds, k, default=None):
     v = ds.attrs.get(k, default)
@@ -97,7 +120,7 @@ def read_day(path, day):
     if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
     if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
     ny, nx = I1 - I0 + 1, J1 - J0 + 1
-    if len(la) != ny or len(lo) != nx or raw.size != ny * nx or ql.size != ny * nx: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
+    if len(la) != ny or len(lo) != nx or not in_order(ny, nx, raw, ql): raise NasaError(f"wrong size {len(la)} x {len(lo)}")
     if np.abs(la - (N_ - STEP * np.arange(ny))).max() > 0.002 or np.abs(lo - (W_ + STEP * np.arange(nx))).max() > 0.002:
         raise NasaError(f"the grid isn't where it should be ({la[0]:.2f} to {la[-1]:.2f}, {lo[0]:.2f} to {lo[-1]:.2f})")
     if not tunit.startswith("seconds since 1981-01-01") or len(t) != 1: raise NasaError(f"unexpected time ({tunit!r})")
@@ -129,11 +152,11 @@ def days_csv(days, dest, token, http, clock, refused, need, src):
         for d in reversed(days):   # newest first: a slow server costs the oldest day
             p = os.path.join(tmp, "d.nc4")
             try:
-                pace.download(src.box_url(d["url"]), p, token, http, clock, src.MAX_BYTES)
+                get_box(src, d, p, token, http, clock)
                 lines.append(src.read_day(p, d["day"])); got.append(d)
             except Exception as e:  # noqa: BLE001
                 say = why(e, token); print(f"     {src.FEED} (NASA) {d['day'][:10]}: {say[:160]}")
-                if any(x in say for x in ("login refused", "timed out", "file over")): break
+                if any(x in say for x in ("login refused", "timed out", "file over", "requests for one file")): break
                 if isinstance(e, Damaged): damaged += 1
                 elif isinstance(e, NasaError): refused[d["day"]] = d["updated"]
                 need = need - {d["day"]}

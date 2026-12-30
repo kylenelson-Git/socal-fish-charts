@@ -2,9 +2,16 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.86';
+const VERSION = '0.37.8';
 const CFG = {
-  paywall: false,                 // turn on when subscriptions go live
+  printTrip: true,
+  seaHeight: true,
+  tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
+  twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
+  targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
+  bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
+  match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
+  paywall: false,                 // turn on when paid passes go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
   rankGrounds: true,              // the Trip plan's known grounds: the owner's order, moved by the day only for a clear reason (water under the fish's range, a rougher forecast, a moderate or strong break within 2 nm), said in words (Kyle, Dec 12). false = his order, as in v0.32.1
@@ -26,7 +33,8 @@ const CFG = {
   // catches filled in from past records (needs logFill; Kyle, Dec 22). false = nothing is asked for or filled; what was filled stays, and says so.
   // settings = Settings as a page in the same look (Dec 14; spec: Groups and Settings pages: the requirement; needs frame). false = the old card.
   // groups = Groups as a page, layout A (Dec 14; same spec; needs frame). false = the old sheet.
-  pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, logPast: true, settings: true, groups: true },
+  // spots = Plan's Spots as a page (Dec 23; spec: Six interface improvements, part 6; needs plan). false = the panel over the map.
+  pages: { frame: true, plan: true, trip: true, spots: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, logPast: true, settings: true, groups: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
   chatShare: true,                // spots and catches in a chat (spec: "Share spots and catches in a chat", Kyle Dec 24; friends.js). false = no + in a chat; one that comes in shows its words alone
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
@@ -58,8 +66,18 @@ const CFG = {
   tides: { 'Dana Point Harbor': ['TWC0419', 'San Clemente'], 'Oceanside Harbor': ['TWC0419', 'San Clemente'],
     'Mission Bay': ['TWC0413', 'Quivira Basin, Mission Bay'], 'Point Loma': ['TWC0405', 'Point Loma'] },
 };
+// What differs on another site made from this app's code, all on one line of index.html (sfc-site; empty here). Only these names count, each checked
+const SITE = (() => {
+  let j = null; try { j = JSON.parse(document.querySelector('meta[name="sfc-site"]').content); } catch (e) { /* none */ }
+  const url = v => /^https:\/\/[\w.-]+(:\d+)?(\/[\w.\/-]*)?$/.test(v), page = v => /^[\w-][\w.\/-]{0,99}$/.test(v);
+  const ok = { edition: v => /^[a-z]{1,20}$/.test(v), share: url, friends: url, feedbackKey: v => /^[\w-]{8,64}$/.test(v), backupNote: v => v.length > 0 && v.length < 1000, privacy: page, terms: page };
+  return Object.freeze(Object.fromEntries(Object.keys(ok).filter(k => j && typeof j[k] === 'string' && ok[k](j[k])).map(k => [k, j[k]])));
+})();
+if (SITE.friends) CFG.crewApi = SITE.friends;
+if (SITE.feedbackKey) CFG.feedbackKey = SITE.feedbackKey;
 const NATIVE = !!(window.SFCN && window.SFCN.on);   // inside the iPhone app (see native.js): live data, offline tiles and the share sheet come from there
 const ONBOARD = navigator.webdriver !== true;
+const siteAddr = () => NATIVE ? SFCN.site : SITE.share || location.origin + location.pathname;   // where a shared link opens
 const TELL = CFG.friends ? 'Tell friends or groups' : 'Tell my group';   // v0.30: the button that sends a spot or a hot bite
 // iOS home-screen web apps with a see-through status bar end the page one status bar short of the bottom (a long-standing WebKit bug).
 // app.css (html.iosicon) asks for the whole screen; while the page is still short, the strip below it already clears the home bar:
@@ -114,10 +132,62 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
+// Has a home port been picked? A pick that couldn't be stored holds until the app closes, or Home would ask again every time it opens (Dec 28)
+let portPicked = false;
+const portSet = () => portPicked || !!store.get('portSet', 0);
+const portKeep = index => {
+  const first = !portSet();
+  portPicked = true;
+  // The picker calls us before setPort. Never confirm the previous default on disk.
+  // A changed port goes through save() in setPort, the current port needs its own save.
+  if (index === S.port) { save(); if (first) renderAlerts(); }
+  // then, once the new port is in the settings: are both stored? (A save that failed over another setting doesn't count: the port can be there from before)
+  setTimeout(() => { save(); if ((store.get('state', null) || {}).port === S.port && store.get('portSet', 0)) return;
+    try { localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
+    toast('⚠️ This phone couldn’t save your port: its storage for the app may be full. The app will ask again the next time you open it.', 9000); }, 60); };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
 // (deleting a track only helps while the small store holds some: since Dec 23 they live in their own database)
 const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000), 50); };
+// Connection points (paid parts plug in here; the free app has none): whoever listens is told what was saved, after the save worked. A mistake in a
+// listener never reaches the app.
+const door = (() => { const subs = {}, oops = e => console.error('connection point', e);
+  const call = (f, x, bad) => { try { const p = f({ ...x }); if (p && typeof p.catch === 'function') p.catch(e => { oops(e); bad(); }); return true; } catch (e) { oops(e); return false; } };
+  const late = {};   // what a listener that comes late is still told: that the app is ready, and Settings when it's open
+  return { late, call, on: (name, f) => { const l = subs[name] = subs[name] || new Set(); l.add(f); if (late[name]) late[name](f); return () => { l.delete(f); }; },
+    tell: (name, x, bad = () => {}) => [...subs[name] || []].map(f => call(f, x, bad)) }; })();   // which listeners managed; bad: one failed a moment later
+// With another site's script on its way, or not there at all, what was saved waits in a list on the phone until it listens (a delete can't be found out later)
+const saidLater = () => listOf(store.get('unheard', [])).filter(x => Array.isArray(x) && x.length === 4);
+const sayLater = door.late.saved = () => { const l = saidLater(); let n = 0; for (const [kind, id, act, by] of l) { if (!door.tell('saved', { kind, id, act, by }).includes(true)) break; n++; } if (n) store.set('unheard', n < l.length ? l.slice(n) : null); };   // one that failed waits, with those after it
+const said = (kind, id, act, by = 'person') => { if (!door.tell('saved', { kind, id, act, by }).includes(true) && SITE.edition) store.set('unheard', [...saidLater(), [kind, id, act, by]].slice(-5000)); };   // act: add, change, delete or restore; by: person, app or sync
+window.sfcDoor = { v: 1, on: door.on, site: SITE, gate: null };
+// "Is this included?" This app always says yes. Another site's gate can say why not: sign in, not in the plan, or no signal for too long. No answer, an
+// odd one or a mistake is a yes. Warnings, protected areas and the person's own things never ask
+const ALWAYS = new Set(['alerts', 'storms', 'mpa', 'zones', 'backup', 'marks', 'routes', 'tracks', 'catches', 'log']);
+const can = f => { const g = window.sfcDoor.gate; if (typeof g !== 'function' || ALWAYS.has(f)) return true;
+  try { const a = g(f); return ['signin', 'plan', 'signal'].includes(a) ? a : true; } catch (e) { console.error('connection point', e); return true; } };
+// The day's ocean data (data/*.json, rebuilt all day). Another site's server or gate can say no to a file: then why is said in the same few words
+// everywhere, never as missing or old, and a kept copy isn't shown either. Everything else in the app goes on
+const seaNo = {}, NO_SEA = { signin: 'Sign in to see ocean data', plan: 'Ocean data isn’t included', signal: 'Connect to check your pass' };
+const siteHere = SITE.edition ? Promise.race([new Promise(r => document.addEventListener('DOMContentLoaded', r)), new Promise(r => setTimeout(r, 3000))]) : null;   // its gate is set by then; 3 s at most, so a script that never comes doesn't hold up the data
+const noSea = (f = 'app') => NO_SEA[seaNo[f]] || '', orNo = (f, words) => noSea(f) ? noSea(f) + '.' : words;
+async function sea(f, o, path = `data/${f}.json`, ask = () => (f === 'app' ? pullWhole : fetch)(path, o)) {
+  let a = can(f), r = null; if (a === true) {
+    try { r = await ask(); } catch (e) { if (siteHere) await siteHere; a = can(f); if (a === true) throw e; }   // no signal: the file fails at once, and the gate may only come after it
+    if (r) { if (siteHere) await siteHere; a = r.status === 401 ? 'signin' : r.status === 402 ? 'plan' : can(f); }   // (asked again: the gate may have come while the file did)
+  }
+  seaNo[f] = a === true ? null : a; if (a !== true) throw Object.assign(new Error(NO_SEA[a]), { no: a }); return r;
+}
+// The place for another site's card, above the first one in Settings, and that site's own pages (home.js and pages.js show them). When nobody draws there
+// (its script is missing, stopped or never came) a plain card says so; nothing else in the app waits for it
+let siteLate = false;   // every script has had its chance to listen
+const PAGES = new Map(), setTop = SITE.edition ? Object.assign(document.createElement('div'), { id: 'setTop' }) : null;   // PAGES: name -> where Back goes
+if (setTop) $('#setCard > .lf-head').after(setTop);
+const plainCard = el => { el.innerHTML = '<div class="hsetcard"><div><h2>Account</h2><p>Account isn’t working right now.</p></div></div>'; };
+const drawnBy = (name, el, x) => { el.replaceChildren(); const ok = door.tell(name, x, () => plainCard(el)); if (ok.length ? ok.includes(false) : siteLate) plainCard(el); };
+const drawTop = () => { if (setTop) drawnBy('settings', setTop, { top: setTop }); };
+door.late.settings = () => { if (!$('#setCard').hidden) drawTop(); };
+if (setTop) { const l = () => { if (!siteLate) { siteLate = true; if (!setTop.childElementCount) door.late.settings(); } }; document.addEventListener('DOMContentLoaded', l); setTimeout(l, 10000); }
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);   // never the time alone: a clock set back gave a new catch an old one's id, and it took its place
 // D1 (Dec 24): spots, routes and groups are each one list in that store, and the app can be open twice (a link someone sent opens a second copy). Each copy
 // remembers what it last saw stored, so a save puts only its own changes on top of what's stored now. An item goes only when Delete (or Leave) was tapped on
@@ -127,27 +197,34 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 const kept = {};   // list's name -> { get: this copy's list, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted, here or by a note, and still in the stored list, heal: the stored list needs putting right }
 const keptRaw = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
 const keptHurt = new WeakMap();   // a group read from the store -> which of its fields were damaged there (crewsOk): they prove nothing, so an open copy that has them whole keeps its own
-const keptIn = (raw, k) => { let v; try { v = JSON.parse(raw); } catch (e) { return null; } if (!Array.isArray(v)) return null; v = v.filter(x => x && typeof x === 'object'); return k === 'crews' ? crewsOk(v) : v; };
+const listIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
+const keptIn = (raw, k) => { const v = listIn(raw); if (!v) return null; if (k === 'crews') return crewsOk(v); giveIds(k, v); return v; };
 const keptHash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, '0'); };   // cyrb53, a public-domain 53-bit hash
-function keptIds(k, l) {   // the id of each item in a list: a group's own; a spot's or a route's stored one, or else worked out from its place and time (never stored in the list). Two alike go by their order: …, …x2. The same ids as in the version that stores them (its giveIds)
+function keptIds(k, l) {   // the id of each item in a list: a group's own; a spot's or a route's stored one, or else worked out from its place and time. Two alike go by their order: …, …x2
   if (k === 'crews') return l.map(x => x.i);
-  const used = new Set(), ids = l.map(x => { const ok = typeof x.id === 'string' && (k === 'marks' ? /^m[0-9a-z]{6,20}$/.test(x.id) : x.id !== '') && !used.has(x.id); if (ok) used.add(x.id); return ok ? x.id : null; });
+  const used = new Set(), ids = l.map(x => { const ok = typeof x.id === 'string' && (k === 'marks' ? MARK_ID.test(x.id) : x.id !== '') && !used.has(x.id); if (ok) used.add(x.id); return ok ? x.id : null; });
   return ids.map((had, i) => { if (had !== null) return had; const x = l[i], id = k[0] + keptHash(k === 'marks' ? `${x.lat},${x.lon}|${typeof x.t === 'string' ? x.t.slice(0, 40) : ''}` : JSON.stringify([x.pts, x.t || x.start || '']));
     let at = id; for (let n = 2; used.has(at); n++) at = `${id}x${n}`; used.add(at); return at; });
 }
+// Every saved spot has a permanent id (One paid app, criterion 20): worked out once from its position and saved time, then stored, so one old backup
+// opened on two phones gives the same ids. A position could be worked back from it, so it goes in the person's own backup and nowhere else.
+const MARK_ID = /^m[0-9a-z]{6,20}$/, KEPT = { marks: 'mark', routes: 'route' };   // KEPT: the lists a listener is told about
+function giveIds(k, l) { let any = false; keptIds(k, l).forEach((id, i) => { if (l[i].id !== id) { l[i].id = id; any = true; } }); return any; }   // true if one had none, or not a good one of its own
 const keptBase = id => id.replace(/^([mr][0-9a-z]{11})x\d+$/, '$1');   // what two alike have in common
 const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { const t = goneAt(k, id); return t !== null && !(k === 'crews' && x && x.at > +t && !(keptHurt.get(x) || []).includes('at')); };   // (a group joined again after it was left is a new one)
 const goneSet = (k, id, t) => { try { if (t) localStorage.setItem(`sfc.gone.${k}.${id}`, t); else localStorage.removeItem(`sfc.gone.${k}.${id}`); } catch (e) { /* a full phone: tried again once the list is saved */ } };
 try { for (const q of Object.keys(localStorage)) if (q.startsWith('sfc.gone.') && !(Date.now() - localStorage.getItem(q) < 365 * 864e5)) localStorage.removeItem(q); } catch (e) { /* private mode */ }
 const keptBy = ids => { const by = new Map(); ids.forEach((id, i) => { const b = keptBase(id), l = by.get(b); if (l) l.push(i); else by.set(b, [i]); }); return by; };
 function keptOpen(k, o) {
-  const raw = keptRaw(k), v = keptIn(raw, k) || [], ids = keptIds(k, v);
+  let raw = keptRaw(k); const was = k === 'crews' ? null : listIn(raw); if (was && giveIds(k, was) && store.set(k, was)) raw = keptRaw(k);   // (from before ids; on a full phone they are worked out again next time, the same)
+  const v = keptIn(raw, k) || [], ids = keptIds(k, v);
   if (!o.holds) ids.forEach((id, i) => { if (isGone(k, id, v[i])) goneSet(k, id); });   // the app opens on a list with a deleted spot in it: a version that knows no notes may have restored it from a backup, so it stays (coming back once is the smaller harm)
   const gone = new Set(v.filter((x, i) => isGone(k, ids[i], x)));   // a group left stays left
-  kept[k] = { form: x => x, ...o, raw, objs: v, gone, heal: gone.size > 0, era: keptRaw('emptied') }; return v.filter(x => !gone.has(x));
+  kept[k] = { form: x => x, ...o, raw, objs: v, gone, heal: gone.size > 0, era: keptRaw('emptied'), told: KEPT[k] ? toldOf(v) : null }; return v.filter(x => !gone.has(x));
 }
+const toldOf = l => new Map(l.map(x => [x.id, keptTxt(x)]));   // id -> how it reads: what whoever listens knows
 const keptTxt = o => JSON.stringify(Object.keys(o).filter(q => o[q] !== undefined).sort().map(q => [q, o[q]]));
 function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: the items it lost by that, or null when there's nothing to take in. Items stay the same objects: the rest of the app holds on to them
   const at = kept[k], raw = keptRaw(k), theirs = raw === null ? null : keptIn(raw, k); if (!theirs) return null;
@@ -178,10 +255,19 @@ function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: 
   v.forEach((m, i) => { if (!took.has(m) && !left.has(m)) own.push([m, i]); });
   const now = objs.filter(m => !at.gone.has(m)); let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
   for (const [m, i] of own) if (i < end) now.splice(Math.min(i, now.length), 0, m); else now.push(m);   // put back by Undo: where it was; added last: still last
-  v.length = 0; for (const m of now) v.push(m); at.raw = raw; at.objs = objs; return same && !out.length && !at.heal ? null : out;
+  v.length = 0; for (const m of now) v.push(m); at.raw = raw; at.objs = objs;
+  if (at.told) { for (const [id, x] of toldOf(theirs)) at.told.set(id, x); const ids = new Set(v.map(x => x.id)); for (const id of at.told.keys()) if (!ids.has(id)) at.told.delete(id); }   // what another copy saved or deleted is not this one's to tell
+  return same && !out.length && !at.heal ? null : out;
 }
-const keptCheck = () => { for (const k in kept) { const at = kept[k], out = keptJoin(k, at.get()); if (at.heal) keep(k, at.get(), null, true); if (out) at.show(out); } };   // another copy may have saved: this one shows it too, and puts an old list right
-const keep = (k, v, gone, quiet) => { const at = kept[k], put = [], cut = [];   // gone: the item Delete was tapped on. quiet: nothing was tapped, so a full phone isn't told of
+const keptCheck = () => { for (const k in kept) { const at = kept[k], out = keptJoin(k, at.get()); if (at.heal) keep(k, at.get(), null, true); if (out) at.show(out); }
+  if (tracksSeen !== newsOf()) { tracksSeen = newsOf(); tracksFresh(); } boatJoin(); };   // another copy may have saved: this one shows it too, and puts an old list right
+function bareOf(k, v) {   // the list with the ids from before left off, as it is stored: on a full phone they'd make a list longer that just lost a spot (they are worked out again, the same)
+  const l = listIn(keptRaw(k)) || [], ids = keptIds(k, l), bare = new Map(l.map((x, i) => [ids[i], x]).filter(([id, x]) => x.id !== id && keptBase(id) === id));
+  return v.map(x => bare.has(x.id) && keptTxt({ ...bare.get(x.id), id: x.id }) === keptTxt(x) ? { ...x, id: undefined } : x);
+}
+// gone: the item Delete was tapped on. quiet: nothing was tapped, so a full phone isn't told of. restored: what's new comes from a backup. hush: the caller says when it fails
+const keep = (k, v, gone, quiet, { restored, hush } = {}) => { const at = kept[k], put = [], cut = [], kind = at && KEPT[k];
+  if (kind) giveIds(k, v);
   if (at) {
     if (gone) at.gone.add(gone); for (const m of v) at.gone.delete(m);
     const here = new Set(v), objs0 = at.objs, old = keptIn(at.raw, k) || [], ids0 = keptIds(k, old), had = new Map(objs0.map((m, i) => [m, old[i]])), ids = l => keptIds(k, l.map(x => at.form(x)));
@@ -194,17 +280,29 @@ const keep = (k, v, gone, quiet) => { const at = kept[k], put = [], cut = [];   
       for (const id of new Set([...ids0, ...ids1])) { const x = off.get(keptBase(id)); if (x && !now.has(id) && !isGone(k, id, x)) cut.push([id, String(k === 'crews' ? Math.max(Date.now(), (+x.at || 0) + 1) : Date.now()), goneAt(k, id)]); } }
   }
   for (const [id, t] of cut) goneSet(k, id, t);   // first the notes: another copy reads the list the moment it's saved
-  const ok = store.set(k, at ? v.map(x => at.form(x)) : v);
+  const ok = store.set(k, at ? v.map(x => at.form(x)) : v) || (!!kind && store.set(k, bareOf(k, v)));
   if (ok) { for (const [id, t] of cut) if (goneAt(k, id) !== t) goneSet(k, id, t); } else for (const [id, , t] of [...cut, ...put.map(([q, t]) => [q, 0, t])]) goneSet(k, id, t);   // (on a full phone there's room for the note once the list is shorter; a save that failed changes no note)
   if (ok && at) { at.raw = keptRaw(k); at.objs = [...v]; at.gone.clear(); at.heal = false; }
-  if (ok || !quiet) keepFailed = !ok; if (!ok && !quiet) keepSay(); return ok; };
-// Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
-const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
+  if (ok || !quiet) keepFailed = !ok; if (!ok && !quiet && !hush) keepSay();
+  if (ok && kind) { const was = at.told, now = at.told = toldOf(v), back = new Set(put.map(p => p[0]));
+    for (const [id, x] of now) if (back.has(id) || !was.has(id)) said(kind, id, restored || back.has(id) ? 'restore' : 'add'); else if (was.get(id) !== x) said(kind, id, 'change');
+    for (const [id] of cut) if (!now.has(id)) said(kind, id, 'delete'); }
+  return ok; };
+// Bait barges: Kyle's bait boat (Dec 28, his color drawing with the cream cut away; spec: Bait barge marks: the requirement), shown in its own wide shape
+const BAIT_ICON = '<img class="baitboat" src="icons/bait-boat.webp" width="192" height="106" alt="" draggable="false">';   // Dec 28: Kyle's color drawing, cut out, in its own wide shape
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
+// A catch card or Undo button can disappear before its write finishes.
+let pendingWrites = 0, resumeUpdate = null;
+async function holdUpdate(write) {
+  pendingWrites++;
+  try { return await write(); } finally { pendingWrites--; if (resumeUpdate) resumeUpdate(); }
+}
+// A routine delivery confirmation must not dismiss Undo or clear a save error.
+const actionNotice = () => $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden])');
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
-  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); undo(); }; t.append(' ', b); };
-const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); toastSpot(t); };
+  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
+const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
@@ -233,6 +331,67 @@ const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
   return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
+const bottomFiles = {}; let no3d = false;   // (no3d: this phone can't draw it)
+function b3dFit() {   // in the short card the 3-D button waits under More where the row has no room for it: a narrow phone, one held sideways, larger text
+  const b = $('#b3dReadout'), row = b && b.parentElement; if (!b) return; b.classList.remove('xb'); row.classList.remove('snug');
+  const full = () => [...row.querySelectorAll('button')].some(e => e.scrollWidth > e.clientWidth || (e.offsetWidth && e.offsetWidth < 44));   // (44: what a thumb needs)
+  b.classList.toggle('xb', innerWidth < 360 || full()); row.classList.toggle('snug', full());   // still no room without it: closer together, and on two lines if it must be
+}
+const hourName = t => `${wkd(t)} ${fmtClock.format(new Date(t)).replace(':00', '')}`;   // "Tue 4 PM"
+async function openBottom3D(latlng, name, source) {
+  const menu = source === 'menu', id = menu ? 'b3dMenu' : source === 'drift' ? 'b3dDrift' : 'b3dReadout', button = $('#' + id); if (!CFG.bottom3d || !button || button.disabled) return;
+  const current = () => button.getClientRects().length && !button.closest('[inert]');
+  button.disabled = true; $('#' + id + 'Retry')?.parentElement.remove();
+  try {
+    await Promise.all(['bottomscreen.js', 'bottomscreen.css', 'bottom3d.js', 'bottomlayer.js'].map(file =>
+      bottomFiles[file] ??= new Promise((resolve, reject) => {
+        const css = file.endsWith('.css'), el = document.createElement(css ? 'link' : 'script');
+        if (css) { el.rel = 'stylesheet'; el.href = file; } else el.src = file;
+        el.onerror = () => { delete bottomFiles[file]; el.remove(); reject(new Error(file)); }; el.onload = resolve; document.head.append(el);
+      })));
+    if (!current()) return;
+    const host = { formatPosition: gps, openCredits: () => credShow(true), showGoTo: () => navHide(false), positionStatus: navDoubt, oldTemps: () => dayIdx == null && tempsLook()?.late ? tempsLabel() : '' };
+    const selected = temp, returnFocus = menu ? $('#modes [data-mode=gray]') : button, data = {
+      getDepth: DL.get, get doubt() { return [...DL.DOUBT, ...FALSE_BOTTOM.slice(0, 2).map(([s, n, w, e]) => [s, w, n, e])]; },   // (read again for each drawing: the list grows when a sonar tile couldn't be had)
+      depthText: (ft, uncertain) => uncertain ? 'Depth uncertain' : rdDeep(ft),
+      inMexico, mexicoNote: MX_PERMIT, border: SP.boundary || [], mpaAt, areas: MPAS?.areas ?? null,
+      loadAreas: async () => { if (!MPAS) await loadMpa(true); return MPAS?.areas ?? null; },
+      names: {towns: PLACES?.towns, canyons: PLACES?.canyons, spots: SP.spots.filter(s => !s.private)},
+      depth: {lut: FLUT, fit: RFIT, stops: RELIEF_RAMP, ticks: RELIEF_TICKS},
+      // the surface current as the map reads it now, in words; nothing on land or in a bay, where the tide moves the water
+      // (at: a later hour, from the forecast on the phone; its words say so, and how rough its times are)
+      current: (ll, at = 0) => {
+        const c = !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? at ? fcAt(ll.lat, ll.lng, at) : curAt(ll.lat, ll.lng) : null, d = curDesc(c); if (!d) return null;
+        const end = d.model ? curGrid(c)?.end : NaN, hour = Number.isFinite(end) ? (laDay(new Date(end)) !== laDay(new Date()) ? wkd(end) + ' ' : '') + fmtClock.format(new Date(end)) : '';
+        const source = at ? [d.baja ? `Navy drift model, a day’s average around ${hourName(at)}` : `forecast for ${hourName(at)}, often 2 to 4 hours off`, c.near && !d.baja && `nearest forecast ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ') : [d.baja ? 'Navy drift model, a day’s average' : [d.model ? 'NOAA ocean model' : 'radar', d.model ? (curGrid(c)?.nowFrom === 'day' ? 'a day’s average' : hour) : curWhen(c)].filter(Boolean).join(', '),
+          c.near && `nearest reading ${Math.max(.1, c.km / 1.852).toFixed(1)} nm away`].filter(Boolean).join(', ');
+        return {u: c.u, v: c.v, kn: d.kn, from: d.baja ? 'navy' : d.model ? 'model' : 'radar', words: `Surface current ${d.word === 'Slack' ? 'slack' : `${d.kn.toFixed(1)} kn ${d.way === 'none' ? 'toward ' + d.comp : `${d.word.toLowerCase()} (${d.comp})`}`}, ${source}`};
+      },
+      ahead: (ll, at) => { const c = fcOk(at) && !bayAt(ll.lat, ll.lng) && !onLand(ll.lat, ll.lng) ? fcAt(ll.lat, ll.lng, at) : null; return !!c && !c.baja; },   // hour by hour: not the Navy model's day average
+      clock: hourName,
+      boat: () => {   // where the app last saw the boat, while something here is using GPS; asking never starts it
+        clockCheck(); const b = boatAt, d = b && boatDoubt(b), w = DRIFT?.place();   // (what the planner no longer goes by isn't where the boat is now, nor is where it was before the app was opened again)
+        if (w && (w.stale || !b)) return {lat: w.lat, lng: w.lng, cog: null, old: true, say: Date.now() - w.t > 60000 ? `This position is ${meAgo(w.t).replace(' ago', ' old')}.` : ''};
+        if (!b) return null; const cog = boatM?.getElement()?.dataset.cog;
+        return {lat: b.ll.lat, lng: b.ll.lng, cog: cog ? +cog : null, old: !!(b.bad || !b.sure || Date.now() - b.t > 60000), say: d ? d.say.replace(/<[^>]*>/g, '') : ''};
+      },
+      drift: () => DRIFT?.seen() ?? null,
+      rock: ROCK && {load: rockShares, credit: 'Rock: California Dept. of Fish and Wildlife'},
+      own: () => S.marks === false ? [] : ownMarks().map(m => ({name: m.name, lat: m.lat, lng: m.lon})),
+      temp: selected && {sample: ll => paintedAt(selected, 'temp', ll)[0], lut: SST, range, ramp: cssRamp(SST),
+        day: dayOn() ? dayTag(dayOn()) : tempsLook()?.day, credit: dayIdx === PASS_K ? PASS.credit : [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
+    const boat = (source === 'drift' || menu && DRIFT?.on()) && data.boat();   // on a drift the tile shows what the boat is over
+    if (SFCBottomScreen.open({latlng: boat || latlng, name: boat ? '' : name, returnFocus, host, data, atBoat: !!boat})) { if (menu) optShow(false); }
+    else if (source === 'drift' && !SFCBottom3D.can()) { no3d = true; DRIFT?.show(); toast('This phone can’t draw the bottom in 3-D.'); }
+  } catch (error) {
+    if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
+    if (!current()) return;
+    if (source === 'drift') return toast('Couldn’t open the 3-D view. Try again.');
+    button.parentElement.insertAdjacentHTML('afterend', `<div><span role="status" id="${id}Status">Couldn't open the 3-D view.</span>
+      <button type="button" class="btn" id="${id}Retry">Try again</button></div>`);
+    $('#' + id + 'Retry').onclick = () => button.click();
+  } finally { button.disabled = false; }
+}
 const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')}`;
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng) * r) * Math.cos(b.lat * r), x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lng - a.lng) * r); return (Math.atan2(y, x) / r + 360) % 360; };
@@ -271,17 +430,19 @@ function unpack(s) {
   return o;
 }
 let G = null;
-function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart's own (G) unless another is given (Baja's)
+function sampler(arr, scale, floor = -9000, grid = null, strictPass = false) {   // grid: the chart's own (G) unless another is given (Baja's)
   const f = (lat, lon) => {
     const g = grid || G, x = (lon - g.lon0) / g.res, y = (lat - g.lat0) / g.res;
     if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
+    // A pass may interpolate only inside a cell it saw. Half-cell ties go to the higher index.
+    if (strictPass && !(arr[Math.round(y) * g.nx + Math.round(x)] > floor)) return null;
     const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, i1 = Math.min(i + 1, g.nx - 1), j1 = Math.min(j + 1, g.ny - 1);
     let s = 0, w = 0;
     const add = (ii, jj, ww) => { const v = arr[jj * g.nx + ii]; if (v > floor && ww > 0) { s += v * ww; w += ww; } };
     add(i, j, (1 - fx) * (1 - fy)); add(i1, j, fx * (1 - fy)); add(i, j1, (1 - fx) * fy); add(i1, j1, fx * fy);
-    return w > 0.35 ? s / w / scale : null;
+    return w > (strictPass ? 0 : 0.35) ? s / w / scale : null;
   };
-  f.raw = { v: arr, scale, floor, half: arr.half || .5, grid }; return f;   // the readings themselves, for painting (paintOf) and the break lines
+  f.raw = f.own = { v: arr, scale, floor, half: arr.half || .5, grid, strictPass }; return f;   // the readings themselves: raw for painting (paintOf) and the break lines, own what a tap reads (tapsOf)
 }
 // The chart's own temperatures. Taps, the crosshair and the Trip plan read the wide-range copy (0.15°F steps); the colors are painted from the finer one
 // (0.1°F) unless the water is outside what that one can hold.
@@ -295,7 +456,7 @@ function chartTemp(a) {
 let BJ = null, BT = null, BC = null, bjP = null;
 // today's temperature anywhere: the chart's own map wherever it reaches, else the Baja map (south of it, and the Sea of Cortez to
 // its east), the two blended across a strip along the chart's south edge (30.30-30.45° N) so the colors run on with no seam.
-// History days stay the chart's own (Baja has today only).
+// Each history day stays on its own region’s grid.
 const SEAM = .15;
 function withBaja(f) {
   const both = (lat, lon) => {
@@ -381,7 +542,7 @@ try { const v = JSON.parse(sessionStorage.getItem('sfc.view')); if (Array.isArra
 map.on('movestart', () => { if (!mapPlacing) mapSeen = true; });
 map.on('moveend', () => { if (!mapSeen) return; const c = map.getCenter(); try { sessionStorage.setItem('sfc.view', JSON.stringify([+c.lat.toFixed(5), +c.lng.toFixed(5), map.getZoom()])); } catch (e) { /* private mode */ } });
 function mapToPort() {
-  if (mapSeen || !SP.ports[S.port] || !store.get('portSet', 0)) return;
+  if (mapSeen || !SP.ports[S.port] || !portSet()) return;
   if (mapPlacing) { map.once('zoomend', () => setTimeout(mapToPort, 0)); return; }   // (Leaflet takes no new view while Satellite's zoom runs)
   mapPlacing = true; try { map.setView(harborPoint(12), baseView() === 'sat' ? Math.max(10, CFG.start.z) : CFG.start.z, { animate: false }); } finally { mapPlacing = false; }
 }
@@ -413,7 +574,8 @@ let stampLast = null;   // the label's words as last said (stampSay)
       const tops = [...over, ...[act, $('#navAsk')].filter(e => e.getBoundingClientRect().top > nav.getBoundingClientRect().bottom)].map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
       root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
   if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, act, $('#navAsk'), $('#navDash'), ...over, ...top, nav, $('#navBack'), ...left.children]) ro.observe(e); }
-  new MutationObserver(() => { fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
+  const bodyIs = () => document.body.className.replace(/\s*leaflet-dragging/, ''); let bodyWas = bodyIs();   // (the map puts that one on for each drag; nothing sits by it)
+  new MutationObserver(() => { const b = bodyIs(); if (b === bodyWas) return; bodyWas = b; fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
 function scaleNm() {   // a thin line of nautical miles, true at the middle of the map
   const y = map.getSize().y / 2, nm = map.distance(map.containerPointToLatLng([0, y]), map.containerPointToLatLng([100, y])) / 1852, el = $('#scaleNm');
@@ -505,13 +667,18 @@ function buildFlut(f) {
 // redrawn from them, so the shading shows the same reefs and ledges as the contours. Sharp (the Depth colors and Sharp maps) is
 // worked out exactly as NOAA's server draws it (same light, same exaggeration), so it meets NOAA's own tiles without a seam.
 // Blue keeps NOAA's colors and broad shading and gets the finer shading added; land stays NOAA's picture. Any problem: NOAA's.
+// NOAA's picture under our own detail, asked for as Leaflet asks for its tiles, so one that was just drawn plain isn't asked for again. (iPhone app: fetch, as above.)
+function reliefPic(url) {
+  if (NATIVE) return fetch(url, { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
+  return new Promise((ok, no) => { const im = new Image(); im.crossOrigin = ''; im.onload = () => ok(im); im.onerror = () => no(new Error('tile')); im.src = url; });
+}
 const ReliefLayer = ExportLayer.extend({
   createTile(c, done) {
     const D = window.SFCDepth;
-    if (reliefPlain || !(c.z >= 14 && D && D.usgsOf(c.z, c.x, c.y)) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
+    if (reliefPlain || !(D && D.usgsOf(c.z, c.x, c.y)) || (c.z < 14 && reliefSig !== 'sharp' && !falseHere(c).length) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
     const s = this.getTileSize(), t = document.createElement('canvas'); t.width = s.x * DPR; t.height = s.y * DPR;
     const style = reliefSig;
-    const pic = fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
+    const pic = reliefPic(this.getTileUrl(c));
     Promise.all([pic, D.get(c.z, c.x, c.y).catch(() => null)]).then(([bm, g]) => {
       if (!t.width) { if (bm.close) bm.close(); return done(null, t); }   // Leaflet dropped this tile while it was loading
       const ctx = t.getContext('2d'); ctx.drawImage(bm, 0, 0, t.width, t.height); if (bm.close) bm.close();
@@ -524,6 +691,7 @@ const ReliefLayer = ExportLayer.extend({
 function reliefDetail(ctx, W, g, c, style) {
   const D = window.SFCDepth, N = D.N, lat = map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], c.z).lat;
   const hs = D.shade(g, pxMeters(c.z, lat)), sharp = style === 'sharp';
+  if (!sharp) blueOver(ctx, W, g, c, hs, pxMeters(c.z, lat)); if (!sharp && c.z < 14) return;   // (from farther out NOAA's picture has the fine shading already)
   let hp = null;
   if (!sharp) {   // the fine shading only: the shade minus its own average over 5 x 5 pixels (two passes; land left out)
     const S1 = new Float32Array(N * N), C1 = new Float32Array(N * N); hp = new Float32Array(N * N);
@@ -550,14 +718,29 @@ function reliefDetail(ctx, W, g, c, style) {
   }
   ctx.putImageData(im, 0, 0);
 }
+// Where NOAA's picture has the bottom itself wrong (Osborn Bank, the 60 Mile) and our tiles hold ship sonar, Blue is painted from them: NOAA's blues,
+// read off its pictures by depth and by light (Dec 28, 2026), fading into its own picture over the last 150 m.
+const BLUES = [[0, 97, 153, 178], [50, 97, 153, 178], [150, 89, 144, 178], [300, 80, 133, 177], [600, 74, 124, 170], [900, 65, 108, 150], [1300, 66, 104, 144], [1800, 66, 99, 133], [9999, 66, 99, 133]];   // meters
+const falseHere = c => { const n = 256 * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * 256, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * 256; return window.SFCDepth.NOAA_WRONG.map(([s, w, nn, e]) => [X(w), Y(nn), X(e), Y(s)]).filter(b => b[0] < 256 && b[2] > 0 && b[1] < 256 && b[3] > 0 && b[2] - b[0] > 3 && b[3] - b[1] > 3); };   // (one of a few pixels wouldn't show)
+function blueOver(ctx, W, g, c, hs, pm) {
+  const D = window.SFCDepth, N = D.N, boxes = falseHere(c); if (!boxes.length) return;
+  const im = ctx.getImageData(0, 0, W, W), p = im.data, k = N / W, soft = Math.max(1, 150 / pm);
+  for (let Y = 0; Y < W; Y++) for (let X = 0; X < W; X++) {
+    const x = (X + .5) * k, y = (Y + .5) * k; let a = 0; for (const b of boxes) a = Math.max(a, Math.min(1, Math.min(x - b[0], b[2] - x, y - b[1], b[3] - y) / soft + 1)); if (a <= 0) continue;   // 1 in the box, 0 from 150 m outside it
+    const h = hs[Math.min(N - 1, Math.floor(y)) * N + Math.min(N - 1, Math.floor(x))], d = D.sample(g, x, y); if (!(h === h) || d == null || d <= 0) continue;
+    const m = d / D.FT; let i = 1; while (m > BLUES[i][0]) i++; const u = BLUES[i - 1], v = BLUES[i], t = (m - u[0]) / (v[0] - u[0]), f = h < .7 ? .47 + .76 * h : 1, o = (Y * W + X) * 4;
+    for (let q = 0; q < 3; q++) p[o + q] = p[o + q] * (1 - a) + (u[q + 1] + (v[q + 1] - u[q + 1]) * t) * f * a;
+  }
+  ctx.putImageData(im, 0, 0);
+}
 const relief = new ReliefLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
-// Dec 15 review: offline, chart tiles that aren't on the phone left a blank gray map with no word. Said once per offline spell. Ready for the boat
+// Dec 15 review: offline, chart tiles that aren't on the phone left a blank gray map with no word. Said once per offline spell. Offline
 // saves the Bottom view's relief always and the chart only when it's on, so with a saved area the Bottom view is the one that works
 let chartOffSaid = false, chartMiss = false;
 chart.on('tileerror', () => { chartMiss = true;
   if (chartOffSaid || baseView() !== 'chart' || navigator.onLine !== false) return; chartOffSaid = true;
-  toast(store.get('boat', null) || store.get('wholeMap', null) ? 'The chart isn’t saved on this phone here. The Bottom view is saved only inside your saved area; tap Bottom to see.' : 'The chart isn’t saved on this phone. Plan › Ready for the boat saves the map for no signal.', 8000, 'under');
+  toast(store.get('boat', null) || store.get('wholeMap', null) ? 'The chart isn’t saved on this phone here. The Bottom view is saved only inside your saved area; tap Bottom to see.' : 'The chart isn’t saved on this phone. Plan › Offline saves the map for no signal.', 8000, 'under');
 });
 window.addEventListener('online', () => { chartOffSaid = false; });
 // Satellite: aerial photos over the color relief, like Navionics' satellite overlay on land and shallows. Where there's no photo
@@ -637,11 +820,20 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const HASH_AT_START = location.hash;          // read before the share-link code below clears it: Home (home.js) opens the map for a link, as always
 const VER_BEFORE = store.get('ver', null);   // the version this phone ran last, before it's updated below (null: never): Home's one-time port question (home.js)
-const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
+const stateDefaults = { screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 };
+const S = { ...stateDefaults, ...store.get('state', {}) };
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
-const save = () => store.set('state', S);
+let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
+function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
+  const s = store.get('state', null); const took = []; if (!s) return;
+  for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; took.push(k); }
+  if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
+}
+const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S);
+  if (ok && portPicked && !store.get('portSet', 0) && store.get('state', null)?.port === S.port) store.set('portSet', 1);
+  if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -679,6 +871,17 @@ function fitSync() {   // refit; the depth tiles redraw only when the rounded ra
 const fitSoon = () => { clearTimeout(fitT); fitT = setTimeout(fitSync, 260); };
 const chartOpNow = () => reliefOn() ? (S.chartOpR || 0) : S.chartOp;   // Relief hides the chart unless it's turned up; the other styles keep their own setting
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
+// CH: the chart itself, the same every day: grid, coastline (land, rings), fathom lines and rough depths. It comes with the day's data (D). While the day is unavailable
+// it comes from data/chart.json, a file of the app's own (tools/chart_file.py), so the names, the coastline and the depth lines stay. No temperatures are in it
+let CH = null, chartFile = null;
+const hasChart = c => c?.grid && c.depth && Array.isArray(c.contFm);
+const setChart = c => {
+  if (!hasChart(c)) throw new Error('Incomplete chart');
+  const sample = sampler(unpack(c.depth), 1, -1);
+  CH = c; G = c.grid; depth = sample;
+};
+const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
+  if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
 // a water-color day's label: "Dec 13", or "Dec 13 (Aqua, estimated calibration)" when that day is mostly from a satellite on its usual match (chl.est, big_chl.py, Dec 15, 2026)
 // Copernicus asks for the year of the data in its credit: the newest water color day's, and the kelp map's own (before it's loaded, the chart's)
 function copyYears() {
@@ -691,6 +894,17 @@ function colorLook() {
   const y = +laParts(new Date()).year, iso = n => `${n}-${String(k + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`, year = daysSince(iso(y)) < -1 ? y - 1 : y, days = daysSince(iso(year));
   return { year, days: Math.max(0, days), old: days >= 2, late: days >= 3 };
 }
+// Today's water color, when it is mostly one satellite pass (PACE, around noon): when that was and its share of the map. Only a whole, sensible answer from the build, of today and not ahead of the clock
+function colorPass() {
+  const c = colorLook(), p = c && c.days === 0 && D.chl.pass, t = p && typeof p.t === 'string' ? Date.parse(p.t) : NaN;
+  return Number.isFinite(t) && t <= Date.now() && laDay(new Date(t)) === laDay(new Date()) && Number.isFinite(p.pct) && p.pct > 0 && p.pct <= 100 ? { t, pct: Math.round(p.pct), part: p.pct < 50 } : null;
+}
+// How much of the colored water on the map is from the newest day, in percent (counted once for each chart)
+let chlShareOf = null, chlSharePct = 100;
+function chlShare() {
+  if (chlAge && chlShareOf !== chlAge) { let all = 0, now = 0; const last = D.chl.days.length - 1; for (const a of chlAge) if (a >= 0) { all++; if (a === last) now++; } chlShareOf = chlAge; chlSharePct = all ? Math.round(100 * now / all) : 100; }
+  return chlAge ? chlSharePct : 100;
+}
 const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[i]}, estimated calibration)` : '');
 let range = [60, 75];
 
@@ -698,14 +912,16 @@ let range = [60, 75];
 const SHORE_Z = 11;   // from here in, the color ends at the shoreline in NOAA's bottom picture, not at the chart's rough outline of the coast
 const smoothed = new WeakMap(), evened = raw => { let F = smoothed.get(raw.v); if (!F) { const g = raw.grid || G; smoothed.set(raw.v, F = SFCWater.fine({ v: raw.v, nx: g.nx, ny: g.ny, floor: raw.floor, half: raw.half }, 8)); } return F; };
 const sheetOf = (raw, la, lo, out, reach, coast) => { const g = raw.grid || G; return SFCWater.sheet(evened(raw), { ...raw, nx: g.nx, ny: g.ny }, g, la, lo, out, reach, coast); };
-let coastD = null, coastF = null; const coastOf = () => { if (coastD !== D.land) { coastD = D.land; coastF = SFCWater.inland([D.land, ...(D.rings || [])], G); } return coastF; };   // how far each of the chart's cells is onto its land
+let coastD = null, coastF = null; const coastOf = () => { if (coastD !== CH.land) { coastD = CH.land; coastF = SFCWater.inland([CH.land, ...(CH.rings || [])], G); } return coastF; };   // how far each of the chart's cells is onto its land
 const coastAt = (la, lo) => { const F = coastOf(), x = (lo - G.lon0) / G.res, y = (la - G.lat0) / G.res; if (!(x >= 0 && y >= 0 && x < G.nx - 1 && y < G.ny - 1)) return 0; const i = x | 0, j = y | 0, u = x - i, v = y - j, k = j * G.nx + i; return (F[k] * (1 - u) + F[k + 1] * u) * (1 - v) + (F[k + G.nx] * (1 - u) + F[k + G.nx + 1] * u) * v; };
 // The file has numbers in its land cells too, a guess that can be degrees off the water beside them (a past day's most). Past the coast only the water's own count.
 const wets = new WeakMap(), wetOf = raw => { let o = wets.get(raw.v); if (!o || o.D !== D) { const F = coastOf(); o = { D, raw: { ...raw, v: raw.v.map((v, i) => (F[i] > 0 ? raw.floor : v)) } }; wets.set(raw.v, o); } return o.raw; };
 const inshore = c => Math.max(0, Math.min(1, (c - .5) * 2));   // how much of the nearest water's own number is painted, by coastAt: none on the chart's water, all of it from one cell in
 // The numbers painted for a tile's rows and columns: a map's readings with the file's rounding evened out (relief.js), empty exactly where the map is.
 // reach (nm): up to that far onto the chart's land and no farther, past the last reading too. A gap in the water itself (a day's clouds) stays empty.
+const passWater = f => typeof PASS_K !== 'undefined' && dayIdx === PASS_K && f === PASS?.f;
 function paintOf(f, la, lo, reach = 0) {
+  if (reach && passWater(f)) reach = 0;   // even the shoreline readback must leave pass holes empty
   const out = new Float32Array(la.length * lo.length), own = f.chart || f, raw = own.raw;
   if (!raw) { la.forEach((a, y) => lo.forEach((o, x) => { const v = f(a, o); out[y * lo.length + x] = v == null ? NaN : v; })); return out; }
   const strip = reach && !raw.grid; sheetOf(raw, la, lo, out, strip ? reach : 0, strip ? coastOf() : null);
@@ -730,17 +946,98 @@ function readHere(t, c) {   // read on the page, for a phone whose background wo
   return t._read;
 }
 const waterRowCol = (c, W) => { const n = W * Math.pow(2, c.z), lo = new Float64Array(W), la = new Float64Array(W); for (let i = 0; i < W; i++) { lo[i] = (c.x * W + i + .5) / n * 360 - 180; la[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + i + .5) / n))) * 180 / Math.PI; } return [la, lo]; };
-function waterLook(t, c, shore) {   // what to paint in a tile: its numbers (worked out once for each map) and the colors
+// Water that matches (spec: "Water that matches"; Kyle, Dec 25, 2026): the picks are S.mq = { t: [from, to] °F, d: [from, to] ft, b: near a break, c: water color words }, each only
+// when picked. A pixel matches when the numbers a tap gives there fit them all; the rest of the water turns gray.
+const MQ_NM = 3, MQ_DEEP = 1e5, CHL_CUT = { blue: [0, .12], mix: [.12, .25], green: [.25, .6], dirty: [.6, 1e9] };
+// The numbers a tap gives at a tile's rows and columns, exactly (sampler, withBaja): the painted ones are smoothed, and come from a finer copy of the temperatures.
+function tapsOf(f, la, lo) {
+  const w = lo.length, out = new Float64Array(la.length * w).fill(NaN), c = f && (f.chart || f), r = c && c.own; if (!f) return out;
+  if (!r) { la.forEach((a, y) => lo.forEach((o, x) => { const t = f(a, o); if (t != null) out[y * w + x] = t; })); return out; }
+  const g = r.grid || G, V = r.v, F = r.floor, I = new Int32Array(w).fill(-1), U = new Float64Array(w), baja = f.chart && BT;
+  for (let x = 0; x < w; x++) { const X = (lo[x] - g.lon0) / g.res; if (X >= 0 && X <= g.nx - 1) { I[x] = Math.floor(X); U[x] = X - I[x]; } }
+  for (let y = 0; y < la.length; y++) {
+    const Y = (la[y] - g.lat0) / g.res, on = Y >= 0 && Y <= g.ny - 1, j = Math.floor(Y), v = Y - j, k0 = j * g.nx, k1 = Math.min(j + 1, g.ny - 1) * g.nx, south = baja && la[y] <= BT.top, seam = south && la[y] < G.lat0 + SEAM;
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      if (on && I[x] >= 0) { const a = I[x], b = Math.min(a + 1, g.nx - 1), u = U[x], p = V[k0 + a], q = V[k0 + b], m = V[k1 + a], n = V[k1 + b]; let s = 0, z = 0, e;
+        if (r.strictPass && !(V[(v < .5 ? k0 : k1) + (u < .5 ? a : b)] > F)) continue;
+        if (p > F && (e = (1 - u) * (1 - v)) > 0) { s += p * e; z += e; } if (q > F && (e = u * (1 - v)) > 0) { s += q * e; z += e; } if (m > F && (e = (1 - u) * v) > 0) { s += m * e; z += e; } if (n > F && (e = u * v) > 0) { s += n * e; z += e; }
+        if (z > (r.strictPass ? 0 : .35)) out[i] = s / z / r.scale; }
+      if (south && (seam || out[i] !== out[i])) { const t = f(la[y], lo[x]); out[i] = t == null ? NaN : t; }
+    }
+  }
+  return out;
+}
+// ... and along the beach, where the color runs on to the real shoreline, the one painted there (paintedAt)
+function tapsHere(f, la, lo, painted) {
+  const t = tapsOf(f, la, lo);
+  if (!painted || f?.own?.strictPass) return t;   // a coarse repaint may have sampled a different cell
+  for (let y = 0, i = 0; y < la.length; y++) for (let x = 0; x < lo.length; x++, i++) if (t[i] !== t[i] || inshore(coastAt(la[y], lo[x]))) t[i] = painted[i];
+  return t;
+}
+const saysFrom = a => { const b = a - .05; return +b.toFixed(1) < a ? b + 1e-12 : b; }, saysTo = b => saysFrom(b + .1) - 1e-12;   // the lowest and highest numbers a card rounds to between a and b, to a tenth
+const mqOn = () => !!(CFG.match && S.mq && tempsOn() && (S.mq.t || S.mq.d || S.mq.b || (S.mq.c && S.mq.c.length))), mqSig = () => mqOn() ? JSON.stringify(S.mq) : '';
+// nm to the nearest break: over the chart, then over Baja's own map, south and east of it (its lines are in brkAll too). far reaches past MQ_NM by more than one of the field's cells, corner to corner
+let mqField = null; const mqNear = () => { if (!mqField || mqField.of !== brkAll || mqField.bt !== BT) mqField = { of: brkAll, bt: BT, all: [G, BT && BT.brk ? BT : null].filter(Boolean).map(({ lat0, lon0, nx, ny, res }) => SFCWater.nearField({ lines: brkAll, min: BRK_MOD, far: MQ_NM + res * 45, lat0, lon0, nx, ny, res })) }; return mqField.all; };
+function mqDepths(c, la, lo) {   // the feet a tap reads at each pixel (depthTile): the closest zoom's loaded tile, and past an older copy's hole a wider one; with none loaded, the rough chart's. No number in a survey's hole, where the depth is uncertain, or on land
+  const n = la.length, k = 256 / n, out = new Float64Array(n * n).fill(NaN), T = []; for (let z = Math.min(16, c.z); z >= 9; z--) { const e = c.z - z, X = c.x >> e, Y = c.y >> e, g = DL.peek(z, X, Y); if (!g) continue; const s = 1 / 2 ** e; T.push([g, (c.x % 2 ** e) * 256 * s, (c.y % 2 ** e) * 256 * s, s]); if (!DL.isOld(z, X, Y)) break; }
+  const rough = T.length || !depth ? null : tapsOf(depth, la, lo), doubt = rough ? DL.noaaDoubt : DL.doubt;   // the rough chart is NOAA's survey itself, also where our own tiles have it right by now (depthDoubt)
+  const bad = (rough ? DL.NOAA_DOUBT : DL.DOUBT).some(b => b[0] < la[0] && b[2] > la[n - 1] && b[1] < lo[n - 1] && b[3] > lo[0]);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i++) { let f = null; if (rough) f = DL.lowWaterFt(rough[i] * 3.28084, la[y], lo[x]); else for (const [g, ox, oy, s] of T) if ((f = DL.sample(g, ox + (x + .5) * k * s, oy + (y + .5) * k * s)) != null) break;
+    if (f > 0 && !(bad && doubt(la[y], lo[x]))) out[i] = f; }
+  return out;
+}
+let mqIn = 0, mqT = 0;   // depths that came in since, or took an older copy's place: a tile they fall in is looked at again
+for (const e of ['sfc-depth-in', 'sfc-depth-new', 'sfc-doubt']) addEventListener(e, () => { mqIn++; if (mqOn() && S.mq.d && !mqT) mqT = setTimeout(() => { mqT = 0; if (map.hasLayer(water)) water.redraw(); }, 250); });
+function mqMask(t, c, v, shore, quick) {   // worked out once for a tile, until the picks, the map or its depths change
+  const key = [mqSig(), S.ov, S.mq.d ? mqIn : 0, shore], w = t.mq; if (w && w.v === v && w.brk === brkAll && w.temp === temp && w.chl === chlNow && w.key.every((k, i) => k === key[i])) return w.m; if (quick) { t.mq = null; return mqRough(c, v, shore); }
+  const none = new Uint8Array(65536), m = mqWork(c, v, shore, none); t.mq = { v, brk: brkAll, temp, chl: chlNow, key, m, none }; mqSoon(); return m;
+}
+// While the map moves, and as a slider does: worked out for blocks of 4 pixels, a sixteenth of the work, until every pixel is done in the background (waterLit, or here in waterFlat)
+function mqRough(c, v, shore) {
+  const p = shore ? new Float32Array(4096) : null, out = new Uint8Array(65536); if (p) for (let i = 0; i < 4096; i++) p[i] = v[((i >> 6) * 4 + 2) * 256 + (i & 63) * 4 + 2];
+  const m = mqWork(c, p, shore, null, 64); for (let y = 0, i = 0; y < 256; y++) for (let x = 0; x < 256; x++, i++) out[i] = m[(y >> 2) * 64 + (x >> 2)]; return out;
+}
+function mqWork(c, v, shore, none, n = 256) {
+  const q = S.mq, N = n * n, [la, lo] = waterRowCol(c, n), chl = S.ov === 'chl', P = [], taps = (f, here) => tapsHere(f, la, lo, shore && here ? v : null);
+  if (q.t) P.push([taps(temp, !chl), saysFrom(Math.min(...q.t)), saysTo(Math.max(...q.t))]);
+  if (q.d) P.push([mqDepths(c, la, lo), Math.min(...q.d) - .5, Math.max(...q.d) + .499999]);   // (a card says whole feet)
+  // A pass has no break lines. Keep the saved filter for ordinary maps.
+  // Where no temperature was measured, no other filter can establish a match.
+  if (passWater(temp)) {
+    if (!q.t) P.push([taps(temp, !chl), -Infinity, Infinity]);
+  } else if (q.b) { const F = mqNear(), d = new Float64Array(N).fill(NaN);
+    for (let y = 0, k = 0; y < n; y++) for (let x = 0; x < n; x++, k++) for (const f of F) { const Y = (la[y] - f.lat0) / f.c, X = (lo[x] - f.lon0) / f.c, j = Math.floor(Y), i = Math.floor(X), b = Y - j, a = X - i; if (j < 0 || j >= f.H - 1 || i < 0 || i >= f.W - 1) continue;
+      const e = j * f.W + i; d[k] = (f.d[e] * (1 - a) + f.d[e + 1] * a) * (1 - b) + (f.d[e + f.W] * (1 - a) + f.d[e + f.W + 1] * a) * b; break; }
+    P.push([d, 0, MQ_NM]); }
+  if (q.c && q.c.length) { const w = taps(chlNow, chl), m = new Float64Array(N).fill(NaN), R = q.c.map(k => CHL_CUT[k]).filter(Boolean).map(r => r.map(Math.log10)); for (let i = 0; i < N; i++) for (const r of R) if (w[i] >= r[0] && w[i] < r[1]) { m[i] = 1; break; } P.push([m, 1, 1, w]); }
+  return SFCWater.matching(N, P, none);
+}
+function waterLook(t, c, shore, quick) {   // what to paint in a tile: its numbers (worked out once for each map) and the colors
   const chl = S.ov === 'chl', f = chl ? chlNow : temp; if (!D || S.ov === 'none' || !f) return null;
-  if (t.of !== f || t.bt !== BT) { t.of = f; t.bt = BT; t.v0 = t.v1 = null; } const k = shore ? 'v1' : 'v0'; if (!t[k]) t[k] = paintOf(f, ...waterRowCol(c, 256), shore ? 1 : 0);
-  const [lo, hi] = chl ? D.chl.range : range; return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35 };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
+  const pass = S.ov === 'temp' && passWater(f), full = pass ? todayTemp()?.chart : null;
+  if (t.of !== f || t.bt !== BT || t.cloudOf !== full) {
+    t.of = f; t.bt = BT; t.cloudOf = full; t.v0 = t.v1 = t.cloud = null;
+  }
+  const k = shore && !pass ? 'v1' : 'v0';
+  if (!t[k]) {
+    const [la, lon] = waterRowCol(c, 256), v = t[k] = paintOf(f, la, lon, k === 'v1' ? 1 : 0);
+    // Only the full chart itself at zero reach can establish water. Never copy its temperatures into the pass.
+    if (full && v.some(Number.isNaN)) {
+      const day = paintOf(full, la, lon, 0), phase = (c.x + c.y) * 256;
+      for (let i = 0; i < v.length; i++) if (Number.isNaN(v[i]) && Number.isFinite(day[i])) {
+        if (!t.cloud) t.cloud = new Uint8Array(v.length);
+        t.cloud[i] = (phase + (i & 255) + (i >> 8)) % 12 < 5 ? 150 : 236;
+      }
+    }
+  }
+  const [lo, hi] = chl ? D.chl.range : mapTempsRange(); return { v: t[k], cloud: t.cloud, lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35, match: mqOn() ? mqMask(t, c, t[k], shore, quick) : null };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
 }
 function putWater(t, c, px, W, shore) {
   t.shore = shore; t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
   // cut the land out with the coastline (even-odd, so bays stay open)
   const ox = c.x * W, oy = c.y * W, by = W / 256, pt = q => map.project([q[1], q[0]], c.z).multiplyBy(by), [la, lo] = waterRowCol(c, 256);
   ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
-  for (const ring of [D.land, ...D.rings]) { ring.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
+  for (const ring of [CH.land, ...CH.rings]) { ring.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
   ctx.fill('evenodd');
   // Baja: its own coastline (NASA's map's land, every 2 miles), in a pass of its own: in one even-odd pass the strip where the two
   // coastlines overlap would count twice and come back as water
@@ -757,19 +1054,21 @@ const shoreAt = c => c.z >= SHORE_Z && reliefSig !== 'sharp' && !(BT && S.ov ===
 // Where NOAA's bottom is known to be wrong its false cliffs aren't drawn into the color: [south, north, west, east, from zoom, to zoom]. The places marked
 // "Depth uncertain" (depth.js), then: the hole beside North Coronado to its end (south of 32.383 that is our judgment, not a check), Santa Cruz Island's south side
 // zoomed out, and the straight seams where two of NOAA's surveys meet. Depths and the Bottom map itself are as they were.
-const FALSE_BOTTOM = [...window.SFCDepth.DOUBT.map(([s, w, n, e]) => [s, n, w, e]), [32.33, 32.383, -117.33, -117.25], [33.925, 33.945, -119.84, -119.812, 0, 13],
+// (From zoom 9 in, where our own tiles hold ship sonar, the picture is drawn from it: only what is still in doubt is left out.)
+const FALSE_BOTTOM = [[32.33, 32.383, -117.33, -117.25], [33.925, 33.945, -119.84, -119.812, 0, 13],
   [33.848, 33.852, -118.9, -118.4], [32.62, 33.85, -118.9024, -118.8976], [33.768, 33.772, -120.51, -119.14], [33.77, 34.13, -119.1415, -119.1385], [33.77, 34, -120.5115, -120.5085]];
 function falseBottom(c, W) {   // those in a tile, in its pixels
   const out = [], n = W * 2 ** c.z, X = o => (o + 180) / 360 * n - c.x * W, Y = a => (1 - Math.asinh(Math.tan(a * Math.PI / 180)) / Math.PI) / 2 * n - c.y * W, soft = Math.max(10, .004 / 360 * n);
-  for (const [s, nn, w, e, from = 0, to = 99] of FALSE_BOTTOM) { if (c.z < from || c.z > to) continue; const b = [X(w), Y(nn), X(e), Y(s)]; if (b[0] < W + soft && b[2] > -soft && b[1] < W + soft && b[3] > -soft) out.push(b); }
+  for (const [s, nn, w, e, from = 0, to = 99] of [...(c.z < 9 ? window.SFCDepth.NOAA_DOUBT : window.SFCDepth.DOUBT).map(([s, w, n, e]) => [s, n, w, e]), ...FALSE_BOTTOM]) { if (c.z < from || c.z > to) continue; const b = [X(w), Y(nn), X(e), Y(s)]; if (b[0] < W + soft && b[2] > -soft && b[1] < W + soft && b[3] > -soft) out.push(b); }
   return { boxes: out, soft };
 }
-const sameLook = (a, b) => a && b && a.v === b.v && a.lo === b.lo && a.hi === b.hi && a.lut === b.lut && String(a.band) === String(b.band) && a.dim === b.dim;
+const sameLook = (a, b) => a && b && a.v === b.v && a.cloud === b.cloud && a.lo === b.lo && a.hi === b.hi && a.lut === b.lut && String(a.band) === String(b.band) && a.dim === b.dim && !a.match === !b.match && (!a.match || a.match.every((q, i) => q === b.match[i]));
 let litBusy = 0, rdLitT = 0;
 // The numbers and colors, at once, on the page. If this picture's light is known already it stays in, a little softer until waterLit is done.
-function waterFlat(t, c) {
-  t.run = (t.run || 0) + 1; t.lit = false; const pic = bottomPic(c), l = pic && t.litBy === pic ? t.light : null, shore = !!(l && l.sea) && shoreAt(c), o = waterLook(t, c, shore); if (!o) { t.width = t.height = 256; return; }
+function waterFlat(t, c, exact) {
+  const run = t.run = (t.run || 0) + 1; t.lit = false; const pic = bottomPic(c), l = pic && t.litBy === pic ? t.light : null, shore = !!(l && l.sea) && shoreAt(c), o = waterLook(t, c, shore, !exact); if (!o) { t.width = t.height = 256; return; }
   putWater(t, c, SFCWater.paint({ ...o, W: 256, light: l && l.light, sea: shore ? l.sea : null, out: new Uint8ClampedArray(262144) }), 256, shore);
+  if (o.match && !t.mq) litSoon(() => waterFlat(t, c, true), () => t.run === run && !!water._map && (water._tiles[water._tileCoordsToKey(c)] || {}).el === t);
 }
 // The bottom's light into the color, in the background; what the tile shows stays until it's ready
 function waterLit(t, c, pic) {
@@ -793,12 +1092,12 @@ function litNext() { litT2 = 0; const m = mapMoves(); while (!m && litQ.length) 
 const Water = L.GridLayer.extend({
   createTile(c) { const t = document.createElement('canvas'), pic = bottomPic(c); waterFlat(t, c); if (pic) Promise.resolve().then(() => waterLit(t, c, pic)); return t; },   // (after Leaflet has the tile)
   redraw() {   // new numbers or colors: every tile is painted over at once, in place, and the full shading follows
-    if (!this._map) return this; for (const { el, coords: c } of Object.values(this._tiles || {})) { const pic = bottomPic(c), shore = shoreAt(c); if (pic && el.lit && el.litBy === pic && el.shore === shore && sameLook(waterLook(el, c, shore), el.look)) continue;
+    if (!this._map) return this; for (const { el, coords: c } of Object.values(this._tiles || {})) { const pic = bottomPic(c), shore = shoreAt(c); if (pic && el.lit && el.litBy === pic && el.shore === shore && (!mqOn() || (el.mq && el.mq.key[0] === mqSig())) && sameLook(waterLook(el, c, shore), el.look)) continue;
       waterFlat(el, c); if (pic) waterLit(el, c, pic); }
     this._update(); return this;
   },
 });
-const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}`;
+const waterCredit = d => `Water: ${d && dayIdx === PASS_K ? esc(PASS.credit) + ' (this pass), ' : ''}${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}${d && d.chl && /PACE/.test(d.chl.pmBy || '') ? ', NASA PACE' : ''}`;
 const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, maxNativeZoom: 16, attribution: waterCredit() });
 // The color is there at once; the bottom comes into it as each picture lands
 relief.on('tileload tileerror', e => { const t = map.hasLayer(water) && (water._tiles || {})[water._tileCoordsToKey(e.coords)]; if (t) setTimeout(() => { if (!t.el.width) return; const pic = bottomPic(e.coords); if (!pic) { if (t.el.lit) waterFlat(t.el, t.coords); } else if (!(t.el.lit && t.el.litBy === pic)) waterLit(t.el, t.coords, pic); }); });
@@ -983,7 +1282,7 @@ overviewPane.style.zIndex = '190';
 overviewPane.style.pointerEvents = 'none';
 let overview = null, overviewSource = null, overviewColors = null;
 function makeOverview(bounds) {
-  const values = unpack(D.depth), { nx, ny, lat0, res } = G;
+  const values = unpack(CH.depth), { nx, ny, lat0, res } = G;
   if (values.length !== nx * ny) return null;
   // Below sea level can also mean inland basins. Require a water path to the Pacific on this grid.
   const ocean = new Uint8Array(values.length), queue = new Int32Array(values.length);
@@ -1016,7 +1315,7 @@ function makeOverview(bounds) {
   }
   ctx.putImageData(img, 0, 0);
   ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
-  for (const ring of [D.land, ...D.rings]) {
+  for (const ring of [CH.land, ...CH.rings]) {
     ring.forEach(([lon, lat], i) => {
       const p = map.project([lat, lon], 10), x = (p.x - nw.x) * nx / (se.x - nw.x), y = (p.y - nw.y) * t.height / (se.y - nw.y);
       if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
@@ -1029,16 +1328,16 @@ function makeOverview(bounds) {
 function overviewSync(gap) {
   const was = !!overview && map.hasLayer(overview);
   let bounds;
-  if (gap && reliefOn() && map.getZoom() <= 13 && D && G && D.depth && D.land && D.rings && G.res === .01 && G.lon0 === -120.6 && G.lat0 === 30.3 && G.nx === 481 && G.ny === 421) {
+  if (gap && reliefOn() && map.getZoom() <= 13 && CH && G && CH.depth && CH.land && CH.rings && G.res === .01 && G.lon0 === -120.6 && G.lat0 === 30.3 && G.nx === 481 && G.ny === 421) {
     const { lat0, lon0, nx, ny, res } = G;
     bounds = L.latLngBounds([lat0 - res / 2, lon0 - res / 2], [lat0 + (ny - .5) * res, lon0 + (nx - .5) * res]);
   }
   const need = !!bounds && bounds.intersects(map.getBounds());
-  if (was && (!need || overviewSource !== D || overviewColors !== FLUT)) map.removeLayer(overview);
-  if (need && (!overview || overviewSource !== D || overviewColors !== FLUT)) {
+  if (was && (!need || overviewSource !== CH || overviewColors !== FLUT)) map.removeLayer(overview);
+  if (need && (!overview || overviewSource !== CH || overviewColors !== FLUT)) {
     overview = null;
     try { overview = makeOverview(bounds); } catch (_) { /* retain the Chart shortcut */ }
-    overviewSource = D; overviewColors = FLUT;
+    overviewSource = CH; overviewColors = FLUT;
   }
   if (need && overview && !map.hasLayer(overview)) overview.addTo(map);
 
@@ -1140,6 +1439,8 @@ function clearDetail(t) {
   if (e) { clearTimeout(e.timer); awaitingDepth.delete(t); detailCheck(); }
 }
 // At zooms 6–8 only the relief imagery loads. From 9 on, the depth grid paints the water.
+// A server can answer with a picture of one plain color instead of the bottom: that is no picture, so the backup steps in as it does when none comes
+const plainPic = t => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 16; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(t, 0, 0, 16, 16); const p = x.getImageData(0, 0, 16, 16).data; if (Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]) > 8) return false; for (let k = 4; k < p.length; k++) if (k % 4 !== 3 && Math.abs(p[k] - p[k % 4]) > 4) return false; return true; } catch (e) { return false; } };
 function watchDetails(layer, wide) {
   layer.on('tileloadstart', e => {
     if (wide && e.coords.z >= 9) return;
@@ -1150,7 +1451,7 @@ function watchDetails(layer, wide) {
   layer.on('tileload tileerror', e => {
     const t = e.tile, entry = awaitingDepth.get(t);
     if (!entry) return;
-    if (e.type === 'tileload' && (wide || t.hasDepthData)) clearDetail(t);
+    if (e.type === 'tileload' && (wide ? !plainPic(t) : t.hasDepthData)) clearDetail(t);
     else { clearTimeout(entry.timer); entry.show = entry.failed = true; detailCheck(); }
   });
   layer.on('tileunload', e => clearDetail(e.tile));
@@ -1229,6 +1530,24 @@ function loadRockPx(k, tx, ty) {   // read a zoom-14 rock tile's opacity; then t
     if (BOT && btOn()) btSoon(); } catch (e) { rockPx.delete(k); } };
   im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
 }
+// The state's map for a square seen in 3-D: percent rock for each row of lats and column of lngs, 255 where the state has no map. It fails if
+// a tile that holds rock can't be had, so nothing passes for sand only because its file is missing.
+const ROCK_STEPS = [0, 60, 80, 100, 120, 138, 154, 168, 180];   // a tile's opacity for 0 to 8 eighths of rock (pipeline/rock.py)
+async function rockShares(lats, lngs, zoom) {
+  const z = Math.max(ROCK.z[0], Math.min(ROCK.z[1], zoom)), xs = lngs.map(o => Math.floor(map.project([lats[0], o], z).x)), ys = lats.map(a => Math.floor(map.project([a, lngs[0]], z).y));
+  const cols = [...new Set(xs.map(x => x >> 8))], rows = [...new Set(ys.map(y => y >> 8))], held = new Map();
+  await Promise.all(rows.flatMap(ty => cols.map(async tx => {
+    if (!ROCK.has.has(`${z}/${tx}/${ty}`)) return;   // (none in it)
+    const im = new Image(); await new Promise((yes, no) => { im.onload = yes; im.onerror = () => no(new Error('No rock tile')); im.src = rockUrl(z, tx, ty); });
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+    const d = cx.getImageData(0, 0, 256, 256).data, share = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) { const a = d[i * 4 + 3]; if (a) share[i] = Math.round(ROCK_STEPS.reduce((best, s, k) => Math.abs(s - a) < Math.abs(ROCK_STEPS[best] - a) ? k : best, 0) * 12.5); }
+    held.set(tx + '/' + ty, share);
+  })));
+  const out = new Uint8Array(lats.length * lngs.length);
+  lats.forEach((lat, j) => lngs.forEach((lng, i) => { out[j * lngs.length + i] = rockCov(lat, lng) ? held.get((xs[i] >> 8) + '/' + (ys[j] >> 8))?.[(ys[j] & 255) * 256 + (xs[i] & 255)] ?? 0 : 255; }));
+  return out;
+}
 function rockPxAt(ll) {   // the state map's rock opacity (0-255) right here, from the zoom-14 tile; undefined while it loads
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
   if (!ROCK || !ROCK.has.has(k)) return 0;
@@ -1244,9 +1563,11 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
 function depthFrom(ll) {   // where depthAt's number comes from: the app's own (USGS + NOAA) tiles, an older copy of one, or NOAA's
-  const t = depthTile(ll); return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : DL.isUsgs(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
+  const t = depthTile(ll); let s; return !t ? 'noaa' : DL.isOld(...t.k) ? 'old' : (s = DL.sonarAt(...t.k, ll.lat, ll.lng)) ? s.real ? 'sonar' : 'between' : DL.usgsHere(...t.k) && !DL.noaaOnly(ll.lat, ll.lng) ? 'usgs' : 'noaa';
 }
-const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy' };
+const DEPTH_FROM = { usgs: 'USGS 1 m survey', noaa: 'NOAA depth survey', old: 'older saved copy', between: 'estimated between ship sonar and NOAA’s survey' };
+const depthSrc = ll => { const k = depthFrom(ll), b = k === 'sonar' && DL.sonarAt(...depthTile(ll).k, ll.lat, ll.lng).bank; return b ? `ship sonar (${b[5]} to ${b[6]}), cleaned by us` : DEPTH_FROM[k]; };
+const FOUND_IN = { usgs: 'the USGS 1 m survey', noaa: 'NOAA’s depth survey', old: 'an older saved copy of the depths', sonar: 'ship sonar', between: 'depths estimated between ship sonar and NOAA’s survey' };
 function depthAt(ll) { const t = depthTile(ll); if (t && t.ft == null && DL.isOld(...t.k)) widerDepth(ll); return t ? t.ft : undefined; }
 const widerAsked = new Set();
 function widerDepth(ll) {   // an old copy's blank and no wider tile loaded: ask for the wide zoom-9 one (as for the boat), at most every 30 seconds
@@ -1268,16 +1589,21 @@ function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat
   const z = coarse ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256);
   return DL.get(z, tx, ty).then(g => DL.sample(g, p.x - tx * 256, p.y - ty * 256));
 }
-// The places where NOAA's depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
-const depthDoubt = (ll, ft) => DL.doubt(ll.lat, ll.lng) && !(ft != null && ft <= 0);
-const spotDep = s => /depth survey/i.test(s.src || '') && DL.doubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
+// The places where the depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
+// rough: the number comes from NOAA's survey itself (the rough chart, a listed spot), which is wrong in a few more places
+const depthDoubt = (ll, ft, rough) => (rough ? DL.noaaDoubt : DL.doubt)(ll.lat, ll.lng) && !(ft != null && ft <= 0);
+const spotDep = s => /depth survey/i.test(s.src || '') && DL.noaaDoubt(s.lat, s.lon) ? '' : s.dep || '';   // a listed spot's depth, unless it was read from NOAA's survey in one of those places
 const DOUBT_SAY = '<strong>Uncertain</strong> <span class="fine">NOAA’s depth sources disagree here. Use the chart and your sounder.</span>';
 { // stripes over each, above the depth colors and below every line, mark and name; fitLabels writes the words
-  const at = L.svg({ pane: 'doubt', padding: .3 });
-  for (const [s, w, n, e] of DL.DOUBT) L.rectangle([[s, w], [n, e]], { pane: 'doubt', renderer: at, interactive: false, color: '#1d2b38', weight: 1.4, dashArray: '5 4', fillColor: 'url(#doubtStripes)', fillOpacity: 1 }).addTo(map);
+  const at = L.svg({ pane: 'doubt', padding: .3 }), all = L.layerGroup().addTo(map);
+  const lay = () => { all.clearLayers(); for (const [s, w, n, e] of DL.DOUBT) all.addLayer(L.rectangle([[s, w], [n, e]], { pane: 'doubt', renderer: at, interactive: false, color: '#1d2b38', weight: 1.4, dashArray: '5 4', fillColor: 'url(#doubtStripes)', fillOpacity: 1 })); };
+  lay(); addEventListener('sfc-doubt', () => { lay(); hsSig = ''; if (rdDepthAgain) rdDepthAgain(); apply(); });   // our ship sonar came in, or is missing (no signal): the open card, the names and the high spots follow
   const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs'); defs.innerHTML = '<pattern id="doubtStripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="#dfe5ea" fill-opacity=".3"/><rect width="2" height="9" fill="#0b2239" fill-opacity=".42"/></pattern>';
   const svg = map.getPane('doubt').querySelector('svg'); svg.insertBefore(defs, svg.firstChild);
 }
+const SONAR_BY = 'Ship sonar: NOAA NCEI archive, cleaned by us'; let sonarBy = false;   // credited while one of its banks is on the screen
+const sonarCredit = () => { const v = map.getBounds(), on = map.getZoom() >= 9 && DL.banks().some(b => v.intersects([[b[1], b[2]], [b[3], b[4]]])); if (on !== sonarBy) map.attributionControl[(sonarBy = on) ? 'addAttribution' : 'removeAttribution'](SONAR_BY); };
+map.on('moveend', sonarCredit); addEventListener('sfc-doubt', sonarCredit);
 const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.round(ft)} ft · ${(ft / 6).toFixed(ft < 60 ? 1 : 0)} fm`;
 
 // ---------- surface current from NOAA/Scripps HF radar (data/currents.json, rebuilt every hour) ----------
@@ -1385,7 +1711,7 @@ const Safety = (() => {
     const early=ends<=departure, gap=early?departure-ends:onset-back;
     if(gap>=H)return 'Outside your trip hours · '+(early?'Ends ':'Starts ')+Math.floor(gap/60000)+' min '+(early?'before departure':'after return');
     const amount=gap===0?'':(gap<60000?'<1':String(Math.floor(gap/60000)))+' min ';
-    return 'Within your safety margin · '+(early?
+    return 'Less than 1 hour from your trip · '+(early?
       (amount?'Ends '+amount+'before departure':'Ends at departure'):
       (amount?'Starts '+amount+'after return':'Starts at return'));
   }
@@ -1398,10 +1724,12 @@ const Safety = (() => {
     const time=Date.parse(reply?.updated), asOf=finite(time)&&time<=now+24*H?time:null;
     const older=asOf!==null&&finite(seen)&&asOf<seen, dated=reply?.type==='FeatureCollection'&&Array.isArray(reply.features)&&asOf!==null;
     const part=older||!!reply?.pagination?.next||!!reply?.partial||reply?.complete===false;
-    return {older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
+    return {asOf,older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
   }
   // The newest list seen, from a phone that didn't keep it yet: no older than its newest warning.
-  const seenFrom=(saved,list,now)=>finite(saved)&&saved<=now+24*H?saved:Math.max(0,...list.map(a=>a.issued).filter(t=>finite(t)&&t<=now));
+  const seenFrom=(saved,list,now)=>list.reduce((seen,a)=>
+    finite(a.issued)&&a.issued<=now ? Math.max(seen,a.issued) : seen,
+    finite(saved)&&saved<=now+24*H ? saved : 0);
   // Reconcile the supplied active snapshot as a set. Never link by event name.
   function reconcile(features,prior,now,knownZone,options={}) {
     // A delta alone cannot establish that unrelated events have ended.
@@ -1697,8 +2025,8 @@ function gridSample(g, which, lat, lon) {
   return s ? {...s,g:g.name,allZero} : null;
 }
 function waterPath(lat,lon,a,b) {
-  return !!D?.land?.length && !onLand(lat,lon) && !onLand(a,b) &&
-    !Safety.crosses(lat,lon,a,b,[D.land,...(D.rings||[])]);
+  return !!CH?.land?.length && !onLand(lat,lon) && !onLand(a,b) &&
+    !Safety.crosses(lat,lon,a,b,[CH.land,...(CH.rings||[])]);
 }
 function curAt(lat, lon, which='now', reach=2) {
   const c=curAtC(lat,lon,which,reach) || bcAt(lat,lon);
@@ -2018,10 +2346,10 @@ async function loadCurrents() {
   try { await loadCurrentsNow(); } finally { curTried = true; }
 }
 async function loadCurrentsNow() {
-  try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
+  try { const c = await sea('currents', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { refreshRadarAge(); return; }
   $('#curBox').hidden = false; $('#curLayers').hidden = false;
-  try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
+  try { setFc(await sea('curfc', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
   legend(); refreshTappedCurrent(); refreshPlanWarnings();
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
@@ -2050,13 +2378,13 @@ const canvasR = L.canvas({ pane: 'lines', padding: .3 });
 function buildLines() {
   breaks.clearLayers(); iso.clearLayers(); fm.clearLayers();
   const ll = line => line.map(p => [p[1], p[0]]);
-  for (const g of D.iso || []) for (const line of g.lines) iso.addLayer(L.polyline(ll(line), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
-  if (BT && dayIdx == null) {   // Baja's degree lines where the chart's own don't reach (so no water gets two sets)
+  for (const g of (D && D.iso) || []) for (const line of g.lines) iso.addLayer(L.polyline(ll(line), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
+  if (D && BT && dayIdx == null) {   // Baja's degree lines where the chart's own don't reach (so no water gets two sets)
     const mine = p => p[1] <= G.lat0 + .004 || !inChartGrid(p[1], p[0]);
     const south = line => { const out = []; let run = []; for (const p of line) { if (mine(p)) run.push(p); else { if (run.length > 1) out.push(run); run = []; } } if (run.length > 1) out.push(run); return out; };
     for (const g of BT.iso || []) for (const line of g.lines) for (const seg of south(line)) iso.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
   }
-  for (const g of D.contFm) for (const line of g.lines) {
+  for (const g of CH.contFm) for (const line of g.lines) {
     const fifty = g.label === 50;
     fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty && S.preset === 'rockfish' ? '#ffb020' : '#13283f', weight: fifty && S.preset === 'rockfish' ? 2.6 : 1, opacity: fifty && S.preset === 'rockfish' ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
   }
@@ -2077,7 +2405,7 @@ function breaksOf(rings, raw) {   // the lines for one map's outlines, or null w
   return null;
 }
 function drawBreaks() {
-  breaks.clearLayers(); brkAll = []; if (!D || !temp) return; labelsSoon();
+  breaks.clearLayers(); brkAll = []; if (!D || !temp) return; labelsSoon(); if (mqOn() && S.mq.b) setTimeout(() => { if (map.hasLayer(water)) water.redraw(); });
   const own = temp.chart || temp; brkAll = (breaksOf(D.brk, own.raw) || []).slice();
   if (BT && dayIdx == null) {   // Baja's breaks where the chart's own don't reach (so no water gets two sets)
     const mine = p => (p[0] <= G.lat0 + .004 || !inChartGrid(p[0], p[1])) && !BT.rings.some(({ r, bb }) => p[0] >= bb[0] && p[0] <= bb[1] && p[1] >= bb[2] && p[1] <= bb[3] && ringLL(r, p[0], p[1]));   // (its outlines are rough, and some run over land)
@@ -2093,7 +2421,7 @@ function drawBreaks() {
 // temperature colors (spec: "Labels on the map").
 let lineSig = '';
 const linePx = l => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const q of l.p) { const p = map.project(q); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } return Math.max(x1 - x0, y1 - y0); };
-const brkShows = (l, z) => l.max >= brkFrom(z) && (z > 9 || linePx(l) >= BRK_PX), depthInk = z => (!(tempsOn() && S.ov !== 'none') ? .55 : z <= 8 ? .16 : z === 9 ? .28 : .4);
+const brkShows = (l, z) => l.max >= brkFrom(z) && (z > 9 || linePx(l) >= BRK_PX), depthInk = z => (!(D && tempsOn() && S.ov !== 'none') ? .55 : z <= 8 ? .16 : z === 9 ? .28 : .4);
 function lineRules(again) {
   const z = map.getZoom(), ink = depthInk(z), sig = `${Math.min(z, 10)}|${ink}`; if (!again && sig === lineSig) return; lineSig = sig;
   const on = new Map(brkAll.map(l => [l, brkShows(l, z)])); breaks.eachLayer(l => { const o = on.get(l.brk) ? 1 : 0; if (l.options.opacity !== o) l.setStyle({ opacity: o }); });
@@ -2116,11 +2444,12 @@ const pinsOff = new Map(); let pinSig = '';   // the built-in spots drawn gray, 
 const pinState = () => `${areaFish()}|${!!MPAS}|${planDay || ''}`;
 let rdArgs = null;   // what the open spot card shows
 function pinsForFish() {
-  if (!SP || !D || pinSig === pinState()) return;
+  if (!SP || pinSig === pinState()) return;
   buildMarkers(); drawMarks(); renderSpots();
   if (rdArgs && !$('#readout').hidden) showReadout(...rdArgs);   // an open spot card answers for the fish picked now, not the one before
 }
-function pinRoute(s) {   // a gray pin is never a stop on a route
+function pinRoute(s) {   // a gray or unchecked pin is never a stop on a route
+  if (!MPAS) { toast('The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.', 6000); loadMpa(true); return; }
   const ll = L.latLng(s.lat, s.lon), off = areaIssue(ll, areaFish());
   if (off) toast(`${s.s}: ${off.word.toLowerCase()}, so it isn’t added to the route. ${off.why}`, 6000); else addRoutePt(ll);
 }
@@ -2145,6 +2474,11 @@ const visibleSpots = () => SP.spots.filter(s => CFG.showPrivateSpots || !s.priva
 // ---------- stretch the color scale to what's on screen ----------
 function computeRange() {
   if (!D) return;
+  if (dayLoop) { range = dayLoop.range; return; }
+  if (dayIdx != null && dayIdx !== PASS_K && HIST?.region === 'baja') {
+    range = HIST.days[dayIdx].range.slice();
+    return;
+  }
   const b = map.getBounds(), gE = G.lon0 + G.res * (G.nx - 1), bj = !!BT && dayIdx == null && (b.getSouth() < G.lat0 || b.getEast() > gE) && b.getSouth() < BT.top && b.getNorth() > BT.lat0 && b.getWest() < BT.east && b.getEast() > BT.lon0;   // Baja on screen
   const lo0 = bj ? Math.min(D.range[0], BT.range[0]) : D.range[0], hi0 = bj ? Math.max(D.range[1], BT.range[1]) : D.range[1];
   if (!S.stretch) { range = [Math.floor(lo0), Math.ceil(hi0)]; return; }
@@ -2166,11 +2500,143 @@ function fitRange(vals) {
   return [lo, hi];
 }
 const bandCss = () => `linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})`;
+// Only the map's temperature palette uses these limits. Automatic colors keep
+// tracking the view underneath, including while a fish preset has its own band.
+function validColors(pair) {
+  return Array.isArray(pair) && pair.length === 2 &&
+    pair.every(n => typeof n === 'number' && n >= 30 && n <= 110) &&
+    pair[1] - pair[0] >= 2 && (pair.every(n => Number.isInteger(n * 2)) ||
+      // Auto centers a narrow two-degree span on a quarter degree. Keep it
+      // exactly until the first adjustment puts both ends on half degrees.
+      (pair[1] - pair[0] === 2 && Number.isInteger(pair[0] * 4)));
+}
+const colorLimit = n => n.toFixed(Number.isInteger(n * 2) ? 1 : 2);
+function adjustedColors(bounds, i, delta) {
+  const next = bounds.slice();
+  if (Number.isInteger(next[i] * 2)) next[i] += delta / 2;
+  else {
+    next[0] = Math.floor(next[0] * 2) / 2;
+    next[1] = Math.ceil(next[1] * 2) / 2;
+    if (i === 0 ? delta > 0 : delta < 0) next[i] += delta / 2;
+  }
+  return next;
+}
+const customColors = () => CFG.tempColors && validColors(S.tempColors) && !PRESETS[S.preset]?.tBand;
+const mapTempsRange = () => customColors() ? S.tempColors : range;
+const outsideColors = (inside, total) => total > 0 && inside * 10 < total;
+let colorsOpen = false, lastColorView = '', mostlyOutside = false;
+function checkColors() {
+  const b = map.getBounds(), key = [b.toBBoxString(), ...S.tempColors, buildNo, dayIdx, BT?.day].join('/');
+  if (key === lastColorView) return mostlyOutside;
+  const [lo, hi] = S.tempColors;
+  let total = 0, inside = 0;
+  // Sample across the viewport, even when zoomed closer than a grid cell.
+  const size = map.getSize();
+  for (let i = 0; i < 32; i++) for (let j = 0; j < 40; j++) {
+    const { lat, lng } = map.containerPointToLatLng([(i + .5) * size.x / 32, (j + .5) * size.y / 40]);
+    const t = temp(lat, lng);
+    if (!Number.isFinite(t) || onLand(lat, lng)) continue;
+    total++;
+    if (lo <= t && t <= hi) inside++;
+  }
+  lastColorView = key;
+  mostlyOutside = outsideColors(inside, total);
+  return mostlyOutside;
+}
+function colorControls() {
+  const bar = $('#legend'), panel = $('#tempColors'), warning = $('#tempWarning');
+  const showing = D && tempsOn() && S.ov === 'temp';
+  if (!showing) colorsOpen = false;
+  const custom = customColors();
+  if (showing && S.legMini) {
+    bar.setAttribute('aria-haspopup', 'dialog');
+    bar.setAttribute('aria-expanded', String(colorsOpen));
+  } else bar.removeAttribute('aria-haspopup');
+  warning.hidden = !(showing && custom && checkColors());
+  panel.hidden = !colorsOpen;
+  if (!colorsOpen) return;
+  const bounds = mapTempsRange();
+  const blocked = !!PRESETS[S.preset]?.tBand;
+  const item = (name, i) => {
+    const step = delta => {
+      const next = adjustedColors(bounds, i, delta);
+      const allowed = custom && validColors(next);
+      return '<button type="button" data-step="' + i + ',' + delta + '" aria-label="' +
+        (delta < 0 ? 'Lower ' : 'Raise ') + name.toLowerCase() + ' temperature"' +
+        (allowed ? '' : ' disabled') + '>' + (delta < 0 ? '−' : '+') + '</button>';
+    };
+    return '<div><b>' + name + '</b><div class="colorStep">' + step(-1) +
+      '<output>' + colorLimit(bounds[i]) + '°F</output>' + step(1) + '</div></div>';
+  };
+  const focus = document.activeElement?.dataset.step;
+  const steps = panel.querySelector('.colorLimits');
+  const html = item('Coolest', 0) + item('Warmest', 1);
+  if (steps.dataset.html !== html) {
+    steps.innerHTML = html; steps.dataset.html = html;
+    if (focus) {
+      const next = steps.querySelector('[data-step="' + focus + '"]');
+      (next.disabled ? panel.querySelector('[data-custom]') : next).focus({ preventScroll: true });
+    }
+  }
+  panel.querySelector('[data-auto]').setAttribute('aria-pressed', String(!custom));
+  const button = panel.querySelector('[data-custom]');
+  button.setAttribute('aria-pressed', String(custom));
+  button.disabled = blocked;
+  panel.querySelector('small').textContent = blocked ? 'The fish preset controls these colors.' : 'Half-degree steps · at least 2°F apart';
+  const box = $('#views').getBoundingClientRect();
+  panel.style.left = box.left + 'px';
+  panel.style.width = box.width + 'px';
+  panel.style.top = box.bottom + 5 + 'px';
+  panel.style.maxHeight = Math.max(110, innerHeight - box.bottom - 32) + 'px';
+}
+function setColors(pair) {
+  if (pair && !validColors(pair)) return;
+  if (dayLoop) { stopDayLoop(); shelfUI(); }
+  S.tempColors = pair;
+  if (!save()) toast('These colors could not be saved on this phone.');
+  computeRange();
+  water.redraw();
+  legend();
+}
+function closeColors(focus = false) {
+  if (!colorsOpen) return;
+  colorsOpen = false;
+  colorControls();
+  if (focus) $('#legend').focus({ preventScroll: true });
+}
+$('#tempColors').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.hasAttribute('data-close')) return closeColors(true);
+  if (b.hasAttribute('data-key')) {
+    closeColors(true);
+    S.legMini = false; save(); legend();
+    return;
+  }
+  if (b.hasAttribute('data-auto')) return setColors(null);
+  if (b.hasAttribute('data-custom')) {
+    return setColors(mapTempsRange().slice());
+  }
+  if (b.dataset.step && customColors()) {
+    const [i, delta] = b.dataset.step.split(',').map(Number);
+    setColors(adjustedColors(S.tempColors, i, delta));
+  }
+};
+$('#tempWarning button').onclick = () => { setColors(null); $('#legend').focus({ preventScroll: true }); };
+document.addEventListener('pointerdown', e => { if (colorsOpen && !e.target.closest('#tempColors,#legend')) closeColors(); }, true);
+document.addEventListener('keydown', e => {
+  if (colorsOpen && e.key === 'Escape') { e.stopPropagation(); closeColors(true); }
+}, true);
+addEventListener('resize', () => { if (colorsOpen) colorControls(); if (CFG.twentyDays && shelfOf === 'temps') shelfUI(); });
+
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
   if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = D.chl.range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
-  else if (D && tempsOn() && S.ov === 'temp') { strip = { name: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
+  else if (D && tempsOn() && S.ov === 'temp') { const custom = customColors(), [low, high] = mapTempsRange();
+    strip = { name: dayIdx === PASS_K ? dayTag(PASS) : custom ? 'Custom' : 'Water temp', say: 'Water temp', lo: (CFG.tempColors ? colorLimit(low) : low.toFixed(1)) + (custom ? '° and cooler' : ''),
+      hi: (CFG.tempColors ? colorLimit(high) : high.toFixed(1)) + (custom ? '° and warmer' : '°F'), css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${custom ? ' · Custom' : ''}${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayOn() ? ` · <b class="nb">${dayTag(dayOn())}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${strip.lo}</span><span>${custom ? strip.hi : CFG.tempColors ? colorLimit(high) : high.toFixed(1)}</span></div></div>`); }
+  if (D && tempsOn() && S.ov === 'temp' && dayIdx === PASS_K) parts.push('<div class="lg cld"><i></i>Cloud, not seen</div>');   // (stays when the key is folded)
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) { const z = map.getZoom(), wait = z <= 8 ? 'moderate and weak' : z === 9 ? 'weak' : '', on = brkAll.filter(l => brkShows(l, z)), some = w => on.some(l => l.g.some((g, i) => i < l.p.length - 1 && brkInk(g) === w));   // (a sharp break can have thinner stretches: every width on the map is in the key)
     parts.push(`<div class="lg brkk"><i class="b3"></i>sharp${z >= 9 || some(brkInk(BRK_MOD)) ? '<i class="b2"></i>moderate' : ''}${z >= 10 || some(brkInk(0)) ? '<i class="b1"></i>weak' : ''} temperature break${wait ? `<span>Zoom in for ${wait} ones</span>` : ''}</div>`); }
@@ -2235,11 +2701,15 @@ function legend() {
   el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
-  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
+  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.say && strip.say !== strip.name ? `${strip.say}, ` : ''}${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, dayIdx === PASS_K && tempsOn() && S.ov === 'temp' ? 'Striped gray is cloud, not seen' : '', lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
+  if (CFG.tempColors) {
+    el.classList.toggle('customScale', customColors() && tempsOn() && S.ov === 'temp');
+    colorControls();
+  }
   creditsUI();
 }
 let rt = null;
-map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
+map.on('moveend', () => { if (!D || (!S.stretch && !customColors()) || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } else if (customColors()) colorControls(); }, 250); });
 map.on('zoomend', () => { if (S.breaks && tempsOn() && S.ov === 'temp' && brkAll.length) legend(); if (D && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
 map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
@@ -2273,7 +2743,7 @@ function apply() {
   const wantWater = tempsOn() && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
   water.setOpacity(S.ovOp); if (map.hasLayer(relief) !== botWas) { botWas = !botWas; if (D && map.hasLayer(water)) water.redraw(); }
-  const tsig = [S.tBand, S.tMin, S.tMax].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
+  mqUI(); const tsig = [S.tBand, S.tMin, S.tMax, mqSig(), customColors(), CFG.tempColors ? mapTempsRange().join() : null].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && !labHold && map.hasLayer(water)) water.redraw(); }   // (labHold: a load colors the water itself, under Home only once Home is up to date)
   const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray', S.rfit].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
@@ -2291,6 +2761,7 @@ function apply() {
   rockL.setOpacity(rockOp()); btSync(); if (!reliefOn() || !S.rfit) { if (RFIT) fitSync(); } else fitSoon();
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); } if (wantWx && wxTempsWas !== !!S.wxTemps) { wxTempsWas = !!S.wxTemps; windL.repaint(); }
+  if (map.hasLayer(marksL) !== !!(S.marks && !S.hide) || map.hasLayer(catchesL) !== !!(S.catches && !S.hide)) drawCatches();
   for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [tracksL, S.tracks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
@@ -2318,7 +2789,7 @@ function apply() {
 }
 // The app left open past midnight in San Diego: the fish tip, the deep-reef depths and an open plan's rule line go by the date, so they're drawn again on the new day
 let ruleDay = laDay(new Date());
-const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
+const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); if (CFG.twentyDays && shelfOf === 'temps') shelfUI(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
 setInterval(newRuleDay, 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newRuleDay(); });
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
@@ -2333,8 +2804,8 @@ const rockRule = d => inSeason2026(d)
   : gfNext(d);
 // Sheephead, 14 CCR 28.26: closed to boats Jan 1 through the last day of February every year; 2 fish, 12 in. Not tied to a year.
 const sheepClosed = (d = new Date()) => +laParts(d).month <= 2;
-const SHEEP_CLOSED = 'California’s boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1. Shore anglers and divers can fish year-round. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear.';
-const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31. Shore anglers and divers: year-round, but in Jan and Feb a diver’s boat may carry no fishing gear except spearfishing gear.';
+const SHEEP_CLOSED = 'California’s boat-based sheephead season is closed Jan 1 through the last day of February. It reopens Mar 1. Shore anglers and divers can fish year-round. Shore anglers may use no boat, kayak or other floating craft to help catch, carry or keep them. While it’s closed to boats, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear.';
+const sheepRule = d => sheepClosed(d) ? `CDFW: ${SHEEP_CLOSED} 2 fish, 12 in minimum.` : 'CDFW: 2 fish, 12 in minimum. Open to boat anglers Mar 1 through Dec 31. Shore anglers and divers: year-round. Shore anglers may use no boat, kayak or other floating craft to help catch, carry or keep them. In Jan and Feb, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear.';
 const CHECK = 'Limits change: check CDFW before keeping fish.';
 // Southern Management Area, Oct 1–Dec 31, 2026: shelf rockfish and lingcod only seaward of the 50 fm line, nearshore closed (CDFW groundfish summary).
 const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef presets start: the 50 fm rule while it's in force, the fish's own depth after
@@ -2343,7 +2814,7 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 // when this was written, so the text says to check. Bag numbers are the ones in both the federal rule and CDFW's summary.
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
 // 14 CCR 27.20(b)(1)(C) and (D), 28.55(b)(1) and, for sheephead, 28.26(a): the shore and dive exceptions and their limits, read Dec 25, 2026
-const GF_CLOSED = 'In California, boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1. Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas. Shore anglers may use no boat or kayak to catch or carry them. While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear, and must carry a descending device. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
+const GF_CLOSED = 'In California, boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1. Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas. Shore anglers may use no boat, kayak or other floating craft to help catch, carry or keep them. While it’s closed to boats, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear. Divers taking or carrying them on a boat, kayak or other floating craft also need a descending device ready to use. Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California. For cabezon and greenlings, federal rules changed Jan 1, 2027 and California’s may follow: check CDFW.';
 const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before the trip. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
 // Checked twice Dec 22, 2026: rockfish and lingcod are closed to boats Jan 1 to Mar 31, 2027 under NOAA's final rule (FR 2026-24262) and the state rule in force
 // (14 CCR 27.45), and both open them at all depths Apr 1 to Jun 30. The federal rule opens cabezon and greenlings on Jan 1; the state's still closes them, and its
@@ -2378,7 +2849,7 @@ const sandbassRule = (d, home = d) => `CDFW: no more than 4 barred sand bass wit
 const barracudaRule = (d, home = d) => `CDFW: 10 barracuda within the 20-fish general bag; ${minSize(home, 28, 17)}${noAlt(home)}`;
 const bonitoRule = (d, home = d) => `CDFW: 10 bonito; 24 in fork length ${sizes2027(home) ? '' : '(or 5 lb) '}minimum, except up to 5 smaller may be kept.${sizes2027(home) ? ' No 5 lb option from Jan 1, 2027.' : ''}`;
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
-  bsb: 'CDFW: take is prohibited. Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back in the water right away.',
+  bsb: 'CDFW: take is prohibited. Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back right away, where it was caught.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
   bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
@@ -2397,7 +2868,7 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
 };
-const NO_KEEP = { 'Black sea bass': 'Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back in the water right away.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
+const NO_KEEP = { 'Black sea bass': 'Fishing for black (giant) sea bass isn’t allowed in California. One caught by accident must be put back right away, where it was caught.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
 // lobster season: 6 PM on the Friday before the first Wednesday in October, through the first Wednesday after March 15
 const lobsterRule = () => {   // v0.18.4: in Pacific time whatever zone the phone is set to (both ends of the season fall in daylight time, UTC-7)
   const now = new Date(), md = d => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ }).format(d);
@@ -2480,16 +2951,71 @@ const PRESETS = {
   chart: { mode: 'chart', dBand: false, dShallow: false, cur: 'off', tBand: false },
   rocks: { mode: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
 };
-if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) { S.tMin = 58; S.tMax = 68; save(); }   // a phone left on the Bluefin view keeps its saved range: move it, so the map matches the tip
+// A fish changes the saved map view. Set it aside before the first apply(), the old Bluefin
+// migration or any landing labels. The copy travels in the same state write as the current view.
+const targetIds = new Set($$('#targetSpecies [data-preset]').map(b => b.dataset.preset));
+const targetKeys = [...new Set(['under', 'temps', 'mq', ...[...targetIds].flatMap(id => Object.keys(PRESETS[id]))])];
+const targetMap = () => Object.fromEntries(targetKeys.map(k => [k, S[k] ?? null]));
+function undoTarget() {
+  const preset = S.preset, fish = { ...PRESETS[preset] }, on = targetMap(), before = S.beforeTarget || stateDefaults;
+  // Older phones kept only the final settings. With an active fish, undo exact preset values
+  // only. A coincidentally identical manual value is indistinguishable, so keep it for re-enable.
+  if (fish.dBand) {
+    fish.under = fish.mode;
+    if (!S.mq && before.mq) S.mq = before.mq;   // setPreset clears water picks even for depth views
+    if (['rockfish', 'vermilion', 'bocaccio', 'lingcod'].includes(preset) && S.dMin === 300) fish.dMin = 300;
+    if (S.dMin !== fish.dMin || S.dMax !== fish.dMax) { delete fish.dMin; delete fish.dMax; delete fish.dBand; }
+  }
+  if (fish.tBand) {
+    const oldBlue = preset === 'bluefin' && S.tMin === 61 && S.tMax === 67;
+    const matches = (a, b) => a === fish.tMin && b === fish.tMax || oldBlue && a === 61 && b === 67;
+    if (matches(S.mq?.t?.[0], S.mq?.t?.[1])) {
+      const q = { ...S.mq }; delete q.t;
+      S.mq = Object.keys(q).length ? { ...before.mq, ...q } : before.mq || null;
+    }
+    if (!matches(S.tMin, S.tMax)) { delete fish.tMin; delete fish.tMax; delete fish.tBand; }
+  }
+  for (const [k, v] of Object.entries(fish)) if (S[k] === v) S[k] = before[k];
+  if (S.mode === 'wind' && S.beforeTarget) S.temps = before.temps;   // Wind alone keeps the previous view's temperature switch
+  S.preset = null;
+  return { preset, on, off: targetMap() };
+}
+if (CFG.targetSpecies) {
+  $('#targetSpecies').hidden = false;
+  if (S.pausedTarget) {
+    const { preset, on, off } = S.pausedTarget;
+    // A newer view, manual band or water pick wins. Restoring an old tBand would overwrite mq.t in mqUI().
+    const unchanged = k => JSON.stringify(S[k] ?? null) === JSON.stringify(off[k]);
+    if (!S.preset && targetIds.has(preset) && on && off &&
+        ['mode', 'under', 'ov', 'dMin', 'dMax', 'dBand', 'dShallow', 'dCont', 'tMin', 'tMax', 'tBand', 'mq'].every(unchanged)) {
+      S.preset = preset;
+      for (const k of targetKeys) if (unchanged(k)) S[k] = on[k];
+    }
+    delete S.pausedTarget;
+  }
+} else if (targetIds.has(S.preset)) S.pausedTarget = undoTarget();
+if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) {   // a phone left on the old Bluefin view, including its converted water pick
+  S.tMin = 58; S.tMax = 68;
+  if (S.mq?.t?.[0] === 61 && S.mq.t[1] === 67) S.mq = { ...S.mq, t: [58, 68] };
+  save();
+}
 // RULES-1 (Dec 24): a fish that's closed today says so as it's picked: its season words are further down the panel, out of sight, and the map had none. The app's own words, from the Plan's season check
 function shutToday(p) {
   const n = PRESET_SP[p], s = n && seasonIssue(n, new Date()); if (!s) return '';
   return `⚠️ ${n}: ${s.k !== 'closed' ? s.txt : `${NO_KEEP[n] ? '' : 'closed today. '}${s.txt.match(/^.*?\.(?= |$)/)[0]}`}`;
 }
 function setPreset(p) {
-  Object.assign(S, PRESETS[p], { preset: p });
+  if (targetIds.has(p)) {
+    if (!CFG.targetSpecies) return;
+    // Remove the previous fish first. Depth presets leave currents alone and temperature
+    // presets leave the depth limits alone, so either could otherwise inherit the other's picks.
+    if (targetIds.has(S.preset)) undoTarget();
+    S.beforeTarget = targetMap();
+  } else { delete S.beforeTarget; delete S.pausedTarget; }
+  ovBack = false;
+  S.mq = null; Object.assign(S, PRESETS[p], { preset: p });   // a view is a whole look of its own: the picks of the last one go with it (water that matches)
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
-  if (D) buildLines();
+  if (CH) buildLines();
   const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
   apply(); if (D) { computeRange(); water.redraw(); legend(); }
 }
@@ -2588,7 +3114,18 @@ function farOf(ll) {   // from the boat while its position is fresh, else from t
   return from ? `${nmBetween(from, ll).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
 }
 function rdDist() { const el = $('#rdFar'); if (el && rdArgs) el.textContent = farOf(rdArgs[0]); }
+function rdFrom() {
+  const el = $('#rdFrom'); if (!el || !rdArgs) return;
+  const port = SP.ports[S.port], ll = rdArgs[0], pp = port ? L.latLng(port.lat, port.lon) : null;
+  el.hidden = el.previousElementSibling.hidden = !port;
+  el.textContent = pp ? `${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${port.n}` : '';
+}
 let rdLand = false, rdSure = false, rdNear = false, rdHtml = '', rdOldHtml = '', rdWatHtml = '', rdColHtml = '', rdDepthZ = 0;
+function redrawChartReadout() {
+  if (!rdArgs || $('#readout').hidden) return;
+  const [ll, spot, buoy] = rdArgs;
+  showReadout(ll, spot, buoy && D ? D.buoys.find(b => b.id === buoy.id) : buoy);
+}
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
   const t = tempBy(ll), html = rdNums(ll, t), old = rdOldNote(ll, t);
@@ -2602,7 +3139,7 @@ const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // t
 // and says it is the nearest water's (rdNear)
 function tempBy(ll) { const [v, near] = paintedAt(temp, 'temp', ll); rdNear = near; return v; }
 function paintedAt(f, ov, ll) {   // [the number, is it the nearest water's]: a map's own number, or in the strip along the beach the one painted there
-  const t = f ? f(ll.lat, ll.lng) : null; if (!f || S.ov !== ov || !map.hasLayer(water) || (t != null && !inshore(coastAt(ll.lat, ll.lng)))) return [t, false];
+  const t = f ? f(ll.lat, ll.lng) : null; if (!f || f.own?.strictPass || S.ov !== ov || !map.hasLayer(water) || (t != null && !inshore(coastAt(ll.lat, ll.lng)))) return [t, false];
   const z = water._tileZoom, p = map.project(ll, z).divideBy(256).floor(), w = z >= SHORE_Z && (water._tiles || {})[`${p.x}:${p.y}:${z}`]; const q = map.project(ll, z).subtract(p.multiplyBy(256)).floor(), l = w && w.el.shore && w.el.light; if (!l || !l.sea || !l.sea[q.y * 256 + q.x]) return [t, false];   // (only where the picture shows water)
   const v = paintOf(f, [ll.lat], [ll.lng], 1)[0]; return v !== v ? [null, false] : [v, t == null || onLand(ll.lat, ll.lng)];
 }
@@ -2619,7 +3156,7 @@ function rdOldNote(ll, t) {   // old data says so without a tap, and under More 
 }
 function rdWaterOf(ll, t) {   // the water's line under More: the number, its day and where it comes from
   if (rdSure) return t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
-  return `<span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span>${t != null ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
+  return `<span class="big">${t != null ? t.toFixed(1) + '°F' : cloudAt(ll) ? 'Cloud, not seen' : '—'}</span>${t != null || cloudAt(ll) ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx === PASS_K ? `one NOAA-20 satellite pass, top-quality readings only${t != null && passPM() ? `. ${PM_WORDS}` : ''}` : dayOn() ? `on the ${esc(lab(dayOn().day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
 }
 function rdColorOf(ll) {   // the water color's line under More, with the day it was seen
   if (rdSure) return '<span class="mut">on land</span>'; const [c, near] = paintedAt(chlNow, 'chl', ll), age = c != null && chlAge ? chlAgeAt(ll) : -1; if (c == null) return 'cloud or no reading';
@@ -2627,16 +3164,16 @@ function rdColorOf(ll) {   // the water color's line under More, with the day it
   return `<strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(chlDay(age))}` : ''}</span>`;
 }
 function rdNums(ll, t) {   // three numbers, each under its name; the water's date, and that wind and seas are a forecast, stay with them
-  const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayIdx != null && HIST, k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), day = hist ? lab(HIST.days[dayIdx].day) : baja ? lab(BT.day) : k ? lab(k.day) : '';
+  const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayOn(), k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), cloud = t == null && !rdLand && cloudAt(ll), day = hist ? dayTag(hist) : baja ? lab(BT.day) : k ? lab(k.day) : '';
   const seas = p && p.seas != null && !rdSure ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
   const age = baja ? daysSince(BT.day) : k ? k.days : 0, at = W ? W.T[wxFrame()] : 0, made = W ? Date.parse(W.built) : NaN, b = rdArgs && rdArgs[2], bt = b && b.t ? Date.parse(b.t) : NaN, also = p ? [gust ? `gusts ${gust} kn` : '', !rdSure && p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
-  const when = [b && b.f != null ? `Buoy read ${b.f.toFixed(1)}°F${Number.isFinite(bt) ? ` ${fmtStamp.format(bt)}` : ''}` : '', t != null && !hist && age > 0 && !(baja ? age >= 3 : k && k.late) ? `Water ${daysOld(age)}` : '', p ? `<span class="ws">Wind and seas: </span><span class="wn">wind </span>forecast ${[`for ${Math.abs(at - Date.now()) > 6 * 864e5 ? fmtStamp.format(at) : wxWhen(at)}`, Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '', ...also].filter(Boolean).join(', ')}` : W ? 'No wind forecast here' : 'No wind forecast on this phone yet'].filter(Boolean);
-  return `<div class="nm"><span>${rdLand || rdNear ? 'Nearest water' : `${b ? 'Chart' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${t != null && day ? `, ${esc(day)}` : ''}<b>${t != null ? t.toFixed(1) + '°F' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
+  const when = [b && b.f != null ? `Buoy read ${b.f.toFixed(1)}°F${Number.isFinite(bt) ? ` ${fmtStamp.format(bt)}` : ''}` : '', t != null && passPM() ? 'Surface, afternoon' : '', t != null && !hist && age > 0 && !(baja ? age >= 3 : k && k.late) ? `Water ${daysOld(age)}` : '', p ? `<span class="ws">Wind and seas: </span><span class="wn">wind </span>forecast ${[`for ${Math.abs(at - Date.now()) > 6 * 864e5 ? fmtStamp.format(at) : wxWhen(at)}`, Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '', ...also].filter(Boolean).join(', ')}` : W ? 'No wind forecast here' : noSea() || noSea('wind') || 'No wind forecast on this phone yet'].filter(Boolean);
+  return `<div class="nm"><span>${rdLand || rdNear ? 'Nearest water' : `${b ? 'Chart' : hist && hist === PASS ? '<i class="wtr">Water, </i>' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${(t != null || cloud) && day ? `${!rdLand && !rdNear && !b && hist && hist === PASS ? '' : ', '}${esc(day)}` : ''}<b${cloud ? ' class="cloud"' : ''}>${t != null ? t.toFixed(1) + '°F' : cloud ? 'Cloud, not seen' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
 }
 function rdAll(open) {   // everything, or short again
   const r = $('#readout'), m = r.querySelector('#rdMore'); if (r.hidden || !m) return;
-  r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
+  r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾'; b3dFit();
   for (const b of [m, r.querySelector('#rdName')]) b.setAttribute('aria-expanded', open);
   if (open) wxReadoutWire(r);   // the wind strip scrolls to its hour only once it shows
   rdAside(); if (!rdHeld) rdInSight();
@@ -2677,23 +3214,23 @@ const farRow = ll => { const on = farOut(ll); return `<div id="rdZone" class="mx
 const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout').hidden) z.outerHTML = farRow(rdArgs[0]); };   // the zones or the chart came in after the panel opened
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
-  const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
+  const rules = areaRules(ll);
+  const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
-  const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
-  const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough);   // the rough chart comes from the same NOAA depths
+  const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough, ftNow === undefined);   // the rough chart comes from the same NOAA depths
   rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
-  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`
+  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrc(ll)}</span>`
     : `${ftRough == null ? '—' : '≈' + ftText(ftRough)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${rdTitle(ll, spot, buoy)}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${unsure ? 'Depth uncertain' : rdDeep(ftNow !== undefined ? ftNow : ftRough, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
     ${rdNote(spot)}
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: each person needs a Mexican fishing permit (CONAPESCA). ' + MX_PAPERS + ' Mexican rules apply, not California’s.</span></div>' : ''}
-    ${farRow(ll)}${areaRow(ll, spot)}
+    ${farRow(ll)}${areaRow(ll, spot, rules[0])}
     ${(() => { if (!MPAS) { loadMpa(true); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const all = areaRules(ll), a = all[0];   // the closure around Anacapa and the area under it each have a rule: both show
+      const all = rules, a = all[0];   // the closure around Anacapa and the area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
     <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>
@@ -2709,35 +3246,46 @@ function showReadout(ll, spot = null, buoy = null) {
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${botHtml(b)}</dd>` : ''; })()}
       <dt${c == null ? ' class="xr"' : ''}>Color</dt><dd id="rdColor"${c == null ? ' class="xr"' : ''}>${rdColHtml = rdColorOf(ll)}</dd>
-      ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
+      <dt hidden>From</dt><dd id="rdFrom" hidden></dd>
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
+    <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button>${DRIFT && !rdLand && !pinOff && DRIFT.offer(ll.lat, ll.lng) ? '<button class="btn" type="button" id="driftIt">Drift</button>' : ''}<button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
-  meC = null; r.classList.remove('me'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  if (CFG.bottom3d) {
+    r.querySelector('#markIt').insertAdjacentHTML('afterend', '<button type="button" class="btn" id="b3dReadout">3-D</button>');
+    const entry = r.querySelector('#b3dReadout');
+    entry.onclick = () => openBottom3D(ll, spot && !spot.private && SP.spots.includes(spot) ? spot.n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
+    entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
+  }
+  meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; b3dFit(); rdDist(); rdFrom(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  if (r.querySelector('#driftIt')) r.querySelector('#driftIt').onclick = () => DRIFT.plan(ll, S.driftMin);
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
+  if (spot?.mine && spot.mark) markActions(r, spot.mark);
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
   r.querySelector('.x').onclick = close;
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
-  if (!pinOff) r.querySelector('#goIt').onclick = () => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : ''));
+  const sure = go => () => { if (shut()) showReadout(...rdArgs); else go(); };   // asked again at the tap, as the list does
+  if (!pinOff) r.querySelector('#goIt').onclick = sure(() => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : '')));
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
-  if (!pinOff) r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
+  if (!pinOff) r.querySelector('#routeIt').onclick = sure(() => { const port = SP.ports[S.port]; close(); startMeasure(); if (port) addRoutePt(L.latLng(port.lat, port.lon)); addRoutePt(ll); });
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'tap', null, false, true); };
   if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'tap'); form.obs = true; formUI(); };
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (!b) return; if (b.dataset.type === 'bottom') openSpotForm(ll, 'where you tapped', spot ? spot.s : '', 'bottom'); else addMark(ll, spot ? spot.s : '', b.dataset.type); };
   // a tap on land: the temperature grid carries the nearest water's reading inland, and radar and color have nothing there
   function onLand() {
-    const cu = $('#rdCur'); if (!$('#rdWater')) return;
+    const cu = $('#rdCur'); if (!$('#rdWater')) return; if ($('#driftIt')) { $('#driftIt').remove(); b3dFit(); }
     const dp = $('#rdDeep'), far = $('#rdZone'); rdLand = rdSure = true; rdFresh(); if (far) far.hidden = true; if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
   if (!ZONES) loadZones().then(farAgain);
   const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${DEPTH_FROM[depthFrom(ll)]}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+  const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false;
+    if (CFG.bottom3d && ft != null) { r.querySelector('#b3dReadout').hidden = $('#b3dMenu').hidden || ft <= 0; b3dFit(); }
+    const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">${depthSrc(ll)}</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
   const zNow = () => (depthTile(ll) || { k: [0] }).k[0]; rdDepthZ = zNow(); rdDepthAgain = () => { const ok = show(depthAt(ll)); if (mine()) rdDepthZ = zNow(); return ok; };
   if (ftNow === undefined) {
     const z = Math.max(9, Math.min(16, Math.round(map.getZoom()))); fetchDepth(ll).then(ft => { if (mine() && ft != null) rdDepthZ = z; return show(ft); }).catch(() => false).then(ok => { if (!ok && !unsure && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
@@ -2763,7 +3311,7 @@ function hud() {
   if (!S.cross) return;
   cancelAnimationFrame(hudRaf);
   hudRaf = requestAnimationFrame(() => {
-    const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
+    const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayOn() ? ` ${dayTag(dayOn())}` : '';   // a day or an hour the map was moved to is named beside its number
     const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
     const avg = surfaceAverage();
     const short = cd && (avg && cd.kn === 0 ? '0.0 kn ' : '') + curShort(cd);
@@ -2771,7 +3319,7 @@ function hud() {
       : cd ? `<i class="cw">Current </i>${avg ? '24 h avg ' : ''}${esc(short)}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}`
       : avg ? '24 h avg unavailable' : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
-    const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
+    const deg = t != null ? `${t.toFixed(1)}°F${day}` : cloudAt(ll) ? `Cloud, not seen${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
     hudEl.classList.toggle('wx', !!w);
     const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
       : `<div class="d">${line([dTxt, deg, cur])}</div><div class="s">${line(where)}</div>`;
@@ -2813,6 +3361,41 @@ function drawSaved() {
 }
 const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2), { pane: 'marks', interactive: false, keyboard: false,
   icon: L.divIcon({ className: '', html: `<div class="leg">${nmBetween(a, b).toFixed(1)} nm · ${brg3(bearing(a, b))}°T</div>`, iconSize: null }) });
+
+// ---------- the drift planner (drift.js) ----------
+let DRIFT = null, fakeCur, fakeWind;   // null when its file didn't come: then nothing offers it. (fake: tools/test_drift_planner.py only)
+// Enclosed water, where the radar doesn't see. The harbor boxes in rock.json also hold some ocean: outside Dana Point's walls, and on the sea side of these lines, read from the app's own depths:
+// the Los Angeles and Long Beach breakwaters, the beach from Long Beach to Sunset Beach, Newport's beach, and Oceanside's jetties. Two island harbors aren't in those boxes
+const SEAWARD = [[[-118.29, 33.7078], [-118.252, 33.7085], [-118.237, 33.713], [-118.219, 33.7185], [-118.2, 33.7228], [-118.135, 33.7228]], [[-118.125, 33.742], [-118.112, 33.7395], [-118.105, 33.736], [-118.1, 33.7275], [-118.086, 33.7235], [-118.078, 33.7185], [-118.07, 33.7145], [-118.045, 33.7]],
+  [[-117.9415, 33.6175], [-117.932, 33.61], [-117.925, 33.605], [-117.91, 33.6025], [-117.9, 33.6], [-117.8945, 33.5975], [-117.886, 33.595], [-117.881, 33.593]], [[-117.403, 33.2045], [-117.385, 33.2045]]];
+const ISLE_HARBORS = [[33.424, -118.515, 33.44, -118.497], [33.342, -118.331, 33.3495, -118.3225]];   // Cat Harbor, Avalon
+function driftHarbor(p) {
+  if (bayAt(p.lat, p.lon) || ISLE_HARBORS.some(h => p.lat >= h[0] && p.lat <= h[2] && p.lon >= h[1] && p.lon <= h[3])) return true; if (!inHarbor(p.lat, p.lon) || PLAN_BAYS.some(b => b.ring && inBayBox(b, p.lat, p.lon))) return false;
+  for (const l of SEAWARD) for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i]; if (p.lon >= a[0] && p.lon <= b[0]) return p.lat >= a[1] + (b[1] - a[1]) * (p.lon - a[0]) / (b[0] - a[0]); }
+  return true;
+}
+function driftOn() {   // what drift.js needs from here
+  const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
+  DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
+    keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
+    covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, border: () => SP.boundary,
+    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, has3d: () => !!CFG.bottom3d && !no3d, bottom3d: () => openBottom3D(map.getCenter(), '', 'drift'), held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
+    depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
+      for (const z of [15, 14]) { const p = map.project(ll, z), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256); if (!DL.usgsOf(z, x, y)) continue; const g = DL.peek(z, x, y); if (!g) { if (!ownBad.has(`${z}/${x}/${y}`)) return { k: `${z}/${x}/${y}`, get: () => DL.ownOnly(z, x, y).catch(() => { ownBad.add(`${z}/${x}/${y}`); setTimeout(() => ownBad.delete(`${z}/${x}/${y}`), 30000); }) }; continue; }
+        const ft = DL.sample(g, p.x - x * 256, p.y - y * 256); if (ft != null) return { ft }; }
+      const ft = depthAt(ll); if (ft !== undefined) return { ft }; const z = boat ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z); return { k: `${z}/${Math.floor(p.x / 256)}/${Math.floor(p.y / 256)}`, get: () => fetchDepth(ll, boat) }; },
+    rock: ll => rockCov(ll.lat, ll.lng) ? rockAt(ll) : null, areas: () => { if (!MPAS) { if (Date.now() - mpaAsk > 30000) { mpaAsk = Date.now(); loadMpa(true); } return null; } return MPAS.areas; }, harbor: driftHarbor,
+    wind: p => { if (fakeWind !== undefined) return fakeWind; const w = W && !wxEnded() ? wxPoint(L.latLng(p.lat, p.lon), wxNowIdx()) : null, made = W ? Date.parse(W.built) : NaN; return w && { kt: w.kt, dir: w.dir, made: Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '' }; },
+    current: p => {   // the radar carried forward to now; else its newest reading, else the ocean models
+      if (fakeCur !== undefined) return fakeCur; const f = fcAt(p.lat, p.lon, Date.now()); if (f && !f.baja) return { u: f.u, v: f.v, from: `worked out from radar, ${fmtStamp.format(f.origin)}` };
+      const c = curAt(p.lat, p.lon); if (!c) { if (!BJ && p.lat < 32 && Date.now() - bjFail > 3e5) loadBaja(); return null; } const at = curEndMs(c);   // off Ensenada and south the Navy model is fetched when it's wanted; the card looks again every 3 seconds
+      return { u: c.u, v: c.v, from: c.baja ? 'a daily average from the Navy’s ocean model' : c.model ? 'NOAA’s ocean model, not measured' : `radar, ${fmtStamp.format(at)}` }; },
+    season: a => {   // { name, closed, txt }: the season words the app has, for the fish picked, or for rockfish over deeper water when none is
+      const fish = areaFish(), deep = Math.max(0, ...a.map(p => p.d || 0)), name = FISH[fish] ? fish : deep >= 100 ? 'Rockfish' : ''; if (!name) return null; const s = seasonIssue(name, day()), F = FISH[name], min = F.legalMin ? F.legalMin(day()) : 0;
+      return s ? { name: esc(name), closed: esc(s.short), txt: esc(s.txt) } : min && a.some(p => p.d > 0 && p.d < min) ? { name: esc(name), closed: '', txt: esc(F.rule(day())) } : null; },
+    boat: () => { const l = boatAt && boatAt.sure && Date.now() - boatAt.t < 60000 ? boatAt.ll : lastFix && Date.now() - lastFix.t < 60000 ? lastFix.ll : null; return l && { lat: l.lat, lon: l.lng }; },
+    navIs: (p, name) => !!navTo && (!name || navTo.name === name) && Math.abs(navTo.lat - p.lat) < 2e-6 && Math.abs(navTo.lon - p.lon) < 2e-6, keepMin: m => { S.driftMin = m; save(); }, clear: () => { meC = null; rdArgs = null; baitClose(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } }) : null;
+}
 
 // ---------- route and ruler ----------
 let measuring = false, rpts = [], naming = false;
@@ -2857,7 +3440,7 @@ $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
-$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
+$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); renderSpots(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
@@ -2889,6 +3472,7 @@ const TDB = (() => {
     put: list => run('readwrite', (t, l) => { for (const x of list) { const q = t.get(x.id); q.onsuccess = () => { const n = Math.max(x.pts.length, q.result ? q.result.pts.length : 0); if (x.pts.length === n) t.put(x);
       if (Number.isFinite(x.start)) l.openCursor(pieces(x.start)).onsuccess = e => { const c = e.target.result; if (!c) return; if (c.value.from + c.value.pts.length <= n) c.delete(); c.continue(); }; }; } }, 8000 + list.reduce((n, x) => n + x.pts.length, 0) / 50),   // the whole track goes in and the pieces it was recorded in go out, in one step
     del: x => run('readwrite', (t, l) => { t.delete(x.id); if (Number.isFinite(x.start)) l.delete(pieces(x.start)); }), piece: x => run('readwrite', (t, l) => { l.put(x); }), clearLive: start => run('readwrite', (t, l) => { l.delete(pieces(start)); }),
+    wipe: but => run('readwrite', (t, l) => { t.clear(); if (but == null) l.clear(); else { l.delete(IDBKeyRange.upperBound([but, 0], true)); l.delete(IDBKeyRange.lowerBound([but, Infinity], true)); } }),   // but: the start of a recording under way
     cut: () => dbp ? dbp.then(db => db.close()) : null };   // (cut: tests only, a connection that dropped)
 })();
 const listOf = v => Array.isArray(v) ? v : v ? [v] : [], goodTrack = t => !!t && typeof t.id === 'string' && Array.isArray(t.pts) && t.pts.length > 1;
@@ -2904,18 +3488,22 @@ const tails = () => [store.get('trackLive', null), ...tailKeys().map(k => store.
 function trackIn(t) { const i = tracks.findIndex(x => x.id === t.id); if (i < 0) tracks.push(t); else tracks[i] = t; tracks.sort((a, b) => (a.start || 0) - (b.start || 0)); }
 // Puts tracks away for good: true when they're safely on the phone. One that no store could take is tried again with the next, and when the app is looked at again
 const unsaved = new Set(), isUnsaved = id => [...unsaved].some(t => t.id === id), forget = id => { for (const t of unsaved) if (t.id === id) unsaved.delete(t); };
-async function tracksPut(list) {
+const tellAs = new Map();   // id -> what a listener is told once the track is safe
+async function tracksPut(list, { act, quiet: hush } = {}) {
+  if (act) for (const t of list) tellAs.set(t.id, act);
   for (const t of list) { forget(t.id); unsaved.add(t); gone.delete(t.id); goneSet('tracks', t.id); } idsSet('tracksGone', l => { for (const t of list) l.delete(t.id); }); if (NATIVE) mirrorSoon();
   let quiet = false;   // the database gave no answer: not asked again for each track
   const lot = async l => {
-    const safe = () => { for (const t of l) { unsaved.delete(t); if (Number.isFinite(t.start)) tailDrop(t.start); } };
+    const safe = () => { tracksNews(); for (const t of l) { unsaved.delete(t); if (Number.isFinite(t.start)) tailDrop(t.start); const a = tellAs.get(t.id); if (a) { tellAs.delete(t.id); said('track', t.id, a); } } };
     if (!quiet) try { await TDB.put(l); return safe(); } catch (e) { console.warn('tracks', e); quiet = e.message === 'no answer'; }
     l = l.filter(t => unsaved.has(t)); if (!l.length) return;   // (one deleted meanwhile stays deleted)
     const ids = new Set(l.map(t => t.id)), next = [...listOf(store.get('tracks', [])).filter(t => t && !ids.has(t.id)), ...l]; if (store.set('tracks', next)) return safe();
     const was = tails().filter(x => l.some(t => t.start === x.start)); for (const t of l) tailDrop(t.start);   // their own pieces may be what fills the store
     if (store.set('tracks', next)) return safe(); for (const x of was) store.set(`tail.${x.start}.${x.from || 0}`, x); };
   const all = [...unsaved]; await lot(all); if (all.length > 1) for (const t of all) if (unsaved.has(t)) await lot([t]);   // together, then each alone: a big one that won't fit mustn't hold back the rest
-  const ok = !(list.length ? list : all).some(t => unsaved.has(t)); if (!ok) keepSay(); if (tracksFail) renderMine(); return ok;   // (its note depends on what's still unsaved)
+  const ok = !(list.length ? list : all).some(t => unsaved.has(t)); if (!ok && !hush) keepSay(); if (tracksFail) renderMine();
+  if (!unsaved.size && resumeUpdate) resumeUpdate();   // a later save or return to the app can finish a failed restore
+  return ok;
 }
 const goneEnd = id => { if (!dbLost) idsSet('tracksGone', l => l.delete(id)); };   // (kept while tracks are still to come back from the iPhone app's copy: this one mustn't)
 async function trackDrop(t) {   // it's gone from here at once; an id the database couldn't let go yet waits in tracksGone, and is never shown again
@@ -2923,14 +3511,25 @@ async function trackDrop(t) {   // it's gone from here at once; an id the databa
   const old = listOf(store.get('tracks', [])); if (old.some(x => x && x.id === t.id)) store.set('tracks', old.filter(x => x && x.id !== t.id)); if (NATIVE) mirrorSoon();
   idsSet('tracksGone', l => l.add(t.id)); goneSet('tracks', t.id, String(Date.now())); const noted = listOf(store.get('tracksGone', [])).includes(t.id);
   try { await TDB.del(t); goneEnd(t.id); } catch (e) { if (!noted) throw e; }
+  tracksNews();
+  if (!unsaved.size && resumeUpdate) resumeUpdate();
 }
-// For a backup: another open copy may have saved or deleted tracks since they were read here. A track goes only by the note its delete left (sfc.gone.tracks.<id>): one that's merely missing
-// may have gone with a database the phone cleared. False when the database couldn't be read
+// Another tab with the app open: a small note says that the tracks changed, and it reads them again (keptCheck)
+const newsOf = () => `${keptRaw('emptied')}|${keptRaw('tracksEmptied')}|${keptRaw('tracksAt')}`; let tracksSeen = newsOf();
+const trackOff = t => { forget(t.id); tellAs.delete(t.id); const i = tracks.findIndex(x => x.id === t.id); if (i >= 0) tracks.splice(i, 1); };   // it couldn't be saved, so it isn't shown
+const tracksNews = () => { store.set('tracksAt', `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`); tracksSeen = newsOf(); };
+// What another open copy saved or deleted since they were read here (its news, or before a backup). A track goes only by the note its delete left (sfc.gone.tracks.<id>), or when everything was
+// removed from this phone (sfc.tracksEmptied, written once their database is empty): one that's merely missing may have gone with a database the phone cleared. False when the database couldn't be read
+let tracksEra = keptRaw('tracksEmptied');
 async function tracksNow() {
-  const out = id => goneAt('tracks', id) !== null || listOf(store.get('tracksGone', [])).includes(id), old = tracks.slice();
-  try { for (const t of (await TDB.all()).tracks) { const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && !out(t.id) && (!mine || mine.pts.length < t.pts.length)) { gone.delete(t.id); trackIn(t); } } } catch (e) { console.warn('tracks', e); return false; }
-  tracks = tracks.filter(t => isUnsaved(t.id) || !out(t.id)); if (tracks.length !== old.length || tracks.some((t, i) => t !== old[i])) { drawSaved(); renderMine(); } return true;
+  const era = keptRaw('tracksEmptied'), emptied = era !== null && era !== tracksEra, out = id => goneAt('tracks', id) !== null || listOf(store.get('tracksGone', [])).includes(id), old = tracks.slice(); let db;
+  try { db = (await TDB.all()).tracks; } catch (e) { console.warn('tracks', e); return false; }
+  const there = new Map([...listOf(store.get('tracks', [])), ...db].filter(goodTrack).map(t => [t.id, t]));
+  for (const t of there.values()) { const mine = tracks.find(x => x.id === t.id); if (out(t.id) || (mine && (isUnsaved(t.id) || mine.pts.length > t.pts.length || JSON.stringify(mine) === JSON.stringify(t)))) continue; gone.delete(t.id); trackIn(t); }
+  tracks = tracks.filter(t => isUnsaved(t.id) || !(out(t.id) || (emptied && !there.has(t.id)))); tracksEra = era; const off = [...hidden].join(); hidden = new Set(listOf(store.get('tracksOff', [])));
+  if (tracks.length !== old.length || tracks.some((t, i) => t !== old[i]) || off !== [...hidden].join()) { drawSaved(); renderMine(); } return true;
 }
+const tracksFresh = () => tracksReady.then(tracksNow);
 // What the phone holds: the database's tracks, any still only in the small store (copied over; that copy stays for one release, so the version before this one still finds them),
 // and a recording the app was closed on, put together from its pieces and saved as a finished track
 async function tracksLoad() {
@@ -2952,7 +3551,7 @@ async function tracksLoad() {
       else if (from + x.pts.length > n) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; } else continue;
       grew = true; for (const p of x.pts) here.add(key(p)); }
     if (gap && !got) continue;   // the rest is in the database, which didn't open: left as it is for the next time
-    if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t])) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
+    if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t], { act: 'add' })) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
   }
   tracksOpen = true; drawSaved(); renderMine(); bkLast(); if (NATIVE) mirrorSoon();
   if (back.length) setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500);
@@ -2963,8 +3562,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------- track recording ----------
 let rec = null, wake = null, anchor = store.get('anchor', null);   // anchor: the anchor watch (below), kept so a reload picks it up again
 async function wakeOn() { try { if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not allowed */ } }
-function wakeOff() { if (rec || navTo || anchor) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo || anchor) wakeOn(); } });
+function wakeOff() { if (rec || navTo || anchor || (DRIFT && DRIFT.on())) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo || anchor || (DRIFT && DRIFT.on())) wakeOn(); } });
 function trackUI() {
   const pill = $('#recPill'), btn = $('#btnTrack');
   btn.classList.toggle('rec', !!rec); pill.hidden = !rec; document.body.classList.toggle('tracking', !!rec);
@@ -2995,20 +3594,33 @@ function startTrack() {
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
-    if (err.code !== 1) boatTrouble('lost'); else { boatTrouble('off'); stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    if (!rec) return;
+    if (navTo) navSignalLost(err.code === 1, true); else boatTrouble(err.code === 1 ? 'off' : 'lost');
+    if (err.code === 1) { stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   rec.tick = setInterval(trackUI, 1000); const r = rec, lit = wakeOn(); trackUI(); userMoved = 0;
+  boatUsers.add('track'); boatPaint();
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true, lastFix.t, false);   // the boat shows right away where it was last seen
   soon(lit, 1000).then(() => { if (rec === r) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
 }
 function onFix(p) {
   if (!rec) return;
   const c = p.coords, now = Date.now(), ll = L.latLng(c.latitude, c.longitude), kn = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
-  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, fixTime(p));   // the boat shows even while the fix is too rough to add to the line
+  clockCheck();
+  const t = fixTime(p), behind = boatReject(t, c.accuracy);
+  if (behind && c.accuracy > 60) return;
+  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
+  if (navTo && c.accuracy > 100) {
+    // Track can retire steering, but cannot restart a lost or refused Go To watch.
+    if (c.accuracy > 300) navSignalLost(false, true, t);   // too rough even to place on the map
+    else if (!navLost) onNavFix(p, t);
+    else if (t > navLostAt || boatAhead({ t: navLostAt })) navLostAt = t;
+  }
   if (c.accuracy > 60) { rec.rough = { acc: c.accuracy, up: performance.now() }; return; }
   if (p.timestamp !== rec.stamp) { rec.stamp = p.timestamp; rec.at = now; rec.up = performance.now(); }   // (the same one handed over again is no news)
   const last = rec.pts[rec.pts.length - 1], tsec = Math.round((now - rec.start) / 1000); rec.lastKn = kn;
   if (last) { const d = map.distance([last[0], last[1]], ll); if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
-  rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]); lastFix = { ll, t: fixTime(p) };
+  rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]);
+  if (!behind) lastFix = { ll, t };   // the track can trail Go To without rewinding the shared position
   rec.line.addLatLng(ll); rec.casing.addLatLng(ll);
   recSave(rec);
   trackUI();
@@ -3031,7 +3643,7 @@ async function stopTrack(quiet) {
   if (r.pts.length < 2) { if (quiet !== true || r.pts.length || r.rough) toast(trackWhy(r, quiet === true), 5000); tailDrop(r.start); renderMine(); drawSaved(); return; }
   const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
-  if (await tracksPut([tr])) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
+  if (await tracksPut([tr], { act: 'add' })) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
 }
 $('#btnTrack').onclick = () => { optShow(false); if (rec) stopTrack(); else startTrack(); };
 $('#recPill').onclick = () => {
@@ -3043,31 +3655,61 @@ $('#recPill').onclick = () => {
 
 // ---------- my marks, routes and tracks ----------
 let marks = keptOpen('marks', { get: () => marks, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
-window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)]) keptCheck(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
+window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key === 'sfc.state') boatJoin(); else if (e.key === 'sfc.unheard') sayLater(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
 const rowOf = new WeakMap();   // a row in the lists below -> its spot or route: a tap acts on that one, wherever it is in the list by now
 function keptRows(draw) {   // draws the list again after another copy changed it, but keeps each row where a name is being typed
-  const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; draw(); if (S.hide) return;
+  const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; rowsHeld = true; try { draw(); } finally { rowsHeld = false; } if (S.hide) { rowsIdle(); return; }
   for (const li of open) { const m = rowOf.get(li), same = [...ul.children].find(x => x !== li && rowOf.get(x) === m); if (same) same.replaceWith(li); else ul.insertBefore(li, ul.children[rows.indexOf(li)] || null); }   // (its spot was deleted there: Save says so)
-  if (on) { a.focus({ preventScroll: true }); if (sel) a.setSelectionRange(...sel); }
+  if (on) { a.focus({ preventScroll: true }); if (sel) a.setSelectionRange(...sel); } rowsIdle();
 }
+// Which spots' names are being edited in the list: what comes from outside for one of them waits until its row is closed
+const editing = new Set(); let rowsHeld = false;
+const rowsNow = seen => new Set([...document.querySelectorAll('#markList li input')].filter(i => !seen || i.offsetParent !== null).map(i => (rowOf.get(i.closest('li')) || {}).id));
+function rowsIdle() { const now = rowsNow(); for (const id of editing) if (!now.has(id)) { editing.delete(id); door.tell('idle', { kind: 'mark', id }); } }
 const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
+// The saved marks' names, to the right of each. Leaflet measures and moves them one at a time, and each measuring makes the phone lay the page out again: 60 names,
+// 60 times, at the start and at every step of a pinch. These wait for the last of them, then are all measured, then all moved, before anything is drawn.
+const tipWait = new Map();
+const NameTip = L.Tooltip.extend({ _setPosition(at) { if (!tipWait.size) queueMicrotask(tipsPlace); tipWait.set(this, at); } });
+let tipTall = null;   // while a zoom runs, each name keeps the height it had at its first step; its end measures again
+map.on('zoomstart', () => { tipTall = new Map(); }); map.on('zoomend', () => { tipTall = null; });
+function tipsPlace() {
+  const all = [...tipWait].filter(([t]) => t._map), kept = tipTall || new Map(); tipWait.clear();
+  for (const [t] of all) if (!kept.has(t)) kept.set(t, t._container.offsetHeight);
+  for (const [t, at] of all) { t._container.classList.add('leaflet-tooltip-right'); L.DomUtil.setPosition(t._container, at.subtract(L.point(0, kept.get(t) / 2, true)).add(t.options.offset).add(t._getAnchor())); }
+}
+function tapMark(m, e) {
+  L.DomEvent.stopPropagation(e);
+  const ll = L.latLng(m.lat, m.lon);
+  if (measuring) { addRoutePt(ll); return; }
+  showReadout(ll, { ...markSpot(m), mark: m });
+}
+// Both forms save six decimal places. Match the saved point, never a name or a nearby pixel.
+const logPoint = p => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`, pinAt = new Map(), atMark = new Map();
 function drawMarks() {
-  marksL.clearLayers();
+  marksL.clearLayers(); pinAt.clear();
   const many = marks.length > 250;
-  marks.forEach(m => {
+  // At the same point the hazard draws last, on canvas too, and owns the badge.
+  const ordered = marks.filter(m => m.type !== 'hazard').concat(marks.filter(m => m.type === 'hazard'));
+  ordered.forEach(m => {
+    pinAt.set(logPoint(m), m);
     const ty = TYPES[m.type] ? m.type : 'pin';
     const off = ty === 'hazard' ? null : areaIssue(L.latLng(m.lat, m.lon), areaFish());   // a hazard is a hazard whatever the fishing rule: it keeps its red
     const mk = many ? L.circleMarker([m.lat, m.lon], { renderer: marksCanvas, radius: 5, color: '#fff', weight: 1.5, fillColor: ty === 'hazard' ? '#d61f45' : off ? '#b4bac1' : '#1d6fe0', fillOpacity: 1 })
-      : L.marker([m.lat, m.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="mk ${ty}${off ? ' mk-off' : ''}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
+      : L.marker([m.lat, m.lon], { pane: 'marks', zIndexOffset: ty === 'hazard' ? 32 : 0, icon: L.divIcon({ className: '', html: `<div class="mk ${ty}${off ? ' mk-off' : ''}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
     const bt = btagTxt(m);
-    mk.bindTooltip(esc(m.name) + (off ? ` · ${off.word}` : '') + (bt ? ` <span class="btt">${esc(bt)}</span>` : ''), { className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 });
-    mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), markSpot(m)); });
+    mk.bindTooltip(new NameTip({ className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 }, mk).setContent(esc(m.name) + (off ? ` · ${off.word}` : '') + (bt ? ` <span class="btt">${esc(bt)}</span>` : '')));
+    mk.on('click', e => tapMark(m, e));
     marksL.addLayer(mk);
   });
-  renderMine(); asFresh();
+  drawCatches(); renderMine(); asFresh(); refreshBoatCoverage();
 }
-function renderMine() {
-  if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
+// Hide my stuff: what may name, count or use a saved spot or a catch asks these two, so Trip Plan, the catch form and Go To's name keep to it as well as the lists
+function ownMarks() { return S.hide ? [] : marks; }
+function ownLog() { return S.hide ? [] : catches; }
+function renderMine() { listMine(); if (!rowsHeld) rowsIdle(); }   // (a name was being edited: that row is closed now)
+function listMine() {
+  if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Nothing was deleted. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
   $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share"><i class="ic ic-share" aria-hidden="true"></i></button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No spots yet. Tap <strong><i class="ic ic-mark" aria-hidden="true"></i> Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
@@ -3082,9 +3724,8 @@ function renderMine() {
   for (const [id, l] of [['#markList', marks], ['#routeList', routes]]) [...$(id).children].forEach((li, i) => rowOf.set(li, l[i]));
 }
 function addMark(ll, name, type = 'pin', bot = []) {
-  const tags = btagList(bot);
-  marks.push({ name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) });
-  keep('marks', marks); drawMarks(); if (!keepFailed) toast(`Saved ${marks[marks.length - 1].name}`);
+  const tags = btagList(bot), m = { name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) };
+  marks.push(m); keep('marks', marks); drawMarks(); if (!keepFailed) toast(`Saved ${m.name}`);
 }
 const fitTo = pts => { if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 14 }); };
 $('#p-marks').addEventListener('click', e => {
@@ -3095,12 +3736,12 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
   if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); keptRows(drawMarks);
-    const same = () => marks.filter(m => sameSpot(m, gone)).length, left = same();   // (it may be back already: a backup restored in another open copy)
-    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (same() <= left) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
+    const rest = marks.filter(m => m.lat === gone.lat && m.lon === gone.lon).map(m => ({ ...m })), isBack = () => !spotsNotIn(marks, [...rest, gone]).includes(gone);   // (it may be back already: a backup restored in another open copy)
+    toastUndo(`Deleted ${gone.name}`, () => { keptCheck(); if (!isBack()) { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); } keptRows(drawMarks); toast(`${gone.name} is back`); }); }
   if (ds.ed) { const i = mi, li = b.closest('li'); li.dataset.had = JSON.stringify([marks[i].type || 'pin', btagList(marks[i].bot)]);
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
-    li.querySelector('input').focus(); }
+    li.querySelector('input').focus(); editing.add(marks[i].id); }
   if (ds.ok) { const i = mi, li = b.closest('li'), box = li.querySelector('input'), v = box.value.trim(), ty = li.querySelector('select').value, had = JSON.parse(li.dataset.had); if (v && box.value !== box.defaultValue) marks[i].name = v; if (ty !== had[0]) marks[i].type = ty;   // only what was changed in this row
     const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.join() !== had[1].join()) { if (tags.length) marks[i].bot = tags; else delete marks[i].bot; }
     li.textContent = ''; keep('marks', marks); keptRows(drawMarks); if (BOT && btOn()) btSoon(); }   // (a name half typed in another row stays: SP3)
@@ -3117,8 +3758,8 @@ $('#p-marks').addEventListener('click', e => {
   if (trk && ds.tgpx) { const t = trk;
     download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
   if (trk && ds.tdel) { const was = hidden.has(trk.id), redo = () => { gone.delete(trk.id); if (was) trackHide([trk.id], true); trackIn(trk); drawSaved(); renderMine(); }; tracks.splice(tracks.indexOf(trk), 1); drawSaved(); renderMine();
-    trackDrop(trk).catch(() => { if (!gone.has(trk.id)) return; redo(); tracksPut([trk]); toast(`⚠️ Couldn’t delete ${trk.name}. Close the app, open it again and try once more.`, 7000); });
-    toastUndo(`Deleted ${trk.name}`, async () => { redo(); if (await tracksPut([trk])) toast(`${trk.name} is back`); }); }
+    trackDrop(trk).then(() => said('track', trk.id, 'delete'), () => { if (!gone.has(trk.id)) return; redo(); tracksPut([trk]); toast(`⚠️ Couldn’t delete ${trk.name}. Close the app, open it again and try once more.`, 7000); });
+    toastUndo(`Deleted ${trk.name}`, async () => { redo(); if (await tracksPut([trk], { act: 'restore' })) toast(`${trk.name} is back`); }); }
 });
 
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
@@ -3143,7 +3784,7 @@ function plotterFile(kind) {
 }
 function plotterUI() {
   const n = marks.length, r = routes.length, t = tracks.length, any = n + r + t > 0;
-  $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
+  $('#plotWhat').textContent = any ? `One file with ${S.hide ? 'all your spots, routes and tracks, also while they’re hidden' : [n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
   $('#plotGpx').disabled = $('#plotKml').disabled = !any; $('#plotCsv').disabled = !n;
 }
 $('#gpxBtn').onclick = () => { const box = $('#plotBox'); box.hidden = !box.hidden; if (!box.hidden) { plotterUI(); box.scrollIntoView({ block: 'nearest' }); } };
@@ -3161,8 +3802,8 @@ $('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => 
 
 // ---------- your boat on the map ----------
 // One marker for everything that follows the GPS (the locate button, track recording, Go to): a red arrow with a white rim, like a
-// plotter's boat, big enough to pick out on a phone in the sun, with a slow pulse. It points the way the boat is moving; stopped
-// or drifting (under about 1 knot) it's a round dot. A faint ring shows how sure the GPS is. While it's being followed the map
+// plotter's boat, big enough to pick out on a phone in the sun, with a slow pulse. It points the way the boat is moving; Go To and
+// Track hold the last reliable direction when stopped. Locate alone still uses a dot. A faint ring shows how sure the GPS is. While it's being followed the map
 // keeps it on screen, unless the fisherman has just dragged the map somewhere else.
 const boatUsers = new Set();
 let boatM = null, boatAcc = null, boatPrev = null, userMoved = 0;
@@ -3181,10 +3822,49 @@ function clockCheck() {   // the phone's clock against the time the app has been
   const o = Date.now() - performance.now(); if (o < clockOff - 1000) for (const f of [boatAt, meC && meC.f]) if (f) f.bad = f.bad || 'clock'; if (o < clockOff - 1000) { gpsLag = 0; lagOf = null; } clockOff = o;
 }
 map.on('dragstart', () => { userMoved = Date.now(); });
+// Display only. Holding the last direction (north until the first one) must never
+// supply a course to the instruments or make a last-seen position look current.
+let boatWay = 0, boatRef = null;
+function boatCourse(fix, speed, course) {
+  const prev = boatRef;
+  if (!fix.sure || fix.bad || boatAhead(fix) || fix.acc > 100 || Date.now() - fix.t > 60000) { boatRef = null; return null; }
+  boatRef = fix;
+  if (speed == null || course == null) {
+    // A direction can also be measured between two good GPS fixes. Don't bridge a loss
+    // of signal, use redraw time, or count motion within the two accuracy circles.
+    if (!prev || prev.bad || (speed != null && speed < .8)) return null;
+    const dt = (fix.t - prev.t) / 1000, d = map.distance(prev.ll, fix.ll);
+    if (dt <= 0 || dt > 60) return null;
+    // Keep a single in-memory reference across frequent fixes until they show real motion.
+    if (dt <= 1 || d <= Math.max(10, prev.acc + fix.acc)) { boatRef = prev; return null; }
+    const kn = d / dt * 1.94384;
+    if (kn < .8 || kn > 60) return null;
+    speed ??= kn; course ??= bearing(prev.ll, fix.ll);
+  }
+  return speed >= .8 && speed <= 60 && course >= 0 && course < 360 ? Math.round(course) % 360 : null;
+}
+function boatPaint() {
+  const e = boatM && boatM.getElement(); if (!e || !boatAt) return;
+  const guiding = !!(navTo || rec), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
+  const cog = guiding ? (unsure ? null : boatAt.course) : boatAt.normal;
+  if (!guiding) boatWay = 0;
+  else if (cog != null) boatWay = cog;
+  e.classList.toggle('guiding', guiding); e.classList.toggle('uncertain', unsure);
+  e.classList.toggle('moving', cog != null); e.dataset.cog = cog ?? '';
+  if (guiding || cog != null) e.querySelector('svg').style.transform = `rotate(${cog ?? boatWay}deg)`;
+}
+// The two watches can deliver one measurement in either order. Doubt wins a tie.
+function boatReject(t, acc) {
+  const b = boatAt;
+  if (navLost && t <= navLostAt && !boatAhead({ t: navLostAt })) return true;
+  return b?.sure && !boatAhead(b) && (t < b.t || t === b.t && (b.bad || b.acc > 100 && acc <= 100));
+}
 function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true) {   // sog in knots, cog in degrees true; either may be unknown
-  clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll);
+  clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll) && !(acc > 100 && b.acc <= 100);
+  if ((navTo || rec) && boatReject(t, acc)) return;
   if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
+  if (!same) boatAt.course = boatCourse(boatAt, sog, cog);
   if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
   if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
@@ -3195,7 +3875,8 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.
       html: '<i class="pulse"></i><svg viewBox="-22 -22 44 44" aria-hidden="true"><path class="arrow" d="M0-18 12 14 0 7-12 14Z"/><circle class="dot" r="9"/></svg>' }) }).addTo(map); boatTaps();
   }
   boatM.setLatLng(ll); labBoat(ll); boatAcc.setLatLng(ll).setRadius(Math.max(1, Math.min(acc || 1, 2000)));
-  const el = boatM.getElement(); if (el) { el.classList.toggle('moving', moving); if (moving) el.querySelector('svg').style.transform = `rotate(${Math.round(cog)}deg)`; el.dataset.cog = moving ? Math.round(cog) : ''; }
+  boatAt.normal = moving ? Math.round(cog) : null;
+  boatPaint();
   if (follow && !placing && ($('#readout').hidden || meOpen()) && Date.now() - userMoved > 20000) boatKeep(ll);
   meFresh();
 }
@@ -3209,11 +3890,11 @@ function boatKeep(ll) {
   map.panBy([p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)], { animate: true });
 }
 function boatDone(who) {
-  boatUsers.delete(who); if (boatUsers.size) return;
+  boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null;
   for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null;
 }
 function boatTrouble(bad) {   // the GPS answered with an error: the position on the map and on the card is no longer where the boat is now, until a new one comes
-  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; if (meOpen()) meDraw();
+  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; boatRef = null; boatPaint(); if (meOpen()) meDraw();
 }
 // ---------- copy the boat's position (Kyle, Dec 23: "I want to be able to easily copy my current coordinates") ----------
 // A tap on the boat copies where it is and opens a short card in the spot panel's place. The numbers on the card are the ones copied, so they hold
@@ -3246,8 +3927,10 @@ function boatUnder(x, y) {   // what a tap there would reach without the boat on
 function boatTaps() {   // (while a place or a route is being chosen, app.css lets every touch through the boat: to the map, or to a point that's being dragged)
   const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
+  let down = null; el.addEventListener('pointerdown', e => { down = e; });
   boatM.on('click', e => {
-    L.DomEvent.stopPropagation(e); const o = e.originalEvent, b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
+    L.DomEvent.stopPropagation(e); const c = e.originalEvent, o = down && c && c.detail && c.timeStamp - down.timeStamp < 1000 && Math.hypot(c.clientX - down.clientX, c.clientY - down.clientY) < 24 ? down : c,   // where the finger was: Chrome moves a click beside the boat onto it, and a small mark there lost its tap
+      b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
     if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark(o) <= Math.max(0, far - 14)) { u.tap(o); return; } }   // a mark beside the boat keeps its own taps, up to halfway between the two drawings
     boatTap();
   });
@@ -3255,7 +3938,7 @@ function boatTaps() {   // (while a place or a route is being chosen, app.css le
 function boatTap() {
   if (!boatAt) return; clockCheck(); const r = $('#readout'); lowClose(); if (innerWidth < 900 && $('#sheet').dataset.state !== 'closed') setSheet('closed');
   baitClose(); rdArgs = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#toast').hidden = true;
-  meC = { f: boatAt, st: 'busy', d: null, ask: '', fresh: false }; r.classList.add('brief', 'me'); r.innerHTML = ''; meTake(); r.hidden = false; r.scrollTop = 0; rdAside(); rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight();
+  meC = { f: boatAt, st: 'busy', d: null, ask: '', fresh: false }; r.classList.remove('dp'); r.classList.add('brief', 'me'); r.innerHTML = ''; meTake(); r.hidden = false; r.scrollTop = 0; rdAside(); rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight();
 }
 const meNewer = (a, b) => a.sure && (!b.sure || boatAhead(b) || a.t > b.t);   // is a, a real position, newer than b?
 function meTake() {   // the newest position there is: copied when it can be trusted, held when it can't
@@ -3305,13 +3988,13 @@ function meHere() {   // what a tap there opens without the boat on top: the spo
   if (boatM && map.distance(boatM.getLatLng(), ll) < 30) { const b = boatM.getElement().getBoundingClientRect(), u = boatUnder(b.left + b.width / 2, b.top + b.height / 2); if (u) { u.tap(); return; } }
   showReadout(ll);
 }
-setInterval(() => { clockCheck(); if (meOpen()) meDraw(); }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); if (meOpen()) meDraw(); });
+setInterval(() => { clockCheck(); if (rec || navTo) boatPaint(); if (meOpen()) meDraw(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); boatPaint(); if (meOpen()) meDraw(); });
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
 const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
-const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group' };
-const LOC_RETRY = { nav: () => navRetry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
+const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group', drift: 'follow your drift' };
+const LOC_RETRY = { nav: () => navRetry(), drift: () => DRIFT && DRIFT.retry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
   anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); },
   live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); liveCardFresh(); } };
 let locWhat = '', locBusy = false;
@@ -3391,7 +4074,7 @@ async function saveTiles(jobs, progress, stop) {   // fetch each tile through th
 const jobsMB = jobs => Math.max(1, Math.round(jobs.reduce((t, j) => t + TILE_KB[j[1] === 'depth' && j[0].includes('/tiles/usgs/') ? 'usgs' : j[1]], 0) / 1024));
 const offlineReady = () => NATIVE || ('serviceWorker' in navigator && !!navigator.serviceWorker.controller);
 
-// ---------- Ready for the boat: one tap saves what the app needs with no signal ----------
+// ---------- Offline: one tap saves what the app needs with no signal ----------
 // The map around the harbor out to the trip's range (as far in as about 1,200 tiles allows), close-ups around your own spots and
 // the plan's, the newest chart, wind, currents and bait, and the tide tables. On the website the tiles move into their own cache
 // (sfc-keep), which the everyday tile cache's trimming never touches; in the iPhone app they're pinned (sfcPin).
@@ -3406,12 +4089,14 @@ function boatJobs(b, z) {   // the tiles every view needs over bounds b at zoom 
   out.push(...rockJobs(b, z));
   return out;
 }
+const boatRange = () => Math.max(10, S.planRange || 15);
+const boatArea = (port, nm) => L.latLng(port.lat, port.lon).toBounds(nm * 2 * 1852);
 function boatPlan() {
   const port = SP.ports[S.port]; if (!port) return null;
-  const nm = Math.max(10, S.planRange || 15), home = L.latLng(port.lat, port.lon), area = home.toBounds(nm * 2 * 1852);
+  const nm = boatRange(), area = boatArea(port, nm);
   let jobs = [], zTop = 7;
   for (let z = 8; z <= 12; z++) { const j = boatJobs(area, z); if (jobs.length + j.length > 1200) break; jobs = jobs.concat(j); zTop = z; }
-  const near = [...marks.map(m => L.latLng(m.lat, m.lon)), ...(lastPlan && lastPlan.spots ? lastPlan.spots.map(x => x.ll) : [])].filter(ll => area.contains(ll)).slice(0, 30);
+  const near = [...ownMarks().map(m => L.latLng(m.lat, m.lon)), ...(!S.hide && lastPlan && lastPlan.spots ? lastPlan.spots.map(x => x.ll) : [])].filter(ll => area.contains(ll)).slice(0, 30);
   if (zTop === 12 && near.length) { const j = boatJobs(area, 13); if (jobs.length + j.length <= 1200) jobs = jobs.concat(j); }   // v0.18.4: close-ups for the whole area or none, so no download is centred on a mark
   const seen = new Set(); jobs = jobs.filter(j => !seen.has(j[0]) && seen.add(j[0]));
   return { port, nm, zTop, near: near.length, jobs };
@@ -3431,10 +4116,10 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
   }
 }
 // O3: how many of these map tiles really are in the copies nothing trims, whatever the downloads said. null: this phone can't tell
-async function tilesKept(urls) {
+async function tilesKept(urls, wholeOnly = false) {
   try {
     if (NATIVE) { await new Promise(r => setTimeout(r, 1500)); return await window.SFCN.kept(urls); }   // (each tile is stored just after it is handed over)
-    const have = new Set(); for (const k of [KEEP, KEEP_ALL]) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
+    const have = new Set(); for (const k of (wholeOnly ? [KEEP_ALL] : [KEEP, KEEP_ALL])) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
     return urls.filter(u => have.has(new URL(u, location.href).href)).length;
   } catch (e) { return null; }
 }
@@ -3496,7 +4181,7 @@ $('#wholeGo').onclick = async () => {
   const jobs = wholeJobs(), mb = jobsMB(jobs);
   if (btn.dataset.armed !== '1') {   // always a deliberate second tap: this is a big download
     let room = '';
-    try { const e = await navigator.storage.estimate(); if (e && e.quota && e.quota - e.usage < mb * 1.3 * 1048576) { toast(`This phone doesn’t have room for the whole map (about ${mb} MB). Free up some space, or use Ready for the boat for your area.`, 7000); return; } room = e && e.quota ? ` You have room for it.` : ''; } catch (e) { /* can't tell */ }
+    try { const e = await navigator.storage.estimate(); if (e && e.quota && e.quota - e.usage < mb * 1.3 * 1048576) { toast(`This phone doesn’t have room for the whole map (about ${mb} MB). Free up some space, or use Save for offline for your area.`, 7000); return; } room = e && e.quota ? ` You have room for it.` : ''; } catch (e) { /* can't tell */ }
     btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 9000);
     toast(`The whole map is about ${mb} MB (${jobs.length.toLocaleString('en-US')} map tiles) and takes a while. Use Wi-Fi.${room} Tap again to start.`, 8000); return;
   }
@@ -3507,39 +4192,102 @@ $('#wholeGo').onclick = async () => {
     const { done, failed } = await saveTiles(jobs, (d, n) => { if (!wholeStop.now) btn.textContent = `Stop (${Math.round(d / n * 100)}% saved)`; }, wholeStop);
     const stopped = wholeStop.now; btn.textContent = 'Finishing…';
     await keepWhole(jobs.slice(0, done).map(j => j[0]), (i, n) => { btn.textContent = `Finishing… ${Math.round(i / n * 100)}%`; }).catch(() => {});
-    const kept = await tilesKept(jobs.map(j => j[0])), n = kept == null ? done - failed : kept, lost = done - failed - n;   // lost: came through, but the phone didn't keep it
-    store.set('wholeMap', { at: Date.now(), n, of: jobs.length, mb, stopped: stopped || done < jobs.length || n < jobs.length * .9 });
+    const n = await tilesKept(jobs.map(j => j[0]), true);
+    if (n == null) {
+      store.set('wholeMap', { unverified: true });
+      toast('Couldn’t verify the whole map on this phone. Try again on Wi-Fi.', 6000);
+      return;
+    }
+    const lost = done - failed - n;   // came through, but the phone didn't keep it
+    store.set('wholeMap', { dedicated: true, at: Date.now(), n, of: jobs.length, mb, stopped: stopped || done < jobs.length || n < jobs.length * .9 });
     toast(stopped ? `Stopped. ${fmtN(n)} of ${fmtN(jobs.length)} tiles are saved; tap Save the whole map again to finish.`
       : lost > jobs.length * .02 ? `This phone is full: only ${fmtN(n)} of ${fmtN(jobs.length)} map tiles are saved. Free up some space, then tap again to finish.`
       : n < jobs.length * .9 ? `Only ${fmtN(n)} of ${fmtN(jobs.length)} map tiles are saved. Tap again with a better signal to finish.`
       : n < jobs.length ? `Saved, but ${fmtN(jobs.length - n)} tiles didn’t come through. Tap again later to fill them in.` : `The whole map is saved (about ${mb} MB).`, 6000);
-  } finally { wholeStop = null; btn.textContent = label; renderBoat(); }
+  } finally { wholeStop = null; btn.textContent = label; refreshBoatCoverage(); }
 };
 $('#wholeDel').onclick = async () => {
   const btn = $('#wholeDel');
   if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Tap again to remove'; setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Remove'; }, 5000); return; }
   btn.dataset.armed = ''; btn.textContent = 'Remove';
   try { if ('caches' in window) await caches.delete(KEEP_ALL); } catch (e) { /* nothing to remove */ }
-  store.set('wholeMap', null); renderBoat(); toast('The saved whole map is removed. Your harbor area from Ready for the boat stays.', 4000);
+  store.set('wholeMap', null); refreshBoatCoverage(); toast('The saved whole map is removed.', 4000);
 };
+const sayNo = f => ({ signin: 'sign in to see it', plan: 'not included', signal: 'connect to check your pass' })[seaNo[f]] || 'not loaded';
+// Older web receipts also counted harbor tiles. Check them once without a download or a write.
+let oldWholeCheck = null;
+function wholeReceipt() {
+  const saved = store.get('wholeMap', null);
+  if (!saved || NATIVE || saved.dedicated || saved.unverified) return saved;
+  const key = JSON.stringify(saved);
+  if (oldWholeCheck?.key === key) return oldWholeCheck.result;
+  const check = oldWholeCheck = { key, result: { unverified: true } };
+  setTimeout(async () => {
+    try {
+      const jobs = wholeJobs();
+      if (!jobs.length || jobs.length !== saved.of) return;
+      const n = await tilesKept(jobs.map(j => j[0]), true);
+      if (n == null || check !== oldWholeCheck || wholeStop) return;
+      check.result = { ...saved, n };
+      refreshBoatCoverage();
+    } catch (e) { /* leave the count unverified and Save available */ }
+  }, 0);
+  return check.result;
+}
+// Use the footprint actually saved, even after Run up to changes. Older records have only the harbor name.
+function boatStatus(port = SP.ports[S.port], rec = store.get('boat', null)) {
+  const wm = wholeReceipt();
+  const whole = !!(wm && !wm.unverified && !wm.stopped && wm.of > 0 && wm.n === wm.of);
+  const samePort = rec && port && rec.port === port.n;
+  const unknown = samePort && rec.unverified, mapOk = !!(samePort && !unknown && rec.nm > 0 && rec.n > 0);
+  const area = mapOk && boatArea(rec.center || port, rec.nm), bounds = L.latLngBounds(CFG.home);
+  let outside = 0, beyond = 0;
+  if (!whole) for (const m of ownMarks()) {
+    const ll = L.latLng(m.lat, m.lon);
+    if (area && area.contains(ll)) continue;
+    if (area) outside++;
+    if (!bounds.contains(ll)) beyond++;
+  }
+  const count = outside ? `${fmtN(outside)} of your saved spots ${outside === 1 ? 'is' : 'are'} outside this area.` : '';
+  return { rec, wm, whole, mapOk, unknown, part: mapOk && rec.failed > 0, outside, beyond, count };
+}
+function refreshBoatCoverage() {
+  if (!$('#boatList')) return;
+  renderBoat();
+  homeHook('draw');
+}
 function renderBoat() {
   const box = $('#boatList'); if (!box) return;
-  const rec = store.get('boat', null), port = SP.ports[S.port], st = tideStation(), look = tempsLook();
+  const port = SP.ports[S.port], st = tideStation(), look = tempsLook();
   const tidesOk = st && tideDays(st[0]);
-  const mapOk = rec && port && rec.port === port.n, part = mapOk && partSaved(rec);
+  const { rec, wm, whole, mapOk, unknown, part, outside, beyond, count } = boatStatus(port);
+  const note = $('#boatOutside'), row = $('#boatBox .wholerow'), offer = $('#wholeOffer');
+  const suggest = outside > 0 && !beyond && !part, changed = mapOk && boatRange() !== rec.nm;
+  $('#boatCount').textContent = count + (outside && beyond ? ' The whole map doesn’t cover all of them.' : '');
+  note.hidden = !outside;
+  if (suggest && row.parentElement !== note) note.append(row);
+  if (!suggest && row.parentElement === note) $('#wholeInfo').before(row);
+  offer.hidden = !suggest;
+  offer.textContent = suggest ? `The whole map includes ${outside === 1 ? 'this spot' : 'these spots'}. It’s a big download (a couple hundred MB). Use Wi-Fi.` : '';
+  const retry = wm && (wm.unverified || wm.stopped || wm.n < wm.of);
+  $('#wholeGo').hidden = !wholeStop && (whole || (beyond > 0 && !retry));
+  $('#wholeInfo').hidden = suggest || $('#wholeGo').hidden;
+  $('#boatRange').hidden = !changed;
+  $('#boatRange').textContent = changed ? `The next save will cover ${boatRange()} nm around ${port.n}.` : '';
   const items = [
-    [part ? 'old' : mapOk, part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}). Tap Save for offline to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm${rec.near ? `, with close-ups of ${nOf(rec.near, 'spot', 'spots')}` : ''} (saved ${esc(whenTxt(rec.at))}${rec.failed ? `; ${rec.failed} tiles missing` : ''})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
-    [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : 'Water chart: not loaded'],
-    [!!W, W ? `Wind and seas forecast through ${esc(wkd(W.T[W.T.length - 1]).replace(/,$/, ''))}` : 'Wind and seas forecast: not loaded'],
-    [!!C, C ? 'Currents (the latest radar and the model)' : 'Currents: not loaded'],
+    [part || unknown ? 'old' : mapOk, unknown ? 'Couldn’t verify the map on this phone. Try Save for offline again.' : part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}${partSaved(rec) ? '' : `; ${fmtN(rec.failed)} missing`}). Tap Save for offline to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm (saved ${esc(whenTxt(rec.at))})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
+    [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : `Water chart: ${sayNo('app')}`],
+    [!!W, W ? `Wind and seas forecast through ${esc(wkd(W.T[W.T.length - 1]).replace(/,$/, ''))}` : `Wind and seas forecast: ${sayNo('wind')}`],
+    [!!C, C ? 'Currents (the latest radar and the model)' : `Currents: ${sayNo('currents')}`],
     [!!tidesOk, tidesOk ? `Tides at ${esc(st[1])}, ${tidesOk}` : 'Tides: not saved yet'],
-    [true, `Your spots, routes, tracks and catch log (always on this phone)`],
+    [true, S.hide ? 'Your saved data stays on this phone' : 'Your spots, routes, tracks and catch log (always on this phone)'],
   ];
-  const wm = store.get('wholeMap', null);
-  if (wm) items.splice(1, 0, [wm.stopped ? 'old' : true, wm.stopped ? `Whole map: ${Math.round(wm.n / wm.of * 100)}% saved (tap Save the whole map to finish)` : `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB${wm.n < wm.of ? `; ${fmtN(wm.of - wm.n)} tiles missing` : ''})`]);
+  if (wm) items.splice(1, 0, [whole || 'old', wm.unverified ? 'Couldn’t verify the whole map on this phone.'
+    : whole ? `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB)`
+    : `Whole map: ${fmtN(wm.n)} of ${fmtN(wm.of)} tiles saved (tap Save the whole map to finish)`]);
   $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
-  $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
+  if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
 }
 // ---------- anchor watch ----------
 // Drop anchor here marks the boat's spot; the GPS then watches the boat, and two fixes in a row outside the circle sound an alarm
@@ -3651,11 +4399,20 @@ $('#boatGo').onclick = async () => {
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
     const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
     btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
-    const kept = await tilesKept(P.jobs.map(j => j[0])), miss = kept == null ? failed : done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
-    const rec = { at: Date.now(), port: P.port.n, nm: P.nm, z: P.zTop, near: P.near, n: done, failed: miss }; store.set('boat', rec);
+    const kept = await tilesKept(P.jobs.map(j => j[0]));
+    if (kept == null) {
+      store.set('boat', { port: P.port.n, unverified: true });
+      toast('Couldn’t verify the map on this phone. Try Save for offline again.', 6000);
+      return;
+    }
+    const miss = done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
+    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb, z: P.zTop, near: P.near, n: done, failed: miss }; store.set('boat', rec);
+    const { count } = boatStatus(P.port, rec);
+    const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : 'saved';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
-      : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.` : `Ready for the boat: ${P.nm} nm around ${P.port.n} saved (about ${mb} MB${miss > 0 ? `; ${fmtN(miss)} map tiles missing` : ''}).`, partSaved(rec) ? 9000 : 5000);
-  } finally { btn.disabled = false; btn.textContent = label; renderBoat(); homeHook('draw'); }
+      : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.`
+      : `Offline: ${P.nm} nm around ${P.port.n} ${result}.${count ? ' ' + count : ''}`, partSaved(rec) ? 9000 : 5000);
+  } finally { btn.disabled = false; btn.textContent = label; refreshBoatCoverage(); }
 };
 // O5: something half filled in, on any form or card: a text box on screen with the cursor or typed text in it, or choices made on a card or the trip plan that is still open
 const TYPED = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel], input[type=email]', onScreen = el => el.isConnected && !el.closest('[inert]') && el.getClientRects().length > 0;
@@ -3675,21 +4432,47 @@ async function firstSave() {
   for (const ms of [1500, 25000]) { await new Promise(ok => setTimeout(ok, ms));   // (the second time: a file that was still arriving)
   for (const e of performance.getEntriesByType('resource')) { const u = e.name.split('?')[0]; if (!u.startsWith(location.origin + '/') || !VISIT_DATA.test(u) || seen.has(u)) continue; seen.add(u); await fetch(u, { cache: 'force-cache' }).then(r => r.arrayBuffer()).catch(() => {}); } }
 }
+let chartIn = () => {}; const chartDone = new Promise(ok => { chartIn = ok; });   // load() has the site's newest chart, or knows it can't
+let swGo = () => {};   // sets up the offline copy now (notifications need it)
 let swCheck = async () => false;   // ↻ Refresh asks whether a newer version of the app is out
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null, kept = false;
   if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
-  navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
+  // The offline copy (about 2.7 MB) waits for the day's chart and the map's first pictures: on a weak signal they shared the line, and a first visit took twice as long.
+  // A first visit starts it as soon as the chart is in: until it's whole the app doesn't open offline. 15 seconds at the most, and neither ↻ Refresh nor leaving the app waits.
+  let swOn = null; const swStart = () => swOn || (swOn = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; return r.update().catch(() => {}); }).catch(() => { swOn = null; }));
+  swGo = swStart; chartDone.then(() => (hadController ? setTimeout(swStart, 4000) : swStart())); setTimeout(swStart, 15000); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') swStart(); });
+  const busy = () => rec || (DRIFT && DRIFT.state()) || measuring || placing || !$('#logForm').hidden || !$('#savedCard').hidden || filling.size || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
+  // An unsaved track may be the only copy. Wait for tracksPut or trackDrop without polling.
+  const mustWait = () => pendingWrites || unsaved.size || $('#fbForm .fbFailed') || actionNotice() || $('#savedCard:not([hidden]), #navAsk.undo:not([hidden])');
+  const reload = () => { reloaded = true; location.reload(); };
+  function deferUpdate() {
+    // Follow the current button, including a replacement with its own lifetime.
+    let retry;
+    const watch = new MutationObserver(resume);
+    function resume() {
+      clearTimeout(retry);
+      if (reloaded || mustWait()) return;
+      // An Undo may have reopened a route or left a catch still being filled in.
+      if (busy()) { retry = setTimeout(resume, 500); return; }
+      watch.disconnect(); resumeUpdate = null; reload();
+    }
+    resumeUpdate = resume;
+    for (const el of [$('#toast'), $('#savedCard'), $('#navAsk'), $('#fbForm .lf-body')])
+      watch.observe(el, { childList: true, attributeFilter: ['hidden', 'class'] });
+  }
+  const swapped = () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
-    if (reloaded) return;
-    if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
-  });
+    if (reloaded || resumeUpdate) return;
+    if (mustWait()) deferUpdate();
+    else if (!busy()) reload();
+    else toast('App updated. The new version loads next time you open it.', 6000);
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', swapped);
   // home-screen apps can sit in the background for days without a fresh start, so check for a new version whenever the app comes back
   const check = () => { if (swReg && document.visibilityState === 'visible') swReg.update().catch(() => {}); };
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
-  swCheck = async () => { if (!swReg) return false; try { await swReg.update(); return !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
+  swCheck = async () => { if (!swReg) await swStart(); if (!swReg) return false; try { await swReg.update(); return hadController && !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
 }
 // first-visit tips: one small strip at a time under the views, never a card over the map. A view's own tip uses the same strip, and waits while these run
 const MAP_TIPS = ['Tap the water for its depth, temperature and current.', 'Temps and Currents are at the lower left. Forecast, beside them, has other days.', 'Layers, lower right, has spots, reserves and map tools.',
@@ -3702,7 +4485,29 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.86', ['On the Currents map, the crosshair shows the same 24-hour average as the arrows.', 'The strongest wind on Plan includes the rest of this hour.']],
+  const NEWS = [['0.37.8', ['Trip Plan shows when you’ll return after sunset and keeps the return time you entered for an overnight trip when you change boat speed.', 'Pick a home port to narrow regional marine warnings to your waters.', 'Home labels forecast waves and the next tide. Go To labels chart depth.']],
+                ['0.37.7', ['In Layers, turn on Sea height to see large offshore eddies.', 'Print your Trip Plan or save it as a PDF.']],
+                ['0.37.6', ['Spots has a clearer list in Plan.', 'Tap a spot to see it on the map.']],
+                ['0.37.5', ['Dana Point, San Pedro, Long Beach and Newport Beach now also show warnings for the waters around San Clemente Island.']],
+                ['0.37.4', ['If feedback cannot be sent or saved, you can copy it before closing.', 'Updates can wait while you add a catch or spot or use Undo.', 'See how many saved spots are outside your offline map.', 'Hide my stuff now hides the destination name on an open Undo.']],
+                ['0.37.3', ['Swipe back through the last days of water temperature: on the map tap Forecast, then the day beside Temps. It starts with about a week and keeps up to 20 days as they add up. Each day shows its date.', 'Play shows the saved days one after another on the same colors.', 'Set your own temperature colors: tap the color scale on the map, then Custom. Auto brings the usual colors back.']],
+    ['0.37.2', ['The map is ready to show one satellite pass from today as a choice under Temps, with its time. Water under cloud is striped gray and never guessed. It’s switched off for now.']],
+    ['0.37.1', ['Water color says when it was seen: the time of the satellite pass, or its day. If only part of the map is from today, it says so.', 'The map is ready for same-day water color from a NASA satellite that passes around noon.']],
+    ['0.37.0', ['Rock and sand in 3-D: tap Rock to color the bottom from the state’s seafloor map. Gray means the state hasn’t mapped it.', 'The surface current by the hour in 3-D: slide from now to 24 hours ahead and watch the arrows and the steep sides that face the current change. It’s a forecast, and its times are often 2 to 4 hours off.']],
+    ['0.36.99', ['When GPS is lost, rough or too old, Go To shows no turn, speed or arrival time until a good new position comes in.', 'Your boat stays an arrow on the map while Go To or Track runs.']],
+    ['0.36.98', ['A trip plan left open past midnight drops its places when that fish’s season has closed, and can’t be shared.', 'Home’s tiles are simpler: the numbers are gone.', 'Target species is out of Layers. Your other map settings stay.']],
+    ['0.36.97', ['Marine warnings are checked again when your signal comes back. Until that check is done, the app says so and never shows “no warnings” from an earlier one.', 'A buoy’s seas now show how old that reading is. It’s often older than the buoy’s wind.']],
+    ['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
+    ['0.36.95', ['The bottom in 3-D now opens right on your spot, with depth lines, the highest places and their depths, and your own spots. Tap it for the depth and how fast it drops.', 'It shows the surface current too: arrows with the speed, and pink on the steep sides that face it.', 'Open it from the new 3-D picture beside Relief, in Bottom’s menu.']],
+    ['0.36.94', ['See the bottom in 3-D. Tap the map, then 3-D, or open Bottom’s menu. Drag to turn it, pinch to zoom.', 'Water that matches, in Layers: pick a temperature, depth, water color or nearby break. Water that fits keeps its color, the rest turns gray.', 'Plan a drift for halibut or rockfish: tap the map, then Drift, to see where wind and current should take you and the bottom you’ll cross. After 3 minutes in neutral the line corrects itself from your boat’s real drift.', 'Depths at the 14 Mile, 209, 181, 182, 43, 60 Mile and Osborn now come from ship sonar, so the banks show closer to their real shape. Small places that still don’t agree say Depth uncertain.', 'Clearer rules: a giant sea bass caught by accident goes back where it was caught, and what a boat or kayak that divers use may carry in the closed season for rockfish and sheephead.']],
+    ['0.36.93', ['Baja’s temperature map now comes straight from NASA, and the looks that fill cloud gaps come from a steadier NOAA archive, so they should go missing less often.', 'Coronado Canyon’s pin is now in the canyon. It stood about 5 miles too far west. The canyon’s edges are in Mexican waters: each person needs a Mexican fishing permit.']],
+    ['0.36.92', ['Our terms of use changed on December 28. Warnings can be late or missing, a lost phone can wipe your spots, friends can keep the spots you send them, and the free version will end some time after a paid one opens. Read them in Settings.', 'Delete on a catch now needs both taps on that same catch.', 'Back up everything now says when photos are missing from the file, and a restore never undoes a change made meanwhile.', 'Go To’s line starts where your boat is now, not where it was seen a minute or two ago.', 'Bait barges have a new color mark on the map.', 'After you change your harbor, an open place shows the distance from the new one, and Route here starts there.']],
+    ['0.36.91', ['Tide times for the months ahead are kept on your phone, so they show without a signal.', 'When today’s temperature map can’t load, tides, wind, warnings and your own spots still show, and the app tries again by itself.', 'Restoring a backup now brings back two spots that share a name and a position.', 'On a phone with full storage, the app no longer asks for your port every time you open Home.']],
+    ['0.36.90', ['The app opens faster, most of all on a weak signal.', 'The last chart saved on your phone shows at once, if it’s less than a day old, and the newest one takes its place when it arrives.']],
+    ['0.36.89', ['Over Baja, the label at the top now shows the date of the Baja temperature map.', 'Dana Point, Crystal Cove and Cat Harbor now say that salmon and swordfish can’t be speared there.']],
+    ['0.36.88', ['Go To keeps its start line when the app closes and opens again, so OFF LINE stays right.', 'After New Year the Log book starts the new year by itself, and dates from last year show their year.', 'After a Refresh, a past day’s temperature map always carries the right day.', 'Protected-area rules now say salmon and swordfish can’t be speared, and that squid means market squid. At Farnsworth Bank, coho salmon and giant sea bass read Closed.']],
+    ['0.36.87', ['With Hide my stuff on, the Log book now has a Show my stuff button. Hiding never deletes anything.', 'While your things are hidden, Trip Plan leaves them out, and Go To keeps guiding you without the spot’s name.', 'Our terms of use changed on December 28: warnings, lost phones, what the friends server keeps, testers’ age and the end of the free version. Read them in Settings.', 'Depths at Osborn Bank are marked uncertain, because ship sonar shows NOAA’s depths there are wrong. A false hole just west of the 43 is gone.']],
+    ['0.36.86', ['On the Currents map, the crosshair shows the same 24-hour average as the arrows.', 'The strongest wind on Plan includes the rest of this hour.']],
     ['0.36.85', ['Trip Plan shows all the rules where protected areas overlap.', 'Past water temperatures now stop at the shoreline.', 'Home shows when wind and waves are loading and how old saved readings are.']],
     ['0.36.84', ['The map uses less of your phone’s memory.']],
     ['0.36.83', ['With Go To’s big panel or a route up, a button on the map names the time when the map isn’t showing now. Tap Show now to go back.',
@@ -3919,6 +4724,7 @@ $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 let grpMark = null;   // Groups tab: what counted as seen when the tab was opened (its "new" marks stay while it's open)
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
+  if (CFG.bottom3d && !history.state?.bottom3d) window.SFCBottomScreen?.close('route');
   if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog();
   if (name === 'groups') grpTab(); else grpMark = null; homeHook('tab', name); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
@@ -3932,8 +4738,8 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
   modeTip(v);
   if (v === 'sat' && map.getZoom() < 10) { mapPlacing = true; map.once('zoomend', () => { mapPlacing = false; }); map.setZoom(10); }   // (the app's own zoom, not the angler looking somewhere)
   if (S.mode === 'wind') { const go = planWx; planWx = null; wxF = null;   // starts at "now", unless a plan just asked for a morning
-    if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
-      loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); else if (ok && S.mode === 'wind') wxAt(go); }); }
+    if (!W) { toast(orNo('wind', navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…'));
+      loadWind().then(ok => { if (!ok && S.mode === 'wind') toast(orNo('wind', 'The wind forecast isn’t available right now. Try again in a little while.'), 4000); else if (ok && S.mode === 'wind') wxAt(go); }); }
     else { windL.repaint(); wxAt(go); } loadLive(); wxUI(); legend(); hud(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
@@ -3942,12 +4748,26 @@ $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 function botUI() { $('#botBar').hidden = !trayOn && S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
 function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-  $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('#botStyle button[data-tone]').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#obBand b').textContent = `${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`; $('#botStyle').classList.toggle('cvd', !!S.cvd);
   $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow b').textContent = `${S.dShallowFt} ft`;
   { const n = nightNow(), b = $('#btnNight'); b.classList.toggle('on', n); b.setAttribute('aria-pressed', n); }
 }
-$('#botBar').addEventListener('click', e => { const b = e.target.closest('button'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
+if (CFG.bottom3d) {
+  if (history.state?.bottom3d) history.back();   // the page was loaded again with the view open: its step goes, or the first Back would do nothing
+  const nav = window.navigation;   // Skip closed dialogs in either direction.
+  (nav || window).addEventListener(nav ? 'currententrychange' : 'popstate', e => {
+    const step = history.state?.bottom3d; if (!step || (nav && e.navigationType !== 'traverse')) return;
+    const forward = nav ? nav.canGoForward && nav.currentEntry.index > e.from.index : step.forward;
+    if (!nav && step.end < history.length) history.replaceState({...history.state, bottom3d: {...step, forward: !forward}}, '');
+    history.go(forward ? 1 : -1);
+  });
+  const menu = Object.assign(document.createElement('button'), {type: 'button', id: 'b3dMenu', innerHTML: '<i class="bpic" aria-hidden="true"></i>3-D'});   // a tile right after Relief (Kyle, Dec 28): it opens a view, so it is never "on" like the styles beside it
+  menu.setAttribute('aria-label', 'See the bottom in 3-D'); menu.setAttribute('aria-haspopup', 'dialog');
+  $('#botStyle [data-tone=relief]').after(menu); menu.onclick = () => openBottom3D(map.getCenter(), '', 'menu');
+  addEventListener('resize', b3dFit);
+}
+$('#botBar').addEventListener('click', e => { const b = e.target.closest('button[data-tone], button[data-opt]'); if (!trayOn || S.mode !== 'temps' || !b) return; const only = b.dataset.opt && $('#' + b.dataset.opt).checked; dayPick++; tempsSet(false); if (only) { e.stopPropagation(); apply(); water.redraw(); hud(); } }, true);   // picked over the temperatures: they step aside, or the choice wouldn't show (the Temps button brings them back). A switch that was on under them is only shown, never turned off unseen
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
   if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : `Relief: ${S.cvd ? 'yellow shallows to blue' : 'red shallows to blue'} deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.`, 3600, 'under');
   else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
@@ -3960,6 +4780,7 @@ $('#tbNote').onclick = () => { const n = $('#tbNote'), w = n.classList.contains(
 new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
+  ovBack = false;
   S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
   if (S.ov === 'chl' && dayIdx != null) setDay(null);   // water color has no satellite days: back to today
   tempsSet(S.ov !== 'none'); apply(); if (D) { computeRange(); water.redraw(); legend(); }
@@ -3978,9 +4799,16 @@ function modeTip(m) {   // the first time each view is picked, one short line un
   const seen = store.get('modeTips', {}); if (!ONBOARD || tipAt >= 0 || seen[m] || !MODE_TIP[m]) return;
   seen[m] = 1; store.set('modeTips', seen); tipDraw(MODE_TIP[m], false); clearTimeout(tipTimer); tipTimer = setTimeout(() => tipDraw(''), 5000);
 }
-$('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
+$('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return;
+  if (CFG.tempColors && D && tempsOn() && S.ov === 'temp' && S.legMini) {
+    colorsOpen = !colorsOpen; colorControls();
+    if (colorsOpen) $('#tempColors [aria-pressed=true]').focus({ preventScroll: true });
+    return;
+  }
+  S.legMini = !S.legMini; save(); legend();
+});
 $('#legend').addEventListener('keydown', e => { if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); e.currentTarget.click(); });
-$('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
+$('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) loadLive(); };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lCounts').onchange = e => { S.counts = e.target.checked; apply(); renderLand(); if (!S.counts) $('#landCard').hidden = true; };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
@@ -4029,12 +4857,12 @@ function landMarks(z) {   // landings that would touch are one boat, with the nu
   }
   return out;
 }
-let labBusy = false, labRaf = 0, labMs = 0, labDown = false, labLate = false, labBoats = [], labBoxes = [], labBoatAt = null;
+let labBusy = false, labRaf = 0, labMs = 0, labDown = false, labLate = false, labHold = false, labBoats = [], labBoxes = [], labBoatAt = null;
 const labOn = new Map();   // the marks on the map now: only what changed is touched
 const okAt = x => !!x && Number.isFinite(x.lat) && Number.isFinite(x.lon);   // one bad record never takes the others with it
 const labelsSoon = () => { if (!labRaf) labRaf = requestAnimationFrame(() => { labRaf = 0; fitLabels(); }); };
 function fitLabels() {
-  if (!D || !SP || labBusy) return; if (labDown || map._animatingZoom) { labLate = true; return; } labLate = false; const t0 = performance.now(), z = map.getZoom(), size = map.getSize(), W = size.x, H = size.y, at = (a, b) => map.latLngToContainerPoint([a, b]), box0 = map.getContainer().getBoundingClientRect();
+  if (!CH || !SP || labBusy || labHold) return; if (labDown || map._animatingZoom) { labLate = true; return; } labLate = false; const t0 = performance.now(), z = map.getZoom(), size = map.getSize(), W = size.x, H = size.y, at = (a, b) => map.latLngToContainerPoint([a, b]), box0 = map.getContainer().getBoundingClientRect();
   const near = (p, m = 200) => p.x > -m && p.x < W + m && p.y > -m && p.y < H + m, out = [], taken = [], lines = new Set(), C4 = 4;
   const take = (l, t, w, h, own) => { taken.push([l, t, l + w, t + h, own]); }, part = f => { try { f(); } catch (e) { console.warn('labels', e); } };
   // a free place is on the screen and clear of everything taken, and of the protected areas' outlines
@@ -4049,8 +4877,23 @@ function fitLabels() {
   // 1. what stays put: the controls, then the marks and the readings other layers draw, then the outlines
   for (const e of document.querySelectorAll('#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #fcRow, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #ndAct button, #routebar, #anchorBar, #navBack, .leaflet-control-zoom')) { const r = e.getBoundingClientRect(); if (r.height) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   for (const e of map.getPane('marks').querySelectorAll('.mk, .ck, .wxm, .boat, .stormtag, .livem, .cwm, .placepin, .anicon, .stk, .hs, .leg, .rpt')) { const r = e.getBoundingClientRect(); if (r.width && r.right > -200 && r.left < innerWidth + 200 && r.bottom > -200 && r.top < innerHeight + 200) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
-  for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
+  if (tipWait.size) tipsPlace(); for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
+  // A turn belongs at the eddy center. Leave only its lines if the label would
+  // cross a control, and let place names and the border use the remaining room.
+  if (CFG.seaHeight && !$('#seaNote').hidden) {
+    for (const e of [$('#seaNote'), $('#wxBar'), ...$$('.seaTurn')]) {
+      const r = e.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const x = r.left - box0.left, y = r.top - box0.top;
+      if (e.classList.contains('seaTurn')) {
+        const visible = free(x, y, r.width, r.height);
+        e.style.visibility = visible ? '' : 'hidden';
+        if (!visible) continue;
+      }
+      take(x, y, r.width, r.height);
+    }
+  }
   const stays = taken.length;
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
   let ring = null; part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); ring = taken[taken.length - 1]; } });   // where Go To is headed
@@ -4066,7 +4909,7 @@ function fitLabels() {
   const boats = landMarks(z).map(o => ({ ...o, q: at(o.p.lat, o.p.lon) })), bs = boatSize(z);
   for (const o of boats) if (near(o.q)) { take(o.q.x - bs / 2, o.q.y - bs / 2, bs, bs); if (o.all.length > 1) take(o.q.x + bs / 2 - 9, o.q.y - bs / 2 - 6, 17, 16); }
   labBoats = boats.map(o => ({ ll: L.latLng(o.p.lat, o.p.lon), r: bs / 2, tap: () => (o.all.length > 1 ? landPart(o.all) : landOpen(o.p.id)) }));
-  const buoys = map.hasLayer(buoysL) ? D.buoys.filter(y => okAt(y) && y.f24 != null).map(y => ({ y, q: at(y.lat, y.lon) })).filter(o => near(o.q)) : []; buoys.forEach((o, i) => take(o.q.x - 5, o.q.y - 5, 10, 10, `b${i}`));
+  const buoys = D && map.hasLayer(buoysL) ? D.buoys.filter(y => okAt(y) && y.f24 != null).map(y => ({ y, q: at(y.lat, y.lon) })).filter(o => near(o.q)) : []; buoys.forEach((o, i) => take(o.q.x - 5, o.q.y - 5, 10, 10, `b${i}`));
   // a bait boat inside a landing's own circle is reached from the landing's card until they part
   const barges = z >= 11 && BAIT && map.hasLayer(baitL) ? (BAIT.barges || []).filter(okAt).map(x => ({ x, q: at(x.lat, x.lon) })).filter(o => near(o.q) && !boats.some(b => Math.hypot(b.q.x - o.q.x, b.q.y - o.q.y) < bs / 2 + 5)) : []; barges.forEach((o, i) => { take(o.q.x - 6, o.q.y - 6, 12, 12, `t${i}`); if (ring && Math.hypot(o.q.x - ring[0] - 14, o.q.y - ring[1] - 14) < 6) ring[4] = `t${i}`; });   // (a bait boat Go To is headed for keeps its drawing in the ring)
   const named = new Set(), names = PLACES && S.places !== false;
@@ -4107,10 +4950,14 @@ function fitLabels() {
   buoys.forEach(({ y, q }, i) => part(() => { const t = `${y.f24.toFixed(1)}°`, w = Math.max(38, textW(t, '600 12px') + 13), h = 22;
     const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], ...out4(q, w, 11)], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
-  // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait)
-  if (z >= 11) for (const [s, w, n, e] of DL.DOUBT) part(() => {
-    const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < 6 || d - u < 6) return;
-    const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return;
+  // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait: all but a listed spot's own name there).
+  // Places that touch, or nearly, say it once between them (the 60 Mile's), so the words never crowd out the name
+  const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => { const [p, q, r, s] = [at(a[2], a[1]), at(a[0], a[3]), at(b[2], b[1]), at(b[0], b[3])], m = 36; return p.x < s.x + m && q.x > r.x - m && p.y < s.y + m && q.y > r.y - m; };
+  if (z >= 11) for (const s of spots) if (!s.m.sfcOff && inDoubt(s) && near(s.p)) spotName(s);
+  if (z >= 11) for (const box of DL.DOUBT) part(() => {
+    const [s, w, n, e] = box; if (said.some(b => meets(b, box))) { said.push(box); return; }
+    const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < Math.min(6, c.x - a.x) || d - u < Math.min(6, c.y - a.y)) return;
+    const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return; said.push(box);
     const q = at((s + n) / 2, (w + e) / 2); add(borderN, L.latLng((s + n) / 2, (w + e) / 2), 'sname dbt', `<div class="lbl" style="left:${Math.round(got[0] - q.x)}px;top:${Math.round(got[1] - q.y)}px;width:${tw}px">${t}</div>`, { pane: 'tags' }); });
   // 5. the big towns, 6. canyon names (in Mexican waters always with their note), 7. the spots' names, 8. small towns and piers
   const word = x => { const q = at(x.ll.lat, x.ll.lng); if (!near(q, 160)) return; const h = x.note ? 30 : 17, w = x.k === 'canyon' && x.note ? Math.max(placeWidth(x), textW(x.note, '650 11px')) + 2 : placeWidth(x) + 2, mid = (dy, dx = 0) => [q.x + dx - w / 2, q.y + dy - h / 2];
@@ -4121,10 +4968,10 @@ function fitLabels() {
   const townsN = names ? (PLACES.towns || []).filter(t => t && Number.isFinite(t[1]) && Number.isFinite(t[2])).map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })).filter(x => !named.has(x.n)) : [];
   if (z >= 8) townsN.filter(x => x.r === 1).forEach(x => part(() => word(x)));
   if (names && z >= 9) part(() => canyonNames(z).forEach(word));
-  if (z >= 11) for (const s of spots) if (!s.m.sfcOff && near(s.p)) spotName(s);
+  if (z >= 11) for (const s of spots) if (!s.m.sfcOff && !inDoubt(s) && near(s.p)) spotName(s);
   if (z >= 11) { townsN.filter(x => x.r !== 1).sort((x, y) => x.r - y.r).forEach(x => part(() => word(x))); if (names) (PLACES.piers || []).filter(p => p && Number.isFinite(p[1]) && Number.isFinite(p[2])).map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })).forEach(x => part(() => word(x))); }
-  // 9. the bait boats: the drawing, or with no room a small mark that still opens
-  barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
+  // 9. the bait boats: the drawing, or with no room a small mark that still opens (Dec 28: the drawing is wide, a 54 by 32 slot kept clear of labels)
+  barges.forEach(({ x, q }, i) => { const big = place([[q.x - 27, q.y - 16]], 54, 32, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: big ? [54, 32] : 34, shape: [big ? [-27, -16, 54, 32] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
   // 10. last, the warm and the cool side of the sharpest breaks on the screen, where both fit clear of everything: four breaks zoomed out, six close in
   if (map.hasLayer(breaks) && D && temp) part(() => { let n = 0; const most = z <= 8 ? 4 : 6, w = 42, h = 21, seen = p => { const q = at(p[0], p[1]); return q.x > 24 && q.x < W - 24 && q.y > 14 && q.y < H - 14; }, had = [];
     for (const l of brkAll) { if (n >= most || l.max < BRK_MOD) break; if (!brkShows(l, z)) continue;
@@ -4138,7 +4985,7 @@ function fitLabels() {
   labBusy = true; const seen = new Set();
   for (const o of out) {
     let k = `${L.stamp(o.layer)}|${o.ll.lat}|${o.ll.lng}`; while (seen.has(k)) k += '+'; seen.add(k);
-    const sig = `${o.cls}|${o.title || ''}|${o.html}`, icon = () => L.divIcon({ className: o.cls, html: o.html, iconSize: o.size ? [o.size, o.size] : [0, 0], iconAnchor: o.size ? [o.size / 2, o.size / 2] : [0, 0] }); let m = labOn.get(k);
+    const sig = `${o.cls}|${o.title || ''}|${o.html}`, wh = o.size ? [].concat(o.size, o.size).slice(0, 2) : [0, 0], icon = () => L.divIcon({ className: o.cls, html: o.html, iconSize: wh, iconAnchor: [wh[0] / 2, wh[1] / 2] }); let m = labOn.get(k);
     if (!m) { m = L.marker(o.ll, { pane: o.pane, keyboard: o.layer === countsL || o.layer === buoysL, autoPanOnFocus: false, interactive: !!o.tap, title: o.title || '', zIndexOffset: o.z || 0, icon: icon() }); labOn.set(k, m);
       if (o.tap) m.on('click', e => { L.DomEvent.stopPropagation(e); labTap(m, e.originalEvent); }).on('keypress', e => { const v = e.originalEvent; if (v && (v.key === 'Enter' || v.key === ' ')) { v.preventDefault(); m.lab.tap(); } });
       m.lab = o; o.layer.addLayer(m); }
@@ -4171,7 +5018,7 @@ function landPart(ps) {   // a boat that stands for several landings: closer in 
   map.setView(L.latLngBounds(pts).getCenter(), z);
 }
 onFit = labelsSoon; map.on('zoomend moveend resize', fitLabels); map.on('layeradd layerremove', e => { if (!labBusy && (e.layer instanceof L.LayerGroup || e.layer === tapMarker || (e.layer.options && e.layer.options.pane === 'marks'))) labelsSoon(); });
-$('#tBand').onchange = e => { S.tBand = e.target.checked; S.preset = null; if (S.tBand && S.mode !== 'temps') { S.mode = 'temps'; if (S.ov !== 'temp') S.ov = 'temp'; } apply(); };
+$('#tBand').onchange = e => { S.tBand = e.target.checked; S.preset = null; ovBack = false; if (S.tBand && S.mode !== 'temps') { S.mode = 'temps'; if (S.ov !== 'temp') S.ov = 'temp'; } apply(); };
 for (const id of ['tMin', 'tMax']) $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (Number.isFinite(v) && v >= 45 && v <= 90) S[id] = Math.round(v * 2) / 2; S.tBand = true; S.preset = null; apply(); });
 // depth controls
 $('#dBand').onchange = e => { S.dBand = e.target.checked; S.preset = null; apply(); };
@@ -4183,17 +5030,22 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => {
+const setPort = (v, earlyPort) => {
+  // The picker can precede the chart. The normal load will draw the chosen port.
+  if (earlyPort && !SP.ports.length) {
+    S.port = +v; keepWaters(earlyPort); save(); renderAlerts(); homeHook('port'); return;
+  }
   const changed = +v !== S.port;
   S.port = +v; keepWaters();
-  if (changed) { $('#planPort').value = String(S.port); planPortUI(); }
+  if (changed && !$('#readout').hidden) { rdDist(); rdFrom(); }
+  if (changed) { pickedDeparture = null; $('#planPort').value = String(S.port); planPortUI(); }
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
   baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); setTimeout(mapToPort); };   // (after the listener that notes a port was picked)
 // ---------- Temps and Currents buttons, the options panel and the credits (spec: "Less covering the map", release 2; Kyle approved the pictures Dec 22, 2026) ----------
 // Two buttons at the lower left. The left half turns that water on or off over any view; the right half names the day shown and opens its shelf: the two
 // satellite days before the newest map, or two measured days of currents, now, and up to three forecast days with an hour. A day picked on one moves the
 // other too, when the other has it.
-var PAST = null, pastP = null, shelfOf = null, shelfSays = '', dayPick = 0, wxTempsWas = false, pastBad = false;   // (var: apply() can run before this line does)
+var PAST = null, pastP = null, shelfOf = null, shelfSays = '', dayPick = 0, wxTempsWas = false, pastBad = false, buildNo = 0;   // buildNo: moves on when a new chart drops the days of the one before (var: apply() can run before this line does)
 const PAST_STEP = 3, dayWord = iso => WEEKDAY[new Date(`${iso}T12:00:00Z`).getUTCDay()], dayFrom = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const hourOf = t => +laParts(new Date(t)).hour % 24, hourTxt = t => { const h = hourOf(t); return `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`; };
 // Past currents (data/pastcur.json, pipeline/past_currents.py): what the coastal radar measured, every third hour of the last days. Fetched when a past day is
@@ -4207,8 +5059,9 @@ function setPast(j) {
   PAST = { G: j.grids, memo: new Map() };
 }
 function loadPast() {
-  if (!pastP) pastP = fetch('data/pastcur.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(j => { setPast(j); pastBad = !PAST; return PAST; }).catch(() => { pastP = null; return null; });
-  return pastP;
+  if (pastP) return pastP;
+  const me = pastP = dayFile(sea('pastcur', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(j => { if (me !== pastP) return pastP; setPast(j); pastBad = !PAST; return PAST; }).catch(() => { if (me !== pastP) return pastP; pastP = null; return null; }));
+  return me;
 }
 function pastGrids(t) {
   if (!PAST) return {}; let m = PAST.memo.get(t); if (m) return m; m = {};
@@ -4233,15 +5086,18 @@ function curHours(iso) {
   return out;
 }
 const curDayNow = () => curSel ? laDay(new Date(curSel.t)) : null, curHour = () => curSel ? `${wkOld(curSel.t) ? lab(curDayNow()) + ',' : dayWord(curDayNow())} ${hourTxt(curSel.t)}` : '';
-function curPickDay(iso) {   // iso: a day, or null for now; keeps the hour that was showing, else the one nearest 2 PM. False when that day has nothing
+function curPickDay(iso, passTime = null) {   // iso: a day, or null for now; keeps the hour that was showing, else the one nearest 2 PM (or a satellite pass's own hour). False when that day has nothing
   if (!iso) { curSel = null; return true; }
   const hs = curHours(iso); if (!hs.length) return false;
-  const want = curSel ? hourOf(curSel.t) : 14, t = hs.reduce((a, b) => Math.abs(hourOf(b) - want) < Math.abs(hourOf(a) - want) ? b : a);
+  // A late pass can round into tomorrow. Compare elapsed time within the pass day.
+  const want = curSel ? hourOf(curSel.t) : 14;
+  const t = passTime != null ? hs.reduce((a, b) => Math.abs(b - passTime) <= Math.abs(a - passTime) ? b : a)
+    : hs.reduce((a, b) => Math.abs(hourOf(b) - want) < Math.abs(hourOf(a) - want) ? b : a);
   curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
 }
 function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
-const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayIdx != null && HIST) return HIST.days[dayIdx].day; const t = tempsLook(); return t ? t.day : null; };
-const tagsOn = () => S.buoys && S.mode !== 'wind' && dayIdx == null;   // the buoys' tags are live readings: not on a past day
+const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayOn()) return dayOn().day; if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : null; };
+const tagsOn = () => S.buoys && S.mode !== 'wind' && (dayIdx == null || (dayIdx === PASS_K && dayOn().day === laDay(new Date())));   // the buoys' tags are live readings: not on a past day
 function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => d.day < t.day).slice(-2) : []; }
 function curBack() {   // two days back; a day the temperatures moved the currents to takes the oldest one's place
   const today = laDay(new Date()), out = [dayFrom(today, -2), dayFrom(today, -1)].filter(d => curHours(d).length), on = curSel && curSel.k === 'past' ? curDayNow() : null;
@@ -4250,13 +5106,17 @@ function curBack() {   // two days back; a day the temperatures moved the curren
 const curNext = () => { const today = laDay(new Date()); return [1, 2, 3].map(n => dayFrom(today, n)).filter(d => curHours(d).length); };
 async function pickDay(of, iso) {   // iso: null for Latest or Now
   const me = ++dayPick, late = () => me !== dayPick, cur = curShown() !== 'off', temps = tempsOn() && S.ov === 'temp', chart = (tempsLook() || {}).day;
-  if (of === 'temps') {
-    const h = iso ? HIST || await loadHist() : null, k = h ? h.days.findIndex(d => d.day === iso) : -1; if (late() || (iso && k < 0)) return;
-    await setDay(iso ? k : null); if (late()) return;
+  if (iso === 'pass') {
+    ovBack = false; await setDay(PASS_K); if (late()) return;
+    if (cur) { const p = dayOn(), back = p && p.day < laDay(new Date()); if (back) { await loadPast(); if (late()) return; curSel = null; curPickDay(p.day, p.t); } else curPickDay(null); }   // today's pass goes with the currents now, yesterday's with that hour's
+  } else if (of === 'temps') {
+    ovBack = false; const h = iso ? HIST || await loadHist() : null, k = h ? h.days.findIndex(d => d.day === iso) : -1; if (late() || (iso && k < 0)) return;
+    const picked = await setDay(iso ? k : null); if (picked === false || late()) return;
+    if (cur && CFG.twentyDays && shelfOf === 'temps') shelfUI();
     if (cur) { if (iso) await loadPast(); if (late()) return; curPickDay(iso); }
   } else {
     if (!curPickDay(iso)) return;
-    if (temps && (!iso || iso <= laDay(new Date()))) { if (!iso || iso === chart) await setDay(null); else { apply(); const h = HIST || await loadHist(); if (late()) return; const k = h ? h.days.findIndex(d => d.day === iso) : -1; if (k >= 0) await setDay(k); } if (late()) return; }
+    if (temps && !(dayIdx === PASS_K && dayOn().day === (iso || laDay(new Date()))) && (!iso || iso <= laDay(new Date()))) { if (!iso || iso === chart) await setDay(null); else { apply(); const h = HIST || await loadHist(); if (late()) return; const k = h ? h.days.findIndex(d => d.day === iso) : -1; if (k >= 0) await setDay(k); } if (late()) return; }
   }
   apply(); hud(); refreshTappedCurrent(); shelfUI();
 }
@@ -4265,25 +5125,25 @@ function tempsSet(on) {
   if (on) { if (S.mode !== 'temps') S.under = S.mode; S.mode = 'temps'; if (S.ov === 'none') S.ov = 'temp'; } else S.mode = baseView();
 }
 $('#btnTemps').onclick = async () => {
-  if (!D) { toast('Today’s temperatures haven’t loaded yet. Try again in a moment.'); return; }
+  if (!D) { toast(orNo('app', 'Today’s temperatures haven’t loaded yet. Try again in a moment.')); return; }
   const on = !tempsOn(); dayPick++; shelf(null); S.preset = null; tempsSet(on); apply(); water.redraw(); hud();
   if (on && curShown() !== 'off' && curSel && curSel.k === 'past') pickDay('cur', curDayNow());   // it joins the day the currents show
 };
 $('#btnCur').onclick = () => {
-  if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
+  if (!C) { toast(orNo('currents', 'The currents haven’t loaded yet. Try again in a moment.')); return; }
   const on = curShown() === 'off'; dayPick++; shelf(null); if (!on) curSel = null;
   if (S.mode === 'wind') S.wxCur = on; else if (on) S.cur = S.curLast || 'now'; else { S.curLast = S.cur; S.cur = 'off'; }
   apply(); hud(); if (!on) return;
-  if (tempsOn() && dayIdx != null && HIST) pickDay('temps', HIST.days[dayIdx].day);   // it joins the day the temperatures show
+  if (tempsOn() && dayOn()) pickDay('temps', dayIdx === PASS_K ? 'pass' : dayOn().day);   // it joins the day the temperatures show
   if (map.getZoom() > 13) toast('Current arrows on. Zoom out a little to see them (one every 2 km).', 2800, 'under');
   else if (S.mode === 'wind' && (S.wxv === 'wind' || S.wxv === 'gust')) toast('Current arrows on: the colored ones. The white arrows are the wind.', 2800, 'under');
 };
 $('#tempsDay').onclick = () => shelf(shelfOf === 'temps' ? null : 'temps');
 $('#curDay').onclick = () => shelf(shelfOf === 'cur' ? null : 'cur');
 async function shelf(of) {   // one at a time; the days that need a file show once it's here
-  if (shelfOf === of) return; const was = shelfOf; shelfOf = of; shelfSays = ''; if (of) { fcShow(true); optShow(false); credShow(false); } if (S.mode === 'wind') wxUI();
-  if (of === 'temps' && S.ov === 'temp' && !HIST) { shelfSays = 'Loading the days before…'; shelfUI(); const h = await loadHist(); if (shelfOf !== of) return; shelfSays = h ? '' : 'The days before aren’t available right now.'; }
-  if (of === 'cur' && !PAST && !pastBad) { shelfSays = 'Loading the days before…'; shelfUI(); await loadPast(); if (shelfOf !== of) return; shelfSays = ''; }
+  if (shelfOf === of) return; stopDayLoop(); const was = shelfOf, build = buildNo; shelfOf = of; shelfSays = ''; if (of) { fcShow(true); optShow(false); credShow(false); } if (S.mode === 'wind') wxUI();
+  if (of === 'temps' && S.ov === 'temp' && !HIST) { shelfSays = 'Loading the days before…'; shelfUI(); const h = await loadHist(); if (build !== buildNo || shelfOf !== of) return; shelfSays = h ? '' : orNo('history', 'The days before aren’t available right now.'); }
+  if (of === 'cur' && !PAST && !pastBad) { shelfSays = 'Loading the days before…'; shelfUI(); await loadPast(); if (build !== buildNo || shelfOf !== of) return; shelfSays = ''; }
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
   if (!of && was && $('#wbShelf').contains(document.activeElement)) $(was === 'temps' ? '#tempsDay' : '#curDay').focus();
 }
@@ -4294,35 +5154,210 @@ function curNowIs() {
   return { word: !day || day === laDay(new Date()) ? 'Now' : 'Latest', two: day ? lab(day) : 'No radar', day };
 }
 function hourRow() { const today = laDay(new Date()), at = curDayNow() || today, hs = at === today ? [null, ...curHours(today)] : curHours(at); return [hs, hs.indexOf(curSel ? curSel.t : null)]; }   // null: Now
+let dayLoop = null;
+const keptDays = index => {
+  const today = laDay(new Date()), first = dayFrom(today, -20);
+  return index?.days.filter(d => d.day >= first && d.day <= today) || [];
+};
+function loopChoices(index) {
+  const today = laDay(new Date());
+  return keptDays(index).filter(d => d.day < today || tempsDayLatest() === today);
+}
+function playButton(index) {
+  if (!index || (navTo && !navHid())) return '';
+  const rows = loopChoices(index), offline = navigator.onLine === false;
+  if (!dayLoop && rows.length < 2) return '';   // the first build: one day is nothing to play
+  const label = dayLoop ? '■ Stop' : offline ? '▶︎ Play saved' : '▶︎ Play';
+  const disabled = !dayLoop && (offline ? rows.filter(d => d.saved || d.day === laDay(new Date())).length : rows.length) < 2;
+  return '<button type="button" class="dayPlay"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
+}
+function stopDayLoop() {
+  if (!dayLoop) return;
+  clearTimeout(dayLoop.timer);
+  dayLoop = null;
+  dayPick++;   // discard a map still being fetched
+}
+function startDayLoop() {
+  if (!HIST || dayLoop || (navTo && !navHid())) return;
+  const today = laDay(new Date()), rows = loopChoices(HIST).filter(d => navigator.onLine !== false || d.saved || d.day === today);
+  if (rows.length < 2) return;
+  const run = dayLoop = { range: [...range], failed: new Set() };
+  let next = dayIdx == null ? 0 : rows.indexOf(HIST.days[dayIdx]) + 1;
+  async function step() {
+    if (dayLoop !== run) return;
+    if (today !== laDay(new Date()) || document.hidden || !tempsOn() || S.ov !== 'temp' || shelfOf !== 'temps') {
+      stopDayLoop();
+      shelfUI();
+      return;
+    }
+    const row = rows[next++ % rows.length];
+    if (run.failed.has(row.day)) { run.timer = setTimeout(step, 0); return; }
+    const iso = row.day === today ? null : row.day;
+    await pickDay('temps', iso);
+    if (dayLoop !== run) return;
+    if ((dayOn()?.day || null) !== iso) {
+      run.failed.add(row.day);
+      shelfSays = orNo('history', 'Can’t show ' + [...run.failed].map(lab).join(', ') + '.');
+      if (rows.length - run.failed.size < 2) stopDayLoop();
+    }
+    shelfUI();
+    if (dayLoop === run) run.timer = setTimeout(step, run.failed.has(row.day) ? 0 : 1400);
+  }
+  shelfSays = '';
+  shelfUI();
+  step();
+}
+function loopConnection() {
+  if (!CFG.twentyDays || shelfOf !== 'temps') return;
+  stopDayLoop();
+  shelfUI();
+}
+addEventListener('online', loopConnection);
+addEventListener('offline', loopConnection);
+document.addEventListener('visibilitychange', () => { if (document.hidden && dayLoop) loopConnection(); });
+
+// The newest pass is still the freshest look the morning after, when its day has no map of its own yet and so no place in the row: then it stands under Today, with its day before the time.
+const passAlone = (index, p) => !!p && !p.archived && p.day < laDay(new Date()) && !keptDays(index).some(d => d.day === p.day);
+function passesFor(index, day) {
+  if (index ? index.region !== 'main' : bajaView()) return [];
+  const choices = index ? index.passes.filter(p => p.day === day && passInWindow(p)) : [];
+  const live = PASS?.archived ? livePass : passNow();
+  if (live && (live.day === day || day === laDay(new Date()) && passAlone(index, live)) && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
+  return choices.sort((a, b) => b.t - a.t);
+}
+function passButtons(index, day) {
+  const choices = passesFor(index, day);
+  if (!choices.length && index?.region !== 'main') return '';
+  // A missing file is not evidence of cloud cover.
+  if (!choices.length && index.repairDays.includes(day)) return '<p>Pass data unavailable.</p>';
+  if (!choices.length && !index.passDays.length && !index.passes.length && !index.repairDays.length) return '';   // no build has kept passes yet: nothing to say about them
+  if (!choices.length) return index.passDays.includes(day) ? '<p>No clear pass</p>' : '<p>Passes weren’t kept.</p>';
+  return choices.map(p => {
+    const on = dayIdx === PASS_K && PASS?.t === p.t;
+    return '<button type="button" data-pass="' + p.t + '" aria-pressed="' + on + '" class="' + (on ? 'on' : '') +
+      '">' + esc((passAlone(index, p) ? dayWord(p.day) + ' ' : '') + fmtClock.format(p.t)) + '<small>' + p.seen + '% seen</small></button>';
+  }).join('');
+}
+async function pickPass(t) {
+  const index = HIST, current = ++dayPick;
+  const day = dayOn()?.day || laDay(new Date()), row = passesFor(index, day).find(p => p.t === t);
+  if (!row || (navTo && !navHid())) return;
+  const late = () => current !== dayPick || index !== HIST || !tempsOn() || S.ov !== 'temp' ||
+    shelfOf !== 'temps' || !!(navTo && !navHid());
+  try {
+    const pass = row.file ? passFrom(await dayFile(historyJSON(row))) : row;
+    if (late()) return;
+    if (!pass || pass.day !== row.day || pass.t !== t || pass.seen !== row.seen || !passInWindow(pass)) throw new Error('wrong pass');
+    if (!PASS?.archived) livePass = PASS;
+    PASS = row.file ? { ...pass, archived: true } : pass;
+    await pickDay('temps', 'pass');
+  } catch {
+    if (late()) return;
+    shelfSays = fmtClock.format(t) + (navigator.onLine === false ? ' needs signal.' : ' couldn’t be loaded.');
+    shelfUI();
+  }
+}
+
+function dayPicker(index, selected, latest, button) {
+  const single = dayIdx === PASS_K, alone = single && passAlone(index, selected) ? selected : null;
+  if (alone || (single && selected?.day === laDay(new Date()))) selected = null;
+  const today = laDay(new Date()), first = dayFrom(today, -20);
+  const inWindow = day => day >= first && day <= today;
+  const days = keptDays(index);
+  const missing = index?.missing.filter(inWindow) || [];
+  const prior = days.filter(d => d.day < today);
+  const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
+  chips.push(button('', 'Today', !selected && !alone, lab(today)));
+  const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
+    { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
+    single || latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
+  const notes = [];
+  if (index?.region === 'baja') {
+    const age = daysSince(selected?.day || latest);
+    notes.push('Baja · ' + (age === 1 ? 'a day behind' : daysOld(age)) + '. No buoys here to check it.');
+  }
+  if (single) notes.push('Stripes show clouds. No temperatures filled in.');
+  if (selected && selected.clear != null) notes.push(selected.clear + '% clear, clouds filled with that day’s blend.');
+  if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
+  if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
+  if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
+  const back = selected || single ? '<button type="button" data-day="" class="backToday">Back to today ›</button>' : '';
+  return '<div class="dayHeading' + (back ? ' withBack' : '') + '"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + '</div>' +
+    '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
+    '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single, selected ? 'that day' : 'newest data') +
+    passButtons(index, selected?.day || today) + '</div>' +
+    (notes.length ? '<p>' + esc(notes.join(' ')) + '</p>' : '');
+}
+
 function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
   el.dataset.of = of; el.setAttribute('aria-label', of === 'temps' ? 'Pick the day for water temperature' : 'Pick the day and hour for currents');
   const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || lab(iso || tempsDayLatest()))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
   let html;
-  if (of === 'temps') {
-    const chl = S.ov === 'chl', at = chl || dayIdx == null ? null : HIST.days[dayIdx].day, back = chl ? [] : tempsBack().map(d => d.day); if (at && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
-    html = row(chl ? 'Water color' : 'From satellites', [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at)]);
+  const withDays = CFG.twentyDays && of === 'temps' && S.ov === 'temp';
+  el.classList.toggle('withDays', withDays);
+  if (withDays) {
+    const selected = dayOn();
+    if (selected && (dayIdx === PASS_K ? !passInWindow(selected) : !keptDays(HIST).includes(selected))) {
+      stopDayLoop();
+      dayPick++;
+      if (curDayNow() === selected.day) curPickDay(null);
+      setDay(null);
+      shelfSays = lab(selected.day) + ' is outside the saved days. Showing the latest map.';
+    }
+    html = dayPicker(HIST, dayOn(), tempsDayLatest(), btn);
+  } else if (of === 'temps') {
+    const chl = S.ov === 'chl', p = chl ? null : passNow(), at = chl || !dayOn() ? null : dayIdx === PASS_K ? 'pass' : dayOn().day, back = chl ? [] : tempsBack().map(d => d.day); if (at && at !== 'pass' && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
+    html = row(chl ? 'Water color' : 'From satellites', [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at), ...(p ? [btn('pass', passDay(p), at === 'pass', fmtClock.format(p.t))] : [])], p ? 'four' : '');
   } else {
     const at = curDayNow(), nw = curNowIs(), dep = curDepthOn(), [hs, i] = hourRow();   // from Now, later goes through the rest of today
     html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
       + (hs.length > 1 ? `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
-  html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
-  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
+  const notice = shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
+  const first = withDays && notice && el.querySelector('[role="status"]')?.textContent !== shelfSays;
+  html = withDays ? notice + html : html + notice;
+  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.classList.contains('dayPlay') ? '.dayPlay' : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
+  el.style.maxHeight = '';
+  if (withDays) {
+    if (first) el.scrollTop = 0;
+    const row = el.querySelector('.dayRow'), on = row.querySelector('.on') || row.lastElementChild;
+    if (on) {
+      const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
+      row.scrollLeft += offset - (row.clientWidth - on.offsetWidth) / 2;
+    }
+    // on a short screen the days end under the views and the key, and scroll there
+    const r = el.getBoundingClientRect(), top = Math.min(...['#wbShelf', '#difDays', '#scaleNm'].map(s => $(s).getBoundingClientRect()).filter(b => b.height).map(b => b.top)), floor = Math.max(...['#modes', ...(S.legMini ? ['#legend'] : [])].map(s => $(s).getBoundingClientRect()).map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
+    if (top < floor + 6) el.style.maxHeight = Math.max(60, parseFloat(getComputedStyle(el).height) - (floor + 6 - top)) + 'px';
+    const older = el.querySelector('.dayHeading span'); if (older) older.hidden = row.scrollWidth <= row.clientWidth + 1;   // every day already shows
+  }
 }
-const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); const t = tempsLook(); return t ? t.day : laDay(new Date()); };
+const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : laDay(new Date()); };
 $('#wbShelf').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return; const of = shelfOf;
   if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
-  const iso = b.dataset.day || null; if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
+  if (b.classList.contains('dayPlay')) {
+    if (dayLoop) { stopDayLoop(); shelfUI(); } else startDayLoop();
+    return;
+  }
+  stopDayLoop();
+  const iso = b.dataset.day || null;
+  if (CFG.twentyDays && of === 'temps' && S.ov === 'temp') {
+    shelfSays = '';
+    if (b.dataset.pass) return pickPass(Number(b.dataset.pass));
+    if (iso && navTo && !navHid()) { shelfSays = 'Open Full map for earlier days.'; shelfUI(); return; }
+    await pickDay(of, iso);
+    return;
+  }
+  if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
   await pickDay(of, iso);
 };
 function wbUI() {   // the two buttons, and the tag that says their days differ
   const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off'; $('#lowLeft').classList.toggle('aside', measuring);   // (Go To's big panel puts them away itself: body.navdash)
   const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box === '#wbT' ? '#tempsDay' : '#curDay'); $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); d.hidden = !on;
     if (on) { const h = `${b.firstElementChild.outerHTML}<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
-  const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
-  set('#wbT', t, td, back ? dayWord(td) : 'Latest', td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
+  const td = t ? tempsDayNow() : null, back = S.ov === 'temp' ? dayOn() : null, one = back && dayIdx === PASS_K; $('#wbT').classList.toggle('pass', !!one);   // (its time is longer than a date: set a little closer on the smallest phone)
+  set('#wbT', t, td, one ? passDay(back) : CFG.twentyDays && S.ov === 'temp' ? 'Best guess' : back ? dayWord(td) : 'Latest', one ? fmtClock.format(back.t) : td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
   const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   fcUI();
@@ -4332,14 +5367,15 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
 let fcOpen = false;
 // What the map shows when that isn't now: { txt, sub, hot: marked, back: Now brings it back }. A forecast that has run out, the 24-hour average, yesterday's radar and no radar are never called now
 function fcShown() {
-  const at = (t, sub) => ({ txt: wxWhen(t), sub: sub || (t < Date.now() ? 'Earlier' : 'Forecast'), hot: true, back: !sub }), cur = curShown() !== 'off', back = tempsOn() && S.ov === 'temp' && dayIdx != null && HIST;
+  const at = (t, sub) => ({ txt: wxWhen(t), sub: sub || (t < Date.now() ? 'Earlier' : 'Forecast'), hot: true, back: !sub }), cur = curShown() !== 'off', back = tempsOn() && S.ov === 'temp' && dayOn();
   if (S.mode === 'wind' && W) { const t = W.T[wxFrame()]; if (W.T[W.t.length - 1] < Date.now()) return { ...at(t, 'Old forecast'), back: !!(back || (cur && curSel)) }; if (wxF != null && wxFrame() !== wxNowIdx()) return at(t); }
   if (cur && curSel) return at(curSel.t);
-  if (back) return { txt: lab(HIST.days[dayIdx].day), sub: 'Earlier', hot: true, back: true };
+  if (back) return { txt: dayTag(dayOn()), sub: 'Earlier', hot: true, back: true };
   if (S.mode === 'wind' && W && Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5) return { txt: `From ${fmtWkd.format(Date.parse(W.built))}`, sub: 'Forecast' };   // over 12 hours old: today's wind, as it was forecast then
   const nw = cur && (C || document.body.dataset.ready === '1') ? curNowIs() : null;
   if (nw && (nw.word === 'Latest' || /avg|No radar/.test(nw.two))) return { txt: nw.word === 'Latest' ? `Latest ${nw.two}` : nw.two, sub: 'Currents' };
-  const old = S.ov === 'chl' && tempsOld(); return old ? { txt: `Color ${lab(old)}`, sub: 'Latest' } : null;   // (water color can be days behind)
+  if (S.ov !== 'chl' || !tempsOn() || !colorLook()) return null;   // water color is never called now: it can be days behind, and today's is from one pass or a few
+  const old = tempsOld(), one = old ? null : colorPass(); return one ? { txt: `Color ${hourTxt(one.t + 18e5)}`, sub: one.part ? 'Part today' : 'Today', color: one } : old ? { txt: `Color ${lab(old)}`, sub: 'Latest' } : { txt: 'Color today', sub: chlShare() < 50 ? 'Part of map' : 'Latest' };
 }
 function tempsOld() { const d = tempsOn() && !!D && S.ov !== 'none' ? tempsDayNow() : null; return d && d < laDay(new Date()) ? d : null; }   // the day of the water shown, when that isn't today
 const fcSmall = window.matchMedia ? matchMedia('(max-width: 375px)') : null; if (fcSmall && fcSmall.addEventListener) fcSmall.addEventListener('change', () => fcUI());
@@ -4347,10 +5383,10 @@ function fcUI() {
   const b = $('#btnFc'), at = fcShown(), t = !$('#tempsDay').hidden, c = !$('#curDay').hidden, wind = S.mode === 'wind', none = !t && !c && !wind, old = tempsOld();
   b.classList.toggle('away', !!at && !!at.hot && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || !at.back || fcOpen;
   let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
-  const m = !fcOpen && at && at.hot && fcSmall && fcSmall.matches && at.txt.match(/^(.+?),? (\d+ [AP]M)$/); if (m) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it
-  b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
-  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.sub === 'Latest' ? `water color of ${lab(old)}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
-  $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
+  const m = !fcOpen && at && at.hot && at.txt.match(/^(.+?),? (\d+(:\d+)? [AP]M)$/); if (m && (m[3] || (fcSmall && fcSmall.matches))) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : m[3] ? [`${m[1]} ▴`, m[2]] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it; a satellite pass, whose time has minutes, on every phone
+  b.classList.toggle('pass', !!(m && m[3])); b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
+  b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') : at.color ? `water color of today, ${fmtClock.format(at.color.t)}${at.color.part ? ', on part of the map' : ''}` : at.sub === 'Part of map' ? 'water color of today on part of the map, older on the rest' : at.sub === 'Latest' ? `water color of ${old ? lab(old) : 'today'}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
+  $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcNone').textContent = orNo('wind', 'The wind forecast isn’t loaded yet.'); $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
   // two layers at two times: temperatures and currents, or the wind and the currents
   const td = t ? tempsDayNow() : null, cd = c ? curDayNow() || curNowIs().day || laDay(new Date()) : null, wt = wind && W ? W.T[wxFrame()] : null, ct = curSel ? curSel.t : Date.now(), d = $('#difDays'),
     picked = !!curSel || (wt != null && ((wxF != null && wxFrame() !== wxNowIdx()) || W.T[W.t.length - 1] < Date.now()));   // the wind's hour is compared once one of the two isn't the newest: just after midnight the nearest hour, or the radar, is still yesterday's
@@ -4367,7 +5403,7 @@ function awayLayers() {
   if (cm !== 'off' && curSel) out.push({ k: 'cur', t: `currents ${wxWhen(curSel.t)}`, back: true });
   else if (cm === 'day') out.push({ k: 'cur', t: 'currents 24 h average', quiet: true });
   else if (cm !== 'off' && C) { const n = curNowIs(); if (n.word === 'Latest') out.push({ k: 'cur', t: `currents ${n.day ? lab(n.day) : n.two}, the latest`, quiet: true }); }
-  if (tempsOn() && S.ov === 'temp' && dayIdx != null && HIST) out.push({ k: 'temps', t: `temps ${lab(HIST.days[dayIdx].day)}`, back: true });
+  if (tempsOn() && S.ov === 'temp' && dayOn()) out.push({ k: 'temps', t: `temps ${dayTag(dayOn())}`, back: true });
   return out;
 }
 const wxBarSeen = () => !$('#wxBar').hidden && !(wxLow && wxLow.matches && document.body.classList.contains('navdash'));   // (the smallest phones sideways: app.css takes the hours away there)
@@ -4395,7 +5431,7 @@ function fcShow(on) {
 }
 $('#btnFc').onclick = () => fcShow(!fcOpen);
 $('#fcNow').onclick = async () => {   // everything the map shows, back to now
-  wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
+  stopDayLoop(); wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
   if (dayIdx != null) await pickDay('temps', null); else { dayPick++; apply(); hud(); } $('#btnFc').focus({ preventScroll: true });
 };
 $('#fcWind').onclick = () => { $('#modes [data-mode=wind]').click(); $($('#wxBar').hidden ? '#btnFc' : '#wxPlay').focus({ preventScroll: true }); };   // (each button here goes away as it is pressed: the keyboard goes on to what it opened)
@@ -4414,7 +5450,7 @@ const curNote = () => curShown() === 'off' || !curSel || curDepthOn() ? '' : `<b
 // ---------- the options panel: the view that's on tapped again, or Layers ----------
 function optShow(on, from = $('#btnLayers')) {
   trayShow(false); const el = $('#optPanel'); if (el.hidden === !on) return;
-  if (on) { shelf(null); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); optShow.from = from; }
+  if (on) { shelf(null); credShow(false); mqShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); optShow.from = from; }
   const had = el.contains(document.activeElement); el.hidden = !on; document.body.classList.toggle('opt-open', on); $('#btnLayers').setAttribute('aria-expanded', on);
   viewsPlace(); if (navTo) navDash();   // (the big dash steps aside while Layers is open)
   if (on && navTo && innerHeight <= 480) { wxStop(); wxUI(); }   // held sideways Layers covers the wind's hours, so a forecast that's playing stops
@@ -4434,18 +5470,63 @@ $('#btnAll').onclick = () => { optShow(false); tab('layers'); setSheet('half'); 
 $('#opLive').onclick = () => { optShow(false); liveCard(); };
 const nightNow = () => document.documentElement.classList.contains('night');
 $('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPick !== 'auto' || document.documentElement.classList.contains('autonight') ? (S.dayPick && S.dayPick !== 'auto' ? S.dayPick : 'day') : 'auto'); else { S.dayPick = screenChoice(); screenPick(S.nightRed ? 'nv' : 'night'); } optsUI(); };
+// ---------- Water that matches: its panel, and the card that says what is picked (spec: "Water that matches"; Kyle, Dec 25, 2026) ----------
+// Nothing of it is in the page while CFG.match is off.
+const MQ_T = [50, 80], MQ_FT = [0, 30, 60, 120, 180, 300, 600, 1200, 1800, 3000, 4500, 6000, MQ_DEEP], MQ_C = [['blue', 'Clear blue'], ['mix', 'Blue-green'], ['green', 'Green'], ['dirty', 'Dirty green']], ftSay = f => `${f.toLocaleString('en-US')} ft`;
+const mqSayT = ([a, b]) => a <= 0 ? `${b}°F and cooler` : b >= 99 ? `${a}°F and warmer` : a === b ? `${a}°F` : `${a} to ${b}°F`, mqSayD = ([a, b]) => a <= 0 ? `Shallower than ${ftSay(b)}` : b >= MQ_DEEP ? `Deeper than ${ftSay(a)}` : `${a.toLocaleString('en-US')} to ${ftSay(b)}`;
+const mqSayC = c => { const w = MQ_C.filter(([k]) => c.includes(k)).map(([, n], i) => i ? n.toLowerCase() : n); return w.length > 1 ? `${w.slice(0, -1).join(', ')} or ${w[w.length - 1]}` : w[0]; };
+const mqSay = q => [q.t && mqSayT(q.t), q.d && mqSayD(q.d), q.b && `Within ${MQ_NM} nm of a break`, q.c && q.c.length && mqSayC(q.c)].filter(Boolean);
+let mqMade = false;
+function mqSet(q) { const o = { ...(S.mq || {}), ...q }; for (const k in o) if (!o[k] || (k === 'c' && !o[k].length)) delete o[k]; S.mq = Object.keys(o).length ? o : null; apply(); save(); }
+function mqUI() {
+  if (!CFG.match) return; if (!mqMade) mqMake();
+  if (S.tBand) { S.mq = { ...(S.mq || {}), t: [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] }; S.tBand = false; }   // the old highlight, and a fish's preset, are the temperature pick now
+  $('#mqOpen').hidden = !tempsOn(); const on = mqOn(), q = S.mq || {}, say = mqSay(q); $('#mqCard').hidden = !on; $('#mqOpen').classList.toggle('on', on); $('#mqOpen b').textContent = on ? `${say.length} picked` : 'Off'; if (on) mqSoon(); if (!tempsOn()) mqShow(false);
+  $('#mqCard span').textContent = say.map(s => s.replace(/(\d) (?=nm|ft|to )/g, '$1\u00a0').replace(/to (?=\d)/g, 'to\u00a0')).join(' · ');
+  const ends = (n, a, b) => { const [x, y] = $$(`#mqP input[data-k="${n}"]`); x.value = a; y.value = b; const r = +x.max - +x.min, box = x.parentElement; box.style.setProperty('--a', (a - x.min) / r); box.style.setProperty('--b', (b - x.min) / r); x.style.zIndex = a > (+x.min + +x.max) / 2 ? 2 : 1; };
+  const t = q.t || [0, 99], d = q.d || [0, MQ_DEEP], at = f => MQ_FT.reduce((m, v, i) => Math.abs(v - f) < Math.abs(MQ_FT[m] - f) ? i : m, 0);
+  ends('t', Math.max(MQ_T[0], t[0]), Math.min(MQ_T[1], t[1])); ends('d', at(d[0]), at(d[1])); $('#mqTs').textContent = q.t ? mqSayT(q.t) : 'Any'; $('#mqDs').textContent = q.d ? mqSayD(q.d) : 'Any';
+  $$('#mqP input[data-k="t"]').forEach((e, i) => e.setAttribute('aria-valuetext', `${e.value}°F${+e.value === MQ_T[i] ? (i ? ' and warmer' : ' and cooler') : ''}`)); $$('#mqP input[data-k="d"]').forEach(e => e.setAttribute('aria-valuetext', +e.value === 12 ? 'the deepest' : ftSay(MQ_FT[e.value])));
+  for (const b of $$('#mqP button[data-c], #mqNear')) { const o = b.id ? !!q.b : (q.c || []).includes(b.dataset.c); b.classList.toggle('on', o); b.setAttribute('aria-pressed', o); }
+}
+function mqMake() {
+  mqMade = true; const two = (k, min, max, step, a, b) => `<div class="mqr"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" aria-label="${a}"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" aria-label="${b}"></div>`;
+  $('#opTools').insertAdjacentHTML('beforebegin', '<button type="button" id="mqOpen" aria-haspopup="dialog"><span>Water that matches</span><b></b></button>');
+  $('#topLeft').insertAdjacentHTML('beforeend', '<div id="mqCard" role="group" aria-label="Water that matches" hidden><button type="button" class="mqe" aria-haspopup="dialog"><b>Water that matches</b><span></span><i role="status"></i></button><button type="button" class="mqx">Clear</button></div>');
+  $('#credCard').insertAdjacentHTML('afterend', `<section id="mqP" role="dialog" aria-label="Water that matches" tabindex="-1" hidden><div class="ophead"><b>Water that matches</b><button type="button" class="mqx">Clear</button><button type="button" class="opx" aria-label="Close">×</button></div>
+    <p><span>Temperature</span><b id="mqTs"></b></p>${two('t', MQ_T[0], MQ_T[1], .5, 'Coolest temperature', 'Warmest temperature')}<p><span>Depth</span><b id="mqDs"></b></p>${two('d', 0, 12, 1, 'Shallowest depth', 'Deepest depth')}
+    <p><span>Water color</span></p><div class="optrow">${MQ_C.map(([k, n]) => `<button type="button" data-c="${k}">${n}</button>`).join('')}</div><div class="optrow"><button type="button" id="mqNear">Within ${MQ_NM} nm of a moderate or sharp break</button></div><p class="fine">Water that fits everything you pick keeps its color. The rest turns gray.</p></section>`);
+  $('#mqOpen').onclick = () => mqShow(true); $('#mqCard .mqe').onclick = () => mqShow($('#mqP').hidden); for (const b of $$('.mqx')) b.onclick = () => { const f = b.closest('#mqCard'); S.mq = null; apply(); save(); if (f) $('#btnLayers').focus({ preventScroll: true }); };
+  const P = $('#mqP'); P.querySelector('.opx').onclick = () => mqShow(false); $('#mqNear').onclick = () => mqSet({ b: !(S.mq && S.mq.b) });
+  P.addEventListener('click', e => { const b = e.target.closest('button[data-c]'); if (!b) return; const c = new Set((S.mq && S.mq.c) || []); c.has(b.dataset.c) ? c.delete(b.dataset.c) : c.add(b.dataset.c); mqSet({ c: [...c] }); });
+  let slideT = 0; P.addEventListener('input', e => { const k = e.target.dataset.k; if (!k) return; const [x, y] = $$(`#mqP input[data-k="${k}"]`); if (+x.value > +y.value) (e.target === x ? x.value = y.value : y.value = x.value);   // the ends can meet, not cross
+    const a = +x.value, b = +y.value, all = a === +x.min && b === +x.max, v = all ? null : k === 't' ? [a === +x.min ? 0 : a, b === +x.max ? 99 : b] : a === b ? null : [MQ_FT[a], MQ_FT[b]];
+    if (k === 'd' && a === b && !all) { const up = e.target === x; (up ? x : y).value = up ? a - 1 : b + 1; if (up ? a > 0 : b < 12) v2(k, up ? [MQ_FT[a - 1], MQ_FT[b]] : [MQ_FT[a], MQ_FT[b + 1]]); return; } v2(k, v); });
+  const v2 = (k, v) => { S.mq = { ...(S.mq || {}), [k]: v }; const box = P.querySelectorAll(`input[data-k="${k}"]`)[0].parentElement, [x, y] = box.children, r = +x.max - +x.min; box.style.setProperty('--a', (x.value - x.min) / r); box.style.setProperty('--b', (y.value - x.min) / r); $(k === 't' ? '#mqTs' : '#mqDs').textContent = v ? (k === 't' ? mqSayT(v) : mqSayD(v)) : 'Any'; clearTimeout(slideT); slideT = setTimeout(() => mqSet({}), 120); };
+  $('#tBand').closest('label').hidden = true;
+}
+function mqShow(on) { const p = $('#mqP'); if (!p || p.hidden === !on) return; const had = p.contains(document.activeElement); if (on) { shelf(null); optShow(false); credShow(false); $('#readout').hidden || $('#readout .x').click(); if (innerWidth < 900) setSheet('closed'); } p.hidden = !on; document.body.classList.toggle('opt-open', on);   // (it takes the place of Layers, so what steps aside for one does for the other)
+  if (navTo) navDash(); if (on && navTo && innerHeight <= 480) wxStop(); wxUI(); if (on) p.focus({ preventScroll: true }); else if (had) $('#btnLayers').focus({ preventScroll: true }); }
+// What the card says under the picks, from what is painted on the screen now: nothing matches, or part of the view has no reading to go by
+let mqTT = 0; const mqSoon = () => { if (!mqTT) mqTT = setTimeout(() => { mqTT = 0; mqTell(); }, 160); }; map.on('moveend', () => { if (mqOn()) mqSoon(); });
+function mqCount() { let n = 0, yes = 0, none = 0; const z = water._tileZoom, W = innerWidth, H = innerHeight; for (let y = 10; y < H; y += 20) for (let x = 10; x < W; x += 20) { const ll = map.containerPointToLatLng([x, y]), q = map.project(ll, z), k = `${Math.floor(q.x / 256)}:${Math.floor(q.y / 256)}:${z}`, t = (water._tiles || {})[k], m = t && t.el.mq; if (!m || onLand(ll.lat, ll.lng)) continue; const i = (Math.floor(q.y) & 255) * 256 + (Math.floor(q.x) & 255); n++; yes += m.m[i]; none += m.none[i]; } return { n, yes, none }; }
+function mqTell() { if (!mqMade || !mqOn()) return; const c = mqCount(), q = S.mq, e = $('#mqCard i'); if (!c.n) return; const s = q.b && dayIdx === PASS_K ? 'Near a break is unavailable on a single pass' : q.b && !brkAll.length ? 'No breaks are drawn on this map, so nothing matches' : [!c.yes && 'No water here matches', c.none > c.n * .02 && 'Gray also where there is no reading'].filter(Boolean).join('. '); if (e.textContent !== s) e.textContent = s; }
 // ---------- the credits: one line with the main sources, always on; a tap lists every one ----------
 const creditList = () => Object.keys(map.attributionControl._attributions).filter(k => map.attributionControl._attributions[k] > 0);
-let crKey = '';   // what the credit line was last measured for ('' = not yet, or while it couldn't be seen)
+// Fitted again only when the sources or the room for them change: every move of the map asks, and measuring makes the phone lay out the whole page (up to 5 times)
+let crWas = '';
+const crRO = window.ResizeObserver && new ResizeObserver(() => { crWas = ''; creditsUI(); });   // the line came on screen or changed width, or its lettering did
+if (crRO) for (const e of [$('#credits'), $('#credits .nfn'), $('#crAll')]) crRO.observe(e);
 function creditsUI() {
   const el = $('#crSrc'), t = tempsOn() && S.ov !== 'none', sat = map.hasLayer(satL) || (map.hasLayer(landL) && map.getZoom() >= LAND_Z), esri = sat && !!CFG.esriKey;
   const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && !(D && D.chl && D.chl.s3 === false) && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
-  $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
-  const key = [src, innerWidth, document.documentElement.dataset.sd, document.fonts && document.fonts.status].join('|');   // measured again only when something about it changed: each measure lays the whole page out
-  if (key !== crKey) { for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; } crKey = el.clientWidth ? key : ''; }   // what doesn't fit is one tap away; words a license requires come first
+  if (`${src}` !== crWas) {   // (no size is read before this: innerWidth lays the page out too)
+    if (crRO) crWas = `${src}`; $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
+    for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
+  }
   if (!$('#credCard').hidden) credShow(true);
 }
-let crT = 0; map.on('layeradd layerremove', e => { if (e.layer && e.layer.getAttribution && e.layer.getAttribution()) { clearTimeout(crT); crT = setTimeout(creditsUI, 60); } }); addEventListener('resize', () => creditsUI());
+let crT = 0; map.on('layeradd layerremove', e => { if (e.layer && e.layer.getAttribution && e.layer.getAttribution()) { clearTimeout(crT); crT = setTimeout(creditsUI, 60); } }); addEventListener('resize', () => { crWas = ''; creditsUI(); });
 function credShow(on) {
   const c = $('#credCard'); if (!on && c.hidden) return; $('#crAll').setAttribute('aria-expanded', on);
   if (on) { shelf(null); optShow(false); c.innerHTML = `<div class="ophead"><b>Map credits</b><button type="button" class="opx" aria-label="Close">×</button></div><ul>${creditList().map(a => `<li>${a}</li>`).join('')}</ul><p>Not for navigation.</p>`; } else if (c.contains(document.activeElement)) { c.hidden = true; $('#crAll').focus(); }
@@ -4453,8 +5534,8 @@ function credShow(on) {
 }
 $('#credits').onclick = () => credShow($('#credCard').hidden);
 $('#credCard').onclick = e => { if (e.target.closest('.opx')) credShow(false); };
-function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); } return !!was; }
-map.on('dragstart', () => { optShow(false); credShow(false); });
+function lowClose() { const was = trayOn || shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden || (mqMade && !$('#mqP').hidden); if (was) { shelf(null); optShow(false); credShow(false); mqShow(false); } return !!was; }
+map.on('dragstart', () => { optShow(false); credShow(false); mqShow(false); });
 addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (lowClose()) e.stopPropagation(); else if (fcOpen && document.activeElement && document.activeElement.closest('#lowLeft, #wxBar')) { fcShow(false); $('#btnFc').focus({ preventScroll: true }); e.stopPropagation(); } });
 $('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
@@ -4464,24 +5545,55 @@ $('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); i
 $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
 
-// what a place's name never stands in the list without (Kyle's rule): the protected area it's in and its rule, and Mexican waters
+/* Plan's Spots (spec: "Six interface improvements", part 6; Kyle, Dec 23): a row is one big button that shows the spot on the map, and Go to beside it.
+   A place in Mexican waters or a protected area never stands here without its note, and a closed or unconfirmed one says why and leaves Go to out.
+   Run times are the straight line at the boat's own speed; a place inside a bay is farther by water, and says so. Tests: tools/test_spots_page.py */
 const areaRules = ll => { const all = areasAt(ll), no = all.find(a => a.noTake); return no ? [no, ...all.filter(a => /closure/i.test(a.type))] : all; };   // where areas overlap each has a rule: no fishing makes a limited take moot, but not a closure's no entry
-const spotNote = ll => [...areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}${a.rule.endsWith('.') ? '' : '.'}`), inMexico(ll) ? `${MX_PERMIT}.` : ''].filter(Boolean).map(t => `<small class="spnote">${esc(t)}</small>`).join('');
+const spotNote = (ll, off) => {
+  const notes = areaRules(ll).map(a => `Inside ${a.name}: ${a.rule}`);
+  if (inGroundfishArea(ll)) {
+    if (off && GEA_TARGETS.has(areaFish())) notes.unshift(off.why);
+    else notes.push(geaCaution);
+  }
+  if (off) notes[0] = `${off.word} · ${notes[0] || off.why}`;
+  if (inMexico(ll)) notes.push(MX_PERMIT);
+  return notes.map(t => /[.!?]$/.test(t) ? t : t + '.');
+};
+function spotWater(s, t, tt) {   // today's two maps meet in the strip blended by withBaja
+  if (t == null || !BT || s.lat > BT.top) return '';
+  const main = tt.chart(s.lat, s.lon) != null;
+  if (main && (s.lat >= G.lat0 + SEAM || BT.f(s.lat, s.lon) == null)) return '';
+  const date = day => day ? lab(day) : 'date unknown';
+  return main && s.lat > G.lat0 ? `Water: chart ${date(tempsLook()?.day)} and Baja ${date(BT.day)}` : `Water: Baja ${date(BT.day)}`;
+}
+const spotCurrents = new Map();
+function spotCurrent(s) {
+  if (bayAt(s.lat, s.lon)) return 'Bay: tide sets the flow';
+  if (!C && !BC) return '';
+  const cd = curDesc(curAt(s.lat, s.lon, 'now'));
+  return cd ? `Current ${curShort(cd)}` : '';
+}
 function renderSpots() {
+  const focused = document.activeElement?.closest('#spotList button');
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
-  const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (bayAt(s.lat, s.lon)) return ' · Bay: tide sets the flow'; if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };   // Dec 15 review: the radar reads the ocean, not a bay
-  const off = s => areaIssue(L.latLng(s.lat, s.lon), areaFish());
-  $('#spotList').innerHTML = rows.map(({ s, d, t }) => ({ s, d, t, o: off(s) })).map(({ s, d, t, o }) => `<li${o ? ' class="spot-off"' : ''}><span class="t">${esc(s.n)}<small>${o ? `<b>${o.word}</b> · ` : ''}${spotDep(s) ? esc(spotDep(s)) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small>${spotNote(L.latLng(s.lat, s.lon))}</span>
-    <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button>${o ? '' : `<button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button>`}</li>`).join('');
+  const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, ll: L.latLng(s.lat, s.lon), t: tt ? tt(s.lat, s.lon) : null })).map(r => ({ ...r, d: pp ? nmBetween(pp, r.ll) : 0 })).sort((a, b) => a.d - b.d);
+  spotCurrents.clear();
+  $('#spotList').innerHTML = rows.map(({ s, ll, d, t }) => { const o = areaIssue(ll, areaFish()), dep = spotDep(s), far = bayAt(s.lat, s.lon) ? ' · by water it’s farther' : '';
+    const current = spotCurrent(s);
+    spotCurrents.set(s, current);
+    const lines = [pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
+    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o || !MPAS ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
   spotsNote(rows.length);
+  if (focused) (document.getElementById(focused.id) || document.getElementById('spot-view-' + focused.dataset.nav))?.focus();
 }
 function spotsNote(n = visibleSpots().length) {
   const port = SP.ports[S.port], t = tempsLook();
-  $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}.${t ? ` Temperatures are from ${t.words}.` : ''}${MPAS ? '' : ' The reserve map hasn’t loaded, so these spots aren’t checked against the reserves.'}` : '';
+  $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}. Tap one to see it on the map.${t ? ` ${BT ? 'Main chart temperatures' : 'Temperatures'} are from ${t.words}.` : noSea() ? ` ${noSea()}.` : ''} Run times are at ${S.speed || 20} kn in a straight line.${MPAS ? '' : ' The reserve map hasn’t loaded, so these spots aren’t checked against the reserves.'}` : '';
 }
-$('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'); if (n) { const s = SP.spots.find(x => x.id === n.dataset.nav); if (s) startNav(L.latLng(s.lat, s.lon), s.s); return; }
-  const b = e.target.closest('button[data-spot]'); if (!b) return; const s = SP.spots.find(x => x.id === b.dataset.spot);
+$('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'), b = n || e.target.closest('button[data-spot]'), s = b && SP.spots.find(x => x.id === (n ? n.dataset.nav : b.dataset.spot)); if (!s) return;
+  if (n && (!MPAS || areaIssue(L.latLng(s.lat, s.lon), areaFish()))) { renderSpots(); return; }
+  homeHook('show', 'map');   // a step of its own, so Back returns to the list
+  if (n) { startNav(L.latLng(s.lat, s.lon), s.s); return; }
   map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s); sheet(false); });
 
 // ---------- today: tides, sun and moon ----------
@@ -4505,6 +5617,46 @@ function moon(date) {   // mean lunar phase: good to about half a day
   const toFull = ((.5 - p + 1) % 1) * syn, toNew = ((1 - p) % 1) * syn;
   return { lit, name, toFull, toNew };
 }
+// The tide file (data/tides.json, made by pipeline/tides.py): every station's highs and lows from 2 days back to 120 days ahead, the same file for everyone.
+// A prediction doesn't change, so the copy on the phone is good for every day in it, with no signal too. It is asked for at most once a day, and it is the
+// app's own: no other site's gate or plan is asked about it. A file that is missing, damaged, slow or nearly used up is passed over, and NOAA is asked as before.
+// The phone's copy has a small database of its own, and only a file that was read through goes in: the day's data that sw.js and native.js keep is only known to be
+// JSON, and the iPhone app's pages can't use the browser's cache
+const BOOK = 'data/tides.json', BOOK_AGAIN = 20 * 36e5, BOOK_RETRY = 6e5, BOOK_WAIT = 5000, BOOK_LEFT = 7 * 864e5, BOOK_GAP = 18 * 60;   // the longest minutes between a high and a low (17.2 hours in NOAA's tables; pipeline/tides.py has the same)
+let tideBook = null, bookIn = 0, bookKept = null, bookGet = null, bookFrom = 0, bookTried = 0;
+function readBook(j) {   // { built, st: Map(station: { from, to, ev: [[ms, feet, high or not]] }) }, or null when anything in it can't be right
+  try { if (j.v !== 1 || !Number.isFinite(Date.parse(j.built))) return null; const st = new Map();
+    for (const [id, [a, b, first, d]] of Object.entries(j.st)) { let t = a; const ev = []; if (![a, b].every(Number.isInteger) || !(first === 0 || first === 1) || !Array.isArray(d) || !d.length || d.length % 2) return null;
+      for (let i = 0; i < d.length; i += 2) { if (!Number.isInteger(d[i]) || !Number.isInteger(d[i + 1]) || d[i] < (i ? 1 : 0) || d[i] > BOOK_GAP || d[i + 1] < -1e4 || d[i + 1] > 3e4) return null; t += d[i]; ev.push([t * 6e4, d[i + 1] / 1000, i / 2 % 2 === first ? 0 : 1]); }
+      if (b < t || b - t > BOOK_GAP) return null; st.set(id, { from: a * 6e4, to: b * 6e4, ev }); }
+    return st.size ? { built: Date.parse(j.built), to: Math.min(...[...st.values()].map(x => x.to)), st } : null; } catch (e) { return null; }
+}
+const bookStore = (mode, ms, fn) => new Promise((res, rej) => { const h = setTimeout(() => rej(new Error('no answer')), ms), r = indexedDB.open('sfc-tides', 1); r.onupgradeneeded = () => r.result.createObjectStore('book'); r.onerror = () => rej(r.error);
+  r.onsuccess = () => { const db = r.result, end = (f, v) => { clearTimeout(h); db.close(); f(v); }; try { const tx = db.transaction('book', mode), q = fn(tx.objectStore('book')); tx.oncomplete = () => end(res, q.result); tx.onabort = () => end(rej, tx.error); } catch (e) { end(rej, e); } }; });
+async function bookAsk() {   // the newer one from the site. It goes on after the wait below is over, and serves the next time
+  const ctl = new AbortController(), stop = setTimeout(() => ctl.abort(), 9e4);
+  try { const r = await fetch(BOOK, { cache: 'no-cache', signal: ctl.signal }); if (!r.ok) throw new Error(`HTTP ${r.status}`); const text = await r.text(), b = readBook(JSON.parse(text)); if (!b) throw new Error('not a tide file');
+    if (tideBook && b.built < tideBook.built) return;   // an old copy on its way
+    tideBook = b; if (r.headers.get('X-SFC-Saved') == null) store.set('bookAt', Date.now());
+    bookStore('readwrite', 2e4, s => s.put(text, 'tides')).then(() => { bookIn = b.built; }, e => console.warn('tides.json not kept', e.message));   // bookIn: that one is on the phone for good. With no room it isn't, and nobody is told that it is. (Nobody waits for the writing)
+  } catch (e) { console.warn('tides.json', e.message); } finally { clearTimeout(stop); }
+}
+async function bookReady() {   // the copy on the phone first; the site's when there is none or a day has gone by. Nobody waits over 5 seconds for it, or at all while the copy here will do
+  await (bookKept || (bookKept = bookStore('readonly', 2000, s => s.get('tides')).then(x => { const b = x ? readBook(JSON.parse(x)) : null; if (b) { bookIn = b.built; if (!tideBook) tideBook = b; } }).catch(() => { /* none kept */ })));
+  const now = Date.now(), age = now - store.get('bookAt', 0), will = () => tideBook && tideBook.to > now + BOOK_LEFT;
+  if (!bookGet && navigator.onLine !== false && (!tideBook || age < 0 || age > BOOK_AGAIN) && Math.abs(now - bookTried) > BOOK_RETRY) { bookFrom = bookTried = now; bookGet = bookAsk().finally(() => { bookGet = null; }); }
+  if (bookGet && !will()) await Promise.race([bookGet, new Promise(ok => setTimeout(ok, Math.max(0, bookFrom + BOOK_WAIT - now)))]);
+}
+// a station's highs and lows from a to b (ms). last: NOAA couldn't be reached either, so a file with under 7 days left will do, and as much of the time as it has.
+// when: one time is asked about, so a file that begins after a will do if it has a tide before that time
+function bookTides(id, a, b, last, when) {
+  const t = tideBook && tideBook.st.get(id); if (!t || (t.from > a && !(t.ev[0][0] <= when)) || (last ? t.to < Date.now() : t.to < b || t.to < Date.now() + BOOK_LEFT)) return null;
+  const ev = t.ev.filter(e => e[0] >= a && e[0] <= b); return ev.length > 1 ? ev : null;
+}
+function bookDays(id, day, last) {   // four Pacific days from `day`, as tideData. The hours are the clock's own on the days it changes, as in NOAA's list
+  const a = Date.parse(day) + 7 * 36e5, ev = bookTides(id, a, a + 97 * 36e5, last), end = dayFrom(day, 3);
+  return ev && ev.map(e => { const d = new Date(e[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: e[1], h: !!e[2], utc: e[0] }; }).filter(q => q.t.slice(0, 10) >= day && q.t.slice(0, 10) <= end);
+}
 let tideData = null, tideErr = '', tideFor = '', tideRequest = 0, harborTideCached = false;
 const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || null); };   // spots.json "tide" (null: none near)
 // Every saved table for this station that joins up with the one covering today, as one list (the harbor's own, and the ones the plan and the log keep, which are in UTC):
@@ -4515,19 +5667,25 @@ function tideRun(id) {
     for (let i = 0; i < localStorage.length; i++) { const m = /^sfc\.((tide|tg)\.(.+)\.(\d{4})(\d\d)(\d\d))$/.exec(localStorage.key(i) || ''); if (!m || m[3] !== id) continue;
       const c = store.get(m[1], null), from = `${m[4]}-${m[5]}-${m[6]}`, own = m[2] === 'tide'; if (!Array.isArray(c) || !c.length || !Number.isFinite(Date.parse(from))) continue;
       const data = own ? c.filter(q => q && typeof q.h === 'boolean' && Number.isFinite(q.v) && typeof q.t === 'string')
-        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2] }; });
+        : c.filter(q => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])).map(q => { const d = new Date(q[0]), p = laParts(d); return { t: `${laDay(d)} ${String(+p.hour % 24).padStart(2, '0')}:${p.minute}`, v: q[1], h: !!q[2], utc: q[0] }; });
       if (data.length) sets.push({ from, to: dayFrom(from, own ? 3 : 2), data }); }
   } catch (e) { return null; }
   for (const x of sets.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0)) {
     if (!run || x.from > dayFrom(run.to, 1)) { if (run && run.to >= today) break; run = { from: x.from, to: x.to, data: x.data.slice() }; continue; }
     const at = q => Date.parse(`${q.t.replace(' ', 'T')}Z`);
-    for (const q of x.data) if (!run.data.some(o => o.h === q.h && Math.abs(at(o) - at(q)) < 30 * 6e4)) run.data.push(q);
+    for (const q of x.data) {
+      const i = run.data.findIndex(o => o.h === q.h && Math.abs(at(o) - at(q)) < 30 * 6e4);
+      if (i < 0) run.data.push(q);
+      else if (Number.isFinite(q.utc) && at(run.data[i]) === at(q)) run.data[i] = { ...run.data[i], utc: q.utc };
+    }
     if (x.to > run.to) run.to = x.to;
   }
   if (!run || run.from > today || run.to < today) return null;
   run.data.sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0); return run;
 }
-const tideDays = id => { const run = tideRun(id), n = run ? Math.round((Date.parse(run.to) - Date.parse(laDay(new Date()))) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
+const tideDays = id => { const b = tideBook && bookIn >= tideBook.built ? tideBook.st.get(id) : null, today = laDay(new Date()), last = b ? b.to - 864e5 : 0, run = tideRun(id), end = [b ? laDay(new Date(last)) : '', run ? run.to : ''].sort()[1];   // last: in the file's last whole day
+  if (b && end > today && !(run && run.to >= end)) return `through ${fmtWkd.format(last)}, ${fmtMonDay.format(last)}`;
+  const n = end ? Math.round((Date.parse(end) - Date.parse(today)) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
 let tideGot = '', tideOut = false;   // the table asked for that is in, and whether one is on its way
 const tideDue = () => !!tideFor && !tideFor.endsWith(laDay(new Date(Date.now() - 864e5)).replace(/-/g, ''));   // the harbor's table isn't today's: the whole date, not the day of the month (a month asleep)
 async function loadTides() {
@@ -4542,29 +5700,36 @@ async function loadTides() {
   }
   let data = store.get(key, null);
   if (!Array.isArray(data) || !data.length || data.some(q => !q || typeof q.h !== 'boolean' || !Number.isFinite(q.v) || typeof q.t !== 'string')) data=null;
-  let fromCache = !!data;
+  let fromCache = !!data; const book = bookReady(), day = `${y.year}-${y.month}-${y.day}`;   // (asked for when the day's table is here already too: the file is for the days to come)
   if (!data) {
-    try { tideOut = true;
-      const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
+    try { tideOut = true; await book; if (request !== tideRequest || tideFor !== key) return;
+      data = bookDays(st[0], day);
+      if (!data) { const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
       const response = await fetch(url);
-      if (!response.ok) throw new Error('prediction service unavailable');
+      if (!response.ok) { tideTold(response.status); throw new Error('prediction service unavailable'); }
       const j = await response.json();
       // A late station response must not evict a newer harbor's saved predictions.
       if (request !== tideRequest || tideFor !== key) return;
       if (!j.predictions) throw new Error(j.error && j.error.message ? j.error.message : 'no predictions');
-      data = j.predictions.filter(q=>q && ['H','L'].includes(q.type) && typeof q.t==='string' &&
-        (typeof q.v==='number'||(typeof q.v==='string'&&q.v.trim())) && Number.isFinite(+q.v))
+      data = j.predictions.filter(tideGood)
         .map(q => ({ t: q.t, v: +q.v, h: q.type === 'H' }));
-      if (!data.length) {data=null; throw new Error('no valid predictions');}
+      if (!data.length) {data=null; throw new Error('no valid predictions');} }
       for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tide.') && k !== 'sfc.' + key) localStorage.removeItem(k); }
       store.set(key, data);
       tideGot = key;
-    } catch (e) { if (request !== tideRequest) return; const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; } else tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
+    } catch (e) { if (request !== tideRequest) return; const run = tideRun(st[0]); if (run) { data = run.data; fromCache = true; } else if ((data = bookDays(st[0], day, true))) fromCache = true; else tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
     finally { if (request === tideRequest) tideOut = false; }
   } else { tideGot = key; tideOut = false; }
   if (request !== tideRequest || tideFor !== key) return;
   harborTideCached = fromCache;
-  tideData = data; renderTides(); homeHook('draw'); if (!$('#p-today').hidden) renderBoat();   // (its list says the days the tides cover)
+  // A harbor row has Pacific text only. Carry over the instant of an exact matching event at this station.
+  // A log or trip can add a UTC table without changing the selected harbor.
+  const events = tideRun(st[0])?.data || tideData;
+  tideData = data && data.map(q => {
+    const match = events && events.find(o => o.h === q.h && o.t.slice(0, 16) === q.t.slice(0, 16) && Number.isFinite(o.utc));
+    return match ? { ...q, utc: match.utc } : q;
+  });
+  renderTides(); homeHook('draw'); if (!$('#p-today').hidden) renderBoat();   // (its list says the days the tides cover)
 }
 function renderTides() {
   const port = SP.ports[S.port], st = tideStation(); if (!port) return;
@@ -4599,9 +5764,11 @@ function renderTides() {
   }
   svg += `<line class="tc-now" x1="${X(nowMin).toFixed(1)}" x2="${X(nowMin).toFixed(1)}" y1="2" y2="${H - bot}"/></svg>`;
   $('#tideChart').innerHTML = svg;
-  const upcoming = ev.filter(e => e.x >= nowMin - 120).slice(0, 6);
+  // Plan and Log tables retain the instant, even when two Pacific hours read alike.
+  const away = e => Number.isFinite(e.utc) ? Math.floor(e.utc / 60000) - Math.floor(+now / 60000) : e.x - nowMin;
+  const upcoming = ev.filter(e => away(e) >= -120).slice(0, 6);
   const dayName = e => { const k = dayIdx(e.t); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : WEEKDAY[new Date(Date.parse(e.t.slice(0, 10)) + 43200000).getUTCDay()]; };
-  $('#tideList').innerHTML = upcoming.map(e => `<li class="${e.x < nowMin ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
+  $('#tideList').innerHTML = upcoming.map(e => `<li class="${away(e) < 0 ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
   $('#tideNote').textContent = (harborTideCached ? 'Saved · ' : '') + `NOAA tide predictions for ${st[1]} (station ${st[0]}), feet above mean lower low water. Shading marks first and last light. Times are Pacific.`;
 }
 setInterval(() => { if (!$('#p-today').hidden) renderTides(); }, 300000);
@@ -4625,6 +5792,14 @@ function renderToday() {
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
 const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
 const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
+// Baja's own map on screen: its day and age for the label at the top, by the chart's rules (tempsLook), or null (Dec 26, 2026: the label kept the chart's day down there)
+const southLook = () => {
+  if (dayIdx != null || !tempsOn() || S.ov !== 'temp' || !bajaView()) return null;
+  const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
+  return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
+};
+let stSouth = '';   // what paintStamp last wrote for Baja
+const southSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
@@ -4644,17 +5819,34 @@ const liveOk = o => Date.now() - o.t <= OBS_OLD_MS && o.t - Date.now() <= OBS_AH
 const obsAgeH = t => t && !obsAhead(t) ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
 const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
   return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
+// Record the accepted build once. A later adjustment to the phone clock
+// must not demote a known file below a cached copy from an earlier hour.
+let stationRequest = 0, displayedRequest = 0, displayedBuild = -Infinity;
+function stationBuild(file) {
+  const t = Date.parse(file?.built);
+  return t <= Date.now() + OBS_AHEAD_MS ? t : -Infinity;
+}
 async function loadNow() {
+  const request = ++stationRequest;
+  let changed = false;
   nowPending++;
   homeHook('draw');
   try {
-    const r = await fetch('data/now.json', { cache: 'no-cache' });
+    const r = await sea('now', { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
     const data = await r.json();
-    if (Array.isArray(data?.stations)) { NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null; }
+    // A late reply or a saved copy can predate the readings already on screen.
+    // Compare file times first. For ties (including undated pairs) keep the later request.
+    const incoming = stationBuild(data);
+    if (Array.isArray(data?.stations) && (incoming > displayedBuild || (incoming === displayedBuild && request > displayedRequest))) {
+      NOW = data; nowSaved = r.headers.get('X-SFC-Saved') != null;
+      displayedRequest = request; displayedBuild = incoming;
+      changed = true;
+    }
   } catch (e) { /* the last ones stay, with their age as it is now */ }
   finally { nowPending--; nowTried = true; }
   renderNow();
+  if (changed && wxLiveOn()) drawWx();   // a pier marker may already be showing the previous buoy file
 }
 const harborPoint = (nm = 1.5, port = SP.ports[S.port]) => { if (!port) return null; const r = nm / 60, a = (port.out ?? 240) * Math.PI / 180;   // out: the harbor's way to open water (spots.json)
   return L.latLng(+(port.lat + r * Math.cos(a)).toFixed(4), +(port.lon + r * Math.sin(a) / Math.cos(port.lat * Math.PI / 180)).toFixed(4)); };
@@ -4700,74 +5892,180 @@ const fcMem = {}, fcSaved = key => { const m = fcMem[key], s = store.get(key, nu
 const FC_SAY_H = 12, FC_GONE_H = 18, fcTime = t => t > 0 && t - Date.now() <= 36e5 ? t : 0;
 const fcMade = f => fcTime(!f ? 0 : f.src === 'grid' ? f.made : issuedMs(f.updated, f.at));
 const fcMadeH = f => { const t = fcMade(f); return t ? Math.max(0, (Date.now() - t) / 36e5) : Infinity; };
-const fcKept = f => f.src !== 'grid' && !(Date.now() - f.at < 12 * 36e5);   // fetched over 12 hours ago: as before, it isn't shown, whatever its own time
+const fcReceiptEnd = f => f.src === 'grid' ? Infinity : Number(f.at) + 12 * 36e5;
+const fcKept = f => !(Date.now() < fcReceiptEnd(f));
 const fcNewest = f => under(f.src === 'grid' ? windOkAt : f.at, 36e5);   // asked for within the hour: there is no newer one to load
-const fcNow = f => !!f && Array.isArray(f.wind) && fcMadeH(f) <= FC_GONE_H && !fcKept(f);   // may be shown as the wind now
+const fcNow = f => windSnapshot(f).current;
 const under = (at, ms) => { const h = Date.now() - at; return h >= 0 && h < ms; };   // (a time ahead of the clock: the phone's clock was set back since, so it's no proof of anything)
 let fcOn = '';   // whose forecast the 48-hour strip is about
+const forecastKey = port => { const p = harborPoint(3, port); return p && `fc.${p.lat},${p.lng}`; };
+const gridChecks = new Map();
+async function forecastGrid(p, still, take) {   // the harbor's forecast page; its saved address is looked up again when it's over 30 days old, not found or has no wind in it, at most once an hour
+  const pos = `${p.lat},${p.lng}`, key = 'fcgrid.' + pos, date = 'fcgridAt.' + pos, check = 'fcgridCheck.' + pos;
+  const valid = u => typeof u === 'string' && u.startsWith('https://api.weather.gov/gridpoints/');
+  const saved = store.get(key), at = store.get(date), now = Date.now();
+  let grid = valid(saved) ? saved : null, looked = false;
+  async function lookup() {
+    if (looked || !still() || nwsPaused()) return null;
+    looked = true;
+    if (grid) {
+      const last = gridChecks.get(pos) ?? store.get(check);
+      if (Number.isFinite(last) && now >= last && now - last < 3600e3) return null;
+      gridChecks.set(pos, now); store.set(check, now);
+    }
+    const pt = await getJSON('https://api.weather.gov/points/' + pos, NWS_H);
+    const url = pt?.properties?.forecastGridData;
+    if (!still() || !valid(url)) return null;
+    if (!take(key)) return store.get(key) || url;   // a newer request's address came first
+    if (store.set(key, url)) store.set(date, Date.now());
+    return url;
+  }
+  if (!grid || !Number.isFinite(at) || at > now || now - at > 30 * 864e5) {
+    grid = await lookup().catch(() => null) || grid;
+  }
+  while (grid && still()) {
+    try {
+      const pr = (await getJSON(grid, NWS_H))?.properties;
+      if (Array.isArray(pr?.windSpeed?.values) && pr.windSpeed.values.some(v => Number.isFinite(v?.value))) return pr;
+    } catch (e) {
+      if (!(e.status >= 400 && e.status < 500) || e.status === 403 || e.status === 429) throw e;
+    }
+    const next = await lookup();
+    if (!next || next === grid) break;
+    grid = next;
+  }
+  throw new Error('No wind forecast');
+}
 async function loadForecast(force, port = SP.ports[S.port]) {
   const p = harborPoint(3, port); if (!port || !p) return;
-  // Trip-only requests may populate their own cache, never Today's forecast or its freshness indicator.
+  const key = forecastKey(port), cached = fcSaved(key), here = () => key === forecastKey(SP.ports[S.port]);
+  const turned = here() && fcOn !== key; if (turned) fcOn = key;
+  // Trip-only requests populate their own cache. A new harbor list can have the same positions.
   const publish = data => {
     if (store.set(key, data)) delete fcMem[key]; else fcMem[key] = data;
-    if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
+    if (!here()) { if (lastPlan && forecastKey(lastPlan.port) === key) planNewer(); return data; }
     fcTried = key; fcOkAt = port.mx ? windOkAt : Date.now();   // (Mexico's comes from the wind map: checked when that was)
     renderForecast(data); planDaysUI(); planNewer();
+    return data;
   };
-  const key = `fc.${p.lat},${p.lng}`, cached = fcSaved(key), turned = port === SP.ports[S.port] && fcOn !== key; if (turned) fcOn = key;
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
     const g = wxAsForecast(p);
     // fixes-data (Dec 14): saved with the wind map's own build time as both at and made (never Date.now()), so Home, the Plans page and the
     // Plan all see how old this copy really is; a wind map with no build time counts as old
     const made = W && Date.parse(W.built) || 0;
-    if (g) { const data = { at: made, made, src: 'grid', updated: W.built, ...g }; publish(data); }
-    else if (port !== SP.ports[S.port]) return;
+    if (g) { const data = publish({ at: made, made, src: 'grid', updated: W.built, ...g }); if (here()) renderMarine(); return data; }
+    else if (!here()) return;
     else if (cached && cached.src === 'grid') renderForecast(cached, true);
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
-    if (port === SP.ports[S.port]) renderMarine(); return;
+    if (here()) renderMarine(); return;
   }
-  if (cached && !force && under(cached.at, 3600e3)) { if (port === SP.ports[S.port]) renderForecast(cached); return; }   // (Refresh always forces, so this never counts as checked)
+  if (cached && !force && under(cached.at, 3600e3)) { if (here()) renderForecast(cached, nwsPaused()); return; }   // (a request that is out draws its own answer)
   if (turned) { if (cached) renderForecast(cached); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Loading the NWS forecast…'; } }   // never the last harbor's wind while this one's is on its way
-  const ctl = new AbortController(), give = setTimeout(() => ctl.abort(), 20e3);   // no whole answer in 20 s: the same as none
-  try {
-    const gk = `fcgrid.${p.lat},${p.lng}`; let grid = store.get(gk, null), ans = null;
-    const H = { headers: { Accept: 'application/geo+json' }, signal: ctl.signal };
-    if (grid) { ans = await fetch(grid, H); if (ans.status === 404 || ans.status === 410) grid = null; }   // the Weather Service moves these addresses now and then: looked up again, once
-    if (!grid) { const pt = await fetch(`https://api.weather.gov/points/${p.lat},${p.lng}`, H).then(r => r.json()); grid = pt.properties.forecastGridData; store.set(gk, grid); ans = await fetch(grid, H); }
-    const pr = (await ans.json()).properties;
-    const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
-    const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
-    publish(data);
-  } catch (e) { if (port !== SP.ports[S.port]) return; fcTried = key; homeHook('draw'); if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } } finally { clearTimeout(give); }
+  return weatherAsk(key, async ({ still, take, last }) => {
+    const kept = () => {   // no new one: what's saved, or that there's none
+      if (!last() || !here()) return;
+      const copy = fcSaved(key); fcTried = key; homeHook('draw');   // (read now: an answer to an earlier request can have come in meanwhile)
+      if (copy) renderForecast(copy, true);
+      else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; }
+    };
+    const give = setTimeout(kept, 20e3);   // no whole answer in 20 s: the screens say so. One that still comes counts
+    try {
+      const pr = await forecastGrid(p, still, take);
+      const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
+      const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
+      if (data.wind.some(([t, duration, speed]) => Number.isFinite(t) && duration > 0 && Number.isFinite(speed))) return take() ? publish(data) : undefined;
+    } catch (e) { /* use the saved forecast */ } finally { clearTimeout(give); }
+    kept();
+  });
 }
 // the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
-let windAsk = null, fcStale = false;
+let fcStale = false;
 function freshWind(card) {
   const port = SP.ports[S.port], from = !card && lastPlan && Date.now() < lastPlan.fresh?.end && lastPlan.port !== port ? lastPlan.port : null; if (!port) return Promise.resolve();   // from: an open plan's own harbor, when it isn't Home's
-  return windAsk || (windAsk = Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ }).finally(() => { windAsk = null; }));
+  return Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ });
 }
+// Wind summary and open strip share one clock reading, including each strict age cutoff.
+function windSnapshot(f) {
+  const now = Date.now(), made = fcMade(f);
+  const hours = made ? Math.max(0, (now - made) / 36e5) : Infinity;
+  const receiptEnd = f ? fcReceiptEnd(f) : Infinity;
+  const current = !!f && Array.isArray(f.wind) && hours <= FC_GONE_H && now < receiptEnd;
+  const expires = Math.min(receiptEnd, made + FC_GONE_H * 36e5 + 1);
+  return { f, now, current, hours, expires };
+}
+let fcClockDue = () => false;
 function renderForecast(f, stale) {
-  const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
+  if (!SP.ports[S.port]) return;
+  fcStale = !!stale;
+  paintForecast(windSnapshot(f));
   homeHook('draw');
-  const at = (s, t) => { for (const v of s || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };   // (the wind map's copy has no swell series)
-  const t0 = Math.ceil(Date.now() / 10800e3) * 10800e3, cols = [];
-  for (let t = t0; t < t0 + 48 * 3600e3; t += 10800e3) {
-    const kmh = at(f.wind, t), g = at(f.gust, t), d = at(f.dir, t), w = at(f.wave, t), sw = at(f.swell, t), per = at(f.per, t);
-    if (kmh == null && w == null) continue;
-    const kn = kmh == null ? null : kmh / 1.852, p = laParts(new Date(t)), h = +p.hour;
-    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = h < 3 || !cols.length ? WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] : '';   // (the first one too, whatever its hour)
-    const cls = kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
+}
+// The open card can paint from its own snapshot without scheduling another Home redraw.
+function paintForecast({ f, now, current, hours }) {
+  // The card timer may fire before the regular tick notices a pause in another tab.
+  const port = SP.ports[S.port], stale = fcStale || (f.src !== 'grid' && nwsPaused());
+  if (!port) return Infinity;
+  const series = [f.wind, f.gust, f.dir, f.wave, f.per].map(s => s || []);
+  const readings = t => series.map(s => s.find(([start, dur]) => start <= t && t < start + dur)?.[2] ?? null);
+  const step = 10800e3, span = 48 * 3600e3, t0 = Math.ceil(now / step) * step, cols = [];
+  const knots = v => Math.round(v / 1.852), feet = v => (v * 3.28084).toFixed(0);
+  let lastDay = '';
+  for (let t = t0; t < t0 + span; t += step) {
+    const [kmh, g, d, w, per] = readings(t);
+    if (kmh == null && g == null && w == null) continue;
+    const p = laParts(new Date(t)), h = +p.hour, date = `${p.year}-${p.month}-${p.day}`;
+    const lab = `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`, day = date !== lastDay ? fmtWkd.format(t) : '';
+    lastDay = date;
+    const cls = wcls(kmh == null ? null : kmh / 1.852);
     cols.push(`<div class="fc ${day && cols.length ? 'day' : ''}"><div class="fd">${day || '&nbsp;'}</div><div class="ft">${lab}</div>
-      <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kn != null ? Math.round(kn) : '–'}</div>
-      <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
+      <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kmh != null ? knots(kmh) : '–'}</div>
+      <div class="fg">${g != null ? `g${knots(g)}` : '&nbsp;'}</div><div class="fv">${w != null ? feet(w) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
-  $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
+  const strip = $('#fcStrip'), left = strip.scrollLeft;
+  strip.innerHTML = cols.length ? `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}` : '';
+  if (left) strip.scrollLeft = left;
+
+  // Read each series at the same instant. Split at every change so a range never combines values from different times.
+  const edges = [...new Set(series.flatMap(s => s.flatMap(([start, dur]) =>
+    dur > 0 && Number.isFinite(start) && Number.isFinite(start + dur) ? [start, start + dur] : [])))].sort((a, b) => a - b);
+  const intervals = [];
+  for (let i = 1; i < edges.length; i++) {
+    const start = edges[i - 1], end = edges[i], values = readings(start);
+    if (values[0] == null && values[1] == null && values[3] == null) continue;
+    const prev = intervals[intervals.length - 1];
+    if (prev && prev.end === start && values.every((v, j) => v === prev.values[j])) prev.end = end;
+    else intervals.push({ start, end, values });
+  }
+  const describe = ([kmh, g, d, w, per]) => [
+    kmh != null && `${knots(kmh)} kn${d != null ? ` from ${fromDir(d)}` : ''}`,
+    g != null && `gusts ${knots(g)} kn`, w != null && `seas ${feet(w)} ft`,
+    per != null && `${w == null ? 'wave period ' : ''}${Math.round(per)} s`,
+  ].filter(Boolean).join(' · ');
+  const zonedClock = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  const clock = (t, day) => `${day ? fmtWkd.format(t) + ' ' : ''}${zonedClock.format(t)}`;
+  const active = intervals.find(({ start, end }) => start <= now && now < end);
+  // The visible clock can cross a range, a freshness limit, or the instant just after a sample within one hour.
+  const next = active?.end ?? intervals.find(({ start }) => start > now)?.start ?? Infinity;
+  const ageLabel = age => age > FC_SAY_H ? `This forecast is ${hrsOld(age)}.<br>` : '';
+  const age = ageLabel(hours);
+  fcClockDue = t => port === SP.ports[S.port] && (t < now || t >= next || Math.ceil(t / step) * step !== t0
+    || fcNow(f) !== current || ageLabel(fcMadeH(f)) !== age);
+  const missed = intervals.filter(({ start, end }) => start > now && start < now + span && Math.ceil(start / step) * step >= Math.min(end, t0 + span));
+  const status = !intervals.length ? 'No wind or seas values in the saved forecast. '
+    : intervals[intervals.length - 1].end <= now ? 'The forecast saved on this phone has ended. A new one needs a connection. '
+    : !active ? 'No saved forecast for now.<br>'
+    : now < t0 && current ? `<strong>Now (forecast)</strong> · ${esc(describe(active.values))} · until ${esc(clock(active.end, laDay(now) !== laDay(active.end)))}<br>` : '';
+  const between = missed.length ? '<strong>Between 3-hour samples</strong><br>' + missed.map(({ start, end, values }) => {
+    const stop = Math.min(end, now + span);
+    return `${esc(clock(start, true))}–${esc(clock(stop, laDay(start) !== laDay(stop)))} · ${esc(describe(values))}<br>`;
+  }).join('') : '';
   const up = f.updated && fcMade(f) && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
-  $('#fcNote').innerHTML = (cols.length ? '' : 'The forecast saved on this phone has ended. A new one needs a connection. ') + (fcMadeH(f) > FC_SAY_H ? `This forecast is ${hrsOld(fcMadeH(f))}. ` : '') + (f.src === 'grid'
+  $('#fcNote').innerHTML = age + status + between + (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
-    : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
+    : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? navigator.onLine === false ? ' (saved copy; no connection)' : ' (saved copy; couldn’t check just now)' : ''}.`)
     + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
   $('#fcBox').hidden = false;
+  return next;
 }
 
 // ---------- the plan for a day ----------
@@ -4862,11 +6160,12 @@ const FISH = {
 // in the same order; a group with no fish here (Bait: no Trip plan rules for bait) is left out
 const planGroups = () => LOG_GROUPS.map(([, name, list]) => [name, list]);
 let planCurT = 0;   // Forecast target for a later trip. Each ranked spot keeps its own source.
-let lastPlan = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
+let lastPlan = null, planHeld = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
 const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n, 12)).toISOString().slice(0, 10);
 const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), 20));   // around noon in San Diego
 const dayWk = s => WEEKDAY[dayNoon(s).getUTCDay()];
 // The selection belongs to this open planner, never to the saved Home settings.
+let pickedDeparture = null;
 function departurePort() {
   const index = $('#planPort').value;
   return SP.ports[index === '' ? S.port : Number(index)];
@@ -4880,7 +6179,8 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
   const today = laDay(new Date());
-  const underway = planDay < today && lastPlan?.dayStr === planDay && Math.max(lastPlan.travel.back, laInputMs(dayAdd(planDay, 1) + 'T03:00')) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
+  const trip = lastPlan || planHeld?.P;   // (planHeld: put away by Hide my stuff, and waiting for Show my stuff)
+  const underway = planDay < today && trip?.dayStr === planDay && Math.max(trip.travel.back, laInputMs(dayAdd(planDay, 1) + 'T03:00')) > Date.now();   // a trip that runs past midnight: its plan stays until its return, and until 3 AM for a boat out later than planned
   if (!planDay || (planDay < today && !underway)) {
     const rolled = !!planDay;
     planDay = dayAdd(today, 1);
@@ -4932,16 +6232,18 @@ function setSpeed(v) {   // boat cruising speed, shared by the plan and the rout
   if (!(v >= 3 && v <= 60)) return false;
   S.speed = Math.round(v * 10) / 10;
   if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; }
-  save(); planTripUI(); return true;
+  save(); planTripUI(); renderSpots(); return true;
 }
-function planInit() {
+let planReady = false;
+function planInit() {   // (again after a failed load is tried again: what's picked stays picked)
+  const was = planReady ? $('#planFish').value : null; planReady = true;
   planDaysUI();
-  const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
+  const fish = Object.keys(FISH), mine = [...new Set(ownLog().filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
   const opt = f => `<option value="${esc(f)}">${esc(f === 'Rockfish' ? 'Other rockfish' : f)}</option>`, seen = new Set(mine);
   const grp = planGroups().map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
   const rest = fish.filter(f => !seen.has(f));
   $('#planFish').innerHTML = `<option value="best">Best bet</option>${mine.length ? `<optgroup label="In your log">${mine.map(opt).join('')}</optgroup>` : ''}${grp}${rest.length ? `<optgroup label="More">${rest.map(opt).join('')}</optgroup>` : ''}`;
-  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best'; planFishArt();
+  $('#planFish').value = FISH[was] || was === 'best' ? was : FISH[S.planFish] ? S.planFish : 'best'; planFishArt();
   $('#planRange').value = String(S.planRange || 15); if (!$('#planRange').value) $('#planRange').value = '15';
   if ($('#planSmall')) $('#planSmall').checked = !!S.planSmall; if ($('#planBay')) $('#planBay').checked = !!S.planBay;   // (a page saved before v0.20.0 has no switch)
   planTripUI(); tripConflict();
@@ -4964,9 +6266,9 @@ function breakNm(ll, brk) {   // distance to the nearest temperature break, in n
 // A spot where the user has logged that fish themselves is never ruled out by these: their own catch beats this table.
 let SHORE = null;
 function shoreSegs() {   // the mainland coast and the islands (and bay shores) as line segments, built once per chart
-  if (!D || !D.land) return null; if (SHORE && SHORE.built === D.built) return SHORE;
+  if (!CH || !CH.land) return null; if (SHORE && SHORE.src === CH) return SHORE;
   const seg = ring => ring.map((p, i) => [p, ring[(i + 1) % ring.length]]);
-  return SHORE = { built: D.built, main: seg(D.land), isl: (D.rings || []).flatMap(seg), memo: new Map() };
+  return SHORE = { src: CH, main: seg(CH.land), isl: (CH.rings || []).flatMap(seg), memo: new Map() };
 }
 const segNm = (lat, lon, [a, b]) => { const k = Math.cos(lat * Math.PI / 180), px = lon * k, ax = a[0] * k, bx = b[0] * k, dx = bx - ax, dy = b[1] - a[1], q = dx * dx + dy * dy,
   t = q ? Math.max(0, Math.min(1, ((px - ax) * dx + (lat - a[1]) * dy) / q)) : 0; return Math.hypot(px - ax - t * dx, lat - a[1] - t * dy) * 60; };
@@ -4982,7 +6284,7 @@ function fishHere(F, ll, txt, mineHere) {   // does this place fit the fish's of
   if (!F.off && !F.near) return true; const d = landDist(ll); if (!d) return true;
   return !(F.off && d.main < F.off) && !(F.near && d.any > F.near);
 }
-const planFm = (c, ft) => DL.doubt(c.lat, c.lon) ? null : Math.round((c.roughFt == null && /\d/.test(c.dep || '') ? ft : DL.lowWaterFt(ft, c.lat, c.lon)) / 6);   // the number said: the rough chart's gets corrected, and none in an uncertain place
+const planFm = (c, ft) => DL.noaaDoubt(c.lat, c.lon) ? null : Math.round((c.roughFt == null && /\d/.test(c.dep || '') ? ft : DL.lowWaterFt(ft, c.lat, c.lon)) / 6);   // the number said: the rough chart's gets corrected, and none in an uncertain place
 // A charted reef with no charted depth: the plan's rules use the rough chart's number as it is (roughFt), and the words get it corrected, or none (dep).
 const planDepthFt = c => { if (c.roughFt != null) return c.roughFt; const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
   if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
@@ -4999,7 +6301,7 @@ function planCharted(known) {
     if (r[0] === 'wreck' && (ft == null || ft < 30)) continue;   // nor a wreck in under 30 ft, or one whose depth nobody knows
     if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (r[3] && k.raw === r[3] && d < 3); })) continue;   // one entry for a reef charted in several pieces
     const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
-    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.doubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
+    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.noaaDoubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
   }
   return out;
 }
@@ -5017,7 +6319,7 @@ const knownSpots = x => !CFG.knownGrounds || !x.port ? [] : KNOWN.filter(g => kg
 const knownExtra = x => !CFG.knownGrounds || !x.port ? [] : KNOWN.filter(g => kgFor(g, x) && g.how && (g.how[x.name] === 'bonus' || g.how[x.name] === 'rare')).map(g =>
   ({ n: g.n, lat: +g.lat, lon: +g.lon, txt: `${g.n} known ground`, [g.how[x.name] === 'rare' ? 'kx' : 'kb']: g, spot: { n: g.n, s: g.n, note: `A known ${kgName(x.name)} ground: a general area about ${+(2 * (g.r || .5)).toFixed(1)} nm across, not a mark.` } }));
 const ringLL = (r, la, lo) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xa, ya] = r[i], [xb, yb] = r[j]; if ((ya > la) !== (yb > la) && lo < (xb - xa) * (la - ya) / (yb - ya) + xa) c = !c; } return c; };
-const onLand = (la, lo) => !!(D && D.land && (ringLL(D.land, la, lo) || (D.rings || []).some(r => ringLL(r, la, lo))));   // the chart's mainland and islands ([lon, lat] rings)
+const onLand = (la, lo) => !!(CH && CH.land && (ringLL(CH.land, la, lo) || (CH.rings || []).some(r => ringLL(r, la, lo))));   // the chart's mainland and islands ([lon, lat] rings)
 // v0.22.0 (review, Dec 10): a kelp bed goes on the kelp itself, read from the satellite kelp tiles' 20 m pixels: the most persistent kelp in the bed's box
 // (the share of clear looks that saw canopy), the one nearest the box's middle among those, on water and outside every reserve. If a tile's picture can't
 // load, the bed goes on the nearest water at kelp depth (15-110 ft) in that square instead. No kelp seen, no kelp bed (the owner's rule).
@@ -5245,6 +6547,7 @@ function tripSeason(name, day, endDay) {
 const FARNSWORTH = [33.34333, -118.5205];
 // Farnsworth Offshore SMCA, 14 CCR 632(b)(130), read Dec 22, 2026. Its "pelagic finfish" (632(a)(3)), as this app names them.
 const PELAGIC = /tuna|yellowtail|bonito|dorado|barracuda|skipjack|albacore|marlin|swordfish|mako|thresher|salmon|mackerel/i;
+const NO_SPEAR = /swordfish|salmon/i;   // pelagic finfish too, but nobody may spear them (14 CCR 28.90)
 function areaIssue(ll, fish) {
   return areaIssueAt(ll, fish);
 }
@@ -5253,21 +6556,24 @@ function areaIssueAt(ll, fish, plan = null) {
   if (GEA_TARGETS.has(fish) && inGroundfishArea(ll))
     return { k: 'closed', word: 'Closed', why: 'Closed to rockfish, lingcod, sculpin and other groundfish all year (Groundfish Exclusion Area, since Jan 1, 2024).' + overlap };
   const a = plan ? plan.area : MPAS ? mpaAt(ll) : null;
-  if (a?.noTake) return { k: 'closed', word: 'Closed', why: overlap || `No fishing: inside ${a.name}.` };
+  if (a?.noTake) return { k: 'closed', word: 'Closed', why: overlap || (plan?.namedBelow ? "No fishing." : `No fishing: inside ${a.name}.`) };
   const far = nmBetween(ll, L.latLng(FARNSWORTH[0], FARNSWORTH[1]));
   if (a ? a.name === 'Farnsworth Offshore SMCA' : !MPAS && far < .1) {
+    const where = overlap || (plan?.namedBelow ? 'Inside a state conservation area.' : 'Inside Farnsworth Offshore SMCA, a state conservation area.');
+    if (NO_KEEP[fish]) return { k: 'closed', word: 'Closed', why: `${where} ${NO_KEEP[fish]}` };
     const shut = fish && fish !== 'White seabass' && !PELAGIC.test(fish);
-    return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${overlap || 'Inside Farnsworth Offshore SMCA, a state conservation area.'} ${shut ? `${fish} can’t be taken here: only` : 'It depends on how you fish, which this app doesn’t know: only'} open-water fish like yellowtail and tuna (hook and line or spear) and white seabass (spear only) are allowed.` };
+    return { k: shut ? 'closed' : 'unconfirmed', word: shut ? 'Closed' : 'Unconfirmed', why: `${where} ${NO_SPEAR.test(fish) ? `${fish} can’t be taken by spear here, only by hook and line${/salmon/i.test(fish) ? ' in an open season' : ''}, and this app doesn’t know how you fish.`
+      : `${shut ? `${fish} can’t be taken here: only` : 'It depends on how you fish, which this app doesn’t know: only'} open-water fish like yellowtail and tuna (hook and line or spear), white seabass (spear only) and market squid (dip net) are allowed.`}` };
   }
   // Without the reserve map, still hold back the one built-in spot known to sit in a limited-take reserve.
   if (a && MPA_KNOWN[a.name]) return null;   // allowed by the methods the plan covers
   if (a || (!MPAS && far < 2))
-    return { k: 'unconfirmed', word: 'Unconfirmed', why: `${overlap || `Inside ${a ? a.name : 'a Farnsworth conservation area'}, ${!a || /MCA/.test(a.name) ? 'a conservation area with limited take' : 'a protected area with its own limits'}.`} What you can keep depends on the fish and how you fish, and this app doesn’t know your method.` };
+    return { k: 'unconfirmed', word: 'Unconfirmed', why: `${overlap || `Inside ${plan?.namedBelow ? '' : `${a ? a.name : 'a Farnsworth conservation area'}, `}${!a || /MCA/.test(a.name) ? 'a conservation area with limited take' : 'a protected area with its own limits'}.`} What you can keep depends on the fish and how you fish, and this app doesn’t know your method.` };
   return null;
 }
 const areaFish = () => { const v = $('#planFish')?.value; return v && v !== 'best' ? v : lastPlan?.pick || ''; };   // the fish the pins answer for
-function areaRow(ll, spot) {   // a tapped place: closed or unconfirmed first, else the groundfish warning that goes with an open one
-  const fish = areaFish(), issue = areaIssue(ll, fish);
+function areaRow(ll, spot, area) {   // a tapped place: closed or unconfirmed first, else the groundfish warning that goes with an open one
+  const fish = areaFish(), issue = areaIssueAt(ll, fish, { area, namedBelow: !!area });
   if (issue && (spot?.id || spot?.mine || inGroundfishArea(ll))) return `<div class="mparow nt area-off"><i class="ic ic-ban" aria-hidden="true"></i> <strong>${issue.word}${GEA_TARGETS.has(fish) && inGroundfishArea(ll) ? ` for ${esc(fish.toLowerCase())}` : ''}</strong>. ${esc(issue.why)} The Plan leaves it out. <a href="${inGroundfishArea(ll) ? CDFW_GEA : CDFW_MPA}" target="_blank" rel="noopener noreferrer">Check CDFW</a>.</div>`;
   const season = spot?.id && fish && seasonIssue(fish, dayNoon(planDay || dayAdd(laDay(new Date()), 1)));   // the day being planned
   if (season) return `<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> <strong>${esc(fish)}</strong>. ${esc(season.txt)}</div>`;
@@ -5275,7 +6581,7 @@ function areaRow(ll, spot) {   // a tapped place: closed or unconfirmed first, e
 }
 function skippedPlaces(x) {   // named places in range that the Plan left out, nearest first, with the reason: silence would read as approval
   const seen = new Set();
-  return [...visibleSpots(), ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, mine: true, m }))].map(s => {
+  return [...visibleSpots(), ...ownMarks().map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, mine: true, m }))].map(s => {
     const ll = L.latLng(s.lat, s.lon), nm = nmBetween(x.harbor, ll);
     if (nm > x.range || (x.bay && !planInBay(s))) return null;
     const areas = areaRules(ll), overlap = areas.length > 1 ? placeNote(ll, areas) : '';
@@ -5288,7 +6594,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
   if ((x.offshore && !F.pel) || tripSeason(x.name, x.day, x.endDay)) return [];
   const excludeGEA = GEA_TARGETS.has(x.name);
   const known = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, art: /artificial reef/i.test(sp.n) || /reef coordinates/i.test(sp.src || ''), spot: sp })),
-    ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: markSpot(m) }))];
+    ...ownMarks().map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: markSpot(m) }))];
   const list = known.concat(groundSpots(x.name), knownSpots(x), knownExtra(x), planCharted(known)), rules = !!CFG.planRules;
   for (const c of list) {
     if (x.name === 'Halibut' && noHalibut(c.lat, c.lon)) continue;
@@ -5418,21 +6724,55 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
 async function planForecast(port) {   // the same NWS forecast the Today tab shows; fetched again if it's over 3 hours old
   const p = harborPoint(3, port); if (!p) return null;
   const key = `fc.${p.lat},${p.lng}`; let f = fcSaved(key);
-  if (!f || !under(f.at, 3 * 3600e3)) { await loadForecast(true, port); f = fcSaved(key); }
+  if (!f || !under(f.at, 3 * 3600e3)) f = await Promise.race([loadForecast(true, port), nap(20e3)]) || fcSaved(key);   // (no new one in 20 s: the plan goes on with what's saved)
   return f;
 }
 // a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
 const span = (a, b) => (String(a) === String(b) ? String(a) : `${a}–${b}`);
+// Civil dawn is local to the first open-water stop. Keep the harbor's own daylight
+// for harbor weather, the run home and plans without a known open-water stop.
+function firstLightAtStop(sun, first) {
+  if (!first || first.inBay) return null;
+  const [lat, lon] = llOf(first);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const light = +sunTimes(new Date(sun.rise), lat, lon).dawn;
+  return Number.isFinite(light) ? light : null;
+}
 // Use the same minute for the itinerary, harbor forecast, spot weather and marine notices.
 // Resolve the local calendar day first. An offshore run can start on the previous Pacific date.
 function planStart(sun, first, speed, today, now) {
   if (today) return now;
   const nm = first && first.nm;
   const midnight = laInputMs(laDay(new Date(sun.rise)) + 'T00:00');
-  const run = Number.isFinite(nm) && nm >= 0 && Number.isFinite(speed) && speed > 0
-    ? Math.floor((sun.dawn - nm / speed * 36e5) / 60000) * 60000 : midnight;
+  if (!Number.isFinite(nm) || nm < 0 || !Number.isFinite(speed) || speed <= 0) return Math.max(now, midnight);
+  // Subtract the exact run before rounding up to a whole departure minute.
+  // For a very short leg keep checks starting no later than harbor dawn. If
+  // that places arrival early, don't describe the run as reaching first light.
+  const firstDawn = firstLightAtStop(sun, first);
+  const minute = ((firstDawn ?? sun.dawn) - nm / speed * 36e5) / 60000;
+  const run = (firstDawn == null ? Math.floor(minute) : Math.min(Math.ceil(minute), Math.floor(sun.dawn / 60000))) * 60000;
   // Inside a bay the channel distance is unknown. Cover at least the whole morning.
   return Math.max(now, first && first.inBay ? Math.min(run, midnight) : run);
+}
+function planReturn(sun, from, radius, speed, bayOnly, planDay, entry, keepOvernight = false) {
+  if (entry) {
+    // Anchor to the selected Pacific date, even if departure falls on the previous date.
+    const nextDay = keepOvernight || laInputMs(planDay + 'T' + entry) <= from;
+    const date = nextDay ? dayAdd(planDay, 1) : planDay;
+    const back = laInputMs(date + 'T' + entry);
+    return { back: Number.isFinite(back) && toLocalInput(back) === date + 'T' + entry ? back : null, nextDay };
+  }
+  // Bay channel times are unknown.
+  if (bayOnly || !Number.isFinite(radius) || radius <= 0 || !Number.isFinite(speed) || speed <= 0 ||
+      !Number.isFinite(sun.set) || !Number.isFinite(from))
+    return { back: null, nextDay: false };
+  const run = radius / speed * 36e5;
+  // Keep sunset plus the run home. Even after sunset, allow both legs and never display
+  // a minute earlier than the boat could make with no time at the farthest stop.
+  // Sunset includes seconds. Round the final instant once so both the
+  // itinerary and the shared plan allow the complete run home.
+  const back = Math.ceil(Math.max(sun.set + run, from + 2 * run) / 60000) * 60000;
+  return { back, nextDay: laDay(new Date(back)) > planDay, runOnly: from + run >= sun.set };
 }
 function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left, and with its hours and flags (planNews)
   if (start >= set) return null;
@@ -5500,13 +6840,20 @@ function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the 
     if (p.seas != null && p.per != null && p.per < 7 && p.seas >= 4) steep = true; }   // v0.18.4: at any hour of the day, not only at the biggest seas   // short-period seas this big are rough going whatever the wind
   return hi < 0 ? null : { lo, hi, seas, per: at && at.per, rough: Math.round(hi) >= 20 || (seas != null && Math.round(seas) >= 8) || steep };   // (fixes-data: the limits on the rounded numbers shown, as the harbor's line)
 }
-function planTides(ev, dawn, dusk, pref) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
+function planTides(ev, dawn, dusk, fishUntil, pref, arrival, firstDawn) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
   const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
+  // Keep the harbor tide table intact. Clip each run before testing its duration and ranking it.
+  const start = Math.max(firstDawn ?? dawn, arrival);
   for (let i = 0; i < ev.length - 1; i++) {
-    const a = ev[i], b = ev[i + 1], from = Math.max(a[0] + (b[0] - a[0]) * .2, dawn), to = Math.min(a[0] + (b[0] - a[0]) * .8, dusk);
+    const a = ev[i], b = ev[i + 1], duration = b[0] - a[0];
+    // Only offer an hour if the displayed whole minutes fit inside the window.
+    const from = Math.ceil(Math.max(a[0] + duration * .2, start) / 60000) * 60000;
+    const to = Math.floor(Math.min(a[0] + duration * .8, fishUntil) / 60000) * 60000;
     if (to - from >= 36e5) runs.push({ from, to, word: b[2] ? 'incoming' : 'outgoing', swing: Math.abs(b[1] - a[1]) });
   }
-  return { day, none: day.length ? '' : !ev.length ? 'table' : !(dusk > dawn) ? 'light' : 'turn', best: runs.sort((x, y) => (pref ? (y.word === pref) - (x.word === pref) : 0) || y.swing - x.swing)[0] || null };
+  // The harbor table can have turns even when there's no daylight at the first stop.
+  const none = fishUntil <= start ? 'light' : day.length ? '' : !ev.length ? 'table' : 'turn';
+  return { day, none, best: runs.sort((x, y) => (pref ? (y.word === pref) - (x.word === pref) : 0) || y.swing - x.swing)[0] || null };
 }
 // ---------- v0.19.0: the Plan goes by what's being caught, then today's water (agreed with Kyle, Dec 9, 2026) ----------
 // The landings near the harbor, their last three days, and the trip length that matches the range: half-day boats inside 15 nm,
@@ -5538,7 +6885,7 @@ function validCountRow(t) {
 }
 function planEvidence(port, at = Date.now(), bayOnly = false) {
   const today = laDay(new Date(at));
-  const log = catches.filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
+  const log = ownLog().filter(e => e && !e.obs && hasPos(e) && knownBy(e.t, at));
   const evidence = { today, log, weekStart: at - 7 * 864e5, near: [], trips: [], skipped: false, paused: landPaused() };
   if (bayOnly) return evidence;
   if (!LAND || !Array.isArray(LAND.trips)) return { ...evidence, missing: true };
@@ -5693,11 +7040,12 @@ function planZone(ll, z) {   // the forecast zone a place is in: a zone id; 'bay
 const warningKey=a=>JSON.stringify([a.id,a.event,a.rank,a.severity,a.onset,a.ends,a.zones,a.what]);
 function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   const plan={...(travel||Safety.windows(sun,start,sun.set,now)),now};
-  const z=portZones(departurePort()), zs=spots.map(s=>s.inBay?'bay':planZone(s.ll,z));
+  const departure = departurePort();
+  const z=warningZones(departure), zs=spots.map(s=>s.inBay?'bay':planZone(s.ll,z));
   const direct=new Set(zs.filter(k=>k&&k!=='bay'&&k!=='unknown'));
   if (!bayOnly && z[0]) direct.add(z[0]);   // a gale or stronger covers the harbor in bay-only too: see strong, below
-  // Gale or stronger in either of the harbor's own zones covers the trip. Which fishing style is on never changes that.
-  // So it is matched on the harbor's two zones, the open-water places for this fish, and the whole day, which are the same with bay-only on or off.
+  // Gale or stronger in any of the harbor's warning zones covers the trip. Which fishing style is on never changes that.
+  // So it is matched on the harbor's warning zones, the open-water places for this fish, and the whole day, which are the same with bay-only on or off.
   const strong=new Set([...direct,...z,...(plan.open||[]).map(ll=>planZone(ll,z)).filter(k=>k!=='bay'&&k!=='unknown')]);
   const strongPlan=plan.day?{...plan,...plan.day}:plan;
   const mine=new Set([...z,...direct]), legs=Array.isArray(plan.legs)?plan.legs:[];
@@ -5731,14 +7079,24 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   list.sort((a,b)=>b.covers-a.covers||strongerFirst(a,b));
   list.beyond=spots.filter((sp,i)=>ZONES&&zs[i]==='unknown'&&!inMexico(sp.ll)).map(sp=>sp.n);
   list.unknown=scope.unknown;
+  // Capture this at assessment time. A later download can't verify an earlier plan.
+  list.zoneMapReady=!!ZONES && Object.keys(ZONES).length>0;
+  list.outsideFeed=!!departure?.mx || spots.some(sp=>inMexico(sp.ll));
   list.routeMissing=routeMissing;
+  // "None found" needs all of it: the trip's times, a known forecast zone for the harbor and every stop (a bay has none), and no loaded warning, at any hour, on those zones or without one.
+  // The planner fills in a default before the first harbor choice. Still check it for warnings.
+  const chosen = !!departure && (departure === pickedDeparture || (portSet() && departure === SP.ports[S.port]));
+  list.none=chosen&&!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!list.outsideFeed&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
   list.cancelled=alertNotices.filter(n=>n.zones.some(k=>mine.has(k)||legs.some(l=>l?.zone===k)));
   return list;
 }
 const endUnverified=(a,now)=>Number.isFinite(a.ends)&&a.ends<=now&&
   (a.cached||alertsFailed||!alertsTried||partialAlerts||alertDamage||!alertsAt||alertsAt<a.ends);
 const showBulletin=(a,now)=>Safety.active(a,now)||endUnverified(a,now);
-const warningOld=(a,now)=>endUnverified(a,now)||alertsFailed||Safety.staleFeed(alertsAt,now)||Safety.outdated(a,now);
+// A request from before a loss of signal cannot verify the next connection.
+const alertsCurrent = now => navigator.onLine !== false && checkedSignal === alertSignal && alertsTried &&
+  !alertsFailed && !partialAlerts && !alertDamage && !Safety.staleFeed(alertsAt, now);
+const warningOld = (a, now) => endUnverified(a, now) || !alertsCurrent(now) || Safety.outdated(a, now);
 const warningTime=a=>endUnverified(a,Date.now())?'Was due to end '+fmtStamp.format(a.ends)+' PT · End unconfirmed · Check NWS for updates':Number.isFinite(a.onset)
   ? fmtStamp.format(a.onset)+(Number.isFinite(a.ends)?' · Scheduled to end '+fmtStamp.format(a.ends)+' PT':' PT · End time unknown')
   : Number.isFinite(a.ends)?'Start time unknown · Scheduled to end '+fmtStamp.format(a.ends)+' PT':'Start time unknown · End time unknown';
@@ -5755,13 +7113,14 @@ function routeTiming(route) {
   return route.hits.map(hit=>{
     if(!hit.margin)return 'During your trip · Zone and time match · '+hit.label+' · '+fmtClock.format(hit.from)+' to '+fmtClock.format(hit.to)+' PT';
     const amount=hit.gap===0?'':(hit.gap<60000?'<1':Math.floor(hit.gap/60000))+' min ';
-    return 'Within your safety margin · '+(hit.before?'Ends ':'Starts ')+amount+
+    return 'Less than 1 hour from this part of your trip · '+(hit.before?'Ends ':'Starts ')+amount+
       (hit.gap===0?'at the '+(hit.before?'start':'end')+' of ':hit.before?'before ':'after ')+'your '+hit.label;
   }).join('. ');
 }
 function warningWaters(a, port) {
-  const [inner,outer] = portZones(port);
-  const inside = inner && a.zones.includes(inner), outside = outer && a.zones.includes(outer);
+  // Before a home port is chosen, name the actual waters instead of saying just inshore or offshore.
+  const zones = port || portSet() ? warningZones(port) : [];
+  const inside = inshoreWarning(a, zones), outside = a.zones.includes(zones[1]) || a.zones.includes(zones[2]);
   if (inside && outside) return 'Inshore and offshore waters';
   if (inside || outside) return inside ? 'Inshore waters' : 'Offshore waters';
   return a.zones.map(z=>MZ[z]).filter(Boolean).join(', ') || 'Area unknown';
@@ -5871,8 +7230,23 @@ function stopGapLines(P, note = reserveNote) {   // each stop with its reserve o
   for (const s of P.spots) if (s.fcGap) by.set(s.fcGap, [...(by.get(s.fcGap) || []), s.n + note(s)]);
   return [...by].map(([end, names]) => `⚠ No wind or seas forecast at ${and(names)}${end === true ? '.' : ` after ${at(end)} PT.`}${P.harborWx ? ` The plan’s ${end === true ? '' : 'later '}forecast is for 3 nm off ${P.port.n} only.` : ''}`);
 }
+// Compare with daylight at the harbor on the Pacific date of the return.
+function darkReturnLine(P) {
+  const t = P.travel.trip ? P.travel.back : null;
+  if (!Number.isFinite(t)) return '';
+  const who = P.travel.estimated ? 'Estimated return' : 'Planned return', day = laDay(new Date(t));
+  if (day !== P.dayStr && day !== dayAdd(P.dayStr, 1)) return '';
+  const sun = day === P.dayStr ? P.sun : sunTimes(dayNoon(day), P.port.lat, P.port.lon);
+  const rise = +sun.rise, set = +sun.set;
+  if (!Number.isFinite(rise) || !Number.isFinite(set)) return '';
+  if (t < rise) return `${who} is before sunrise.`;
+  if (t <= set) return '';
+  const m = Math.round((t - set) / 3e5) * 5, h = Math.floor(m / 60), r = m % 60;
+  return `${who} is ${m ? `about ${[h ? `${h} hour${h === 1 ? '' : 's'}` : '', r ? `${r} minutes` : ''].filter(Boolean).join(' ')}` : 'just'} after sunset.`;
+}
 function lateReturnLine(P) {   // a return time the run out and back can't make
-  if (!P.entry || !P.travel.trip) return [];
+  if (!P.travel.trip) return [];
+  if (P.travel.estimated) return P.travel.runOnly ? ['⚠ Estimated return covers the run out and back only. No fishing time included.'] : [];
   const far = P.spots.filter(s => !s.inBay && s.nm * 2 / P.speed * 36e5 >= P.travel.back - P.from);
   return far.length ? [`⚠ The run out and back${far.length === P.spots.length ? '' : ' to the farthest place'} takes longer than the time before your return.`] : [];
 }
@@ -5907,16 +7281,18 @@ const smallLimTxt = w => { const r = Math.round; return smallLim([[r(w.hi) >= 15
 let planStamp = 0, planFix = null;   // planFix: tests pin the water (°F), its color (mg/m³) and the current, so a plan doesn't hang on the day's data
 let moreDrifts = false;
 let planRevision=0;
+let pendingOvernight = null;   // only the resolved return, while a rebuild has no card
 let planStatus = '';
 // The setup form: 'setup' until Make my plan; then 'folded', with the plan's own heading and its Change button in its place; 'change' once Change opens it again.
 // Only Make my plan and Update my plan fold it: a plan made by tapping a day or a trip length leaves the form where the finger is.
 let planForm = 'setup', planFoldedAt = 0, planDropped = false;   // planDropped: a folded plan went away through no tap here, so its reason leads the form
+const planNo = () => !D && noSea() ? `${noSea()}. A trip plan is made from it.` : '';
 const planPart = (id, put) => { const el = $(id); if (el) put(el); };   // a page saved before these parts has none of them
 const drawn = el => el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null;
 function planFormUI() {
   const made = !!lastPlan && !planStatus;
   planPart('#planForm', el => { el.hidden = planForm === 'folded' && (made || planStatus === 'Working it out…'); });
-  planPart('#planWhy', el => { el.textContent = planDropped ? planStatus : ''; });
+  planPart('#planWhy', el => { el.textContent = planDropped ? planStatus : planNo(); });
   $('#planRevise').hidden = !made || planForm !== 'change' && !!$('#planForm');
 }
 const planTop = () => $('#planBox').scrollIntoView({ block: 'start' });
@@ -5943,12 +7319,12 @@ function showPlanStatus(message) {
   if (message === 'Working it out…') planDropped = false;
   planPart('#planNote', el => { el.textContent = ''; });
   planFormUI();
-  const now = Date.now(), zones = portZones(departurePort());
+  const now = Date.now(), zones = warningZones(departurePort());
   const doubt = a => !zones.length || !a.zones.length || Safety.possible(a);
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))
     .sort((a,b) => (doubt(a) || endUnverified(a, now)) - (doubt(b) || endUnverified(b, now)) || strongerFirst(a, b));   // certain ones first, as in a plan
-  const html = [`<p class="fine" role="status"${planDropped && $('#planWhy') ? ' hidden' : ''}>${esc(message)}</p>`];
+  const html = [`<p class="fine" role="status"${(planDropped || planNo()) && $('#planWhy') ? ' hidden' : ''}>${esc(message)}</p>`];
   const notice = $('#bubbleCaution');
   const warning = warnings.find(a => a.rank >= 3);
   notice.hidden = !warning;
@@ -5964,7 +7340,7 @@ function showPlanStatus(message) {
         (a.what ? '<br>' + esc(a.what) : '') + '</div>');
     }
   }
-  if (!zones.length || !alertsTried || alertDamage || partialAlerts || alertsFailed || Safety.staleFeed(alertsAt, now))
+  if (!zones.length || !alertsCurrent(now))
     html.push('<p class="fine">Marine warnings not fully verified. Check the latest bulletins before leaving.</p>');
   $('#planOut').innerHTML = html.join('');
 }
@@ -5972,14 +7348,39 @@ function invalidateTripPlan(message) {
   ++planRevision; // Ignore any unfinished calculation for the old settings.
   const lost = $('#planOut').contains(document.activeElement);
   planDropped = planDropped || planForm === 'folded';
+  pendingOvernight = null;
   lastPlan = null; if (planForm === 'folded') planForm = 'setup';
   showPlanStatus(message);
   if (lost && drawn($('#planOut'))) planFormFocus();
 }
-async function makePlan(id) {
+// Hide my stuff with a plan up: it's made again without the person's spots and catches, and Show my stuff puts the first one back as it was, if nothing else changed
+// it in between. A trip that began yesterday can't be planned again, so its plan is only put away.
+const planOver = P => P.dayStr < laDay(new Date()) && Math.max(P.travel.back, laInputMs(dayAdd(P.dayStr, 1) + 'T03:00')) <= Date.now();   // planDaysUI's rule
+const planSig = () => JSON.stringify([S.port, planDay, S.planTrip, ...['#planFish', '#planRange', '#planSpeed', '#backTime'].map(id => $(id).value), ...['#planBay', '#planSmall', '#planOffshore'].map(id => !!$(id) && $(id).checked)]);   // everything a plan is asked with
+function planHide(on) {
+  const held = planHeld, up = lastPlan || planStatus === 'Working it out…'; planHeld = null;
+  const same = !on && held && held.rev === planRevision && held.sig === planSig();
+  if (same && !planOver(held.P)) {
+    ++planRevision; planDay = held.P.dayStr; if (planForm === 'setup') planForm = held.form;
+    renderPlan(held.P); planDaysUI(); refreshPlanWarnings(); homeHook('draw'); return;
+  }
+  if (same && !up) { invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.'); return; }   // put away, and over since
+  if (!up || !(marks.length + catches.length)) return;
+  const P = on ? lastPlan : null, form = planForm;
+  if (P && P.dayStr < laDay(new Date())) { lastPlan = null; planDaysUI(); invalidateTripPlan('Your plan for this trip is hidden with your spots and catches. Show my stuff in the Log book brings it back.'); homeHook('draw'); }
+  else {
+    const run = planRun(), id = planRevision;
+    if (P) run.then(() => {   // nothing left to plan without the person's own spots: that ended the new plan, not a change of theirs, so the first one still waits
+      if (planHeld !== h || lastPlan || planStatus === 'Working it out…' || planRevision !== id + 1 || h.sig !== planSig()) return;
+      h.rev = planRevision; showPlanStatus('Without your own spots there’s no plan for this trip. Show my stuff in the Log book brings it back.');
+    });
+  }
+  const h = planHeld = P && { P, form, rev: planRevision, sig: planSig() };
+}
+async function makePlan(id, speedEdit) {
   const port = departurePort(); if (!port || !D) {
-    invalidateTripPlan('Trip data unavailable. Make a new plan when the data loads.');
-    toast('Today’s data isn’t loaded yet.');
+    invalidateTripPlan(planNo() || 'Trip data unavailable. Make a new plan when the data loads.');
+    toast(orNo('app', 'Today’s data isn’t loaded yet.'));
     return;
   }
   const fishSel = $('#planFish').value, range = +$('#planRange').value || 15, bayOnly = !!S.planBay;
@@ -5987,33 +7388,65 @@ async function makePlan(id) {
   // Best bet looks for island or mainland fishing unless the user requests open water.
   // A specific target still has to pass all its habitat, depth, closure and range checks.
   const coast = !searchOffshore && (fishSel === 'best' || fishSel === 'Halibut' || bayOnly);
-  const evidence = planEvidence(port, Date.now(), bayOnly);
+  const initialEvidence = planEvidence(port, Date.now(), bayOnly);
   S.planFish = fishSel; S.planRange = range; save();
-  lastPlan = null;
-  showPlanStatus('Working it out…');
+  // A boat speed edit can finish after Pacific midnight. Keep the dated card
+  // available to planDaysUI and warning updates while the new calculation waits.
+  // Once departure day has passed, rebuilding would silently pick another day.
+  const sameTrip = lastPlan?.port === port && lastPlan.dayStr === planDay;
+  // An ordinary rebuild clears the card before awaiting the chart. A second
+  // edit during that wait must still know which day the return was on.
+  if (lastPlan) pendingOvernight = sameTrip && lastPlan.entry && lastPlan.travel.trip && lastPlan.travel.nextDay
+    ? { port, day: planDay, entry: lastPlan.entry, hasMark: lastPlan.hasMark } : null;
+  if (pendingOvernight && (pendingOvernight.port !== port || pendingOvernight.day !== planDay ||
+      pendingOvernight.entry !== $('#backTime').value || (S.hide && pendingOvernight.hasMark))) pendingOvernight = null;
+  const overnightEntry = pendingOvernight?.entry || '';
+  const keepTrip = speedEdit && sameTrip && (planDay <= initialEvidence.today || !!overnightEntry);
+  const stopRefresh = () => {
+    if (id !== planRevision || port !== departurePort()) return true;
+    if (!keepTrip || planDay >= laDay(new Date())) return false;
+    refreshPlanWarnings();   // also expires the trip at the later of return and 3 AM
+    updatePlanShare();
+    return true;
+  };
+  if (keepTrip) {
+    if (stopRefresh()) return;
+    updatePlanShare();   // the displayed run still uses the original speed
+  } else {
+    lastPlan = null;
+    showPlanStatus('Working it out…');
+  }
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
   if (!MPAS) await loadMpa(true);   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
-  if(id!==planRevision || port!==departurePort())return;
-  const today = evidence.today;
-  if (!planDay) planDay = dayAdd(today, 1);
+  if (stopRefresh()) return;
+  if (!planDay) planDay = dayAdd(initialEvidence.today, 1);
   planDaysUI();
   if(id!==planRevision)return;
   const requestedDay=planDay;
-  const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
-  const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
-  // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
-  const typedBack = $('#backTime').value, homeRun = range / (S.speed || 20) * 36e5, afterDark = isToday && Date.now() >= sun.set;
-  let tripEnd = typedBack ? laInputMs(planDay + 'T' + typedBack) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
-  if (typedBack && tripEnd <= (isToday ? Date.now() : sun.dawn - homeRun)) tripEnd += 864e5;
-  let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
-  const lightFrom = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // Keep candidate ranking independent of the selected run.
-  planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
-  const f = await planForecast(port);
+  const day = dayNoon(requestedDay);
+  let f = await planForecast(port);
   if (!W || !(Date.now() - Date.parse(W.built) < 3 * 36e5) && !(Date.now() - windOkAt < 6e5)) await Promise.race([loadWind(), new Promise(done => setTimeout(done, 8000))]);   // every stop's forecast: asked for again when it's missing or over 3 hours old, as the harbor's is, but not within 10 minutes of a check that reached it
-  if(id!==planRevision || port!==departurePort())return;
+  if (stopRefresh()) return;
   const st = nearestTide(port.lat, port.lon); let ev = [];
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
-  if(id!==planRevision || port!==departurePort())return;
+  f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
+  if (stopRefresh()) return;
+  // A future trip can become today's while the chart, forecast or tide table loads.
+  // Set the warning window from the same Pacific day as the departure, without
+  // asking for the data again or changing the ranking cutoff on ordinary waits.
+  const now = Date.now(), today = laDay(new Date(now));
+  const evidence = today === initialEvidence.today ? initialEvidence : planEvidence(port, now, bayOnly);
+  const ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
+  const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
+  // The day the trip ends, when it isn't the day it starts: a return time already past at the start, a departure after dark with no return time, or a slow run home past midnight.
+  const typedBack = $('#backTime').value, homeRun = range / (S.speed || 20) * 36e5, afterDark = isToday && now >= sun.set;
+  let tripEnd = typedBack ? laInputMs(planDay + 'T' + typedBack) : afterDark ? sun.rise + 864e5 + homeRun : sun.set + homeRun;
+  if (typedBack && (typedBack === overnightEntry || tripEnd <= (isToday ? now : sun.dawn - homeRun)))
+    tripEnd = laInputMs(dayAdd(planDay, 1) + 'T' + typedBack);
+  let endDay = Number.isFinite(tripEnd) && laDay(new Date(tripEnd)) > planDay ? dayNoon(laDay(new Date(tripEnd))) : null;
+  const lightFrom = isToday ? Math.max(sun.rise, now) : sun.rise;   // Keep candidate ranking independent of the selected run.
+  planCurT = !isToday ? sun.rise + 2 * 36e5 : 0;   // currents for a later day: forecast for two hours after sunrise
+  const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend() };   // the water this plan is ranked on
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
   // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
   const chlAt = (la, lo) => { if (planFix) { if (planFix.noChl) return null; const z = (planFix.chlAt || []).find(q => nmBetween(L.latLng(q[0], q[1]), L.latLng(la, lo)) <= q[2]); if (z) return z[3]; if (planFix.chl != null) return planFix.chl; }
@@ -6118,30 +7551,22 @@ async function makePlan(id) {
   let firstStop = spots[0];
   hasMark = spots.some(s => s.mine);   // kept even if the season rule below clears the stops: the start was still worked out from them
   if (firstStop) firstStop.inBay = planInBay(firstStop);
-  const now = Date.now(), speed = S.speed || 20;
+  const speed = S.speed || 20;
   const from = planStart(sun, firstStop, speed, isToday, now);
-  // The list is a set of alternatives, not a timed boat track. Allow a return from
-  // the farthest suggested stop at sunset. Bay channel times are unknown.
-  const radius = Math.max(0,...spots.map(sp=>sp.nm));
-  const estimatedBack = !bayOnly && radius>0 && Number.isFinite(radius) && speed>0 ?
-    sun.set + Math.ceil(radius / speed * 60) * 60000 : null;
-  const entry=$('#backTime').value;
-  let back=estimatedBack, nextDay=false;
-  if(entry) {
-    back=laInputMs(planDay+'T'+entry);
-    // Anchor to the selected Pacific date, even if departure falls on the previous date.
-    nextDay=back<=from;
-    const date=nextDay ? dayAdd(planDay,1) : planDay;
-    back=laInputMs(date+'T'+entry);
-    if(!Number.isFinite(back)||toLocalInput(back)!==date+'T'+entry)back=null;
-  }
+  const entry = $('#backTime').value;
+  const radius = Math.max(0, ...spots.map(s => s.nm));   // alternatives from port
+  const { back, nextDay, runOnly } = planReturn(sun, from, radius, speed, bayOnly, planDay, entry, !!entry && entry === overnightEntry);
   if (hasMark && entry && !isToday && !endDay && laInputMs(planDay+'T'+entry)<=sun.dawn) ctx.endDay = endDay = dayNoon(dayAdd(planDay,1));   // else the season line in a shared plan would hint at the run to a saved spot
-  if (nextDay && back && !endDay) { endDay = dayNoon(laDay(new Date(back))); ctx.endDay = endDay; }   // the exact start can put a dawn return on the next day
+  // A late round trip can cross midnight. For a saved spot, keep the season line
+  // independent of its distance by using the selected range for this check.
+  const latest = hasMark && !entry && isToday && !bayOnly ? Math.max(back || 0, Math.ceil((now + 2 * homeRun) / 60000) * 60000) : back;
+  if (latest && laDay(new Date(latest)) > laDay(endDay || day)) ctx.endDay = endDay = dayNoon(laDay(new Date(latest)));
   const season = tripSeason(pick, day, endDay);
   if (season && spots.length) { all.length = 0; spots.length = 0; firstStop = null; }
   const travel=Safety.windows(sun,from,back,now);
   travel.estimated=!entry;
   travel.nextDay=nextDay;
+  travel.runOnly=runOnly;
   if(entry&&!travel.trip)travel.issues.push('Check your return time. Use a valid Pacific time after departure.');
   travel.legs=[];
   // What a gale is matched on: from the evening before to the run home from the longest run picked, and the open-water places these fish would use.
@@ -6186,7 +7611,7 @@ async function makePlan(id) {
   wx = harborWxAged(wx, fresh.at, fresh.tried, fresh.made);
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && from + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
-  if(id!==planRevision || requestedDay!==planDay || port!==departurePort())return;
+  if (requestedDay !== planDay || stopRefresh()) return;
   if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
   for (const sp of spots) { const fx = planFix && planFix.wx ? (planFix.wx[sp.n] || planFix.wx['*'] || null) : undefined;   // tests pin the forecast at named spots
     sp.wx = fx !== undefined ? (fx ? { ...fx, rough: Math.round(fx.hi) >= 20 || (fx.seas != null && Math.round(fx.seas) >= 8) } : null) : travel.ranges.map(([a,b])=>spotWx(sp.ll,a,b)).filter(Boolean)
@@ -6205,9 +7630,15 @@ async function makePlan(id) {
   const baitLine = CFG.planBait ? planBaitLine(port, harbor, spots[0], ctx.name, ahead, day) : null;
   const signal = firstStop?.current;
   const currentNote = firstStop ? `First spot · ${signal?.fc ? forecastLabel(signal) : signal ? observationLabel(signal) : 'No current used here.'}` : '';
-  // Leave time for the run home. A tide window is not a route or a guarantee of arrival.
-  const fishUntil = entry && travel.trip ? Math.min(sun.dusk, back - radius / speed * 36e5) : sun.dusk;
-  renderPlan({ hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+  // Alternatives are measured from port. Even the direct run to the first stop takes time.
+  // This is a lower bound, not an assumed route through a bay or a guaranteed arrival.
+  const firstRun = firstStop ? firstStop.nm / speed * 36e5 : 0;
+  const arrival = from + firstRun;
+  const firstDawn = firstLightAtStop(sun, firstStop);
+  const atFirstLight = firstDawn != null && arrival >= firstDawn && arrival - firstDawn < 60000;
+  // Use the same stop for the leg home. Estimates and warnings still cover all alternatives.
+  const fishUntil = travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
+  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), sun.dusk, fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
@@ -6234,10 +7665,20 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
   const n = /^Charted /.test(best.c.n) ? `a ${best.c.n.toLowerCase().replace(/^charted /, 'charted ')}${best.c.dep ? ` in ${best.c.dep}` : ''}` : best.c.n;
   return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to your first stop${inMexico(L.latLng(best.c.lat, best.c.lon)) ? MX_NOTE : ''}. Not a promise they’re there.` };
 }
+// A late boat can keep yesterday’s plan until 3 AM. Its recommendations end
+// when the fish closes, even before the next forecast or warning arrives.
+let seasonTimer;
+function planClosedToday(P) {
+  const now = new Date();
+  if (P.dayStr >= laDay(now)) return null;
+  const issue = seasonIssue(P.pick, now);
+  return issue?.k === 'closed' ? issue : null;
+}
 function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
-  const P = lastPlan;
-  if (!P || !$('#planShare')) return;
+  if (!lastPlan || !$('#planShare')) return;
+  // Still check the original route for marine warnings, even after the season closes.
+  const P = lastPlan.warningStops ? { ...lastPlan, spots: lastPlan.warningStops } : lastPlan;
   if (P.dayStr < laDay(new Date())) planDaysUI();   // its day has passed: the plan goes once its return has too, as at any other look at the days
   if (!lastPlan) { homeHook('draw'); return; }
   if (P.dayStr !== planDay || departurePort() !== P.port) {
@@ -6252,7 +7693,7 @@ function refreshPlanWarnings() {
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
   const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice(next, Date.now()), planFcOld(next), news]);
-  if (P.warningState !== state) { renderPlan(next, true); homeHook('draw'); }
+  if (P.warningState !== state || (!P.warningStops && planClosedToday(P))) { renderPlan(next, true); homeHook('draw'); }
 }
 // The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this lists every
 // warning loaded. The ones for the harbor's own zones and the public stops say so; whether any other is near is judged from the harbor and the run picked alone.
@@ -6278,6 +7719,11 @@ function shareAdvisories(P, now) {
 }
 // Can the day of a typed return be told from what the skipper typed alone? Before first light it depends on the start, which is worked out from the first stop.
 const returnDayKnown = P => P.isToday || laInputMs(P.dayStr + 'T' + P.entry) > P.sun.dawn;
+// Sharing a saved stop must never say whether we could put it in a forecast zone.
+const planWarningsChecked = (advs, now, hidden) => !hidden && advs.zoneMapReady && !advs.unknown &&
+  !advs.outsideFeed && !advs.beyond?.length && alertsCurrent(now);
+const warningScope = (advs, hidden) => !advs.length ? '' :
+  planWarningsChecked(advs, Date.now(), hidden) ? ' Zone check only. Exact route not checked.' : ' Exact route not checked.';
 const leadWarning = (a, port, now) => [a.cached?'Last known ·':'',a.possible?'May apply ·':'', a.event, '· '+warningWaters(a, port), endUnverified(a,now)?'· End unconfirmed': '',
   a.covers?'· Zone match':a.possible?'':'· Other area', '· Exact route not checked.'].filter(Boolean).join(' ');
 function planNotice(P, now, hidden = false, note = reserveNote) {   // hidden: a shared plan with a saved spot in it. Lines worked out from the stops would hint at where it is
@@ -6287,20 +7733,29 @@ function planNotice(P, now, hidden = false, note = reserveNote) {   // hidden: a
   if (P.news && (!hidden || P.news.open)) notes.push('⚠ ' + (hidden ? P.news.line.replace(/:.*/, `: ${P.news.kinds}.`) : P.news.line));
   if(!hidden)for(const [a,b] of travel.ranges)notes.push(`Marine alert window · ${fmtStamp.format(a)} to ${fmtStamp.format(b)} PT.`);
   if(hidden && travel.estimated)notes.push('Return time not shared.');
-  else if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT from the farthest stop at sunset. Set your return time for a later or overnight trip.');
+  else if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT'+
+    (travel.runOnly ? '.' : ' from the farthest stop at sunset. Set your return time for a later or overnight trip.'));
   else if(travel.trip)notes.push('Planned return '+(hidden&&!returnDayKnown(P)?fmtClock.format(travel.back)+' PT. Day not shown: ask the skipper which day.':fmtStamp.format(travel.back)+' PT.'));
   if(!hidden)for(const issue of travel.issues)notes.push('⚠ '+issue);
   if(!hidden && P.radarState!==radarSignature())notes.push('⚠ Current data changed or expired. Rebuild this plan to update the spot ranking.');
-  if(!alertsTried || alertsFailed || Safety.staleFeed(alertsAt,now)) {
+  if(!hidden && P.waterAt.n!==waterN)notes.push('⚠ Newer water maps came in. Rebuild this plan to rank the spots on them.');
+  const checked=planWarningsChecked(P.advs, now, hidden);
+  if (!alertsCurrent(now)) {
     const when=Number.isFinite(alertsAt)&&alertsAt>0&&alertsAt<=now?' Last good check '+fmtStamp.format(alertsAt)+' PT.':'';
     notes.push('⚠ '+(alertsFailed?'Alert update failed.':'Marine alerts unverified.')+when+' Check NWS before leaving.');
-  }
-  if(!P.advs.length && alertsAt>0 && alertsAt<=now && !alertsFailed && !alertDamage && !partialAlerts && !Safety.staleFeed(alertsAt,now))
-    notes.push('Marine warnings checked '+fmtStamp.format(alertsAt)+' PT.');
+  } else if (!checked) {
+    notes.push('⚠ Marine warnings not checked. Check NWS before leaving.');
+    if (!P.advs.length) notes.push('Warning feed as of '+fmtStamp.format(alertsAt)+' PT.');
+  } else if (!P.advs.length)
+    notes.push(P.advs.none ? 'No marine warnings found for the harbor’s or stops’ forecast zones, checked '+fmtStamp.format(alertsAt)+' PT.'+(P.isToday ? '' : ' More can be issued before the trip.')
+      : 'Marine warnings checked '+fmtStamp.format(alertsAt)+' PT.');
   if(partialAlerts)notes.push('⚠ Incomplete update. Check the latest marine warnings before leaving.');
   if(alertDamage)notes.push('⚠ Some warning details are missing. Check the original bulletin.'+
     (alertsAt>0&&alertsAt<=now&&!alertsFailed&&!Safety.staleFeed(alertsAt,now)?' Last complete check '+fmtStamp.format(alertsAt)+' PT.':''));
-  if(hidden || (P.advs.routeMissing && !P.advs.length))notes.push('Checked forecast zones, not an exact route. Confirm warning areas along your course.');
+  if(hidden || (P.advs.routeMissing && !P.advs.length)){
+    const scope=checked ? 'Checked forecast zones, not an exact route.' : 'Exact route not checked.';
+    notes.push(scope+' Confirm warning areas along your course.');
+  }
   for(const c of P.advs.cancelled||[])notes.push(c.event+(Number.isFinite(c.onset)?' · '+fmtWkd.format(c.onset)+' '+fmtClock.format(c.onset)+' PT':'')+' · Cancelled for '+c.zones.map(z=>MZ[z]||z).join(', ')+' at '+fmtStamp.format(c.at)+' PT.');
   if(P.advs.unknown && !hidden)notes.push('⚠ Zone coverage is incomplete. Check warnings along the route.');
   if(P.advs.some(a=>a.possible))notes.push('⚠ Some warnings may apply. Confirm their times and areas.');
@@ -6357,6 +7812,7 @@ function laterSpotCautions(P, sharing, note = reserveNote) {
     positions.length === 1 ? text : `Spots ${positions.join(' and ')} · ${text}`);
 }
 function shareEditMessage(P) {
+  if (P.warningStops) return P.season.txt;
   if (P.port !== departurePort()) return 'Rebuild the plan for your departure harbor before sharing.';
   const speed = $('#planSpeed'), back = $('#backTime');
   if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || P.speed !== (S.speed || 20))
@@ -6365,11 +7821,302 @@ function shareEditMessage(P) {
     return 'Enter a valid return time or choose Use estimate before sharing.';
   return '';
 }
+// Print data only. No preview is retained after a change to the open plan.
+// The displayed rows own the rounding, times, units and area wording.
+function planPaper() {
+  if (!lastPlan || planStatus || !$('#planShare')) return null;
+  refreshPlanWarnings();
+  const P = lastPlan, now = Date.now(), root = $('#planOut');
+  if (!P || planStatus || shareEditMessage(P) || !root.querySelector('#planShare')) return null;
+  const hidden = !!(P.hasMark || P.spots.some(s => s.mine));
+  const lines = (selector, node = root) => [...node.querySelectorAll(selector)].map(e => e.textContent.trim()).filter(Boolean);
+  const advisories = hidden ? shareAdvisories(P, now) : P.advs;
+  const warnings = warningGroups(advisories).flatMap(([heading, group]) => [heading, ...group.map(a => advTxt(a, P.port))]);
+  // The warnings release supplies the shared check. Older charts still need
+  // to protect hidden stops, missing zones and trips beyond the US feed.
+  const checked = typeof planWarningsChecked === 'function' ? planWarningsChecked(advisories, now, hidden)
+    : !hidden && !!ZONES && Object.keys(ZONES).length > 0 && alertsCurrent(now) &&
+      !advisories.unknown && !advisories.beyond?.length && !P.port.mx && !P.spots.some(s=>inMexico(s.ll));
+  const warning = checked ? 'Marine warnings checked ' + fmtStamp.format(alertsAt) + ' PT.'
+    : 'Marine warnings not checked. Check NWS before leaving.';
+  // No runs, start times, matched zones, map pins or conditions derived from
+  // a private location. Use the same all-warnings view as Share.
+  const lead = advisories.length===1 && advisories[0].covers && !advisories[0].possible ? advisories[0] : null;
+  const headline = !checked ? warning : lead ? ['Last known '+lead.event,lead.timing].filter(Boolean).join(' · ') : warning;
+  const bulletin = lead ? [
+    [checked?'':'Last known '+lead.event+' · '+(lead.timing||''),lead.when+'.', lead.what].filter(Boolean).join(' '),
+    [alertsAt>0 && alertsAt<=now ? 'Last complete check '+fmtStamp.format(alertsAt)+' PT.' : 'Check NWS before leaving.',
+      'Zone match. Exact route not checked.',lead.cached?'Not rechecked.':''].filter(Boolean).join(' '),
+    [lead.severity ? severityText(lead) : '',
+      Number.isFinite(lead.issued)?'Issued '+fmtStamp.format(lead.issued)+' PT.':''].filter(Boolean).join(' · ')
+  ] : warnings;
+  // A fresh feed alone cannot confirm coverage. Keep the adjacent caution
+  // on both the public page and the redacted version.
+  const withoutHeadline = t => checked ? t : t.replace(
+    /(?:⚠️?\s*)?Marine warnings not checked(?: for this trip)?\.(?: Check NWS before leaving\.)?/gi, '').trim();
+  const paperNotes = notes => notes.map(t => {
+    const note = withoutHeadline(t).replace(/Marine warnings checked [^.]*? PT\.(?: This time is for the regional bulletin list only\.)?/gi, '');
+    return (checked ? note : note.replace(/Checked forecast zones, not an exact route\./gi, '')).trim();
+  }).filter(Boolean);
+  const paper = { hidden, warning, warnings, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
+    weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
+    sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
+  if (hidden) {
+    paper.notes = paperNotes(planNotice({ ...P, advs: advisories }, now, true));
+    paper.notes.push('Saved spots and trip details are hidden. Check all area rules.');
+    if (P.season) paper.rules.push(P.season.txt);
+    return paper;
+  }
+  const places = [...root.querySelectorAll('.planspots > li')];
+  if (places.length !== P.spots.length) return null;
+  paper.cautions = [...new Set([...lines('.planseason, .planverdict.rough:not(.planlead):not(.planmore)'),
+    ...planNotice(P,now).filter(t=>t.startsWith('⚠'))])];
+  paper.cautions = paper.cautions.map(withoutHeadline).filter(Boolean);
+  paper.titles = lines('.plantitle');
+  paper.conditions = lines('.planverdict, .planmiss');
+  paper.times = lines('.tripTimes > div > div');
+  paper.tides = lines('[data-row=tides] .planrowin');
+  paper.sources = lines('[data-row=about] h3 + p');
+  paper.rules = lines('.planrule');
+  paper.notes = paperNotes(lines('.planchk, .plantide, .plannodep'));
+  paper.stops = places.map((li, i) => ({
+    name: lines('[data-plan-spot]', li)[0], run: lines('.planplace .fine', li)[0],
+    notes: lines('.plannote', li), forecast: lines('.planthere', li),
+    lat: P.spots[i].lat, lon: P.spots[i].lon, course: null, arrival: null
+  }));
+  return paper;
+}
+
+// Local Letter page. The preview, browser print and PDF all use this canvas.
+// No tile service, saved marks, catch counts or screen captures.
+function paperMap(c, p, x, y, w, h) {
+  c.save();
+  c.translate(x,y);
+  c.strokeStyle='#171717'; c.lineWidth=1.5;
+  c.strokeRect(0,0,w,h); c.beginPath(); c.rect(0,0,w,h); c.clip();
+  const port=p.port || lastPlan.port, points=[port,...p.stops];
+  const k=Math.cos(port.lat*Math.PI/180);
+  const xx=points.map(a=>a.lon*k), yy=points.map(a=>a.lat);
+  const mid=a=>(Math.min(...a)+Math.max(...a))/2;
+  const scale=Math.min((w-100)/Math.max(.15,Math.max(...xx)-Math.min(...xx)),
+    (h-92)/Math.max(.15,Math.max(...yy)-Math.min(...yy)));
+  const px=a=>w/2+(a*k-mid(xx))*scale, py=a=>h/2+(mid(yy)-a)*scale;
+  function path(line, land) {
+    c.beginPath();
+    for (const [a,b] of line) c.lineTo(px(a),py(b));
+    if (land) { c.closePath(); c.fillStyle='#ddd'; c.fill(); }
+    c.stroke();
+  }
+  c.strokeStyle='#999'; c.lineWidth=.85;
+  for (const group of CH?.contFm?.slice(0,4)||[]) for (const line of group.lines) path(line,false);
+  c.strokeStyle='#333'; c.lineWidth=1.5;
+  for (const ring of [CH?.land,...(CH?.rings||[])]) if (ring) path(ring,true);
+  const a=px(port.lon), b=py(port.lat);
+  c.fillStyle='#fff'; c.fillRect(a-4,b-4,8,8); c.strokeRect(a-4,b-4,8,8);
+  c.textBaseline='alphabetic'; c.font='bold 15px Arial'; c.fillStyle='#111';
+  const label=port.n.replace(/ Harbor$/,'');
+  const left=Math.max(4,Math.min(w-140,a+17));
+  c.beginPath(); c.moveTo(a,b); c.lineTo(left+4,b-20); c.stroke();
+  c.fillText(label,left,b-23,135);
+  const used=[[a,b]];
+  for (const [i,s] of p.stops.entries()) {
+    const u=px(s.lon), v=py(s.lat);
+    let best=-Infinity, m=u, n=v;
+    for (const r of [26,42,58]) for(let j=0;j<12;j++) {
+      const X=u+r*Math.cos(j*Math.PI/6), Y=v+r*Math.sin(j*Math.PI/6);
+      if (X<15||Y<15||X>w-15||Y>h-15||(X>left-12&&X<left+140&&Y>b-48&&Y<b-9)) continue;
+      const score=Math.min(32,...used.map(([x,y])=>Math.hypot(x-X,y-Y)))-r/8;
+      if (score>best) { m=X; n=Y; best=score; }
+    }
+    used.push([m,n]);
+    c.beginPath(); c.moveTo(u,v); c.lineTo(m,n); c.stroke();
+    c.fillStyle='#111';
+    for(const [X,Y,r] of [[u,v,3],[m,n,12]]) { c.beginPath(); c.arc(X,Y,r,0,Math.PI*2); c.fill(); }
+    c.textAlign='center'; c.fillStyle='#fff'; c.fillText(i+1,m,n+5);
+  }
+  c.fillStyle='#111'; c.fillText('N',w-24,21); c.fillText('▲',w-24,38);
+  c.restore();
+}
+
+function tripSheet(p) {
+  const el=document.createElement('canvas');
+  el.width=1632; el.height=2112;
+  const c=el.getContext('2d'), copy=[];
+  c.scale(2,2); c.fillStyle='white'; c.fillRect(0,0,816,1056);
+  c.fillStyle=c.strokeStyle='#151515'; c.textBaseline='top';
+  function text(t,x,y,size=15,bold=false,width=740) {
+    if (!t) return;
+    c.font=(bold?'bold ':'')+size+'px Arial';
+    c.fillText(t,x,y,width); copy.push(t);
+  }
+  function rule(y,x=38,w=740) { c.fillRect(x,y,w,1.4); }
+  function rows(str,width,size,bold=false) {
+    c.font=(bold?'bold ':'')+size+'px Arial';
+    const lines=[];
+    for (const word of str.split(/\s+/)) {
+      const i=lines.length-1;
+      if (i<0 || c.measureText(lines[i]+' '+word).width>width) lines.push(word);
+      else lines[i]+=' '+word;
+    }
+    return lines;
+  }
+  const date = new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'America/Los_Angeles'});
+  text('SALTWATER DASHBOARD    /    TRIP PLAN',38,32,13,true);
+  text(date.format(new Date(p.day+'T12:00Z')).toUpperCase()+'    ·    PACIFIC TIME',494,32,13,true,284);
+  rule(56);
+  text(p.harbor,38,67,30,true,493);
+  const speciesX=48+Math.min(493,c.measureText(p.harbor).width);
+  text('/ '+p.fish,speciesX,67,30,false,778-speciesX);
+  let y=121;
+  text(p.headline,54,y,19,true,706); y+=24;
+  const body=[...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,''));
+  for (const note of body) {
+    for (const line of rows(note,706,14)) { text(line,54,y,14,false,706); y+=17; }
+  }
+  c.lineWidth=3; c.strokeRect(38,110,740,y-99); c.fillRect(38,110,9,y-99); y+=27;
+  const tide=p.tides.join(' ').match(/Tides at ([^:]+): (.*?[AP]M)(?=\.|$)/);
+  // One plan paragraph can contain both time windows and cancellations.
+  // Only shorten the window itself. Keep every other sentence intact below.
+  const windowPattern = /Marine alert window · ([^.]+? PT\.)/g;
+  const windows = p.notes.flatMap(note => [...note.matchAll(windowPattern)].map(m => m[1]));
+  const weather=p.weather.replace(', seas to ','|Seas to ').split('|');
+  const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['WIND & SEAS',true],
+    ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
+    ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
+    ['Read time unavailable'],[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
+    ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),['Read time unavailable']];
+  const height=Math.max(351,side.length*19+37);
+  paperMap(c,p,38,y,465,height);
+  // Keep the complete area description near the chart without painting over
+  // a stop. The bulletin above stays legible at its normal size.
+  if(p.waters) {
+    const area=rows(p.waters,736,13);
+    for(const [i,line] of area.entries()) text(line,38,y+height+6+i*15,13,false,736);
+  }
+  let k=y;
+  for (const [item,title] of side) {
+    if(title) { if(k>y) k+=12; rule(k+15,524,254); }
+    const parts=!item.includes(' to ') && item.match(/^(.+?) (\d+:\d\d [AP]M)$/);
+    if (parts) {
+      text(parts[1],524,k,15,false,149);
+      c.textAlign='right'; text(parts[2],778,k,15,true,96); c.textAlign='left';
+    } else text(item,524,k,title?13:15,title,254);
+    k+=19;
+  }
+  y+=height+23+(p.waters?rows(p.waters,736,13).length*15:0);
+  const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
+  text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
+  y+=27; rule(y);
+  const entries=[['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
+    const [distance,run]=s.run?.split(' · ')||[];
+    return [String(i+1),s.name,distance,run?.replace(/ run$/,'')];
+  })];
+  for (const [i,row] of entries.entries()) {
+    row.forEach((t,j)=>text(t,[45,83,526,664][j],y+6,15,!i||!j,[32,430,130,110][j]));
+    y+=27; rule(y);
+  }
+  y+=10;
+  const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
+  const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
+  const details=[
+    ...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
+    p.notes.map(n=>n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
+      .map(n=>n.replace('Times are one way at cruising speed. ','')
+        .replace(/^Places above were checked against this app’s reserve and groundfish closure lists only\. That isn’t a full rules check\./,'Check all area rules.')).join(' '),
+    ...sources.map(t=>t.replace(/^Water temperatures are from .*?trip-day water temperatures\.\s*/,'')
+      .replace(' · direct · 100% grid support · without wind','').replace(/ · lead \d+ h \d+ min/,'.')
+      .replace(/Radar grids · 2 km (\d+ hours old) · 6 km \1/,'Radar grids · 2 km and 6 km, $1')),
+    [...p.rules.map(t=>t.replace('CDFW’s current rules. Limits change: check CDFW before keeping fish.', 'Check current CDFW rules.')),...water].join(' ')
+  ].filter(Boolean);
+  let size=14;
+  const detailRows=()=>details.flatMap(t=>rows(t,740,size));
+  while(size>12 && y+detailRows().length*(size+2)>971) size--;
+  const lines=detailRows();
+  if(y+lines.length*(size+2)>971) return null;
+  for(const line of lines) { text(line,38,y,size); y+=size+2; }
+  rule(978);
+  text('Not for navigation',38,988,15,true);
+  text('Printed '+date.format(new Date())+' · '+fmtClock.format(Date.now())+' PT   /   1 of 1',400,988,14,true,378);
+  text('Coast and depth lines only. Map tiles unavailable.    NOAA • NWS • NASA • CDFW • Saltwater Dashboard',38,1011,13,false);
+  el.setAttribute('aria-label',copy.join('\n'));
+  return el;
+}
+
+// Minimal single-page PDF. Offsets are byte counts, including the binary JPEG.
+function tripPDF(canvas) {
+  const jpeg=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.95).split(',')[1]),s=>s.charCodeAt(0));
+  const pieces=[], offsets=[], enc=new TextEncoder();
+  let bytes=0;
+  function append(part) {
+    const buf=typeof part==='string'?enc.encode(part):part;
+    pieces.push(buf); bytes+=buf.length;
+  }
+  function obj(body) {
+    offsets.push(bytes); append(offsets.length+' 0 obj\n'+body+'\n');
+  }
+  append('%PDF-1.4\n');
+  obj('<< /Type /Catalog /Pages 2 0 R >>\nendobj');
+  obj('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj');
+  obj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Chart 4 0 R >> >> /Contents 5 0 R >>\nendobj');
+  obj('<< /Type /XObject /Subtype /Image /Width '+canvas.width+' /Height '+canvas.height+
+    ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream');
+  append(jpeg); append('\nendstream\nendobj\n');
+  const paint='q 612 0 0 792 0 0 cm /Chart Do Q';
+  obj('<< /Length '+paint.length+' >>\nstream\n'+paint+'\nendstream\nendobj');
+  const index=bytes;
+  append('xref\n0 6\n0000000000 65535 f \n');
+  offsets.forEach(at=>append(String(at).padStart(10,'0')+' 00000 n \n'));
+  append('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+index+'\n%%EOF');
+  return new File(pieces,'Trip-plan.pdf',{type:'application/pdf'});
+}
+
+function openTripPaper() {
+  const p=planPaper();
+  if (!p) { updatePlanShare(); return; }
+  const sheet=tripSheet(p);
+  if (!sheet) { toast('This plan won’t fit on one page. Review the full plan.'); return; }
+  const dialog=document.createElement('dialog');
+  dialog.id='tripPaper';
+  dialog.setAttribute('aria-label','Print or save PDF');
+  dialog.innerHTML='<header><button type="button" id="paperClose" aria-label="Close">×</button>Print or save PDF<span>1 / 1</span></header>'+
+    '<main></main><p>US Letter　·　Portrait　·　1 page</p><p>Public places and times are on the page.</p>'+
+    '<button type="button" id="paperShare">Share PDF</button><button type="button" id="paperPrint">Print</button>';
+  if(p.hidden) dialog.querySelector('p+p').textContent=p.notes.find(t=>t.startsWith('Saved spots'));
+  document.body.append(dialog);
+  dialog.querySelector('main').append(sheet);
+  dialog.onclose=()=>dialog.remove();
+  $('#paperClose').onclick=()=>dialog.close();
+  function current() {
+    const next=planPaper();
+    if(!next || JSON.stringify(next)!==JSON.stringify(p)) {
+      dialog.close(); toast('Plan updated. Review the latest warnings before sharing.'); return null;
+    }
+    const page=tripSheet(next);
+    if (page) dialog.querySelector('main').replaceChildren(page);
+    return page;
+  }
+  $('#paperShare').onclick=async()=>{
+    const page=current(); if(!page) return;
+    const file=tripPDF(page), data={files:[file]};
+    if(navigator.share && navigator.canShare?.(data)) {
+      try { await navigator.share(data); return; }
+      catch(e) { if(e.name==='AbortError') return; }
+    }
+    const a=document.createElement('a');
+    a.download=file.name; a.href=URL.createObjectURL(file);
+    dialog.append(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  };
+  $('#paperPrint').onclick=()=>{ if (current()) window.print(); };
+  dialog.showModal();
+}
+
 function updatePlanShare() {
   const button = $('#planShare');
   if (!button || !lastPlan) return;
   const message = shareEditMessage(lastPlan);
   button.disabled = !!message;
+  if ($('#planPrint')) $('#planPrint').disabled = !!message;
   const hint = $('#planShareHint');
   if (hint) hint.textContent = message || (lastPlan.hasMark
     ? 'Your saved spots and personal catch counts stay hidden, along with times, forecasts and area rules that could hint at where they are. Marine warnings, public places and whether a stop looks rough are still shared.'
@@ -6388,13 +8135,24 @@ function coverageLines(P) {
 // The rule line. The size is the latest of the day planned, the day the trip ends and, for a plan still on the screen after its day, today: that's what the catch aboard has to meet.
 function planRuleRow(P) {
   const F = P.ctx.F, now = dayNoon(laDay(new Date())), home = [P.day, P.ctx.endDay, now].reduce((a, d) => d > a ? d : a);
-  if (!F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
+  if (P.warningStops || !F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
   const shut = !P.season && now > P.day && seasonIssue(P.pick, now);   // still on the screen after its day, and the season closed meanwhile
   const rt = shut ? `It’s now ${lab(laDay(now))}. ${shut.txt}` : F.rule(P.day, home);
   return `<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`;
 }
 function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer warnings, not a new plan
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
+  clearTimeout(seasonTimer);
+  const closed = planClosedToday(P);
+  if (closed) {
+    P = { ...P, season: closed, warningStops: P.warningStops || P.spots,
+      all: [], backups: [], skipped: [], alts: [], withFish: null, baitLine: null, lead: null };
+  } else {
+    const tomorrow = dayAdd(P.dayStr, 1);
+    const wait = laInputMs(tomorrow + 'T00:00') - Date.now();
+    if (wait > 0 && wait < 2147483647 && seasonIssue(P.pick, dayNoon(tomorrow))?.k === 'closed')
+      seasonTimer = setTimeout(refreshPlanWarnings, wait);
+  }
   planStamp++;
   const priorityAlert = P.advs.find(a => a.rank >= 3 && (a.covers || a.possible))
     || P.advs.find(a=>a.rank>=3&&!a.otherTime);
@@ -6416,7 +8174,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       (caution?' Weather check incomplete.':''):
     caution && (!P.wx||['good','breezy','early'].includes(P.wx.cls)) ?
     (P.news?`A newer forecast is rougher at ${P.spots.every(s=>s.news)?'the places below':'some of the places below'}.`:'Weather check incomplete. Review the gaps before leaving.')+(P.wx?.sum?` ${P.news?'Off the harbor':`Available forecast${P.spots.some(s=>s.fcGap)?' off the harbor':''}`} · `+(P.wx.sum.startsWith('wind')?'':'wind ')+P.wx.sum+'.':'') : (P.wx?.txt||noWx)+(P.harborWx&&P.wx&&P.spots.some(s=>s.fcGap)&&!/off the harbor/i.test(P.wx.txt)?' That is off the harbor only.':'');
-  const scopeNote = P.advs.length ? ' Zone check only. Exact route not checked.' : '';
+  const scopeNote = warningScope(P.advs, false);
   P.summary = warningLead || headline+scopeNote;
   P.cautionFirst = cautionFirst; P.unsure = planUnsure(P); P.fcOld = planFcOld(P); P.placeNotes = P.spots.map(reserveNote);
   P.flagName = priorityAlert ? (priorityAlert.cached?'Last known · ':'')+priorityAlert.event : cautionFirst ? 'Rough conditions flagged' : '';   // for the Home tile
@@ -6432,19 +8190,23 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (namedLater.length) gaps.push('Some places have no wind or seas forecast for the whole trip. Planning details names them.');
   gaps.unshift(...coverageLines(P));
   for (const n of P.advs?.beyond || []) gaps.push(`${n} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.`);
-  if (tempsBlend()) gaps.push('No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.');
-  { const t = tempsLook(); if (t && t.late) gaps.push(`Water temperatures are from ${t.words}, so the spots are ranked on old water. ${t.why}`.trim()); }
-  const again = (planFcOld(P) || P.news) && P.dayStr >= laDay(new Date()) ? '<p class="planwx"><button type="button" class="linkbtn" id="planAgain">Rebuild this plan</button></p>' : '';   // an old forecast, or a newer rougher one: the plan can be made again as it is
+  const same = P.waterAt.n === waterN, was = P.waterAt.look, blend = same ? tempsBlend() : P.waterAt.blend;   // newer water since: what's said here stays about the water it was ranked on, its age as of now; whether the phone can check is about the newer one
+  const look = same || !was ? same ? tempsLook() : null : { ...was, why: '', late: was.late || daysSince(was.day) >= 3, words: `${lab(was.day)}, ${daysOld(Math.max(0, daysSince(was.day)))}` };
+  if (blend) gaps.push('No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.');
+  if (look && look.late) gaps.push(`Water temperatures are from ${look.words}, so the spots are ranked on old water. ${look.why}`.trim());
+  const again = (planFcOld(P) || P.news || !same) && P.dayStr >= laDay(new Date()) ? '<p class="planwx"><button type="button" class="linkbtn" id="planAgain">Rebuild this plan</button></p>' : '';   // an old forecast, a newer rougher one, or newer water: the plan can be made again as it is
   const gapList = (gaps.length ? `<ul class="plangaps">${gaps.map(n => `<li>${alertIc} <span>${esc(n)}</span></li>`).join('')}</ul>` : '') + again;
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
   const wxBtn = wxOn ? `<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>` : '';
   const seasonBox = P.season ? `<div class="planverdict ${P.season.k === 'closed' ? 'rough' : 'unk'} planseason"><i class="ic ic-stop" aria-hidden="true"></i> ${esc(P.season.txt)} <b>No spots suggested for ${esc(P.pick.toLowerCase())}. ${esc(P.season.short)}.</b></div>` : '';
   const title = `<div class="plantitle"><span class="planfish">${fishImg(P.pick, 40, 'ptart')}<b>${esc(P.pick)}</b>${P.withFish ? `, with ${fishImg(P.withFish, 40, 'ptart')}${esc(P.withFish.toLowerCase())}` : ''}${P.best && !cautionFirst && !P.unsure ? ' <span class="fine">(best bet)</span>' : ''}</span> <span class="planfrom">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}</span> <span class="planset">up to ${P.ctx.range} nm · ${P.speed} kn</span> <button type="button" class="btn ghost" id="planChange" aria-controls="planForm">Change</button></div>`;
   let hoursSaid = false;   // the forecast line gives the same hours the warnings were checked for
+  const showDarkReturn = () => { const dark = darkReturnLine(P); if (dark) h.push(`<p class="plandark">${esc(dark)}</p>`); };
   if (priorityAlert) {   // the warning leads: its name and waters, then when, how strong and when it was last checked
     const a = priorityAlert, at = P.summary.indexOf(a.event), end = at + a.event.length;
     h.push(`<div class="planverdict ${style} planlead">${esc(P.summary.slice(0, at))}<b>${esc(a.event)}</b><span class="dot"> · </span>${esc(P.summary.slice(end).replace(/^ · /, ''))}</div>`);
     h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div><p class="planbite plannodep">${esc(timedNote)}</p>`);
+    showDarkReturn();
   }
   // The flags name the first stop: in Mexican waters or a protected area its note goes with the name.
   const noted = t => { const x = P.spots[0], n = x && reserveNote(x); return n && t.includes(x.n) && !t.includes(x.n + n) ? t.replace(x.n, () => x.n + n) : t; };
@@ -6481,19 +8243,21 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const gea = GEA_TARGETS.has(P.pick) ? 'Groundfish Exclusion Areas screened at spot coordinates only. Check the whole drift and current rules with CDFW.' : '';
   if (priorityAlert && gea) h.push(`<p class="fine planchk">${gea}</p>`);
   if (priorityAlert) h.push('<details class="planrow planning-details" data-row="details"><summary><b>Planning details</b> <span>times, places, backups</span></summary>');
+  if (P.warningStops) P.spots = [];   // the warning rows above still cover every original stop
   const noTides = P.tides.none === 'light' ? (P.entry ? 'No daylight fishing time with this return time.' : 'No daylight fishing time left on this day.') : P.tides.none === 'turn' ? 'No high or low tide in this plan’s daylight hours.' : navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.';
   const timeCells = [
     [P.isToday ? 'From now' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
-    ['First light', P.sun.dawn], ['Sunset', P.sun.set], [P.travel.estimated ? 'Est. return' : 'Return', P.travel.estimated && !P.travel.trip ? null : P.travel.back]
+    ['First light', P.firstDawn ?? P.sun.dawn], ['Sunset', P.sun.set], [P.travel.estimated ? 'Est. return' : 'Return', P.travel.estimated && !P.travel.trip ? null : P.travel.back]
   ];
   h.push('<div class="tripTimes" aria-label="Pacific time"><div>' + timeCells.map(([label, t], i) => {
     const valid = Number.isFinite(t), different = valid && laDay(new Date(t)) !== P.dayStr;
     return `${i === 2 ? '</div><div>' : ''}<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
   }).join('') + '</div></div>');
-  h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.day.length ? '' : ' ' + noTides}</span>`}</p>`);
+  if (!priorityAlert) showDarkReturn();
+  h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.none ? ' ' + noTides : ''}</span>`}</p>`);
   // ---- where
-  const look = tempsLook(), old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
-  const water = !look ? '' : `Water temperatures are from ${look.words}${tempsBlend() ? ' (NASA’s blend tuned to the buoys)' : ''}${old ? ': the spots are ranked on them' : ''}.`;
+  const old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
+  const water = !look ? '' : `Water temperatures are from ${look.words}${blend ? ' (NASA’s blend tuned to the buoys)' : ''}${old ? ': the spots are ranked on them' : ''}.`;
   const tempScope = P.isToday ? '' : ' This chart does not predict trip-day water temperatures.';
   const staleGrids = [], grids = (C?.G || []).filter(g => !g.model).map(g => {
     const status = gridIssue(g);
@@ -6515,7 +8279,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const placeHtml = (x, i) => {
     const w = x.wx, notesAt = [inGroundfishArea(x.ll) ? 'Groundfish Exclusion Area' : '', reserveNote(x).trim().replace(/^\(/, '').replace(/\)$/, '').replace(/\) \(/g, ' · ')].filter(Boolean);
     const worse = w && (w.rough || !P.harborWx || Math.round(w.hi) > (top.hi ?? -1) || (w.seas != null && Math.round(w.seas) > (top.ft ?? -1)));   // higher than the box at the top says: bold
-    return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
+    return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm, P.speed)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
       notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n[0].toUpperCase() + n.slice(1))}</div>`).join('') +   // right under the name, before anything good about the place
       `<div class="fine">${esc(reasons(x).slice(0, 2).join(' · ') || 'within range')}</div>` +
       (w ? `<div class="fine planthere${worse ? ' worse' : ''}">${w.rough ? alertIc + ' ' : ''}Forecast there: ${span(Math.round(w.lo), Math.round(w.hi))} kn${w.seas != null ? `, seas to ${Math.round(w.seas)} ft${w.per != null ? ` at ${Math.round(w.per)} s` : ''}` : w.bay ? ', inside the bay, out of the swell' : ''}${w.old ? ` (the wind map’s, ${hrsOld(w.ageH)})` : w.newer ? ` (from a newer forecast${x.wx0 ? `, it was ${span(Math.round(x.wx0.lo), Math.round(x.wx0.hi))} kn${x.wx0.seas != null ? ` and ${Math.round(x.wx0.seas)} ft` : ''}` : ''})` : ''}</div>` : '') + '</li>';
@@ -6523,6 +8287,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   for (const n of namedLater) h.push(`<p class="fine planmiss">${esc(n.replace(/^⚠ /, ''))}</p>`);
   if (P.spots.length) h.push(`<ol class="planspots" role="list">${P.spots.map(placeHtml).join('')}</ol>`);
   else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(noHalibutBay(P) ? `<p class="fine">${NO_HALIBUT}</p>` : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
+  if (S.hide && marks.length + catches.length) h.push('<p class="fine">Hide my stuff is on, so your spots and catches aren’t in this plan. The Log book has Show my stuff.</p>');
   const leftIn = s => !s.overlap && s.ll && inMexico(s.ll) ? ' (🇲🇽 Mexican waters)' : '';
   const skippedNote = s => { if (s.overlap) return s.overlap; const a = /^(?:No fishing: )?inside ([^,.]+)/i.exec(s.why); return leftIn(s) + (a ? ` (inside ${a[1]})` : ''); };   // the closed row names the place, so its area goes with the name
   if (P.skipped?.length) { const some = P.skipped.slice(0, 5), more = P.skipped.length - some.length;
@@ -6551,10 +8316,12 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
     if (P.alts.length) body += `<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`;
     h.push(row('change', 'If things change', P.backups?.length ? 'wind, bite, water, bait' : 'other fish', body)); }
-  const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
+  const when = [P.firstDawn == null
+    ? `First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`
+    : `First light at the first stop is ${tm(P.firstDawn)}. At the harbor, first light is ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)} and sunset ${tm(P.sun.set)}.`];
   const canSuggestStart = !cautionFirst && P.spots.length && !P.isToday && P.wx && !P.wx.nogo &&
     !P.advs.some(a => a.covers) && !caution && !P.harborWx?.missing && !P.harborWx?.old &&
-    P.from <= P.sun.dawn - P.spots[0].nm / P.speed * 36e5;
+    P.atFirstLight;
   if (P.spots.length && !P.isToday && P.spots[0].overLand) when.push(`${esc(P.spots[0].n)} is inside the bay: allow for the run through the channel, which is longer than the straight line.`);
   else if (canSuggestStart) when.push(`A ${laDay(new Date(P.from)) === P.dayStr ? tm(P.from) : fmtStamp.format(P.from)} start reaches ${inMexico(P.spots[0].ll) || (MPAS && mpaAt(P.spots[0].ll)) ? 'your first stop' : esc(P.spots[0].n)} at first light (${runTxt(P.spots[0].nm, P.speed)} at ${P.speed} kn).`);
   if (P.tides.best) when.push(`Moving water ${span(tm(P.tides.best.from), tm(P.tides.best.to))} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
@@ -6604,14 +8371,29 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
   }
   if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
-  $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  $$('[data-plan-bk], [data-plan-spot], [data-plan-skip]').forEach(b => b.onclick = () => {
+    if (!b.isConnected || lastPlan !== P) return;
+    if (planClosedToday(P)) { refreshPlanWarnings(); return; }   // a tap can beat the midnight timer
+    const { planBk, planSpot, planSkip } = b.dataset;
+    const x = planBk != null ? P.backups?.find(q => q.k === planBk)?.s
+      : planSpot != null ? P.spots[+planSpot] : P.skipped[+planSkip];
+    if (!x) return;
+    setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot);
+  });
   $('#planChange').onclick = openPlanForm;
   if ($('#planAgain')) $('#planAgain').onclick = () => makeAndShow();
   if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
+  if (CFG.printTrip) {
+    const share=$('#planShare');
+    share.lastChild.textContent=' Share';
+    share.parentNode.classList.add('withPaper');
+    share.insertAdjacentHTML('afterend','<button type="button" class="btn ghost" id="planPrint" aria-describedby="planShareHint"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 17H2V9h20v8h-4M6 14h12v7H6zM16 11h2"/></svg> Print or save PDF</button>');
+    $('#planPrint').disabled=share.disabled;
+    $('#planPrint').onclick=openTripPaper;
+  }
   $('#planShare').onclick = () => {
     refreshPlanWarnings();
+    if (lastPlan?.warningStops) return;
     if (planStatus || lastPlan !== P) { toast('Plan updated. Review the latest warnings before sharing.'); return; }   // names only: no coordinates leave unless the fisherman adds them
     const edit = shareEditMessage(P);
     if (edit) { updatePlanShare(); toast(edit); return; }
@@ -6622,11 +8404,11 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     const sharedHeading=!hidden?headline:roughOut?'⚠️ Rough conditions flagged for this trip. Check the NWS forecast for wind and seas.':'Check the NWS forecast for wind and seas before leaving.';
     const advsOut=hidden?shareAdvisories(P,Date.now()):P.advs, topOut=hidden?advsOut.find(a=>a.rank>=3&&a.covers)||advsOut.find(a=>a.rank>=3&&!a.other):priorityAlert;
     const leadOut=hidden?topOut?leadWarning(topOut,P.port,Date.now()):'':warningLead, cautionOut=hidden?!!leadOut||roughOut:cautionFirst;
-    const scopeOut=advsOut.length?' Zone check only. Exact route not checked.':'';
+    const scopeOut=warningScope(advsOut, hidden);
     const tripTitle = `Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`;
     const snapshot = alertsAt>0 && alertsAt<=Date.now()
-      ? 'Snapshot as of '+fmtStamp.format(alertsAt)+' PT (last complete warning check).'
-      : 'Snapshot only. Last complete warning check unknown.';
+      ? 'Snapshot as of '+fmtStamp.format(alertsAt)+' PT (warning feed only).'
+      : 'Snapshot only. Warning feed time unknown.';
     const shareNotice = snapshot+' Warnings may have changed. Check NWS. '+timedNote;
     const warningLines = warningGroups(advsOut).flatMap(([title,items])=>[title,...items.map(item => advTxt(item, P.port))]);
     const leadLines = cautionOut ? [leadOut||sharedHeading+scopeOut, ...warningLines, shareNotice, leadOut && roughOut?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeOut, snapshot+' Warnings may have changed. Check NWS.', ...warningLines];
@@ -6645,6 +8427,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     else copy(text);
   };
   planStatus = ''; planDropped = false;
+  pendingOvernight = null;
   lastPlan = P;
   pinsForFish();
   planFormUI(); requestPreview();
@@ -6754,6 +8537,7 @@ $('#offFish').onchange = e => {
 };
 
 $('#planPort').onchange = () => {
+  pickedDeparture = $('#planPort').value === '' ? null : departurePort();
   planPortUI();
   moreDrifts = false;
   const rerun = !!lastPlan || planStatus === 'Working it out…';
@@ -6762,23 +8546,26 @@ $('#planPort').onchange = () => {
   if (rerun) planRun();
 };
 $('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
-$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
+$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); refreshBoatCoverage(); if (lastPlan || planStatus === 'Working it out…') planRun(); });
 $('#planFish').addEventListener('change', () => { moreDrifts = false; planFishArt(); changeWater(); pinsForFish(); });
 function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
 if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); planBoatUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });   // v0.20.0: the small-boat limit, remembered
-$('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { showSpeed(S.speed || 20); updatePlanShare(); } else if (lastPlan || planStatus === 'Working it out…') planRun(); });   // once there's a plan, changing the fish or the distance redoes it
-const planRun = () => {
+function speedPlan() {
+  if (lastPlan || planStatus === 'Working it out…') planRun({ speedEdit: true });
+}
+$('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { showSpeed(S.speed || 20); updatePlanShare(); } else speedPlan(); });
+const planRun = ({ speedEdit = false } = {}) => {
   planBoatUI();
   if (tripConflict()) { invalidateTripPlan('Choose a fishing style and target that go together.'); return; }
   const id=++planRevision;
-  return makePlan(id).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
+  return makePlan(id, speedEdit).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
 $('#planGo').onclick = () => makeAndShow();
 $('#cruiseRange').oninput = e => { showSpeed(e.target.valueAsNumber); updatePlanShare(); };
 $('#planSpeed').addEventListener('input', updatePlanShare);
 $('#backTime').addEventListener('input', updatePlanShare);
 function changeCruise(kn) {
-  if (setSpeed(Math.min(60,Math.max(3,kn))) && (lastPlan || planStatus === 'Working it out…')) planRun();
+  if (setSpeed(Math.min(60,Math.max(3,kn)))) speedPlan();
 }
 $('#cruiseRange').onchange = e => changeCruise(e.target.valueAsNumber);
 $('#slower').onclick = () => changeCruise((S.speed||20)-1);
@@ -6804,7 +8591,54 @@ $('#planDays').addEventListener('change', e => { if (e.target.id === 'planDate' 
 
 // ---------- live weather: NWS marine warnings, the NWS marine forecast and live wind (api.weather.gov, NOAA CO-OPS) ----------
 const NWS_H = { headers: { Accept: 'application/geo+json' } };
-const getJSON = (u, o) => fetch(u, o).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+// One request at a time for the same thing: an ask within 15 seconds waits for the one that is out. After that a new one goes out, and whoever waited for the first
+// waits for that one. An answer counts whenever it comes, unless a newer request's is already in: on a weak signal every answer can take longer than 15 seconds
+const weatherRequests = new Map(), weatherIn = new Map(); let weatherN = 0;
+const stillAsking = at => Date.now() >= at && Date.now() - at < 15000;
+function weatherAsk(key, ask) {
+  const old = weatherRequests.get(key);
+  if (old && stillAsking(old.at)) return old.promise;
+  const request = { at: Date.now(), n: ++weatherN }, last = () => weatherRequests.get(key) === request;
+  const still = (of = key) => !(weatherIn.get(of) > request.n), take = (of = key) => still(of) && !!weatherIn.set(of, request.n);
+  request.promise = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
+  weatherRequests.set(key, request);
+  if (old) old.resolve(request.promise);
+  ask({ still, take, last }).finally(() => { if (last()) weatherRequests.delete(key); }).then(request.resolve, request.reject);
+  return request.promise;
+}
+
+let nwsUntil = 0;
+function nwsPauseEnd() {
+  const now = Date.now(), valid = t => Number.isFinite(t) && t > now && t - now <= 3600e3 ? t : 0;
+  return nwsUntil = Math.max(valid(nwsUntil), valid(store.get('nwsPause')));
+}
+const nwsPaused = () => nwsPauseEnd() > 0;
+function pauseNws(r) {
+  const now = Date.now(), after = r.headers.get('Retry-After')?.trim();
+  let ms = r.status === 403 ? 3600e3 : 600e3;
+  if (/^\d+$/.test(after)) ms = Number(after) * 1000;
+  else if (after && /[a-z]/i.test(after) && Number.isFinite(Date.parse(after))) ms = Date.parse(after) - now;
+  nwsUntil = Math.max(nwsPauseEnd(), now + Math.max(0, Math.min(ms, 3600e3)));
+  store.set('nwsPause', nwsUntil);
+  if (nwsUntil > now && !homeMx()) {   // what is on the screen says so (a Mexican harbor's comes from the wind map)
+    if (mfAsked) renderMarine();
+    const key = forecastKey(SP.ports[S.port]), copy = key && fcSaved(key);
+    if (copy) renderForecast(copy, true);
+  }
+}
+async function getJSON(u, o) {   // given up after a minute, so nothing waits for good. Warnings aren't: a late answer counts, and they are asked for again meanwhile
+  const nws = u.startsWith('https://api.weather.gov/'), warnings = u.startsWith('https://api.weather.gov/alerts/');
+  if (nws && !warnings && nwsPaused()) throw new Error('Waiting for NWS');
+  const stop = new AbortController(), timer = warnings ? 0 : setTimeout(() => stop.abort(), 60e3);
+  try {
+    const r = await fetch(u, { ...o, signal: stop.signal });
+    if (!r.ok) {
+      if (nws && (r.status === 403 || r.status === 429)) pauseNws(r);
+      const error = new Error('HTTP ' + r.status); error.status = r.status; throw error;
+    }
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
 const MZ = {   // NWS marine forecast zones that cover the app
   PZZ740: 'Inside 10 nm, San Mateo Point to Mexico', PZZ745: '10 to 60 nm off San Diego County, incl. San Clemente Island',
   PZZ655: 'Inner waters, Point Mugu to San Mateo Point, incl. Catalina', PZZ676: 'Outer waters, Santa Cruz Island to San Clemente Island, to 60 nm',
@@ -6813,6 +8647,20 @@ const MZ = {   // NWS marine forecast zones that cover the app
 const portZones = (port = SP.ports[S.port]) => { if (port && Array.isArray(port.z)) return port.z;   // spots.json "z": [inshore, offshore], [] in Mexico
   if (!port && !SP.ports.length) return watersLost() ? [] : homeWaters.z;
   return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
+// These harbors can reach the San Diego outer waters as well as the LA outer waters.
+// Keep the two forecast tabs and the stored pair intact. On a chartless start use only
+// the saved harbor's own index (the same stable indices as sfc.state and homeWaters).
+const southOuterPorts = { 0: 'Dana Point Harbor', 9: 'San Pedro', 10: 'Long Beach', 11: 'Newport Beach' };
+function warningZones(port = SP.ports[S.port]) {
+  const z = portZones(port);
+  if (z[0] !== 'PZZ655' || z[1] !== 'PZZ676') return z;
+  const name = port ? port.n : !SP.ports.length && !watersLost() && southOuterPorts[S.port];
+  if (!Object.values(southOuterPorts).includes(name)) return z;
+  // The two closest harbors also reach the southern inshore waters.
+  return name === southOuterPorts[0] || name === southOuterPorts[11] ? [...z, 'PZZ745', 'PZZ740'] : [...z, 'PZZ745'];
+}
+// Primary inshore/offshore pair, then optional southern offshore and inshore zones.
+const inshoreWarning = (a, zones) => a.zones.includes(zones[0]) || a.zones.includes(zones[3]);
 // the home harbor's own zones, kept on the phone for a start when the harbor list (or today's chart) doesn't load: another harbor's warnings never stand
 // in for its own. Not known: the warnings say they couldn't be checked, never that there are none
 let homeWaters = null, loadBad = false;   // loadBad: today's data didn't load, and the map's label says so under any warning
@@ -6840,45 +8688,99 @@ try {
     alertSeen=Safety.seenFrom(sv.seen,ALERTS,now);
   }
 } catch(e) {}
-async function loadAlerts() {
-  const request=++alertRequest, started=Date.now(); alertsAsked=started; alertsBusy=true;
+let alertSignal = 0, checkedSignal = navigator.onLine === false ? -1 : 0;
+let alertVerifiedThrough = 0;   // time of the last complete dated list, excluding partial replies
+let alertRetryAt = 0, alertRetryTimer = 0, reconnectAt = 0;
+function retryAlerts() {
+  if (alertRetryAt && Date.now() >= alertRetryAt && document.visibilityState === 'visible') loadAlerts();
+}
+function loadAlerts(manual = false) {
+  const retry = !!alertRetryAt && !manual;
+  if (retry && (Date.now() < alertRetryAt || document.visibilityState !== 'visible')) return Promise.resolve(false);
+  // A just-completed reconnect can coincide with wake-up or the ten-minute poll.
+  if (!manual && !retry && reconnectAt && under(reconnectAt, 60000)) return weatherRequests.get('alerts')?.promise || Promise.resolve(false);
+  clearTimeout(alertRetryTimer); alertRetryAt = 0;
+  return weatherAsk('alerts', () => checkAlerts(retry));
+}
+async function checkAlerts(retry) {
+  const request=++alertRequest, started=Date.now(), signal=alertSignal, online=navigator.onLine !== false;
+  alertsAsked=started; alertsBusy=true;
+  if (online && signal !== checkedSignal) reconnectAt = started;
   // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
   const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
-    if(request<alertApplied)return;   // a newer check already answered. While a newer one is still out, this answer counts: that one may never come
-    const now=Date.now(), {older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    const now=Date.now(), {asOf,older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    // A later request may have returned only an undated or partial list. A delayed
+    // dated reply can still add warnings beyond the last verified snapshot.
+    const late = request < alertApplied;
+    if (late && (asOf === null || asOf <= alertVerifiedThrough)) return;
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
     // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
-    if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
-    alertApplied=request;
-    alertSeen=seen;
-    alertHistory=result.history;
-    partialAlerts=result.partial;
-    ALERTS=result.list;
-    alertNotices=result.notices;
-    alertDamage=result.damaged;
-    if(!alertDamage&&!partialAlerts)alertsAt=started;
+    if (older && alertsCurrent(now)) return;
+    // Only a complete dated reply can verify a new connection. Until then,
+    // keep new hazards and their list time, without letting omissions clear older warnings.
+    const onConnection = !late && online && navigator.onLine !== false && signal === alertSignal;
+    // A restart loses the signal history. Even on the same connection an undated
+    // omission cannot clear a saved hazard. Still reconcile explicit revisions.
+    // Even an empty dated list has a timestamp to protect across a restart.
+    // An undated reply cannot renew that all-clear after an outage.
+    // A first bulletin can warn us without a list timestamp. An empty reply cannot
+    // establish an all-clear without one, even if the sender marks it complete.
+    const firstCheck = checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length;
+    const listComplete = onConnection && (current || firstCheck) ? complete : false;
+    const result = Safety.reconcile(j?.features, onConnection ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
+      {history:alertHistory, complete:listComplete, started, current:onConnection && current});
+    alertApplied = Math.max(alertApplied, request);
+    if (onConnection) {
+      alertHistory=result.history;
+      // A first undated reply can still warn about a later event. Only a bulletin
+      // in effect now can verify that check after cancellations and ended ones are removed.
+      partialAlerts = result.partial || (!current && !result.list.some(a =>
+        Number.isFinite(a.onset) && a.onset <= now && Number.isFinite(a.ends) && a.ends > now && !Safety.outdated(a, now)));
+      ALERTS=result.list;
+      alertNotices=result.notices;
+      alertDamage=result.damaged;
+      if (!alertDamage && !partialAlerts) {
+        alertsAt=started; checkedSignal=signal;
+        if (current) alertVerifiedThrough=asOf;
+      }
+    } else {
+      const held = new Set(ALERTS.map(warningKey));
+      const added = result.list.filter(a => !held.has(warningKey(a)));
+      if (late && !added.length) return;
+      ALERTS = ALERTS.concat(added);
+      partialAlerts = true;
+      alertDamage ||= result.damaged;
+    }
+    // A new bulletin can itself be more recent than the last dated list.
+    alertSeen = Safety.seenFrom(seen, ALERTS, now);
     store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
-    alertsFailed=false;
+    if (!late) alertsFailed=false;
   } catch(e) {
     if(request!==alertRequest)return;
     alertsFailed=true;
+    if (!retry && (e.status===403 || e.status===429)) {
+      alertRetryAt = Date.now() + 60000;
+      alertRetryTimer = setTimeout(retryAlerts, 60000);
+    }
   } finally { clearTimeout(slow); if(request===alertRequest)alertsBusy=false; }
   alertsTried=true;
   renderAlerts();
   refreshPlanWarnings();
+  return !alertsFailed && !partialAlerts && !alertDamage;
 }
-const mineAlert = a => !a.zones.length || a.zones.some(z => portZones().includes(z));
+// A first visit to Plan can precede the harbor choice. The one NWS list covers all six zones.
+const alertZones = regional => regional ? Object.keys(MZ) : warningZones();
+const mineAlert = (a, zones = warningZones()) => !a.zones.length || a.zones.some(z => zones.includes(z));
 // Keep the imminent event and one other distinct event on Home, even if
 // both fall on the same side of the 12-hour boundary. Plan lists the rest.
-function harborOthers(primary, now) {
-  const seen = new Set();
+function harborOthers(primary, now, regional = false) {
+  const zones = alertZones(regional), seen = new Set();
   const key = a => JSON.stringify([a.id, a.issued, a.event, a.onset, a.ends, a.zones.slice().sort()]);
   if (primary) seen.add(key(primary));
-  const others = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now))
+  const others = ALERTS.filter(a => mineAlert(a, zones) && showBulletin(a, now))
     .sort((a,b) => strongerFirst(a,b) || a.onset - b.onset)
     .filter(a => { const k=key(a); if(seen.has(k))return false; seen.add(k); return true; });
   return others.map(a => {
@@ -6948,15 +8850,35 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
     detail: `${same && same.length ? `${same.join(' · ')} · ` : ''}${cap(text)}` };
 }
 function areaBanners(now = Date.now()) {
-  const [inner, outer] = portZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
-  return [areaBanner('Offshore', inZone(outer), now), areaBanner('Inshore', inZone(inner), now), areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
+  const [inner, outer, southOuter, southInner] = warningZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
+  // Only Home folds a southern bulletin into the matching primary row. Compare
+  // actual intervals and confidence, never the rounded times displayed on screen.
+  const known = a => Number.isFinite(a.onset) && Number.isFinite(a.ends) && a.ends > a.onset;
+  const covers = (a, b) => known(a) && known(b) && a.onset <= b.onset && a.ends >= b.ends &&
+    a.certainty === b.certainty && a.limitedArea === b.limitedArea && warningOld(a, now) === warningOld(b, now) &&
+    endUnverified(a, now) === endUnverified(b, now) && strongerFirst(a, b) <= 0;
+  function pair(area, primary, south) {
+    const here = inZone(primary), extra = inZone(south).filter(b => !here.some(a => covers(a, b)));
+    return [areaBanner(area, here, now), areaBanner(area + ' south', extra, now)];
+  }
+  return [...pair('Offshore', outer, southOuter), ...pair('Inshore', inner, southInner),
+    areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
     .filter(Boolean).sort((a, b) => b.force - a.force);
 }
-function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
-  const now = Date.now(), pz = portZones();
-  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || endUnverified(x, now) - endUnverified(y, now) || (x.onset > now + 60e3) - (y.onset > now + 60e3) || Safety.possible(x) - Safety.possible(y) || strongerFirst(x, y) || x.onset - y.onset)[0];   // of equal ones: one whose end isn't in doubt, then what's in effect now, then one that's certain, then the strongest
+function harborAlert(regional = false) {
+  const now = Date.now(), pz = alertZones(regional);
+  const active = a => !endUnverified(a, now) && (!Number.isFinite(a.onset) || a.onset <= now);
+  const a = ALERTS.filter(x => mineAlert(x, pz) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now))
+    .sort((x, y) => {
+      // Across the region lead with the strongest warning in effect, ahead of future bulletins.
+      if (regional && (active(x) || active(y))) return active(y) - active(x) || strongerFirst(x, y) ||
+        Safety.possible(x) - Safety.possible(y) || x.onset - y.onset;
+      return y.rank - x.rank || endUnverified(x, now) - endUnverified(y, now) ||
+        (x.onset > now + 60e3) - (y.onset > now + 60e3) || Safety.possible(x) - Safety.possible(y) ||
+        strongerFirst(x, y) || x.onset - y.onset;
+    })[0];
   if (!a) return null;
-  return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
+  return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : regional || inshoreWarning(a, pz) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
 }
 // v0.36 (Kyle, Dec 13, 11:59 AM): when a warning or advisory for the harbor's inshore zone is in effect now, Home's Wind cell leads with
 // the alert's own wind range, read word for word from its WHAT text: the direction word, the first "x to y kt" (the alert's lead, before
@@ -6971,8 +8893,8 @@ function windRange(t) {
   return { dir, lo, hi, gust: g && +g[1] > hi ? +g[1] : null };
 }
 function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only from warnings read in the last 30 minutes, in effect now, for the inshore zone
-  const now = Date.now(), pz = portZones()[0]; if (!pz || !alertsAt || now - alertsAt > 30 * 60e3) return null;
-  const list = ALERTS.filter(a => !warningOld(a,now) && !Safety.possible(a) && a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => strongerFirst(x, y) || x.onset - y.onset);
+  const now = Date.now(), pz = portZones()[0]; if (!pz || alertsFailed || Safety.staleFeed(alertsAt, now)) return null;
+  const list = ALERTS.filter(a => !Safety.outdated(a,now) && !Safety.possible(a) && a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => strongerFirst(x, y) || x.onset - y.onset);
   for (const a of list) { const r = windRange(a.what); if (r) return { event: sentence(a.event), ...r }; }
   return null;
 }
@@ -6984,8 +8906,15 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 //   late  3 days old or more, or that same unchecked copy: said first, with why. (2 days is an ordinary wait for NOAA's sharp map.)
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
-let chartOkAt = 0;
-const chartFrom = r => r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now(); return j; });   // (only a whole chart counts)
+let waterN = 0;   // goes up with each chart that has other water (chartWater)
+let chartOkAt = 0, chartAsking = false, chartHeld = false, chartDue = false;   // chartDue: the site hasn't said yet that the chart that's up is its newest, or a newer one waits: what is read from it meanwhile is read again when that one comes
+// chartAsking: the saved chart shows while the site is being asked, so nothing says yet that it couldn't be; chartHeld: its answer is here and waits for a past day to close
+const wholeDay = j => hasChart(j) && !!j.built && !!(j.temp15 || j.temp);
+const chartFrom = async r => {   // at: when the site's answer was here whole (0: a kept copy). It counts as checked only once that chart is the one up
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json(); if (!wholeDay(j)) throw new Error('Incomplete day');
+  const saved = r.headers.get('X-SFC-Saved') != null; return { j, saved, at: saved ? 0 : Date.now() };
+};
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
 const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
@@ -6995,7 +8924,7 @@ function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says t
   const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
   // NOAA is only behind when our own builds are running and got what NOAA has: a build that failed has its own line, one that never ran is said, and so is a download that failed
   const late = days >= 3 || unchecked, heads = Array.isArray(D.heads) ? D.heads.map(String) : [], failed = /couldn’t be built/.test(heads[0] || ''), missed = heads.some(x => /^The sharp satellite.*didn’t download/.test(x));
-  const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
+  const why = !late || (!newest && chartAsking) ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
     : failed ? '' : Number.isFinite(built) && Date.now() - built > 12 * 36e5 ? `A newer chart hasn’t been made since ${fmtStamp.format(built)}.` : tempsBlend() ? 'This is the newest chart there is.'
     : missed ? 'The last satellite download from NOAA failed, so the app can’t tell if there’s a newer look.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
   return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), stale: days >= 2 || unchecked, unchecked, words: `${lab(day)}, ${daysOld(days)}`, why };
@@ -7016,7 +8945,7 @@ function renderHeads() {
 const labClock = t => fmtClock.format(t).replace(':00', '');
 function labelEnd(a, now = Date.now()) {   // " to Sat 4 AM": only for a warning in effect whose end is known, and through the next one when the same warning goes on
   const sure = x => Number.isFinite(x.ends) && x.ends > now && !warningOld(x, now) && !Safety.possible(x); if (a.onset > now + 60e3 || !sure(a)) return '';
-  const mine = portZones().filter(z => a.zones.includes(z)), run = [a]; let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
+  const mine = warningZones().filter(z => a.zones.includes(z)), run = [a]; let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
   for (let x; mine.length && (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && mine.every(z => x.zones.includes(z))));) { end = x.ends; run.push(x); }
   // no end at all while anything else for the harbor's waters lasts longer or is still to come, a "may apply" too: the label never sounds clearer than the bulletins
   if (ALERTS.some(x => !run.includes(x) && x.id !== a.id && mineAlert(x) && showBulletin(x, now) && !(Number.isFinite(x.onset) && Number.isFinite(x.ends) && x.onset <= now + 60e3 && x.ends <= end + 60e3))) return '';
@@ -7031,16 +8960,18 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
   stampBox = stampSize();
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
-const alertsDue = () => alertsTried || loadBad || (alertsLate && !homeMx());   // an answer is in, or should have been by now
-const warnUnchecked = () => alertsDue() && !(homeMx() && !SP.ports.length) && (watersLost() || alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+const alertsDue = () => alertsTried || loadBad || navigator.onLine === false || (alertsLate && !homeMx());   // an answer is in, or should have been by now
+const warnUnchecked = () => alertsDue() && !homeMx() && (watersLost() || !alertsCurrent(Date.now()));
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
-  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
-  const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
+  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
+  stSouth = southSaid(south);
+  const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = !one && dayOn() ? dayOn().day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
-  el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
+  // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (one ? `Temps ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
     const says = i > 0 ? `${whole.slice(i)} · ${whole.slice(0, i).replace(/ · $/, '').toLowerCase()}` : whole;   // beside a storm, "Last known" and "May apply" come after the warning's name
@@ -7048,21 +8979,22 @@ function paintStamp() {
   else if (hs) { const kt = hs.kt != null ? ` · ${hs.kt} kt` : ''; stampSay(el, 'storm', [named + kt, named], age, said); el.setAttribute('aria-label', `${stormsSay}${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (unsure) { stampSay(el, 'alert', ['Warnings not checked'], age, said); el.setAttribute('aria-label', `Marine warnings couldn’t be checked. ${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
-  else if (past) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
+  else if (past || one) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
   else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
-  // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
-  const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
+  const now = Date.now(), regional = !portSet(), pz = alertZones(regional);
+  const list = ALERTS.filter(a => showBulletin(a,now) && mineAlert(a, pz)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
+  const forecast = regional || !pz[0] ? 'https://www.weather.gov/marine/' : `https://forecast.weather.gov/shmrn.php?mz=${pz[0].toLowerCase()}`;
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = warnUnchecked(), lost = watersLost();
-  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${lost ? 'https://www.weather.gov/marine/' : `https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}`}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
+  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
-    + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
+    + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
   const mx = homeMx();
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>Each person needs a Mexican fishing permit. ' + MX_PAPERS + '</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
@@ -7077,15 +9009,22 @@ const MF = {}; let mfPick = 0, mfAsked = false;
 const issuedMs = (v, ref) => { const t = Date.parse(v), now = ref === undefined ? Date.now() : ref; return now != null && Number.isFinite(now) && Number.isFinite(t) && t - now >= 36e5 && t - 12 * 36e5 <= now && /T(1[2-9]|2\d):/.test(String(v)) ? t - 12 * 36e5 : t; };
 async function loadMarine(force, keep = 30 * 60e3) {
   mfAsked = true;
-  await Promise.all(portZones().map(async z => {
-    const c = store.get(`mf.${z}`, null);
-    if (c && !force && under(c.at, keep)) { MF[z] = c; return; }
-    try {
-      const p = (await getJSON(`https://api.weather.gov/zones/coastal/${z}/forecast`, NWS_H)).properties || {};
-      if (!(p.periods || []).length) throw new Error('no periods');
-      MF[z] = { at: Date.now(), updated: p.updated, periods: p.periods.slice(0, 6).map(x => [String(x.name || ''), String(x.detailedForecast || '')]) };
-      store.set(`mf.${z}`, MF[z]);
-    } catch (e) { if (c) MF[z] = { ...c, stale: true }; }
+  await Promise.all(portZones().map(z => {
+    const key = 'mf.' + z, c = MF[z] || store.get(key, null);
+    if (!weatherRequests.has(key) && c && !force && under(c.at, keep)) {
+      MF[z] = nwsPaused() ? { ...c, stale: true } : c; return;
+    }
+    return weatherAsk(key, async ({ take, last }) => {
+      if (c) MF[z] = c;
+      renderMarine();
+      try {
+        const p = (await getJSON('https://api.weather.gov/zones/coastal/' + z + '/forecast', NWS_H)).properties || {};
+        if (!p.periods?.length) throw new Error('no periods');
+        if (!take()) return;
+        MF[z] = { at: Date.now(), updated: p.updated, periods: p.periods.slice(0, 6).map(x => [String(x.name || ''), String(x.detailedForecast || '')]) };
+        store.set(key, MF[z]); renderMarine();   // (at once: whoever asked may be waiting for a newer request)
+      } catch (e) { if (last() && MF[z]) MF[z] = { ...MF[z], stale: true }; }
+    }).then(renderMarine);
   }));
   renderMarine();
 }
@@ -7095,11 +9034,14 @@ function renderMarine() {
   if (watersLost()) { el.innerHTML = `<p class="fine">${loadBad ? 'The NWS marine forecast needs the list of harbors, and it didn’t load.' : 'Loading the NWS marine forecast…'}</p>`; return; }
   if (!zones.length) { el.innerHTML = '<p class="fine">The NWS writes no zone forecast for Mexican waters. The wind and seas above are the National Hurricane Center’s offshore forecast.</p>'; return; }
   $$('#mfZone button').forEach(b => b.classList.toggle('on', +b.dataset.z === mfPick));
-  if (!f) { el.innerHTML = `<p class="fine">${navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : 'Loading the NWS marine forecast…'}</p>`; return; }
+  if (!f) {
+    el.innerHTML = '<p class="fine">' + (navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : !mfAsked || weatherRequests.has('mf.' + z) && !nwsPaused() ? 'Loading the NWS marine forecast…' : 'Couldn’t load the NWS marine forecast right now.') + '</p>';
+    return;
+  }
   const made = fcTime(issuedMs(f.updated, f.at)), t0 = made || f.at, n0 = f.periods[0][0], part = /^(today|this |rest of|late |tonight|overnight)/i.test(n0) ? /night/i.test(n0) ? 'night' : 'day' : '';   // over 12 hours old: its “Today” may not be today
   el.innerHTML = (Date.now() - t0 > 12 * 36e5 ? `<p><b>${made ? 'Written' : 'Saved'} ${esc(`${fmtWkd.format(t0)}, ${lab(laDay(new Date(t0)))}`)}${part ? `, so its “${esc(n0)}” is that ${part}` : ''}.</b></p>` : '') + f.periods.slice(0, 4).map(([n, t]) => { const [main, wave] = t.split(/Wave Detail:/i);
     return `<p><b>${esc(n)}:</b> ${esc(main.trim())}${wave ? `<br><span class="fine">Wave detail: ${esc(wave.trim())}</span>` : ''}</p>`; }).join('')
-    + `<p class="fine">${esc(MZ[z])} (${z}), issued ${f.updated && Number.isFinite(issuedMs(f.updated, f.at)) ? esc(fmtStamp.format(new Date(issuedMs(f.updated, f.at)))) : '—'}${f.stale ? ' · saved copy, no connection' : ''}. <a href="https://forecast.weather.gov/shmrn.php?mz=${z.toLowerCase()}" target="_blank" rel="noopener noreferrer">Full forecast</a></p>`;
+    + `<p class="fine">${esc(MZ[z])} (${z}), issued ${f.updated && Number.isFinite(issuedMs(f.updated, f.at)) ? esc(fmtStamp.format(new Date(issuedMs(f.updated, f.at)))) : '—'}${f.stale || nwsPaused() ? (navigator.onLine === false ? ' · saved copy, no connection' : ' · saved copy, couldn’t check just now') : ''}. <a href="https://forecast.weather.gov/shmrn.php?mz=${z.toLowerCase()}" target="_blank" rel="noopener noreferrer">Full forecast</a></p>`;
 }
 $('#mfZone').onclick = e => { const b = e.target.closest('button[data-z]'); if (!b) return; mfPick = +b.dataset.z; renderMarine(); };
 
@@ -7109,7 +9051,7 @@ const LIVE_ST = [['KNZY', 'North Island, Point Loma', 32.6908, -117.2089, 'nws']
   ['9410840', 'Santa Monica Pier', 34.0083, -118.5, 'nos'], ['KAVX', 'Catalina airport, 1,580 ft up', 33.4042, -118.4146, 'nws'],
   ['KNUC', 'San Clemente Island', 33.0218, -118.5827, 'nws'], ['KNSI', 'San Nicolas Island', 33.2338, -119.4559, 'nws'],
   ['9411340', 'Santa Barbara harbor', 34.4046, -119.6925, 'nos'], ['KSBA', 'Santa Barbara airport', 34.4261, -119.8436, 'nws'], ['KOXR', 'Oxnard airport', 34.2006, -119.2031, 'nws']];   // v0.18.2: up the coast
-let LIVE = [], liveAt = 0, liveBusy = null;
+let LIVE = [], liveAt = 0;
 const val = o => o && o.value != null && !/^[XQB]$/.test(o.qualityControl || '') ? o.value : null;   // skip readings NWS quality control rejected or questioned
 async function liveObs([id, name, lat, lon, src]) {
   try {
@@ -7125,14 +9067,19 @@ async function liveObs([id, name, lat, lon, src]) {
   } catch (e) { return null; }
 }
 function loadLive(force) {
-  if (liveBusy) return liveBusy;
-  if (!force && LIVE.length && Date.now() - liveAt < 10 * 60e3) return Promise.resolve();
-  liveBusy = Promise.all(LIVE_ST.map(liveObs)).then(got => {
+  if (!weatherRequests.has('live') && !force && LIVE.length && Date.now() - liveAt < 10 * 60e3) return Promise.resolve();
+  return weatherAsk('live', async ({ take }) => {
+    const got = await Promise.all(LIVE_ST.map(liveObs));
+    if (!take()) return;
     const ok = got.filter(o => o && Number.isFinite(o.t) && Number.isFinite(o.kn) && o.kn >= 0 && o.kn <= 80 && Date.now() - o.t < 4 * 3600e3);
     for (const o of ok) if (o.gust != null && (o.gust < o.kn || o.gust > 100)) o.gust = null;
-    if (ok.length) { LIVE = ok; liveAt = Date.now(); }
-  }).finally(() => { liveBusy = null; renderNow(); drawWx(); });
-  return liveBusy;
+    if (ok.length) liveAt = Date.now();
+    if (nwsPaused()) {
+      for (const o of LIVE) if (o.id.startsWith('K') && Date.now() - o.t < 4 * 3600e3 && !ok.some(x => x.id === o.id)) ok.push(o);
+      LIVE = ok;
+    } else if (ok.length) LIVE = ok;
+    renderNow(); drawWx();
+  });
 }
 const wcls = kn => kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
 const windArrow = d => d == null ? '' : `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)" aria-hidden="true"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
@@ -7140,16 +9087,18 @@ const windTxt = o => o.kn < 1 ? 'Calm' : `${Math.round(o.kn)} kn${o.dir != null 
 const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${laDay(new Date(t)) !== laDay(new Date()) ? wkd(t) + ' ' : ''}${fmtClock.format(t)}${m > 90 ? ` (${Math.round(m / 60)} h old)` : ''}`; };
 
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
-const wxL = L.layerGroup();
+// The stations may have changed while Wind was closed, even when the
+// pier readings are fresh enough to skip another request on reopening.
+const wxL = L.layerGroup().on('add', drawWx);
 function drawWx() {
   wxL.clearLayers(); if (!wxLiveOn()) return;
   const pts = LIVE.filter(liveOk).map(o => ({ ...o })), young = t => obsAgeH(t) <= 12;
   if (NOW) for (const q of NOW.stations) { const s = { ...q, windKn: young(q.windT) ? q.windKn : null, waveFt: young(q.waveT) ? q.waveFt : null };   // (too old: the forecast there is what shows)
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
-    if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS }); continue; }
+    if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT }); continue; }
     if (s.windKn == null && (s.waveFt == null || map.getZoom() < 10)) continue;   // wave-only buoys crowd the coast when zoomed out
     const t = Date.parse(String((s.windKn != null ? s.windT : s.waveT) || '').replace('Z', ':00Z'));
-    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir });
+    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT, waveDir: s.waveDir });
   }
   // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
   // (matched on screen, so a pier station a short way from a buoy pairs up with it when zoomed out and parts from it close in)
@@ -7160,7 +9109,10 @@ function drawWx() {
     const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
     const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
-      toast(`${p.name}: ${p.kn != null ? windTxt(p) : p.noWind ? 'no wind reading in the last 12 hours' : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
+      const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
+      const seas = p.waveFt != null && young(p.waveT)
+        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(Date.parse(p.waveT.replace('Z', ':00Z')))}` : '';
+      toast(`${p.name}: ${wind}${seas}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
   }
   labelsSoon();
@@ -7379,7 +9331,7 @@ async function loadWind() {   // nobody waits over 20 s for it: Home then says t
 async function loadWindNow() {   // true when there's a forecast to show
   let w;
   let saved = false;
-  try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
+  try { w = await sea('wind', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
   finally { windTried = true; homeHook('draw'); }   // Home's next days: 20 nm out (it draws a moment later, once W below is in, or says there is none)
   if (w && w.t && w.t.length && w.s && !saved) windOkAt = Date.now();   // (fixes-data: reached, new or the same build; the phone's saved copy isn't a check)
   if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
@@ -7419,7 +9371,7 @@ function setWxF(i) {
   if (!W) return; i = Math.max(0, Math.min(W.t.length - 1, i));
   const was = wxLiveOn(); wxF = i === wxNowIdx() ? null : i; wxWant = wxF == null ? null : W.T[i];
   windL.repaint(); wxUI(); legend(); wxRO(); hud();
-  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); drawWx(); loadLive(); } else map.removeLayer(wxL); }
+  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); loadLive(); } else map.removeLayer(wxL); }
 }
 function wxStop() { if (wxPlayT) { clearInterval(wxPlayT); wxPlayT = null; } }
 // Under Go To's big panel the lowest screens have no room for the hours (app.css, the same 360): the map goes back to now, so no later hour shows or plays unnamed
@@ -7475,12 +9427,12 @@ new MutationObserver(() => wxUI()).observe($('#routebar'), { attributes: true, a
 // the tap readout: this spot's forecast at the chosen time, and in Wind mode every frame from now on (tap one to show it on the map)
 let wxLL = null;
 // a tapped spot's temperature says its day before More is tapped: the satellite day picked, Baja's own map, or the chart's (tempsLook)
-const tapDay = ll => (dayIdx != null && HIST ? lab(HIST.days[dayIdx].day) : bajaTempHere(ll.lat, ll.lng) ? `${lab(BT.day)}, ${daysOld(Math.max(0, daysSince(BT.day)))}` : (tempsLook() || { words: '' }).words);
+const tapDay = ll => (dayOn() ? dayTag(dayOn()) : bajaTempHere(ll.lat, ll.lng) ? `${lab(BT.day)}, ${daysOld(Math.max(0, daysSince(BT.day)))}` : (tempsLook() || { words: '' }).words);
 function wxRow(ll) {
   if (!W) return '';
   const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
   const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
-  return `<span class="wxfor">Forecast ${esc(wxWhen(W.T[f]))}:</span> ${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
+  return `<span class="wxfor">Forecast ${esc(wxWhen(W.T[f]))}:</span> ${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}${p.kt < 1 ? ' kn' : ''}` : ''}`
     + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · <i class="ic ic-rain" aria-hidden="true"></i> ${p.rain}% rain` : ''}${fogTxt ? ` · <i class="ic ic-fog" aria-hidden="true"></i> ${fogTxt}` : ''}${p.storm ? ' · <i class="ic ic-zap" aria-hidden="true"></i> thunderstorms possible' : ''}`
     + `<br><span class="fine">${p.far ? 'NWS offshore forecast (the National Hurricane Center’s, south of the border; every 15 nm)' : 'NWS forecast'} for ${esc(wxWhen(W.T[f]))}${Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5 ? `, made ${fmtWkd.format(Date.parse(W.built))}` : f === wxNowIdx() && Math.abs(W.T[f] - Date.now()) < 3 * 36e5 ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
 }
@@ -7488,12 +9440,12 @@ function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picke
   if (!W) return null;
   const p = wxPoint(ll, wxFrame()); if (!p) return null;
   const wind = p.kt < 1 ? 'calm' : `${Math.round(p.kt)} kn from ${fromDir(p.dir)}`, gust = p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
-  const seas = seasTxt(p, false), sp = p.seas == null ? '' : seasTxt(p).replace(/^[^ ]+ ft/, '');   // sp: " at 9 s from W"
+  const seas = seasTxt(p, false), sp = p.seas == null ? '' : seasTxt(p).replace(/^(under )?[^ ]+ ft/, '');   // sp: " at 9 s from W"
   const extra = [S.wxv !== 'rain' && p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : '', p.storm ? `${icon('zap')} thunderstorms possible` : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || ''];
   let big, sub;
-  if (S.wxv === 'seas') { big = seas != null ? `${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft <small>seas${sp}</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`]; }
+  if (S.wxv === 'seas') { big = seas != null ? `${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft <small>seas${sp}</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}${p.kt < 1 ? ' kn' : ''}` : ''}`]; }
   else if (S.wxv === 'gust') { big = p.gust != null ? `${Math.round(p.gust)} kn <small>gusts</small>` : '<small>No gust forecast here</small>'; sub = [`wind ${wind}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
-  else if (S.wxv === 'rain') { big = p.rain != null ? `${p.rain}% <small>chance of rain</small>` : '<small>No rain forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
+  else if (S.wxv === 'rain') { big = p.rain != null ? `${p.rain}% <small>chance of rain</small>` : '<small>No rain forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}${p.kt < 1 ? ' kn' : ''}` : ''}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
   else { big = p.kt < 1 ? 'Calm' : `<span class="${wcls(p.kt)}">${windArrow(p.dir)}${Math.round(p.kt)} kn</span> <small>from ${fromDir(p.dir)}</small>`; sub = [gust ? `gusts ${gust} kn` : '', seas != null ? `seas ${seasTxt(p)}` : '']; }
   let line = [...sub, ...extra].filter(Boolean).join(' · ');
   line = line.charAt(0).toUpperCase() + line.slice(1);
@@ -7541,7 +9493,7 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
 let BAIT = null;
 const baitL = L.layerGroup();
 async function loadBait() {
-  try { BAIT = await fetch('data/bait.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
+  try { BAIT = await sea('bait', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   renderBait(); drawBait();
 }
 const baitTxt = b => b.bait && b.bait.length ? b.bait.map(s => s.replace(/(\d)\s*-\s*(\d)/g, '$1–$2').replace(/\b(Sardines?|Anchov(y|ies)|Squid|Mackerel|Smelt|Queenfish|Herring)\b/gi, w => w.toLowerCase())).join(', ') : 'nothing listed';
@@ -7627,7 +9579,7 @@ const PRESET_SP = { yellowtail: 'Yellowtail', wsb: 'White seabass', calico: 'Cal
 const landTarget = () => PRESET_SP[S.preset] || null;
 const httpsUrl = u => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '';   // links from the data file: plain https addresses only
 async function loadLandings() {
-  try { LAND = await fetch('data/landings.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
+  try { LAND = await sea('landings', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   LAND.readAt = Date.now();
   LAND.byId = {}; for (const l of Array.isArray(LAND.landings) ? LAND.landings : []) if (l && typeof l.id === 'string') LAND.byId[l.id] = l;
   LAND.ports = (Array.isArray(LAND.ports) ? LAND.ports : []).filter(p => p && typeof p.id === 'string' && okNum(p.lat, -90, 90) && okNum(p.lon, -180, 180));
@@ -7756,41 +9708,50 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   ['TWC0389', 'Puerto Peñasco', 31.3, -113.55], ['9507601', 'Guaymas', 27.9217, -110.9083], ['TWC0387', 'Topolobampo', 25.6, -109.05]];
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
 const tideMem = {}, tideBusy = {};
-async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
+const tideGood = q => q && ['H', 'L'].includes(q.type) && typeof q.t === 'string' && (typeof q.v === 'number' || (typeof q.v === 'string' && q.v.trim())) && Number.isFinite(+q.v);   // one of NOAA's predictions: a blank height is none, not 0 feet
+const tideSpan = begin => { const a = Date.UTC(+begin.slice(0, 4), +begin.slice(4, 6) - 1, +begin.slice(6)); return [a, a + 96 * 36e5]; };
+async function tideEvents(id, when, ask) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after. ask: from NOAA, whatever is here already
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
-  if (tideMem[key]) return tideMem[key];
+  if (tideMem[key] && !ask) return tideMem[key];
   if (tideBusy[key]) return tideBusy[key];   // already on its way: share that one download
-  return (tideBusy[key] = tideLoad(id, when, begin, key).finally(() => { delete tideBusy[key]; }));
+  return (tideBusy[key] = tideLoad(id, when, begin, key, ask).finally(() => { delete tideBusy[key]; }));
 }
 // data manners (Kyle, Dec 13: "Don't want to bug them if we don't have to"): requests counted per host this visit (sfcT.net), and a 403 or 429 from
 // NOAA's tide service pauses the requests that can wait (the tables saved ahead, the Log book's fill-in) for a day
 const NET = {}, netCount = u => { try { const h = new URL(u).host; NET[h] = (NET[h] || 0) + 1; } catch (e) { /* not a URL */ } };
-const TIDE_PAUSE_MS = 864e5, tidePaused = () => Date.now() < store.get('tgPause', 0);
-async function tideLoad(id, when, begin, key) {
-  let ev = store.get(key, null);
+const TIDE_PAUSE_MS = 864e5, tidePaused = () => Date.now() < store.get('tgPause', 0), tideTold = status => { if (status === 403 || status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); };
+async function tideLoad(id, when, begin, key, ask) {
+  let ev = ask ? null : store.get(key, null);
   if (!ev) {
-    let j;
+    await bookReady(); ev = ask ? null : bookTides(id, ...tideSpan(begin)); let j;
+    if (!ev && !ask && (j = bookTides(id, ...tideSpan(begin), false, when))) return j;   // the file's first day: enough for this time, not a whole table to keep
     const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`;
-    try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; if (r.status === 403 || r.status === 429) store.set('tgPause', Date.now() + TIDE_PAUSE_MS); throw er; } return r.json(); }); }
-    catch (e) {   // no signal offshore (or the service said no): any saved table for this station that covers the time will do (each covers 4 days)
+    if (!ev) try { netCount(url); j = await fetch(url).then(r => { if (!r.ok) { const er = new Error(`tide predictions: HTTP ${r.status}`); er.status = r.status; tideTold(r.status); throw er; } return r.json(); });
+      if (!j || !Array.isArray(j.predictions) || j.predictions.length < 2 || !j.predictions.every(tideGood)) throw new Error('no tide predictions');   // (with one left out, the tide after it would pass for the next)
+      ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]); }
+    catch (e) {   // no signal offshore (or the service said no, or answered with no tides in it): any saved table for this station that covers the time will do (each covers 4 days)
       for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(`sfc.tg.${id}.`)) continue;
         const c = store.get(k.slice(4), null); if (c && c.length > 1 && c[0][0] <= when && when <= c[c.length - 1][0]) return (tideMem[key] = c); }
+      const c = bookTides(id, ...tideSpan(begin), true, when); if (c && c[0][0] <= when && when <= c[c.length - 1][0]) return c;
       throw e;
     }
-    if (!j.predictions) throw new Error('no tide predictions');
-    ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]);
     const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tg.')) ks.push(k); }
     ks.sort((a, b) => a.slice(-8).localeCompare(b.slice(-8))); while (ks.length > 45) localStorage.removeItem(ks.shift());   // about 3 days of every station
     store.set(key, ev);
   }
   return (tideMem[key] = ev);
 }
+async function tideHere(id, when) {   // a table that takes no request to NOAA
+  const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`; if (tideMem[key] || store.get(key, null)) return true;
+  await bookReady(); return !!bookTides(id, ...tideSpan(begin), false, when);
+}
 async function tideAt(lat, lon, when) {
   const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;   // (another coast's tide would be wrong, not rough)
-  // privacy: if this station's table isn't saved yet, load every station's table at once, so no request points at where you are
-  const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
-  if (!tideMem[key] && !store.get(key, null)) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when).catch(() => null)));
-  return tideFrom(st, await tideEvents(st.id, when), when);
+  // privacy: if this station's table isn't here, nor in the tide file (the same for everyone), every station's table is asked for, at once and only once, the ones
+  // that are here too: neither a request nor a gap in the list points at where you are
+  if (await tideHere(st.id, when)) return tideFrom(st, await tideEvents(st.id, when), when);
+  let ev = null, why = null; await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when, true).then(x => { if (s[0] === st.id) ev = x; }, e => { if (s[0] === st.id) why = e; })));
+  if (!ev) throw why; return tideFrom(st, ev, when);
 }
 function tideFrom(st, ev, when) {   // the tide at `when` from a station's hi/lo table
   for (let k = 0; k < ev.length - 1; k++) if (ev[k][0] <= when && when <= ev[k + 1][0]) {
@@ -7811,11 +9772,11 @@ const fmtHrs = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 6
 const tideWord = td => td.rising ? 'incoming' : 'outgoing';
 const tideText = td => !td ? '—' : `${tideWord(td)}, ${fmtHrs(td.sinceMin)} after ${td.since} (${td.ft.toFixed(1)} ft${td.swing != null ? `, ${td.swing} ft swing` : ''})`;
 const MOON_ICON = { 'New moon': '🌑', 'Waxing crescent': '🌒', 'First quarter': '🌓', 'Waxing gibbous': '🌔', 'Full moon': '🌕', 'Waning gibbous': '🌖', 'Last quarter': '🌗', 'Waning crescent': '🌘' };
-// save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide
+// save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide. Told to wait (tidePaused): only from the tide file
 function tidePrefetch() {
-  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today || tidePaused()) return;
+  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today) return;
   let left = TIDE_ST.length, ok = 0;
-  TIDE_ST.forEach((st, i) => setTimeout(() => tideEvents(st[0], Date.now()).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
+  TIDE_ST.forEach((st, i) => setTimeout(() => (tidePaused() ? tideHere(st[0], Date.now()) : Promise.resolve(true)).then(yes => { if (!yes) throw new Error('not now'); return tideEvents(st[0], Date.now()); }).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
 }
 function sunPhase(lat, lon, when) {
   const d = new Date(when), p = laParts(d), s = sunTimes(new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 20)), lat, lon), t = +d, mn = x => Math.round(x / 6e4);
@@ -7844,6 +9805,9 @@ const DB = (() => {
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
   return { all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
+    step: (ids, fn, start) => { let bad = null; return run('log', 'readwrite', s => { bad = null; start(); for (const id of ids) { const q = s.get(id); q.onsuccess = () => {   // several in one step: all of it is saved, or none. fn gets each as it is now: what to save, null to delete, or nothing. start: a try begins (a second one starts over)
+      if (bad) return; const x = fn(id, q.result || null); try { if (x) s.put(x); else if (x === null) s.delete(id); } catch (e) { bad = e; s.transaction.abort(); } }; } }).catch(e => { throw bad || e; }); },
+    empty: () => Promise.all(['log', 'photos'].map(n => run(n, 'readwrite', s => s.clear()))).then(() => { kept = []; }), photoIds: () => run('photos', 'readonly', s => s.getAllKeys()),
     add: list => run('log', 'readwrite', s => { for (const e of list) { const q = s.get(e.id); q.onsuccess = () => { if (!q.result && !logGone.has(e.id)) s.put(e); }; } }),   // only the ones that aren't there
     cut: () => dbp ? dbp.then(db => db.close()) : null,   // (tests only: a connection that dropped)
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
@@ -7936,7 +9900,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
       const photos = {}, late = [];   // late: photos whose file is there and couldn't be read just now
       for (const e of Array.isArray(d.log) ? d.log : []) if (e && typeof e.photo === 'string') { const ph = await SFCN.read(`${MIRROR_PH}/${e.photo}.txt`).catch(() => null); if (ph) photos[e.photo] = ph; else if (typeof e.id === 'string' && await SFCN.list(MIRROR_PH).then(l => l.includes(e.photo + '.txt'), () => true)) late.push(e); }
       d.photos = photos;
-      await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), true);
+      await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), { own: true });
       toast(`Your ${has('marks') || has('routes') || has('tracks') || has('log') ? 'spots and catch log' : 'groups and friends'} came back from the copy saved inside the app.`, 6000);
       if (late.length) { for (const e of late) await DB.mend(e.id, x => x.photo ? null : { ...x, photo: e.photo }); logLost = true; store.set('logDb', 2); store.set('mirrorT', Date.now()); }   // tried again by logBack, and the copy stays as it is until then
     }
@@ -7947,7 +9911,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
   const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'crews') mirrorSoon(); return ok; };
   const del0 = DB.del; DB.del = id => { logGone.add(id); idsSet('logGone', l => l.add(id)); return del0(id); };
-  for (const k of ['put', 'mend', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
+  for (const k of ['put', 'mend', 'del', 'step', 'empty', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
@@ -7974,8 +9938,29 @@ let catches = [], lastFix = null, logFilter = 'All', openEntry = null, openAsk =
 const catchesL = L.layerGroup();
 const curSimple = w => !w ? null : /uphill/i.test(w) ? 'uphill' : /downhill/i.test(w) ? 'downhill' : 'slack or cross';
 const soon = (p, ms = 5000) => Promise.race([p, new Promise(r => setTimeout(() => r(undefined), ms))]);   // v0.18.4: on a weak signal a catch is saved without the slow extras, not held up by them
+function chartReads(ll) {   // what the day's chart says at a place
+  const o = {}, tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) o.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
+  const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) o.chl = { mg: +(10 ** ch).toFixed(2) };
+  return o;
+}
+// Read from the chart kept on this phone while the site's newest was still on its way: read again when it comes, if the catch still has that place, time and reading
+let early = []; const chartHad = c => copyOf({ sst: c.sst, chl: c.chl }), sameRead = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const chartPut = (c, was, now) => { const k = Object.keys(now).filter(k => sameRead(c[k], was[k]) && !sameRead(c[k], now[k])); for (const x of k) c[x] = now[x]; return k.length > 0; };   // each by itself: one changed or filled in meanwhile stays
+async function readAgain() {
+  early = early.filter(r => Date.now() - r.at < 18e5); if (!early.length) return;
+  let did = false, all = []; try { all = await DB.all(); } catch (err) { return; }
+  for (const r of early) {
+    const mine = e => { const p = posOf(e); return p && e.cond && e.cond.live && !e.cond.pend && Date.parse(e.t) === r.when && Math.abs(p.lat - r.ll.lat) < 1e-5 && Math.abs(p.lng - r.ll.lng) < 1e-5; }, w = chartReads(r.ll);
+    for (const e of all.filter(mine)) { if (!chartPut(copyOf(e.cond), r.was, w)) continue;
+      await DB.mend(e.id, x => { if (!mine(x) || !chartPut(x.cond, r.was, w)) return null; did = true; return x; }).catch(err => console.warn('readings', err)); }
+  }
+  if (!did) return; await loadCatches();
+  const f = form && !form.saving && form.entry, now = f && catches.find(c => c.id === f.id);   // an edit form open on it goes by what it has now
+  if (now && f.cond && f.t === now.t && hasPos(f) && sameWhere(f, now)) { f.cond = copyOf(now.cond); refreshCond(); }
+  if (saved && !$('#savedCard').hidden) { const x = catches.find(c => c.id === saved.e.id); if (x) { Object.assign(saved.e, x); savedDraw(); } }
+}
 async function captureConditions(ll, when, read = {}) {   // read.raw: the readings as they come in; read.rest: the slow ones, which may still arrive after they've been given up on here
-  const live = Math.abs(Date.now() - when) < 6 * 3600e3, c = read.raw = { live }, rest = read.rest = [];
+  const live = Math.abs(Date.now() - when) < 6 * 3600e3, c = read.raw = { live }, rest = read.rest = [], from = D;
   if (!ll) { const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) }; return c; }   // no position: the moon is the same everywhere, nothing else is
   const port = SP.ports[S.port];
   if (port) { const pp = L.latLng(port.lat, port.lon); c.port = { n: port.n, nm: +nmBetween(pp, ll).toFixed(1), brg: Math.round(bearing(pp, ll)) }; }
@@ -7984,8 +9969,7 @@ async function captureConditions(ll, when, read = {}) {   // read.raw: the readi
   const blocks = loadBlocks().catch(() => {}).then(() => { const bk = blockAt(ll); return bk ? { block: bk.id } : {}; });
   c.sun = sunPhase(ll.lat, ll.lng, when); const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) };
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
-    const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
-    const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
+    Object.assign(c, chartReads(ll)); if (chartDue) early.push({ at: Date.now(), ll, when, was: chartHad(c) });
     const c0 = (C || BC) && !bayAt(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
     const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
     const wd = nearestObs(ll, 'windKn', 35, 'windT'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
@@ -7994,6 +9978,7 @@ async function captureConditions(ll, when, read = {}) {   // read.raw: the readi
   const ft = depthAt(ll), deep = v => v != null && !depthDoubt(ll, v) ? { depthFt: Math.round(v) } : {};   // everything above is on the phone already; from here on each may wait for the signal
   if (ft !== undefined) Object.assign(c, deep(ft)); const jobs = [blocks, ...(ft === undefined ? [fetchDepth(ll, true).then(deep)] : []), tideAt(ll.lat, ll.lng, when).then(td => td !== undefined ? { tide: td } : {})].map(p => p.catch(() => ({})));   // (offline: no tide)
   read.open = jobs.length; for (const p of jobs) p.then(() => { read.open--; }); rest.push(...jobs); await Promise.all(jobs.map(p => soon(p).then(x => Object.assign(c, x || {}))));
+  if (live && D !== from) Object.assign(c, chartReads(ll));   // (the site's newest chart came in meanwhile)
   return c;
 }
 // what you saw yourself (current, gauge temperature, water color): saved with an entry, beside the app's readings
@@ -8012,15 +9997,15 @@ const sanitizeSeen = x => { if (!x || typeof x !== 'object') return null; const 
 // The readings a catch had before its place or time was changed (cond.was): shown in words with how far off they are, never counted for the new place.
 function wasText(w, when) {
   const yr = t => laDay(new Date(t)).slice(0, 4), y = w.t && yr(w.t), year = y && (y !== yr(Date.now()) || (Number.isFinite(when) && y !== yr(when)));   // the year when it isn't this one, or isn't the catch's
-  const got = condRows({ ...w, was: undefined, live: true }).map(([a, b]) => `${a} ${b}`).join(' · ');
+  const got = condRows({ ...w, was: undefined, live: true }, w.t ? +new Date(w.t) : when).map(([a, b]) => `${a} ${b}`).join(' · ');
   return `${got}. Read ${w.nm >= .1 ? `${w.nm.toFixed(1)} nm from here` : 'here'}${w.t ? `, ${(year ? fmtStampY : fmtStamp).format(new Date(w.t))}` : ''}, before you changed this catch. Not counted for this place and time.`;
 }
-function condRows(c, when) {   // [name, words, the small line under them (where a filled-in reading came from) or '']
+function condRows(c, when, noPosition = false) {   // [name, words, the small line under them (where a filled-in reading came from) or '']
   if (!c) return [];
   const r = [];
   if (c.depthFt != null) r.push(['Depth', c.depthFt > 0 ? `${c.depthFt} ft · ${(c.depthFt / 6).toFixed(c.depthFt < 60 ? 1 : 0)} fm` : 'land or dry']);
-  if (c.sst && c.sst.src === 'mur') r.push(['Water', `A${sstTxt(c).slice(1)}`]);
-  else if (c.sst) r.push(['Water', `${c.sst.f.toFixed(1)}°F${c.sst.src === 'blend' ? ' (NASA’s blend: no sharp map that day)' : ''}${c.buoy ? ` (buoy ${c.buoy.at}: ${c.buoy.f.toFixed(1)}°F)` : ''}`]);
+  if (c.sst && c.sst.src === 'mur') r.push(['Water', `A${sstTxt(c, when).slice(1)}`]);
+  else if (c.sst) r.push(['Water', `${sstTxt(c, when)}${c.sst.src === 'blend' ? ' (NASA’s blend: no sharp map that day)' : ''}${c.buoy ? ` (buoy ${c.buoy.at}: ${c.buoy.f.toFixed(1)}°F)` : ''}`]);
   if (c.cur) r.push(['Current', `${c.cur.word === 'Slack' ? 'Slack' : `${c.cur.word} · ${c.cur.kn.toFixed(1)} kn toward ${c.cur.comp || fromDir(c.cur.dir)}`}`]);
   if (c.tide) r.push(['Tide', `${tideText(c.tide)} · ${c.tide.station}`]);
   if (c.sun) r.push(['Light', c.sun.txt]);
@@ -8032,7 +10017,7 @@ function condRows(c, when) {   // [name, words, the small line under them (where
   if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${brg3(c.port.brg)}°T from ${c.port.n}`]);
   if (c.block) r.push(['CDFW block', String(c.block)]);
   if (c.was && !READ_KEYS.some(k => c[k])) r.push(['First readings', wasText(c.was, when)]);   // (a catch with its own readings doesn't show the ones set aside)
-  if (!c.live && (pastOn() || !c.was) && !(c.past && Object.keys(c.past).length) && PAST_KEYS.some(k => !c[k])) { const n = pastNote(when); if (n) r.push(['Note', n]); }
+  if (!c.live && (pastOn() || !c.was) && !(c.past && Object.keys(c.past).length) && PAST_KEYS.some(k => !c[k])) { const n = pastNote(noPosition && pastOn() ? NaN : when); if (n) r.push(['Note', n]); }
   return r.map(([a, b]) => [a, b, filledText(c, ROW_KEY[a])]);
 }
 // v0.36.0 (Log book slice 6): a catch missing its moon or light gets them worked out from its time and position, and a missing tide from
@@ -8056,7 +10041,7 @@ async function logFill() {
         await DB.mend(id, e => { const add = missing(e); if (!add) return null; did = true;
           const c = e.cond && typeof e.cond === 'object' ? e.cond : {}, filled = Object.assign({}, c.filled); for (const k of Object.keys(add)) filled[k] = true;
           e.cond = Object.assign(c, add, { filled }); return e; });
-        if (did) n++;
+        if (did) { n++; said('catch', id, 'change', 'app'); }
       } catch (err) { console.warn('fill-in', err); }
     }
     n += await tideFillOld();
@@ -8097,7 +10082,7 @@ async function tideFillOld() {
     try {
       await DB.mend(id, e => { if ((e.cond && e.cond.tide) || g.at !== `${e.t}|${e.lat}|${e.lon}`) return null; did = true;   // (moved or re-timed meanwhile: that tide was for the old place)
         const c = e.cond && typeof e.cond === 'object' ? e.cond : {}; e.cond = Object.assign(c, { tide: g.td, filled: Object.assign({}, c.filled, { tide: true }) }); return e; });
-      if (did) n++;
+      if (did) { n++; said('catch', id, 'change', 'app'); }
     } catch (err) { console.warn('fill-in', err); }
   }
   return n;
@@ -8116,7 +10101,16 @@ const PAST_WHY = { old: 'No record that far back', far: 'No radar record that fa
 const pastOn = () => !!(CFG.pages && CFG.pages.logFill && CFG.pages.logPast) && typeof DecompressionStream !== 'undefined';   // (an older phone can't unpack the files)
 const pastFilled = (c, k) => !!(c && c.filled && c.filled[k] && typeof c.filled[k] === 'object');   // (true = worked out from the time and place)
 const gapText = (c, k) => { const w = c && c.past && c.past[k]; if (!pastOn() && (w === 'wait' || w === 'more')) return ''; return typeof w === 'string' ? (typeof PAST_WHY[w] === 'string' ? PAST_WHY[w] : (PAST_WHY[k] || {})[w]) || '' : ''; };
-const sstTxt = c => c.sst.src === 'mur' ? `about ${Math.round(c.sst.f)}°F` : `${c.sst.f.toFixed(1)}°F`;   // the satellite map's typical miss is near a degree: no tenths
+// Chart dates are calendar days in California, even when the phone is elsewhere.
+function sstChart(c, when) {
+  const day = c.sst.day;
+  if (!validReportDay(day) || !Number.isFinite(when)) return '';
+  const caught = laDay(when);
+  if (day === caught) return '';
+  const year = day.slice(0, 4);
+  return ', chart of ' + fmtMonDay.format(new Date(day + 'T20:00:00Z')) + (year === caught.slice(0, 4) ? '' : ', ' + year);
+}
+const sstTxt = (c, when) => (c.sst.src === 'mur' ? `about ${Math.round(c.sst.f)}°F` : `${c.sst.f.toFixed(1)}°F`) + sstChart(c, when);
 const nmTxt = nm => nm < 1 ? 'under 1 nm away' : `${Math.round(nm)} nm away`;
 const hourText = (a, b) => { const f = t => { const p = fmtClock.formatToParts(new Date(t)), g = k => (p.find(x => x.type === k) || {}).value || ''; return [g('hour'), g('dayPeriod')]; }, [h1, m1] = f(a), [h2, m2] = f(b); return m1 === m2 ? `${h1} to ${h2} ${m2}` : `${h1} ${m1} to ${h2} ${m2}`; };
 function filledText(c, k) {   // the small line under a filled-in reading: where it came from
@@ -8150,7 +10144,7 @@ function pastRadar(g, nh) {   // at(hour, cell): [u, v] in cm/s, or null
 async function pastFetch(path) {   // one file from the app's own site; anything but a good answer throws, and the catch stays as it was
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
   try {
-    const r = await fetch('data/past/' + path, { cache: 'no-cache', signal: ctl.signal }); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+    const r = await sea('past', { cache: 'no-cache', signal: ctl.signal }, 'data/past/' + path); if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
     return path.endsWith('.gz') ? await new Response((await r.blob()).stream().pipeThrough(new DecompressionStream('gzip'))).json() : await r.json();
   } finally { clearTimeout(timer); }
 }
@@ -8233,14 +10227,14 @@ async function pastFill() {   // once each time the Log book opens: the catches 
   if (!pastOn() || pastBusy || logFailed || navigator.onLine === false) return 0;
   pastBusy = true; let n = 0, dates = 0, bad = 0;
   try {
-    for (let i = 0; i < 60 && !(D && D.land && D.land.length); i++) await new Promise(r => setTimeout(r, 500));   // opened straight to the Log book: the coastline is still loading
-    if (!(D && D.land && D.land.length)) return 0;   // (without it, it can't tell what's across land)
+    for (let i = 0; i < 60 && !(CH && CH.land && CH.land.length); i++) await new Promise(r => setTimeout(r, 500));   // opened straight to the Log book: the coastline is still loading
+    if (!(CH && CH.land && CH.land.length)) return 0;   // (without it, it can't tell what's across land)
     const today = laDay(new Date()), by = new Map(); let ix = null;
     for (const e of await DB.all()) { const w = pastWants(e, today); if (w) by.set(w.day, [...(by.get(w.day) || []), e]); }
-    const save = async (e0, read) => { let did = false, added = [];
+    const save = async (e0, read) => { let did = false, wrote = false, added = [];
       try { await DB.mend(e0.id, e => { const w = pastWants(e, today); if (!w || e.t !== e0.t || e.lat !== e0.lat || e.lon !== e0.lon) return null;   // (edited or moved meanwhile: this was for the old place)
         const r = read(e, w), c = e.cond && typeof e.cond === 'object' ? e.cond : {}; added = PAST_KEYS.filter(k => r.add[k]); did = added.length > 0;
-        e.cond = Object.assign(c, r.add); if (Object.keys(r.filled).length) c.filled = Object.assign({}, c.filled, r.filled); if (Object.keys(r.past).length) c.past = r.past; else delete c.past; return e; }); } catch (err) { console.warn('past catches', err); }
+        e.cond = Object.assign(c, r.add); if (Object.keys(r.filled).length) c.filled = Object.assign({}, c.filled, r.filled); if (Object.keys(r.past).length) c.past = r.past; else delete c.past; wrote = true; return e; }); if (wrote) said('catch', e0.id, 'change', 'app'); } catch (err) { console.warn('past catches', err); }
       if (did) { n++; const o = store.get('pastDone', {}), was = Array.isArray(o[e0.id]) ? o[e0.id] : []; store.set('pastDone', { ...o, [e0.id]: [...new Set([...was, ...added])] }); } };
     const failed = new Set(store.get('pastBad', [])), was = [...failed].join();   // dates whose file couldn't be read: asked for after the others
     for (const [day, es] of [...by].sort((a, b) => failed.has(a[0]) - failed.has(b[0]) || b[0].localeCompare(a[0]))) {
@@ -8268,7 +10262,7 @@ function pastDone() {
   return { head: `Filled in ${n} past catch${n === 1 ? '' : 'es'}`, rest: ` with ${listText(got)}.${gap}` };
 }
 const pastOk = () => store.set('pastDone', {});
-let logFailed = false; const logSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change
+let logFailed = false; const logSubs = [], waterSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change; waterSubs: the same, told of a newer chart
 async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } drawCatches(); renderLog(); planInit();
   for (const f of logSubs) try { f(); } catch (e) { console.error(e); } }   // the plan's fish list puts the fisherman's own fish first
 // Another open copy of the app may have saved or deleted catches: they're read again when this one is back on screen, and before an edit form opens
@@ -8280,10 +10274,61 @@ async function editCatch(id) {
 }
 // Fish caught close together: the boat, drawn on top, lets taps through to what's under it
 const onBoat = o => { const el = boatM && boatM.getElement(); if (!el || !o || !(o.clientX || o.clientY)) return false; const b = el.getBoundingClientRect(); return Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) <= 20; };   // (a catch right under the boat reaches 20 px from its middle)
+function markActions(r, m) {
+  const entries = atMark.get(logPoint(m));
+  if (!entries) return;
+  const fish = entries.filter(e => !e.obs).length, obs = entries.length - fish;
+  const label = [fish && nOf(fish, 'catch', 'catches'), obs && nOf(obs, 'report')].filter(Boolean).join(' · ');
+  r.querySelector('#markIt').classList.add('xb');
+  r.querySelector('#goIt').insertAdjacentHTML('afterend', '<button class="btn ghost" type="button" id="shareMark"><i class="ic ic-share" aria-hidden="true"></i> Share</button>');
+  r.querySelector('#shareMark').onclick = () => shareSpots([m], m.name);
+  r.querySelector('#rdNums').insertAdjacentHTML('beforebegin', `<button type="button" id="rdHere"><i class="ic ic-${fish ? 'catch' : 'eye'}" aria-hidden="true"></i>${label} here</button>`);
+  const b = r.querySelector('#rdHere');
+  if (entries.length === 1) { b.onclick = () => showEntry(entries[0].id); return; }
+  b.setAttribute('aria-expanded', 'false');
+  b.setAttribute('aria-controls', 'rdEntries');
+  b.insertAdjacentHTML('afterend', '<div id="rdEntries" hidden></div>');
+  const list = b.nextElementSibling;
+  b.onclick = () => {
+    if (!list.childElementCount) for (const e of entries) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.innerHTML = `<b>${e.obs ? 'Conditions' : esc(e.species)}${e.count > 1 ? ' ×' + Number(e.count) : ''}</b><small>${fmtStampY.format(new Date(e.t))}</small>`;
+      row.onclick = () => showEntry(e.id);
+      list.append(row);
+    }
+    list.hidden = !list.hidden;
+    b.setAttribute('aria-expanded', String(!list.hidden));
+  };
+}
+// A second pin can cover the fish. Try the other corners at this zoom, without moving either pin.
+function placeCatchBadges() {
+  if (!atMark.size || pinAt.size < 2 || marks.length > 250 || !map.hasLayer(catchesL)) return;
+  const pins = Array.from(pinAt.values(), m => map.latLngToLayerPoint([m.lat, m.lon]));
+  catchesL.eachLayer(b => {
+    const el = b.getElement();
+    if (!el?.classList.contains('catchBadge')) return;
+    const p = map.latLngToLayerPoint(b.getLatLng()), anchor = b.options.icon.options.iconAnchor;
+    const near = pins.filter(q => !q.equals(p) && q.distanceTo(p) < 48);
+    const clear = ([x, y]) => near.every(q => Math.hypot(q.x - p.x + x - 11.5, q.y - p.y + y - 11.5) > 24);
+    const [x, y] = [anchor, [1, -5], [1, 28], [23, 28]].find(clear) || anchor;
+    el.style.marginLeft = -x + 'px'; el.style.marginTop = -y + 'px';
+  });
+}
+map.on('zoomend', placeCatchBadges);
+catchesL.on('add', placeCatchBadges);
 function drawCatches() {
-  catchesL.clearLayers();
-  for (const e of catches) {
+  const r = $('#readout'), mark = !r.hidden && rdArgs?.[1]?.mine && rdArgs[1].mark;
+  const previous = mark && atMark.get(logPoint(mark));
+  catchesL.clearLayers(); atMark.clear();
+  for (const e of S.catches ? ownLog() : []) {
     if (!hasPos(e)) continue;
+    const key = logPoint(e);
+    if (S.marks && pinAt.has(key)) {
+      if (!atMark.has(key)) atMark.set(key, []);
+      atMark.get(key).push(e);
+      continue;
+    }
     const m = L.marker([e.lat, e.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="ck">${e.obs ? '👁' : '🎣'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) });
     m.bindTooltip(esc(e.obs ? `Conditions${e.seen && e.seen.cur ? ': current ' + SEEN_CUR[e.seen.cur] : ''}` : `${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(L.latLng(e.lat, e.lon)); return; }
@@ -8291,24 +10336,46 @@ function drawCatches() {
       showEntry(e.id); });
     catchesL.addLayer(m);
   }
+  // Decoration only. Leaflet must hit the pin, canvas dot or water beneath it, including while measuring.
+  for (const [key, entries] of atMark) {
+    const m = pinAt.get(key), fish = entries.some(e => !e.obs), many = marks.length > 250;
+    // Dots draw over the fish. For regular pins, draw just above the matching icon, below the boat.
+    const zIndexOffset = many ? -10000 : m.type === 'hazard' ? 33 : 1;
+    const icon = L.divIcon({ className: 'catchBadge', html: `<i class="ic ic-${fish ? 'catch' : 'eye'}" aria-hidden="true"></i>`,
+      iconSize: [23, 23], iconAnchor: m.type === 'hazard' || many ? [25, 0] : [22, 4] });
+    L.marker([m.lat, m.lon], { pane: 'marks', icon, keyboard: false, interactive: false, zIndexOffset }).addTo(catchesL);
+  }
+  placeCatchBadges();
+  if (mark) {
+    const [ll, spot] = rdArgs, current = atMark.get(logPoint(mark));
+    if (!S.marks || S.hide || !marks.includes(mark) || mark.lat !== ll.lat || mark.lon !== ll.lng) r.querySelector('.x').click();
+    else if (previous?.length !== current?.length || current?.some((e, i) => e !== previous[i]) || spot.n !== mark.name || spot.hazard !== (mark.type === 'hazard')) {
+      showReadout(ll, { ...markSpot(mark), mark });
+    }
+  }
 }
 // --- form ---
 let form = null;
+function disarmDelete() {
+  if (form && form.deleteTimer) { clearTimeout(form.deleteTimer); form.deleteTimer = null; }
+  $('#lfDelete').textContent = 'Delete';
+}
 const pad2 = n => String(n).padStart(2, '0');
 // v0.18.4: the catch form's time box is in Pacific time, like every other time in the app. It used to follow the phone's own zone.
 const toLocalInput = ms => { const p = laParts(new Date(ms)); return `${p.year}-${p.month}-${p.day}T${pad2(+p.hour % 24)}:${p.minute}`; };
 const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v || ''); if (!m) return NaN; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want;
   for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
 function openForm(ll, src, entry = null, finding = false, fast = false) {   // ll null: no position (yet); finding: GPS has been asked (true, or its answer still to come); fast: a tap on a fish saves it
+  disarmDelete();
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
-  const last = store.get('logLast', {});
+  const last = S.hide && !entry ? { unit: store.get('logLast', {}).unit } : store.get('logLast', {});   // Hide my stuff: a new form says nothing about the last catch
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
-  const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
-  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
+  const recent = []; for (const e of ownLog()) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
+  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = S.hide ? [] : [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
   if (form.species && !grouped.has(form.species) && !yours.includes(form.species)) yours.push(form.species);   // an old catch's own name stays
   const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
   const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';
@@ -8320,7 +10387,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   const lure = entry || ((last.baitOf || last.species) === form.species ? last : {}); $('#lfBait').value = lure.bait || ''; $('#lfMethod').value = lure.method || '';   // (the last bait comes back with the fish it was for)
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
-  $('#lfTime').value = toLocalInput(entry ? Date.parse(entry.t) : Date.now());
+  form.timeAt = entry ? Date.parse(entry.t) : Math.floor(Date.now() / 60000) * 60000; $('#lfTime').value = toLocalInput(form.timeAt);
   $('#lfPhoto').value = ''; $('#lfLL').value = ''; $('#lfThumb').hidden = true; $('#lfSeenF').value = form.seen.f != null ? form.seen.f : '';
   const mine = form; if (form.photo) DB.photo(form.photo).then(b => { mine.pic = b; if (b && form === mine) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
   $('#lfOld').hidden = !entry; if (entry) $('#lfOldT').textContent = `Changing ${oldName(entry)}.`;
@@ -8333,7 +10400,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   if (one) form.quick = true;
   $('#logForm .lf-body').scrollTop = 0; if (form.fast) hush(form);   // (the fish come up under a finger that just tapped the map's button)
   if (finding) findMe(finding === true ? undefined : finding); else drawWhere();
-  if (entry && !unread(entry.cond)) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
+  if (entry && !unread(entry.cond)) renderCond(entry.cond, Date.parse(entry.t), !ll); else refreshCond();
 }
 // ---------- where a catch was (Kyle, Dec 22: "Either use location, input cordinates, use existing spots, or drag and drop a pin on the map") ----------
 // The same for a new catch and a saved one. Everything here stays on the phone, like the rest of the log.
@@ -8404,12 +10471,13 @@ $('#lfWays').onclick = e => {
 function drawMine() {   // My spots, the nearest first
   const from = (form && form.ll) || (lastFix && lastFix.ll) || (homePort() ? L.latLng(homePort().lat, homePort().lon) : null), q = $('#lfMineQ').value.trim().toLowerCase();
   $('#lfMineQ').hidden = S.hide || marks.length <= 8;
-  const rows = S.hide ? [] : marks.map((m, i) => ({ m, i, d: from ? nmBetween(from, L.latLng(m.lat, m.lon)) : null })).filter(x => !q || String(x.m.name || '').toLowerCase().includes(q)).sort((a, b) => a.d - b.d);
-  $('#lfMineL').innerHTML = rows.map(x => `<button type="button" data-mine="${x.i}"><b>${esc(x.m.name || 'Spot')}</b><small>${x.d == null ? '' : `${x.d < 10 ? x.d.toFixed(1) : Math.round(x.d)} nm`}</small></button>`).join('')
-    || `<p class="fine">${S.hide ? 'Your spots are hidden because Hide my stuff is on.' : marks.length ? 'No spot has that name.' : 'No saved spots yet.'}</p>`;
+  const rows = S.hide ? [] : marks.map(m => ({ m, d: from ? nmBetween(from, L.latLng(m.lat, m.lon)) : null })).filter(x => !q || String(x.m.name || '').toLowerCase().includes(q)).sort((a, b) => a.d - b.d);
+  $('#lfMineL').innerHTML = rows.map(x => `<button type="button" data-mine="${esc(x.m.id)}"><b>${esc(x.m.name || 'Spot')}</b><small>${x.d == null ? '' : `${x.d < 10 ? x.d.toFixed(1) : Math.round(x.d)} nm`}</small></button>`).join('')
+    || (S.hide ? '<p class="fine">Hide my stuff is on, so your spots don’t show. Nothing was deleted.</p><button type="button" class="btn" data-show>Show my stuff</button>' : `<p class="fine">${marks.length ? 'No spot has that name.' : 'No saved spots yet.'}</p>`);
 }
 $('#lfMineQ').addEventListener('input', drawMine);
-$('#lfMineL').onclick = e => { const b = e.target.closest('button[data-mine]'), m = b && marks[+b.dataset.mine]; if (m) setPlace(L.latLng(m.lat, m.lon), 'mark', m.name || 'Spot'); };
+$('#lfMineL').onclick = e => { if (e.target.closest('[data-show]')) { setHide(false); drawMine(); const f = $('#lfMineL button'); if (f) f.focus({ preventScroll: true }); return; }
+  const b = e.target.closest('button[data-mine]'), m = b && marks.find(x => x.id === b.dataset.mine); if (m) setPlace(L.latLng(m.lat, m.lon), 'mark', m.name || 'Spot'); };
 function readTyped() {   // what the app read, before it's used: a slip in one digit shows up as a wrong distance
   const v = $('#lfLL').value, ll = typedPlace(v), use = $('#lfLLUse'), out = $('#lfLLRead'); let doubt = '';
   if (!v.trim()) out.textContent = 'Like 33 22.100, 118 31.200 or 33.3683, -118.5200';
@@ -8486,17 +10554,25 @@ function condOf(e, ll, when, c) {   // the readings c, just taken for this place
     c[k] = old[k]; if (d > .001) held[k] = { lat: +x.lat.toFixed(6), lon: +x.lon.toFixed(6) }; if (k === 'tide' && old.filled && old.filled.tide) c.filled = { tide: true };
   }
   if (Object.keys(held).length) c.held = held;
-  const stand = x => { for (const k of READ_KEYS) delete c[k]; return Object.assign(c, x.r, { live: !!old.live || real(x) }, marks0({ ...c.filled, ...x.filled }), from(x)); };   // the same water: the readings taken then stand
+  const stand = x => { for (const k of READ_KEYS) if (!old.pend || x !== own || x.r[k]) delete c[k]; return Object.assign(c, x.r, { live: !!old.live || real(x) }, marks0({ ...c.filled, ...x.filled }), from(x)); };   // the same water: the readings taken then stand (and with some of them still to come, what was read now fills in)
   if (near(own) && (real(own) || !near(was))) return Object.assign(stand(own), aside(was));
   if (near(was)) return stand(was);   // moved back
   const first = has(was) ? was : own; if (!has(first)) return c;
   if (c.live && late(first) <= NEAR_MS) for (const k of ['waves', 'wind', 'buoy']) if (first.r[k] && c[k] && first.r[k].at === c[k].at) c[k] = { ...first.r[k], nm: c[k].nm };   // the same buoy: its reading from then, not from now
   return Object.assign(c, aside(first));   // the ones it came with are never lost, and never counted here
 }
-function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch whose box wasn't touched keeps its exact moment
-  const v = $('#lfTime').value; return f.entry && v && v === toLocalInput(Date.parse(f.entry.t)) ? Date.parse(f.entry.t) : laInputMs(v);
+function formWhen(f) {
+  // The same Pacific minute occurs twice in fall. Keep the original instant while the box is unchanged.
+  const v = $('#lfTime').value;
+  const initial = Number.isFinite(f.timeAt) ? toLocalInput(f.timeAt) : '';
+  if (initial && v === initial) return f.timeAt;
+  const t = laInputMs(v);
+  // Minute edits within the second 1 AM hour stay on the same side of the clock change.
+  if (initial && v.slice(0, 13) === initial.slice(0, 13) && Number.isFinite(t) &&
+      toLocalInput(f.timeAt - 36e5) === initial && toLocalInput(t + 36e5) === v) return t + 36e5;
+  return Number.isFinite(t) && toLocalInput(t) === v ? t : NaN;   // no matching minute during the spring jump
 }
-const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
+const myMarkNear = ll => { let b = null; for (const m of ownMarks()) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
 const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
   $('#logForm').classList.toggle('fast', !!form.fast); $('#lfHint').hidden = $('#lfMore').hidden = !form.fast; $('#lfSpH').hidden = !!form.fast;
@@ -8521,9 +10597,9 @@ async function refreshCond() {
   if (!Number.isFinite(when)) { f.job = null; f.cond = null; dl.innerHTML = '<dt>—</dt><dd>Enter the date and time first.</dd>'; return; }
   dl.innerHTML = '<dt>…</dt><dd>reading the conditions</dd>';
   const read = f.read = { e: f.entry, ll: f.ll, when }, job = f.job = read.job = condFor(f.entry, f.ll, when, read).catch(err => { console.error(err); return { live: false }; }), c = await job; read.left = read.open;   // (what it gave up on: it may be here by the time it's saved)
-  if (f.job !== job) return; f.job = null; f.cond = c; if (form === f) renderCond(c, f.ll || !pastOn() ? when : NaN);   // (a newer place or time is being read: this one is dropped)
+  if (f.job !== job) return; f.job = null; f.cond = c; if (form === f) renderCond(c, when, !f.ll);   // (a newer place or time is being read: this one is dropped)
 }
-const renderCond = (c, when) => { $('#lfCond').innerHTML = condRows(c, when).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
+const renderCond = (c, when, noPosition) => { $('#lfCond').innerHTML = condRows(c, when, noPosition).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
 $('#lfSpecies').onclick = e => {
   if (!form) return;
   if (form.fast) { const b = e.target.closest('button'); if (!b) return; if (b.dataset.s) { fastSave(b.dataset.s, NO_KEEP[b.dataset.s] ? 'released' : 'kept'); return; } details(); }   // Other… and No fish: the whole form
@@ -8544,7 +10620,8 @@ $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
-$('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; keyBack(cardFrom); };
+function formShut() { const f = form; disarmDelete(); $('#logForm').hidden = true; form = null; if (f) door.tell('idle', { kind: 'catch', id: f.entry ? f.entry.id : null }); }   // (what arrived meanwhile for the open catch can go in now)
+$('#lfClose').onclick = () => { formShut(); keyBack(cardFrom); };
 // ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
 const oldName = e => `your ${e.obs ? 'conditions report' : spLow(e.species || 'fish')} from ${fmtStamp.format(new Date(e.t))}`;
 const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
@@ -8625,13 +10702,15 @@ const SAVE_WAIT = 1500, lates = new Map(), nap = ms => new Promise(res => setTim
 const condSoFar = d => { try { return condOf(d.e, d.ll, d.when, copyOf(d.raw)); } catch (err) { console.error(err); return { live: false }; } };
 const sameWhere = (a, b) => a.t === b.t && a.lat === b.lat && a.lon === b.lon;
 function addLater(e, d, reading) {   // reading: the form was still waiting for some; false: it had given up on the slowest, which may arrive yet
-  const first = Object.keys(e.cond || {}), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
+  const base = copyOf(e.cond), same = (a, b) => JSON.stringify(a) === JSON.stringify(b), mine = { t: e.t, lat: e.lat, lon: e.lon, cond: null }; lates.set(e.id, mine);
   mine.write = async () => { if (!mine.cond || lates.get(e.id) !== mine) return;
     for (let i = 0; i < 4; i++) { let did = false;
       try { await DB.mend(e.id, x => { if (!sameWhere(x, mine)) return null; did = true;
-        const had = x.cond && typeof x.cond === 'object' ? x.cond : {}, c = copyOf(mine.cond), filled = { ...Object.fromEntries(Object.entries(had.filled || {}).filter(([k]) => !c[k])), ...c.filled };   // (what was filled in meanwhile stays, unless the reading itself is here now)
-        x.cond = { ...Object.fromEntries(Object.entries(had).filter(([k]) => !first.includes(k))), ...c }; if (Object.keys(filled).length) x.cond.filled = filled; else delete x.cond.filled; return x; });
-        if (did) await loadCatches(); return; }
+        const had = x.cond && typeof x.cond === 'object' ? x.cond : {}, c = copyOf(mine.cond);
+        const stay = Object.keys(base).filter(k => k !== 'filled' && had[k] !== undefined && !same(had[k], base[k])); for (const k of stay) c[k] = had[k];   // (put right since this one was read, from the site's newest chart or by an edit: what comes late never undoes it)
+        const filled = { ...Object.fromEntries(Object.entries(had.filled || {}).filter(([k]) => !c[k] || stay.includes(k))), ...c.filled };   // (what was filled in meanwhile stays, unless the reading itself is here now)
+        x.cond = { ...Object.fromEntries(Object.entries(had).filter(([k]) => !(k in base))), ...c }; if (Object.keys(filled).length) x.cond.filled = filled; else delete x.cond.filled; return x; });
+        if (did) { said('catch', e.id, 'change', 'app'); await loadCatches(); } return; }
       catch (err) { console.warn('late readings', err); await nap(4000 * (i + 1)); } } };
   d.job.then(async c => { mine.cond = c; if (reading) await mine.write();
     const n = Object.keys(d.raw).length; for (const x of await Promise.all(d.rest || [])) for (const [k, v] of Object.entries(x)) if (d.raw[k] === undefined) d.raw[k] = v;   // (slower still than the form waits for)
@@ -8655,17 +10734,17 @@ async function saveOver(f, e) {
     if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
-    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? e.cond : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own; without a place or the app's data yet, the tap goes on looking)
+    if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? (readingsIn() ? e.cond : { ...e.cond, pend: true }) : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own, and the tap adds what isn't in yet; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
     return y; });
-  if (out) for (const p of new Set([f.photo, old])) if (p && p !== out.photo) DB.delPhoto(p).catch(() => {});   // (the old photo goes only once the catch is saved with the new one)
+  if (out) for (const p of new Set([f.photo, old])) if (p && p !== out.photo) dropPhoto(p);   // (the old photo goes only once the catch is saved with the new one)
   return out;
 }
 async function saveForm(quick) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
-  if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
+  if (!Number.isFinite(formWhen(f))) { toast($('#lfTime').value ? 'That time doesn’t exist on this Pacific date. Choose another time.' : 'Enter the date and time first.'); $('#lfTime').focus(); return; }
   if (typedLeft(f)) return;
   if (replaces(f)) { askFirst(f); return; } if (ahead(f, formWhen(f))) { askDate(f, formWhen(f)); return; }
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding; let t0 = performance.now(); const left = () => t0 + SAVE_WAIT - performance.now();
@@ -8683,24 +10762,34 @@ async function saveForm(quick) {
     f.writing = true;   // from here it's being saved: nothing starts it a second time
     if (pic) { const pid = 'p' + newId(); await DB.putPhoto(pid, pic); e.photo = pid; }
     if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) askGone(f); return; } } else await DB.put(e);
+    if (pic) said('photo', e.photo, 'add'); said('catch', e.id, old ? 'change' : 'add');
     const id = e.id, was = lates.get(id), seen = e.seen; if (soonYet) wetIn.then(() => { if (wetHere) pendFinish(); }); else if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    $('#logForm').hidden = true; form = null; await loadCatches();
+    formShut(); await loadCatches();
     const c = e.cond || {};
     const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
-      : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
+      : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c, Date.parse(e.t))}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
     if (old) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
+    else toastUndo(msg, async () => { try { await DB.del(e.id); said('catch', e.id, 'delete'); if (e.photo) await dropPhoto(e.photo); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.', 5000, 'saveError'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
+const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
-  if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
+  if (!f.deleteTimer || f.deleteId !== f.entry.id) {
+    disarmDelete();
+    f.deleteId = f.entry.id;
+    $('#lfDelete').textContent = 'Tap again to delete';
+    f.deleteTimer = setTimeout(() => { if (form === f) disarmDelete(); }, 3000);
+    return;
+  }
+  disarmDelete();
   const now = (await DB.all().catch(() => [])).find(x => x.id === f.entry.id); try { await DB.del(f.entry.id); } catch (err) { console.error(err); toast(`Couldn’t delete that ${f.entry.obs ? 'report' : 'catch'} on this phone. It’s still in your log. Try again.`, 5000); return; }
-  for (const p of new Set([f.entry.photo, now && now.photo])) if (p) DB.delPhoto(p).catch(() => {});   // (another open copy may have given it a new one)
-  $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; $('#logForm').hidden = true; form = null; await loadCatches(); toast('Deleted');
+  said('catch', f.entry.id, 'delete'); for (const p of new Set([f.entry.photo, now && now.photo])) if (p) dropPhoto(p);   // (another open copy may have given it a new one)
+  if (form === f) formShut();
+  await loadCatches(); toast('Deleted');
 };
 function gpsFix(timeout = 9000, maximumAge = 20000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge, timeout }); }); }
 function logHere(e) {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
@@ -8722,39 +10811,43 @@ const moveUp = f => { if (f.src === 'gps' && f.ll && lastFix && lastFix.t > f.fi
 function details() {   // from the fast form to the whole one, with the time it is now
   const f = form; if (!f || !f.fast) return;
   moveUp(f); const old = longAgo(f); if (old) f.ll = null;
-  f.fast = false; hush(f); quickOff(); $('#lfTime').value = toLocalInput(Date.now()); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); else drawWhere(); refreshCond();
+  f.fast = false; hush(f); quickOff(); f.timeAt = Math.floor(Date.now() / 60000) * 60000; $('#lfTime').value = toLocalInput(f.timeAt); formUI(); f.start = formNow(f); $('#logForm .lf-body').scrollTop = 0; if (old) findMe(); else drawWhere(); refreshCond();
 }
 async function fastSave(species, kept) {
   const f = form; if (!f || !f.fast || f.saving || typedLeft(f)) return;
   f.saving = {}; moveUp(f); const old = longAgo(f);
-  if (!await fastAdd(species, kept, { ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) { $('#logForm').hidden = true; form = null; } })) f.saving = null;
+  if (!await fastAdd(species, kept, { ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) formShut(); })) f.saving = null;
 }
-async function fastAdd(species, how, at, stored, n = 1) {   // at: { ll, src, acc, fix: GPS still to answer }; stored: called the moment it's on the phone; n: how many One more makes
+const fastAdd = (species, how, at, stored, n = 1) => holdUpdate(async () => {   // One more can outlive the card, even before the new catch reaches filling
   const when = Date.now(), last = store.get('logLast', {}), same = (last.baitOf || last.species) === species, kept = NO_KEEP[species] ? 'released' : how;
   const e = { id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
-    bait: (same && last.bait) || '', method: (same && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
+    bait: (same && !S.hide && last.bait) || '', method: (same && !S.hide && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
   const slow = setTimeout(() => toast('Still saving. This phone’s storage isn’t answering.', 8000), 6000);
-  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); return false; } finally { clearTimeout(slow); }
-  if (!SPECIES.includes(species)) remember('logSpecies', species);
+  try { await DB.put(e); } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000, 'saveError'); return false; } finally { clearTimeout(slow); }
+  said('catch', e.id, 'add'); if (!SPECIES.includes(species)) remember('logSpecies', species);
   const mine = { ...last, species, kept, baitOf: same ? species : last.baitOf || last.species }; store.set('logLast', mine);   // (the last bait stays with the fish it was for)
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const near = at.fix ? gpsNear(at.fix, when) : null, s = saved = { e, kept, at, near, look: !!near, done: false, quiet: Infinity, n, last, mine: JSON.stringify(mine) };
   filling.set(e.id, near && near.one); stored(); savedShow();   // (the card first: reading the whole log back can take a moment)
   fastFill(s, when, loadCatches()).finally(() => filling.delete(e.id)); return true;
-}
+});
 const placeAs = (ll, src) => ({ lat: ll ? +ll.lat.toFixed(6) : null, lon: ll ? +ll.lng.toFixed(6) : null, src: ll ? src : 'none' });
 const filling = new Map();   // catches whose place or readings are on their way, each with GPS's first try: the app doesn't restart for an update meanwhile
-async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back; true = it's stored
-  let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return Object.assign(x, did); });
-  if (did) { Object.assign(e, did); await loadCatches(); } return !!did;
+async function pendMend(e, put) {   // into the catch as it is on the phone now, unless it was edited or taken back (or put() gives nothing); true = it's stored
+  let did = null; await DB.mend(e.id, x => { if (!x.cond || !x.cond.pend || x.t !== e.t) return null; did = typeof put === 'function' ? put(x) : put; return did && Object.assign(x, did); });
+  if (did) { Object.assign(e, did); said('catch', e.id, 'change', 'lat' in did ? 'person' : 'app'); await loadCatches(); } return !!did;   // (where the phone was at the tap is the person's own, as in the whole form; readings are the app's)
 }
 let wetHere = false, wetGo, wetIn = new Promise(r => { wetGo = r; });   // the chart and the first currents and buoys are in (45 seconds at most after the chart; a late tide has its own way in: addLater), or the start failed
-async function pendRead(e) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
+const readingsIn = () => wetHere && (!chartAsking || chartHeld);   // and the site's newest chart, when the phone's copy is up
+async function pendRead(e, tries = 0) {   // the readings for the place it has, and pend is over; what was filled in from past records meanwhile stays
   await soon(wetIn, 45000); if (!wetHere) return true;   // (a fish tapped in the first seconds on a weak signal lost its water for good. Nothing yet: it's read when it comes, by pendFinish)
+  if (hasPos(e) && Math.abs(Date.now() - Date.parse(e.t)) < 216e5) for (const end = performance.now() + 15000; !readingsIn() && performance.now() < end;) await nap(200);   // (up to 15 seconds for the newest chart: later than that, readAgain puts it right)
   const x = (await DB.all()).find(x => x.id === e.id); if (!x || !x.cond || !x.cond.pend) return false; for (const k of ['t', 'lat', 'lon', 'src']) e[k] = x[k];   // (its place or time may have been changed by hand meanwhile)
   const when = Date.parse(e.t), ll = posOf(e), read = { e: null, ll, when }; let c, late = true; try { c = await captureConditions(ll, when, read); } catch (err) { console.error(err); late = false; c = await captureConditions(null, when); }
-  const open = read.open, did = await pendMend(e, x => { if (!sameWhere(x, e)) return null; const { pend, live, ...had } = x.cond; return { cond: Object.assign(c, had, { live: c.live || (!!live && !unread(x.cond)) }) }; });   // (what it has already stays its own, also when a late tide is added: c is what that adds to)
+  let moved = false; const open = read.open, did = await pendMend(e, x => { if (!sameWhere(x, e)) { moved = true; return null; } const { pend, live, ...had } = x.cond; return { cond: Object.assign(c, had, { live: c.live || (!!live && !unread(x.cond)) }) }; });   // (what it has already stays its own, also when a late tide is added: c is what that adds to)
+  if (moved && tries < 3) return pendRead(e, tries + 1);   // (another open copy found it a place meanwhile: what was read here belongs to the old one)
   if (did && late && open && !lates.has(e.id)) addLater({ ...e, cond: c }, Object.assign(read, { job: Promise.resolve(c) }), false);   // (a depth or tide still on its way on a weak signal is added when it arrives)
+  if (did) readAgain();   // (a form's own reading of the phone's older chart, kept above, when the newest came while the buoys were still on their way)
   return did;
 }
 async function fastFill(s, when, listed) {   // the place, stored the moment GPS answers; then its readings
@@ -8779,7 +10872,7 @@ async function pendFinish() {   // at the start: catches the app was closed on b
 function savedDraw() {
   const s = saved; if (!s) return; const e = s.e, c = e.cond, art = fishImg(e.species, 58, 'svart');
   $('#savedCard').dataset.done = s.done ? '1' : ''; $('#svArt').innerHTML = art; $('#svArt').hidden = !art; $('#svT').textContent = `${e.species} saved${s.n > 1 ? `, ${s.n} now` : ''}`;
-  $('#svLine').textContent = [fmtClock.format(new Date(e.t)), s.look ? 'Finding your position…' : !hasPos(e) && !s.bad ? 'No position yet' : !s.done ? 'reading the water…' : '', c.sst ? sstTxt(c) : '', c.tide ? `${tideWord(c.tide)} tide` : '', e.kept, [e.bait, e.method].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  $('#svLine').textContent = [fmtClock.format(new Date(e.t)), s.look ? 'Finding your position…' : !hasPos(e) && !s.bad ? 'No position yet' : !s.done ? 'reading the water…' : '', c.sst ? sstTxt(c, Date.parse(e.t)) : '', c.tide ? `${tideWord(c.tide)} tide` : '', e.kept, [e.bait, e.method].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
   const note = [NO_KEEP[e.species], s.bad ? 'Its place and water couldn’t be saved on this phone (storage full?).' : '', s.done && s.miss && hasPos(e) ? 'GPS isn’t available. The place hasn’t changed.' : '', (s.done || s.miss) && !s.bad && !hasPos(e) ? 'Tap Details to set the place.' : '', s.done && e.src === 'gps' && s.acc > 100 ? `Your GPS position${roughBy(s.acc)}.` : '', s.done && hasPos(e) && placeOnLand(posOf(e)) ? 'That place is on land: tap Details to change it.' : ''].filter(Boolean).join(' ');
   $('#svNote').textContent = note; $('#svNote').hidden = !note;
 }
@@ -8801,17 +10894,18 @@ $('#svMore').onclick = async () => {   // another of the same fish: a catch of i
   if (!await fastAdd(s.e.species, s.kept, at, () => {}, s.n + 1)) { s.busy = false; if (s.done) savedTimer(); }
 };
 $('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x); };
-$('#svUndo').onclick = async () => {
+$('#svUndo').onclick = () => holdUpdate(async () => {
   const s = saved; if (!s || s.busy) return; s.busy = true;
-  try { const was = (await DB.all()).find(e => e.id === s.e.id); await DB.del(s.e.id); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
+  try { const was = (await DB.all()).find(e => e.id === s.e.id); await DB.del(s.e.id); said('catch', s.e.id, 'delete'); if (JSON.stringify(store.get('logLast', {})) === s.mine) store.set('logLast', s.last); if (saved === s) savedOff(true); await loadCatches();   // (a fish tapped by mistake isn't offered next)
     const msg = `Removed that ${spLow(s.e.species)}`; if (!was) { toast(msg); return; }
     if (lates.has(was.id)) was.cond = { ...was.cond, pend: true };   // (a tide or depth still on its way would go to the old id: read again)
     const put = async () => {
-      try { await DB.put({ ...was, id: 'c' + newId() }); } catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Free some space and try again.', put, 15000); return; }   // (only when it wasn't saved: a second try after that would make two)
-      if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); pendFinish(); };
+      const back = { ...was, id: 'c' + newId() };
+      try { await DB.put(back); said('catch', back.id, 'add'); } catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Free some space and try again.', put, 15000); return; }   // (only when it wasn't saved: a second try after that would make two)
+      if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); await pendFinish(); };
     toastUndo(msg, put);   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
   } catch (err) { s.busy = false; toast('Couldn’t undo that on this phone.'); }
-};
+});
 $('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
 // --- log tab ---
 const moonBucket = lit => lit < 15 ? 'new' : lit < 45 ? 'crescent' : lit < 75 ? 'half' : lit < 95 ? 'gibbous' : 'full';
@@ -8838,7 +10932,7 @@ async function todayVsPattern(list, pt) {
   return out.length ? `<div class="tvp"><div class="lbl2">Right now at your best spot (${esc(best.cond && best.cond.spot ? best.cond.spot.n : gpsC(ll))})</div><ul>${out.join('')}</ul></div>` : '';
 }
 async function renderLog() {
-  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
+  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Nothing was deleted. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
   const fishOnly = catches.filter(e => !e.obs), obsN = catches.length - fishOnly.length;
   const fishN = fishOnly.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
   const bySp = {}; for (const e of fishOnly) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
@@ -8865,7 +10959,7 @@ async function renderLog() {
   $('#logList').innerHTML = list.length ? list.map(e => { const c = e.cond || {}, d = new Date(e.t);
     return `<li class="le ${openEntry === e.id ? 'open' : ''}" data-id="${esc(e.id)}"><button type="button" class="lhead" data-open="${esc(e.id)}">
       <span class="t"><strong>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</strong>${e.kept === 'released' ? ' · released' : e.kept === 'both' ? ' · some released' : ''}${e.size ? ` · ${e.size.v} ${e.size.u}` : ''}
-      <small>${esc(fmtStamp.format(d))}${e.seen && e.seen.cur ? ` · <i class="ic ic-eye" aria-hidden="true"></i> current ${SEEN_CUR[e.seen.cur]}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph"><i class="ic ic-camera" aria-hidden="true"></i></span>' : ''}</button>
+      <small>${esc(fmtStamp.format(d))}${e.seen && e.seen.cur ? ` · <i class="ic ic-eye" aria-hidden="true"></i> current ${SEEN_CUR[e.seen.cur]}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${sstTxt(c, Date.parse(e.t))}` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph"><i class="ic ic-camera" aria-hidden="true"></i></span>' : ''}</button>
       ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap the orange <strong><i class="ic ic-catch" aria-hidden="true"></i></strong> button on the map when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
   if (openEntry) renderDetail(openEntry);
 }
@@ -8972,7 +11066,7 @@ async function renderSpotMatch() {
   }
   const my = ++smSeq;
   const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
-  if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
+  if (my !== smSeq || S.hide || !$('#logSpots')) return;   // a newer render won, or they were hidden while the tides were on their way
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
   box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
@@ -8999,7 +11093,7 @@ $('#logSpots').onclick = e => {
 };
 async function thenVsNow(e) {
   const c = e.cond || {}, rows = [], now = Date.now(); if (!hasPos(e)) return rows;   // nowhere to compare
-  const tNow = todayTemp() ? todayTemp()(e.lat, e.lon) : null; if (c.sst || tNow != null) rows.push(['Water', c.sst ? sstTxt(c) : '—', tNow != null ? tNow.toFixed(1) + '°F' : '—', c.sst && tNow != null ? Math.abs(tNow - c.sst.f) <= 1 : null]);
+  const tNow = todayTemp() ? todayTemp()(e.lat, e.lon) : null; if (c.sst || tNow != null) rows.push(['Water', c.sst ? sstTxt(c, Date.parse(e.t)) : '—', tNow != null ? tNow.toFixed(1) + '°F' : '—', c.sst && tNow != null ? Math.abs(tNow - c.sst.f) <= 1 : null]);
   const cn = C ? curDesc(curAt(e.lat, e.lon, 'now')) : null;
   if (c.cur || cn) rows.push(['Current', c.cur ? curSimple(c.cur.word) : '—', cn ? curSimple(cn.word) : '—', c.cur && cn ? curSimple(c.cur.word) === curSimple(cn.word) : null]);
   let td = null; try { td = await tideAt(e.lat, e.lon, now); } catch (x) { /* offline */ }
@@ -9011,7 +11105,7 @@ async function thenVsNow(e) {
 async function renderDetail(id) {
   const e = catches.find(x => x.id === id), el = $('#ld-' + id); if (!e || !el) return;
   el.innerHTML = `${e.photo ? '<img class="lphoto" alt="Catch photo">' : ''}
-    <dl class="facts">${e.seen ? `<dt>You saw</dt><dd>${esc(seenText(e.seen))}</dd>` : ''}${condRows(e.cond, hasPos(e) || !pastOn() ? Date.parse(e.t) : NaN).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('')}
+    <dl class="facts">${e.seen ? `<dt>You saw</dt><dd>${esc(seenText(e.seen))}</dd>` : ''}${condRows(e.cond, Date.parse(e.t), !hasPos(e)).map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}${src ? `<br><small>${esc(src)}</small>` : ''}</dd>`).join('')}
     ${e.bait ? `<dt>Bait</dt><dd>${esc(e.bait)}</dd>` : ''}${e.method ? `<dt>How</dt><dd>${esc(e.method)}</dd>` : ''}${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}
     <dt>Position</dt><dd>${hasPos(e) ? esc(gps(posOf(e))) : 'No position yet'}</dd></dl>
     <div class="tvn"></div>
@@ -9064,21 +11158,36 @@ const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); 
 const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exec(s) || [])[1] || 'application/octet-stream', bin = atob(s.slice(c + 1)), u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
+// A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
+const backupEnds = log => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+// A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
+const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
+  const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
+let bkMax = 300e6;   // the biggest file a restore takes, in bytes, so also the biggest a backup makes
 async function backupAll() {
   toast('Building your backup…', 0);
-  let log; const photos = {}; await tracksReady; if (tracksFail) await (tracksReady = tracksLoad());
+  let log; const inIt = new Set(); await tracksReady; if (tracksFail) await (tracksReady = tracksLoad());
   const okT = await tracksNow() || NATIVE, okL = await logSettled();   // (the iPhone app has only the one copy open)
-  const part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
+  let part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
-  for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
-  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log, photos, ...groupsOut() });
-  const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
+  // the newest catches' photos first: what doesn't fit in one file any more is the oldest ones', and each that's left out is counted and said
+  const [head, tail] = backupEnds(log), pics = [], counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
+  let room = bkMax - new Blob([head, tail]).size, unread = 0, gone = 0, over = 0; const huge = room < 0;
+  for (const e of log.filter(e => e.photo).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))) if (!inIt.has(e.photo)) try {
+    const b = await DB.photo(e.photo); if (!b || !b.size) { gone++; continue; }
+    if (room < b.size / 3 * 4) { over++; room = 0; continue; }   // (as text in the file, a photo takes a third more)
+    const pic = new Blob([`${pics.length ? ',' : ''}${JSON.stringify(e.photo)}:${JSON.stringify(await blobToData(b.type.startsWith('image/') ? b : b.slice(0, b.size, 'image/jpeg')))}`]);
+    if (pic.size > room) { over++; room = 0; continue; } room -= pic.size; pics.push(pic); inIt.add(e.photo);
+  } catch (err) { unread++; }
+  const isnt = n => n === 1 ? 'isn’t' : 'aren’t', out = (n, why) => n ? `${nOf(n, 'photo')} ${why} and ${isnt(n)} in it.` : '';
+  part = [part, out(unread, 'couldn’t be read'), huge ? 'This file is too big for the app to open again: delete some old tracks, then back up once more.' : ''].filter(Boolean).join(' ');
+  const less = [out(gone, `${gone === 1 ? 'is' : 'are'} no longer on this phone`), out(over, `of your oldest catches ${over === 1 ? 'doesn’t' : 'don’t'} fit in one file`)].filter(Boolean).join(' ');   // nothing to be done about these: the backup is as good as it can be
+  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, file = new File([head, ...pics, tail], name, { type: 'application/json' });
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
-    const file = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, less }); return; }
   }
-  if (await download(name, text, 'application/json')) bkDone(counts, part);
+  if (await download(name, NATIVE ? await file.text() : file, 'application/json')) bkDone(counts, part, less);
 }
 // ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
 const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
@@ -9093,18 +11202,22 @@ function bkLast() {   // in Mine: when the last backup was, and a button when on
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 const LOG_PART = 'Your catch log isn’t all back yet from the copy saved inside the app', BK_PART = 'Keep your older backups.';
-function bkDone(counts, part) { if (part) { toast(`⚠️ Backup saved (${counts}). ${part} ${BK_PART}`, 12000); return; } store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
+function bkDone(counts, part, less = '') {   // part: something that may be there the next time, so this one doesn't count as the backup that was due; less: photos that can't be in it
+  if (!part) { store.set('lastBackup', Date.now()); bkLast(); }
+  if (part || less) { toast(`⚠️ Backup saved (${counts}). ${[part, less].filter(Boolean).join(' ')} ${BK_PART}`, 12000); return; }
+  toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000);
+}
 function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
   bkState = { mode, ...o };
   setIc($('#bkTitle'), '💾 Your backup is ready');
-  $('#bkInfo').textContent = `${o.part ? `${o.part} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
+  $('#bkInfo').textContent = `${o.part || o.less ? `${[o.part, o.less].filter(Boolean).join(' ')} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
   $('#bkCard').hidden = false;
 }
 function bkClose() { $('#bkCard').hidden = true; bkState = null; }
 $('#bkClose').onclick = bkClose;
 $('#bkShare').onclick = async () => {
   const st = bkState; if (!st) return;
-  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part); }
+  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part, st.less); }
   catch (e) {
     if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
     toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
@@ -9112,66 +11225,187 @@ $('#bkShare').onclick = async () => {
 };
 $('#bkDown').onclick = async () => {
   const st = bkState; if (!st) return;
-  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part);
+  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part, st.less);
 };
 function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
   bkLast();
-  if (!bkDue() || Date.now() - store.get('bkNudge', 0) < 7 * 864e5) return;
+  if (!$('#toast').hidden || !bkDue() || Date.now() - store.get('bkNudge', 0) < 7 * 864e5) return;
   store.set('bkNudge', Date.now());
   toast(`💾 Time for a backup (last one: ${agoTxt(store.get('lastBackup', 0))}). Settings › Back up everything saves it to Google Drive or Files.`, 7000);
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
-const sameSpot = (x, m) => x.lat === m.lat && x.lon === m.lon && (!cleanStr(m.name, 80) || x.name === cleanStr(m.name, 80) || (!!m.t && x.t === m.t));   // two spots can sit at one position with different names (saved seconds apart); the same one renamed since the backup was saved at the same moment
-async function restoreFile(file, own) {   // own: the iPhone app's own copy
-  if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
-  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
-  if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
-  const okL = own === true || await logSettled(); if (!okL && !logIn && !logGave) { toast(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000); return; }   // (what's in the file would win over newer notes and photos)
-  await tracksReady; keptCheck(); let nm = 0, nr = 0, nt = 0, nc = 0; const newT = [], offT = [];
-  for (const m of Array.isArray(d.marks) ? d.marks : []) {
-    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => sameSpot(x, m))) continue;
-    const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
-    marks.push({ name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
-  for (const r of Array.isArray(d.routes) ? d.routes : []) {
-    if (!r || typeof r.id !== 'string' || routes.some(x => x.id === r.id) || !Array.isArray(r.pts)) continue;
-    const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); if (pts.length < 2) continue;
-    routes.push({ id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }); nr++; }
-  for (const t of Array.isArray(d.tracks) ? d.tracks : []) {
-    if (!t || typeof t.id !== 'string' || tracks.some(x => x.id === t.id) || !Array.isArray(t.pts)) continue;
-    const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]); if (pts.length < 2) continue;
-    newT.push({ id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }); if (t.off === true) offT.push(newT[nt].id); trackIn(newT[nt++]); }
-  if (offT.length) trackHide(offT, true);
-  // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
-  // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
-  // file again fills in what's missing (a catch that came back without its photo gets the photo then).
-  const okM = keep('marks', marks), okR = keep('routes', routes), okT = !(nt || unsaved.size) || await tracksPut(newT), kept = okM && okR && okT;
-  const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
-  let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + newId(); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
-  for (const e of Array.isArray(d.log) ? d.log : []) {
-    const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
-    if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in (also one that went when the phone emptied the database)
-      const old = stored.get(e.id); if (psrc && old && (!old.photo || !(await DB.photo(old.photo).catch(() => true)))) { try { old.photo = await photoIn(psrc); await DB.put(old); } catch (err) { noPhoto++; } }
-      continue; }
-    const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
-    if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) continue;
+// The spots of a list that aren't among these: each saved spot stands for one in the list at most, so a reef and a hazard under one name are two (Dec 28).
+// The same one: alike in moment, name and icon; else the same permanent id, also when it was moved since; else saved at the same moment unless IDs and icons both differ; else the same name, and the same icon unless one side lacks an icon. A missing date alone must not erase a hazard.
+function spotsNotIn(have, list) {
+  const at = m => `${m.lat},${m.lon}`, here = new Map(), icon = m => TYPES[m.type] ? m.type : 'pin', name = m => cleanStr(m.name, 80), t = m => cleanStr(m.t, 40), named = (x, m) => x.name === name(m), like = (x, m) => icon(x) === icon(m);
+  // An import can stamp several marks at once. A different permanent ID and
+  // a different known icon distinguish them even in a partial backup.
+  const validId = m => typeof m.id === 'string' && MARK_ID.test(m.id);
+  const time = (x, m) => !!t(m) && t(x) === t(m) &&
+    !(validId(x) && validId(m) && x.id !== m.id && TYPES[x.type] && TYPES[m.type] && !like(x, m));
+  const ids = new Map(), take = x => { const l = here.get(at(x)), i = l.indexOf(x); if (i >= 0) l.splice(i, 1); return i >= 0; };
+  for (const x of have) { const k = at(x); if (here.has(k)) here.get(k).push(x); else here.set(k, [x]); if (x.id) ids.set(x.id, x); }
+  for (const same of [(x, m) => named(x, m) && like(x, m) && t(x) === t(m), null, (x, m) => named(x, m) && time(x, m), time, (x, m) => named(x, m) && like(x, m), (x, m) => named(x, m) && (!m.type || !x.type)])   // the surest match first, for all of them
+    list = list.filter(m => { const x = same ? (here.get(at(m)) || []).find(x => same(x, m)) : t(m) ? ids.get(m.id) : null; return !x || !take(x); });
+  return list;
+}
+function spotsMissing(list) {   // the spots of a backup that aren't on the phone
+  const at = m => `${m.lat},${m.lon}`, name = m => cleanStr(m.name, 80), seen = new Set();
+  const left = spotsNotIn(marks, list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), TYPES[m.type] ? m.type : 'pin', cleanStr(m.t, 40)]); return !seen.has(k) && !!seen.add(k); }));   // (one written twice counts once)
+  const full = new Set([...marks, ...left.filter(name)].map(at));
+  return left.filter(m => name(m) || !full.has(at(m)) && !!full.add(at(m)));   // one with no name (never this app's own) only where nothing else is
+}
+// One spot, route, track or catch from outside (a backup file, or the person's other phone): only what the app knows, within its limits, or null
+const cleanOf = {
+  mark: m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return null; const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
+    return { ...(typeof m.id === 'string' && MARK_ID.test(m.id) ? { id: m.id } : {}), name: cleanStr(m.name, 80), lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }; },
+  route: r => { if (!r || typeof r.id !== 'string' || !Array.isArray(r.pts)) return null;
+    const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
+  track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
+    const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]);
+    return pts.length < 2 ? null : { id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
+  catch: e => { const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
+    if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) return null;
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
       count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
-      photo: null, cond: sanitizeCond(e.cond) };
-    if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
-    if (psrc) { try { entry.photo = await photoIn(psrc); } catch (err) { noPhoto++; } }
-    try { await DB.put(entry); nc++; } catch (err) { bad++; } }
-  const ng = groupsIn(d);
+      photo: typeof e.photo === 'string' && PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
+    if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
+}, PHOTO_ID = /^p\w{1,30}$/;
+// What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
+async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
+  const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
+  if (file.size > bkMax) return no('That file is too big to be a backup.');
+  let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
+  if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
+  if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
+  const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
+  await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
+  const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
+  for (const m of miss.map(cleanOf.mark)) { m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
+  for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
+    if (x && typeof x.id === 'string' && list.some(o => o.id === x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } if (kind === 'track') { trackIn(o); if (x.off === true) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
+  // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
+  // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
+  // file again fills in what's missing (a catch that came back without its photo gets the photo then).
+  for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes]]) if (!keep(k, list, null, false, { restored: true, hush: true })) {
+    sum.full = true; failed[kind] += added[kind]; added[kind] = 0; for (let i = list.length; i--;) if (fresh.has(list[i])) list.splice(i, 1); }   // not saved, so not shown: the same file can be opened again
+  const newT = tracks.filter(t => fresh.has(t)); if (newT.length || unsaved.size) await tracksPut(newT, { act: 'restore', quiet: true });
+  const out = newT.filter(t => isUnsaved(t.id)), some = sum.full; if (out.length) { sum.full = true; failed.track += out.length; added.track -= out.length; if (quiet) for (const t of out) trackOff(t); }   // (tracks that didn't fit stay on screen and are tried again; another site is told they failed)
+  if (offT.length) trackHide(offT.filter(savedTrack), true);
+  const left = ['mark', 'route', 'track'].filter(k => sum.full && failed[k]).map(k => nOf(failed[k], k));
+  const lost = keepFailed = some, wait = unsaved.size > 0;   // (its own copy: bringing groups back saves too)
+  const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c]));   // what's really stored, not what's on screen
+  let bad = 0, noPhoto = 0; const inUse = new Set([...stored.values()].map(c => c.photo)), full = e => { if (e && e.name === 'QuotaExceededError') sum.full = true; };
+  const photoIn = async (src, id) => { const pid = PHOTO_ID.test(id) && !inUse.has(id) ? id : 'p' + newId(); await DB.putPhoto(pid, await dataToBlob(src)); inUse.add(pid); return pid; };   // a photo keeps its id, unless another catch here has one by that name
+  for (const e of of('log')) {
+    const named = !!e && typeof e.photo === 'string', psrc = named && d.photos ? photoSrc(d.photos[e.photo]) : null;
+    if (e && typeof e.id === 'string' && stored.has(e.id)) {   // already here: only a missing photo is filled in
+      const old = stored.get(e.id), lost = !!psrc && (!old.photo || !(await DB.photo(old.photo).then(b => b && b.size, () => true))); same.catch++; if (psrc && !lost) same.photo++;   // (also one that went when the phone emptied the database)
+      if (lost) { let did = false, saved = false; try { const pid = await photoIn(psrc, e.photo); await DB.mend(old.id, x => (did = (x.photo || null) === (old.photo || null)) ? { ...x, photo: pid } : null);   // (into the catch as it is now: changed meanwhile, it keeps the change; deleted, or with another photo by now, it's left alone)
+        saved = true; if (did) { added.photo++; said('photo', pid, 'restore'); said('catch', old.id, 'restore'); } else { same.photo++; if (!(await DB.all()).some(c => c.photo === pid)) await DB.delPhoto(pid); } } catch (err) { if (!saved) noPhoto++; full(err); } }   // (another window can have brought the same one back)
+      continue; }
+    const entry = cleanOf.catch(e); if (!entry) { failed.catch++; continue; }
+    entry.photo = null; if (psrc) { try { entry.photo = await photoIn(psrc, e.photo); } catch (err) { noPhoto++; full(err); } } else if (named) failed.photo++;   // (a photo the file only names)
+    try { await DB.put(entry); added.catch++; if (entry.photo) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
+  failed.catch += bad; failed.photo += noPhoto;
+  const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
+  const unsent = failed.photo - noPhoto, miss1 = unsent > 0 ? ` ⚠️ ${nOf(unsent, 'photo')} ${unsent === 1 ? 'wasn’t' : 'weren’t'} in the file, so ${unsent === 1 ? 'its catch' : 'those catches'} came back without ${unsent === 1 ? 'it' : 'them'}.` : '';
   const old = okL || !logGave ? '' : ' ⚠️ The copy of your catch log saved inside the app couldn’t be read, so newer changes may be missing.';
-  if (kept) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${old}${short}`, old || short ? 12000 : 5000);
+  if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
+  else if (wait && !quiet) keepSay();
+  else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${old}${miss1}${short}`, old || miss1 || short ? 12000 : 5000);
+  return sum;
 }
+// ---------- connection points: a person's saved things, for the paid parts (the shapes are a backup file's) ----------
+// put is the one way in for what comes from the person's other phones: checked like a backup, saved in one step or not at all, shown in every open tab,
+// and never told back as if it had been saved here. The free app calls none of this.
+const inOrder = x => JSON.stringify(x ?? null, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(q => [q, v[q]])) : v);
+const listsOf = { mark: ['marks', () => marks], route: ['routes', () => routes] };
+// cond.pend, on a catch whose place and readings are still coming, is this phone's own: another one never finishes it, so nothing outside is told of it
+const noPend = e => { if (!e || !e.cond || !('pend' in e.cond)) return e; const { pend, ...cond } = e.cond; return { ...e, cond }; };
+const savedTrack = id => tracks.find(t => t.id === id) || null;
+const boatNow = () => [...(SP.ports[S.port] && store.get('portSet', 0) ? [{ id: 'port', v: SP.ports[S.port].n }] : []), { id: 'speed', v: S.speed }];   // a port nobody picked is nobody's setting
+const beingEdited = kind => kind === 'mark' ? rowsNow(true) : new Set(kind === 'catch' && form && form.entry ? [form.entry.id] : []);
+async function savedList(kind) {
+  if (listsOf[kind]) { keptCheck(); return structuredClone(listsOf[kind][1]()); }
+  if (kind === 'track') { await tracksFresh(); return structuredClone(tracks); }
+  return kind === 'catch' ? (await DB.all()).map(noPend) : kind === 'photo' ? (await DB.photoIds()).map(id => ({ id })) : kind === 'setting' ? boatNow() : [];
+}
+async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
+  const out = { done: [], refused: [], waiting: [], changed: [], full: false }, add = new Map(), busy = beingEdited(kind), refuse = (e, why) => out.refused.push({ id: e && typeof e.id === 'string' ? e.id : null, why });
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (kind === 'setting') { if (e && e.id === 'port' && !SP.ports.length) { out.waiting.push('port'); continue; }   // the harbors aren't in yet: 'idle' says when
+      const v = e && e.id === 'speed' && typeof e.v === 'number' ? Math.round(e.v * 10) / 10 : e && e.v, i = e && e.id === 'port' ? SP.ports.findIndex(p => p.n === v) : -1; if (i >= 0 || (e && e.id === 'speed' && okNum(v, 1, 99))) add.set(e.id, { id: e.id, v, i }); else refuse(e, 'not a setting this phone knows'); continue; }
+    const c = cleanOf[kind] ? cleanOf[kind](e) : null;
+    if (!c) refuse(e, `not a ${kind} this app can read`); else if (!c.id || c.id !== e.id) refuse(e, 'no usable id'); else { if (!c.name && kind === 'mark') c.name = 'Mark'; add.set(c.id, c); }
+  }
+  const gone = new Set((Array.isArray(remove) ? remove : []).filter(id => typeof id === 'string' && !add.has(id)));
+  const may = (id, cur) => { if (busy.has(id)) { out.waiting.push(id); return false; } if (Object.hasOwn(was, id) && inOrder(was[id]) !== inOrder(cur)) { out.changed.push(id); return false; } out.done.push(id); return true; };
+  if (listsOf[kind]) {
+    keptCheck(); const [k, get] = listsOf[kind], next = keptIn(keptRaw(k), k) || structuredClone(get()), text = JSON.stringify(next);
+    for (const [id, c] of add) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i])) { if (i < 0) next.push(c); else next[i] = c; } }
+    for (const id of gone) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i]) && i >= 0) next.splice(i, 1); }
+    if (JSON.stringify(next) !== text) { const now = new Set(next.map(x => x.id)), did = out.done.map(id => [id, now.has(id) ? null : String(Date.now()), goneAt(k, id)]); for (const [id, t] of did) goneSet(k, id, t);
+      if (store.set(k, next)) { for (const [id, t] of did) if (t && goneAt(k, id) === null) goneSet(k, id, t); keptCheck(); }   // (there may only be room for the note now)
+      else { for (const [id, , t] of did) goneSet(k, id, t); out.full = true; out.done = []; } }
+  } else if (kind === 'track') {   // each track stands alone: `done` names those that were saved
+    await tracksFresh(); const back = new Map(), set = [], drop = [], undone = id => { out.full = true; out.done = out.done.filter(q => q !== id); };
+    for (const [id, c] of add) { const t = savedTrack(id); if (t && t.pts.length > c.pts.length) out.changed.push(id); else if (may(id, t)) { back.set(id, t); set.push(c); } }   // (a longer one here is never replaced by a shorter one)
+    for (const id of gone) { const t = savedTrack(id); if (may(id, t) && t) drop.push(t); }
+    for (const c of set) trackIn(c); if (set.length) await tracksPut(set, { quiet: true });
+    for (const c of set) if (isUnsaved(c.id)) { trackOff(c); if (back.get(c.id)) trackIn(back.get(c.id)); undone(c.id); }
+    for (const t of drop) { const i = tracks.indexOf(t); if (i >= 0) tracks.splice(i, 1); try { await trackDrop(t); } catch (e) { trackIn(t); undone(t.id); } }
+    drawSaved(); renderMine();
+  } else if (kind === 'catch') {
+    if (add.size + gone.size) try { await DB.step([...add.keys(), ...gone], (id, cur) => { if (!may(id, noPend(cur))) return undefined; const x = noPend(add.get(id)); if (!x) return null; return cur && cur.cond && cur.cond.pend && sameWhere(cur, x) ? { ...x, cond: { ...x.cond, pend: true } } : x; }, () => { out.done = []; out.waiting = []; out.changed = []; }); await loadCatches(); }
+    catch (e) { if (!e || e.name !== 'QuotaExceededError') throw e; out.full = true; out.done = []; }
+  } else if (kind === 'photo') { for (const id of gone) { await DB.delPhoto(id); out.done.push(id); } }
+  else if (kind === 'setting') for (const [id, x] of add) {
+    if (!may(id, boatNow().find(q => q.id === id))) continue; const v = id === 'port' ? x.i : x.v;
+    if (!store.set('state', { ...S, [id]: v })) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
+    boatWas[id] = v; if (id === 'port') { store.set('portSet', 1); if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } boatWas[id] = S[id];
+  }
+  return out;
+}
+async function emptyPhone() {   // Remove from this phone: the person's own things, here only. Never told as deletes
+  if (form) formShut(); savedOff(true); store.set('unheard', null); let ok = true;
+  for (const [k] of Object.values(listsOf)) localStorage.removeItem(`sfc.${k}`);   // (room first, on a full phone)
+  store.set('emptied', `${Date.now()}.${Math.random().toString(36).slice(2, 8)}`); for (const q of Object.keys(localStorage)) if (/^sfc\.gone\.(marks|routes|tracks)\./.test(q)) localStorage.removeItem(q);   // the other tabs empty their lists too, and no note of a deleted spot stays (groups aren't touched here, nor what says one was left)
+  for (const [k, get] of Object.values(listsOf)) { if (!store.set(k, [])) { ok = false; continue; } get().length = 0; Object.assign(kept[k], { raw: keptRaw(k), objs: [], gone: new Set(), heal: false, era: keptRaw('emptied'), told: new Map() }); }
+  shown.routes.clear(); for (const k of ['logLast', 'logBaits', 'logMethods', 'logSpecies', 'pastDone', 'pastBad']) store.set(k, null);
+  try { await tracksReady; await TDB.wipe(rec ? rec.start : null); for (const k of ['tracks', 'tracksOff', 'tracksGone', 'trackLive', ...tailKeys().filter(k => !rec || !k.startsWith(`tail.${rec.start}.`))]) store.set(k, null);
+    tracks.length = 0; for (const s of [unsaved, gone, hidden, tellAs]) s.clear(); store.set('tracksEmptied', store.get('emptied', '')); tracksEra = keptRaw('tracksEmptied'); tracksNews(); } catch (e) { console.error(e); ok = false; }
+  try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
+  underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
+  if (store.get('fbQueue', []).length) { await Promise.race([fbFlush(), nap(5e3)]); store.set('fbQueue', null); }   // feedback still waiting to go gets one more try: it has the person's words and address
+  try { sessionStorage.removeItem('sfc.view'); } catch (e) { /* private mode */ }
+  return ok;
+}
+let emptyEra = keptRaw('emptied');
+function underWayOff(now) {   // what's under way or half done holds places and names too: a running Go To, the anchor watch, a share with no answer yet, feedback being written, a Trip Plan. The other tabs come here as well
+  const era = keptRaw('emptied'); if (era === emptyEra && now !== true) return; emptyEra = era;
+  fbReset++; $$('#fbForm .fbFailed').forEach(el => el.remove()); $('#fbSend').disabled = false;
+  if (navTo) stopNav(); if (anchor) anStop(); for (const k of ['navTo', 'anchor', 'shareTries', 'shareOut', 'fbWho', 'fbDraft']) store.set(k, null); $('#fbWho').value = $('#fbText').value = '';
+  if (lastPlan || planStatus) invalidateTripPlan('Your spots and catches were removed from this phone. Make a new plan.');   // (it can name them)
+}
+window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.emptied') underWayOff(); }); window.addEventListener('pageshow', underWayOff); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') underWayOff(); });
+Object.assign(window.sfcDoor, { can, toast: text => toast(String(text), 5000), icon: name => /^[a-z]{1,20}$/.test(name) ? `<i class="ic ic-${name}" aria-hidden="true"></i>` : '',
+  pages: names => { for (const [n, back] of Array.isArray(names) ? names.map(n => [n]) : Object.entries(names || {})) if (typeof n === 'string' && /^[a-z]{1,20}$/.test(n)) PAGES.set(n, typeof back === 'string' ? back : 'settings'); homeHook('pages'); },
+  open: name => { if (window.sfcHomeUp) homeHook('open', name); else if (name === 'map') setClose(); else if (name === 'settings' || PAGES.has(name)) setOpen(); }, title: text => homeHook('title', String(text)),
+  list: savedList, get: async (kind, id) => (await savedList(kind)).find(x => x.id === id) || null, photo: async id => (await DB.photo(id)) || null, put: wayIn,
+  putPhoto: async (id, b) => { if (!PHOTO_ID.test(id) || !(b instanceof Blob)) return false; try { await DB.putPhoto(id, b); return true; } catch (e) { return false; } },
+  count: async () => { keptCheck(); await tracksFresh(); return { mark: marks.length, route: routes.length, track: tracks.length, catch: (await DB.all()).length, photo: (await DB.photoIds()).length }; },
+  backup: () => backupAll(), restore: (file, o = {}) => restoreFile(file, { groups: o.groups !== false, quiet: true }), clear: emptyPhone });
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
     if (v && typeof v === 'object' && !Array.isArray(v)) { const o = {}; for (const [k, x] of Object.entries(v).slice(0, 40)) { const y = walk(x, depth + 1); if (y !== undefined) o[k.slice(0, 20)] = y; } return o; } return undefined; };
-  const o = walk(c, 0); return o && typeof o === 'object' ? o : {};
+  const o = walk(c, 0); if (!o || typeof o !== 'object') return {};
+  for (const [k, n] of Object.entries({ sst: 'f', buoy: 'f', cur: 'kn', waves: 'ft', chl: 'mg', spot: 'nm', port: 'nm' })) if (k in o && !(o[k] && (typeof o[k][n] === 'number' || (k === 'cur' && o[k].word === 'Slack')))) delete o[k];   // a reading without its number is none: drawing it stopped the whole list
+  return o;
 }
 const samePath = (a, b) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);   // the same points in the same order
 async function importGpx(file) {
@@ -9207,13 +11441,13 @@ async function importGpx(file) {
     if (tracks.some(x => samePath(x.pts, pts))) { dup++; continue; }
     newT.push({ id: 't' + Date.now().toString(36) + nt, name: txt(t, 'name') || `Imported track ${tracks.length + 1}`, start, pts, dist: +dist.toFixed(3), dur: pts[pts.length - 1][2] }); trackIn(newT[nt++]);
   }
-  const okM = keep('marks', marks), okR = keep('routes', routes), okT = !(nt || unsaved.size) || await tracksPut(newT);
+  const mine = nm ? marks.slice(-nm) : [], okM = keep('marks', marks), okR = keep('routes', routes), okT = !(nt || unsaved.size) || await tracksPut(newT, { act: 'add' });
   drawMarks(); drawSaved(); renderMine();
   const got = nm + nr + nt;
   const out = leftTxt(left, 'place', 'the position couldn’t be read') + leftTxt(leftR, 'route', 'a point in it couldn’t be read');
   if (okM && okR && okT) note((got ? `Added ${ofTxt(nm, of)}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
     : dup ? `Everything ${out ? 'else ' : ''}in that file is already here (${dup}).` : out ? 'Nothing added.' : 'No spots, routes or tracks in that file.') + out + (nm && of ? SPLIT : ''), out || of ? 8000 : 6000);
-  if (nm) fitTo(marks.slice(-nm).filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
+  if (nm) fitTo(mine.filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
   return got;
 }
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -9232,13 +11466,17 @@ async function importMany(files) {   // pictures go to the reader together, afte
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
-function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); asFresh(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
+function setHide(v) {
+  S.hide = v;
+  // Redact the open card in place so Undo keeps its original guard and deadline.
+  if (v && $('#navAsk.undo:not([hidden])')) $('#navAskQ').textContent = 'Destination changed';
+  refreshBoatCoverage(); apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
 const borderL = L.layerGroup().addTo(map);
 function drawBorder() {
-  borderL.clearLayers(); const b = SP.boundary; if (!b || b.length < 2) return;
+  borderL.clearLayers(); const b = SP.boundary; if (!b || b.length < 2) { fitLabels(); return; }
   borderL.addLayer(L.polyline(b, { pane: 'lines', color: '#ffffff', weight: 5, opacity: .75, interactive: false }));
   borderL.addLayer(L.polyline(b, { pane: 'lines', color: '#b45309', weight: 2.4, dashArray: '10 6', interactive: false }));
   fitLabels();   // (its name slides along it: the label rules)
@@ -9257,6 +11495,7 @@ function inMexico(ll) {   // south of the treaty line, which runs east to west f
 // coastline, and the Navy model's drift. Wind and seas ride in wind.json (W.far); hurricanes in storms.json (below).
 const ringBox = r => { let s = 90, n = -90, w = 180, e = -180; for (const q of r) { if (q[1] < s) s = q[1]; if (q[1] > n) n = q[1]; if (q[0] < w) w = q[0]; if (q[0] > e) e = q[0]; } return [s, n, w, e]; };
 function setBaja(b) {
+  lastColorView = '';   // A newer grid can replace an earlier one for the same day.
   BJ = null; BT = null; BC = null; if (!b || b.v !== 1) return;
   try {
     if (b.t && typeof b.t.temp === 'string') { const t = b.t, arr = unpack(t.temp);
@@ -9271,13 +11510,29 @@ const bajaWanted = () => { const b = map.getBounds(); return b.getSouth() < 31.3
 let bjFail = 0;
 function loadBaja(force = false) {
   if (bjP && !force) return bjP;
-  bjP = fetch('data/baja.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(b => { if (b && (!BJ || b.built !== BJ.built)) { setBaja(b); bajaRedraw(); } return BJ; })
-    .catch(() => { bjP = null; bjFail = Date.now(); return BJ; });   // offline or not built: try again in a few minutes
+  const request = bjP = sea('baja', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(b => {
+      if (request !== bjP || !b || b.v !== 1 || (BJ && b.built === BJ.built)) return BJ;
+      if (BJ && (Date.parse(b.built) < Date.parse(BJ.built) || (BT?.day && b.t?.day < BT.day))) return BJ;
+      setBaja(b); bajaRedraw();
+      return BJ;
+    })
+    .catch(() => { if (request === bjP) { bjP = null; bjFail = Date.now(); } return BJ; });   // offline or not built: try again in a few minutes
   return bjP;
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
+  refreshHeight?.();
+  // New Baja data can arrive without a new northern chart. Keep a selected
+  // past map in place, but renew the open Latest row and its dated index.
+  if (CFG.twentyDays && loopArea === 'baja' && bajaView() && dayIdx == null) {
+    stopDayLoop();
+    dayPick++;
+    HIST = histP = null;
+    if (shelfOf === 'temps') shelfAgain();
+    wbUI();
+  } else syncLoopRegion();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
+  if (D || BC || spotCurrents.size) renderSpots();   // The model can arrive or disappear without a northern chart.
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
 }
@@ -9291,6 +11546,7 @@ function mexNote() {
 }
 let tbBaja = false;
 map.on('moveend', () => { if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+  syncLoopRegion();
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
@@ -9369,7 +11625,7 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 // Areas whose rule for boat anglers is simple enough to say, read on CDFW's page and in 14 CCR 632(b) (Dec 22, 2026: "The recreational take of finfish
 // by hook and line or by spearfishing ... is allowed"). Kyle, Dec 22: say it plainly, and leave tidepool rules out. These are the areas a plan may
 // stop in; the words are only for a reserve map that hasn't loaded. Once it has, the area's own rule in data/mpa.json is shown.
-const HOOK_OK = 'a state conservation area where hook-and-line fishing and spearfishing for fish are allowed';
+const HOOK_OK = 'a state conservation area where fish may be taken by hook and line or spear (no salmon or swordfish by spear)';
 const MPA_KNOWN = { 'Dana Point SMCA': HOOK_OK, 'Crystal Cove SMCA': HOOK_OK, 'Cat Harbor SMCA': HOOK_OK };
 let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
 // v0.25.0 (Kyle's request, Dec 11, 2026): pipes on NOAA's charts (data/pipes.json, pipeline/static_layers.py): sewer outfalls,
@@ -9430,7 +11686,7 @@ window.addEventListener('online', () => { if (mpaMiss && !MPAS) loadMpa(true); }
 async function loadMpa(quiet) {   // quiet: a try nobody asked for, or whose own screen says what came of it
   if (MPAS) { drawMpa(); return; }
   let said = false, d = null; const miss = () => { if (MPAS || said) return; said = true; if (!quiet || !mpaMiss) mpaMiss++; legend(); mpaSay(); }, late = setTimeout(miss, 12000);
-  try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas)) d = null; } catch (e) { d = null; }
+  try { d = await fetch('data/mpa.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.areas) || !d.areas.length) d = null; } catch (e) { d = null; }
   clearTimeout(late); if (MPAS) return; if (!d) { miss(); return; } MPAS = d;
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
   if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
@@ -9580,7 +11836,7 @@ const btHatchL = new RockHatch({ pane: 'depth', zIndex: 6, minZoom: BT_Z, tileSi
 let KELP = null, kelpP = null; const kelpPx = new Map(), kelpImg = new Map();
 function loadKelp() {
   if (KELP || kelpP) return kelpP;
-  kelpP = fetch('data/kelp.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  kelpP = sea('kelp').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(k => { k.has = new Set((k.tiles || []).map(([x, y]) => `${x}/${y}`)); KELP = k; copyYears(); btSync(); legend(); }).catch(() => {});   // none yet (or offline): not asked again this visit
   return kelpP;
 }
@@ -9891,7 +12147,7 @@ async function findHighSpots() {
     m.bindTooltip(`${top} ft ▲${rise}`, { className: 'lbl sm', direction: 'right', offset: [8, -2], permanent: z >= 14 && i < 8 });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(ll); return; }
       showReadout(ll, { n: 'High spot', found: true, s: `High spot ${top} ft`, dep: `tops out at ${top} ft`,
-        note: `Rises about ${rise} ft above the bottom within ${near}. Found in NOAA’s depth survey, which can miss or soften small features: check it on your sounder.` }); });
+        note: `Rises about ${rise} ft above the bottom within ${near}. Found in ${FOUND_IN[depthFrom(ll)]}, which can miss or soften small features: check it on your sounder.` }); });
     highL.addLayer(m); p.ll = ll;
   });
   window.dispatchEvent(new CustomEvent('sfc-highspots', { detail: { z, list: found.map(p => ({ lat: p.ll.lat, lon: p.ll.lng, top: p.depthFt, rise: p.riseFt })) } }));   // for the phone tests
@@ -9926,27 +12182,51 @@ map.on('moveend', () => { if (S.blocks && BLOCKS) drawBlocks(); });
 $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.blocks) loadBlocks().then(drawBlocks); };
 
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
-let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null;
+let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
+let navLostAt = 0;
+function navSignalLost(off, track = false, rejected = 0) {
+  // Freeze the newest real measurement at loss. Track may get the next fix first.
+  clockCheck();
+  navLostAt = Math.max(rejected, navLost && !boatAhead({ t: navLostAt }) ? navLostAt : 0,
+                       navFix && !navFix.seen && !boatAhead(navFix) ? navFix.t : 0,
+                       boatAt && boatAt.sure && !boatAhead(boatAt) ? boatAt.t : 0);
+  if (!track) navDenied = off;
+  navLost = true; boatTrouble(navDenied || off ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…');
+}
 function navWatchOn() {   // (a watch the phone refused is over: turning location on means starting a new one, which navRetry does)
-  if (navWatch == null && 'geolocation' in navigator)
-    navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navLost = true; boatTrouble(navDenied ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  if (navWatch != null || !('geolocation' in navigator)) return; navOld = null;
+  navWatch = navigator.geolocation.watchPosition(onNavFix, e => navSignalLost(e.code === 1), { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
-function startNav(ll, name, hid = false, back = false) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back
-  const was = navTo; ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = false;
+const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
+const navFromOk = f => Array.isArray(f) && okNum(f[0], -90, 90) && okNum(f[1], -180, 180);
+function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
+  const was = navTo; ll = L.latLng(ll);
+  const lat = +ll.lat.toFixed(6), lon = +ll.lng.toFixed(6), again = !!was && was.lat === lat && was.lon === lon;
+  const prior = open || (again && !back ? was : null);   // choosing the same target again keeps the original line, including any restart warning
+  navTo = { lat, lon, name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}),
+    ...(navFromOk(prior?.from) ? { from: prior.from, ...(prior.soft ? { soft: true } : {}) } : {}), ...(prior?.again || (open && !navFromOk(open.from)) ? { again: true } : {}) };
+  store.set('navTo', navTo); navArrived = false;
+  const keepUndo = again && !back && !!$('#navAsk.undo:not([hidden])');
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
-  navShow();
+  navShow(keepUndo);
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
+  boatUsers.add('nav'); boatPaint();
   navWatchOn(); wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
-  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); }
+  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
-  if (was && !back && (was.lat !== navTo.lat || was.lon !== navTo.lon)) navAsk(`Changed to ${navTo.name}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
-    startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from) { navTo.from = was.from; store.set('navTo', navTo); navHud(); } }, 'OK', true);
+  // Choosing the same place again must not restart Undo's guard or expiry.
+  if (keepUndo) {
+    $('#navAskQ').textContent = S.hide ? 'Destination changed' : 'Changed to ' + navSay();
+    $('#navAskNo').focus({ preventScroll: true });
+  }
+  else if (was && !back && !again) navAsk(`Changed to ${navSay()}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
+    startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from && !(was.soft && navTo.from)) { navTo.from = was.from; if (was.soft) navTo.soft = true; } if (was.again) navTo.again = true; if (was.from || was.again) { store.set('navTo', navTo); navHud(); } }, 'OK', true);
 }
 // End asks first (Kyle, Dec 25: "I don't want people to accidentally click end"), and a new Go to that took a running course's place can be undone. One card for both: it covers none of the
 // steering numbers (app.css) and goes away by itself. It takes no tap at first (a second tap of a wet finger): half a second after End, a whole one after Go to. Only #navAskDo acts.
@@ -9967,11 +12247,17 @@ function stopNav() {
 // Full map (Kyle, Dec 23: "totally hide that so I can see the whole map and use the map as normal"): the panel goes, the course line, the target and the boat stay.
 // The hidden panel belongs to this trip (navTo.hid), so it outlives closing the app, and End or a new Go to starts with the panel showing.
 const navHid = () => !!(navTo && navTo.hid);
-function navShow() {   // what shows: the panel, the one button that brings it back, or neither
-  const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
+function navShow(keepUndo = false) {   // what shows: the panel, the one button that brings it back, or neither
+  const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; if (!keepUndo) navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
+  if (CFG.twentyDays && navTo && !hid) {
+    stopDayLoop();
+    dayPick++;
+    if (dayIdx != null) setDay(null);
+    if (shelfOf === 'temps') shelf(null);
+  }
   if (!navTo || hid) { document.body.classList.remove('navdash'); $('#navDash').hidden = true; }
   clearInterval(navTick); navTick = navTo ? setInterval(navAge, 5000) : null; if (!hid) navSaid('');   // the last position grows old without any news from the GPS
-  viewsPlace(); wbUI(); wxUI();
+  viewsPlace(); wbUI(); wxUI(); if (dayIdx === PASS_K) paintStamp();
 }
 function navHide(hid) {
   if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
@@ -9980,42 +12266,84 @@ function navHide(hid) {
 }
 // Can the boat on the map be trusted? null when it can, else what's wrong: the button's short words, the words said aloud, and the panel's line. Both use this one check.
 function navDoubt() {
-  if (navDenied) return { short: 'Loc. off', aloud: 'Location is off', line: '' };
-  if (!navFix || navLost) return { short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
-  const age = (Date.now() - navFix.t) / 60000, n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
-  if (age > 1) return { short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
-  if (navFix.acc > 100) return { short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
+  if (navDenied) return { kind: 'denied', short: 'Loc. off', aloud: 'Location is off', line: '' };
+  const age = navFix && (Date.now() - (navFix.late ?? navFix.t)) / 60000;
+  if (!navFix || navLost || (navFix.seen && age <= 1)) return { kind: 'lost', short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
+  const n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
+  if (age > 1) return { kind: 'aged', short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
+  if (navFix.acc > 100) return { kind: 'rough', short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
   return null;
 }
 function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
 function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
   if (!navHid()) return; const b = $('#navBack'), bad = navDoubt(), was = b.classList.contains('bad'), nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : 0, far = nm < 10 ? nm.toFixed(1) : String(Math.round(nm));
   const short = bad ? bad.short : nm < .1 ? 'Here' : `${far} nm`;
-  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navTo.name}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
+  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navSay()}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
   if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
+function navQuiet() {
+  if (navHead) { map.removeLayer(navHead); navHead = null; }
+  // Dismiss only this arrival, never a later warning or Undo.
+  if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
+}
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
-  if (!navTo) return; if (navHid()) { navBackSay(); return; }
-  const d = navDoubt(); if (!d || !d.line || !navFix) return; navDash(); if ($('#navSub').textContent !== d.line) $('#navSub').textContent = d.line;
+  if (!navTo) return;
+  const d = navDoubt(); if (d) navQuiet();
+  if (navHid()) { navBackSay(); return; }
+  if (!d || !d.line || !navFix) return;
+  // Expiry can happen without a GPS callback. Retire the estimate without replaying the fix.
+  navDash();
+  if ($('#navSub').textContent !== d.line) {
+    $('#navSub').textContent = d.line;
+    const eta = $('#navNums .nb:last-child');
+    if (eta) eta.innerHTML = '<b>—</b><small>ETA</small>';
+  }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navAge(); });
-function onNavFix(p) {
-  const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = fixTime(p);
+function onNavFix(p, now = fixTime(p)) {
+  const ll = L.latLng(p.coords.latitude, p.coords.longitude);
   let sog = p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 1.94384 : null, cog = p.coords.heading != null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null;
-  if (navFix && (sog == null || cog == null)) { const dts = (now - navFix.t) / 1000, d = map.distance(navFix.ll, ll);   // work it out from the last fix
-    if (dts > 1 && d > 4) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(navFix.ll, ll); } }
-  if (sog != null && sog > 60) { sog = navFix ? navFix.sog : null; cog = navFix ? navFix.cog : null; }   // a GPS jump, not a boat
-  if (navFix && navFix.sog != null && sog != null) sog = .6 * navFix.sog + .4 * sog;                      // steady the numbers
-  if (navFix && navFix.cog != null && cog != null && Math.abs((cog - navFix.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
-  navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
+  // Only a later measurement can end a GPS outage, even if the coordinates changed.
+  if (navLost && now <= navLostAt && !boatAhead({ t: navLostAt })) return;
+  // A good Go To fix can advance steering while Track is slightly ahead. A delayed
+  // rough fix cannot invalidate a newer good position. Rough accuracy wins ties.
+  if (boatUsers.has('track') && (p.coords.accuracy > 100 || boatAt?.acc > 100) && boatReject(now, p.coords.accuracy)) return;
+  if (navFix && !navFix.seen && navFix.acc > 100 && now === navFix.t && p.coords.accuracy <= 100) return;
+  // Never rewind a measured position. Before an outage, a late, already stale
+  // delivery still reports its age until the next accepted measurement.
+  if (navFix && !navFix.seen && !boatAhead(navFix) && now < navFix.t) {
+    if (!navFix.recovered && Date.now() - now > 60000) { navFix.late = now; navAge(); }
+    return;
+  }
+  const rawSpeed = sog, rawHeading = cog;   // the boat icon must not inherit the panel's smoothed speed at a stop
+  // A measured stop overrides even a reported heading. Only infer or smooth
+  // motion across consecutive reliable positions, never across a GPS gap.
+  if (sog === 0) cog = null;
+  const prev = sog !== 0 && navFix && !navDoubt() && !boatAhead(navFix) ? navFix : null;
+  let motionFrom = null;
+  if (prev && (sog == null || cog == null) && p.coords.accuracy <= 100) {
+    // Keep one point across short steps, without retaining a chain of fixes.
+    const ref = prev.motionFrom && now - prev.motionFrom.t <= 60000 ? prev.motionFrom : prev;
+    const dt = (now - ref.t) / 1000, d = map.distance(ref.ll, ll);
+    if (dt > 1 && dt <= 60 && d > Math.max(10, ref.acc + p.coords.accuracy)) {
+      if (sog == null) sog = d / dt * 1.94384;
+      if (cog == null) cog = bearing(ref.ll, ll);
+    } else if (dt >= 0 && dt <= 60) motionFrom = { ll: ref.ll, t: ref.t, acc: ref.acc };
+  }
+  if (sog != null && sog > 60) { sog = prev ? prev.sog : null; cog = prev ? prev.cog : null; }   // a GPS jump, not a boat
+  if (prev && prev.sog > 0 && sog != null) sog = .6 * prev.sog + .4 * sog;                      // steady the numbers
+  if (prev && prev.cog != null && cog != null && Math.abs((cog - prev.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(prev.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(prev.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
+  navFix = { ll, t: now, stamp: p.timestamp, sog, cog, rawSpeed, rawHeading, motionFrom, acc: p.coords.accuracy, recovered: navLost || !!navFix?.recovered }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
-  if (navTo && !navTo.from && p.coords.accuracy < 100) { navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line
+  const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
+  if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
+  if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
 function navFrame(bounds, acts = true) {   // acts: clear of the two buttons as well
-  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+  const m = map.getContainer().getBoundingClientRect(), size = map.getSize(), over = ['#navbar', acts && '#ndAct', '#navFull', '#navBack', '#driftBack', '#stamp', '#brandHome', '#views', '#recPill', '#wxBar', '#low'].map(q => q && $(q)).concat($$('#tools button, #lowLeft .wb, #btnFc, #fcNow, #fcRow')).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
   for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
@@ -10035,21 +12363,24 @@ const navVmg = rel => rel == null ? null : navFix.sog * Math.cos(rel * Math.PI /
 const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
 const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
-  if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
-  $('#navName').textContent = navTo.name; navDash(msg); navBackSay();
+  if (!navTo) return;
+  const doubt = navDoubt(), T = L.latLng(navTo.lat, navTo.lon);
+  if (doubt) { navQuiet(); msg = doubt.line; }
+  $('#navName').textContent = navSay(); navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
-  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
+  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${doubt ? '—' : navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${doubt || moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
-    : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
+    : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}°T · ${navFix.sog.toFixed(1)} kn`;
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
-  boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false, navFix.t, !navFix.seen);
-  if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
+  boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
+  if (!doubt && moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
+  else if (navHead) { map.removeLayer(navHead); navHead = null; }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
-  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
@@ -10064,7 +12395,7 @@ function navDepthFt(ll) {
   return navDep && navDep.ft != null && map.distance(navDep.ll, ll) < 400 ? navDep.ft : null;
 }
 const hmTile = h => { const m = Math.round(h * 60); return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'hr:min']; };
-const ND_TILES = ['HEADING', 'TO SPOT', 'SPEED', 'DISTANCE', 'TIME TO GO', 'ARRIVE', 'CLOSING', 'OFF LINE', 'DEPTH'];
+const ND_TILES = ['COURSE', 'TO SPOT', 'SPEED', 'DISTANCE', 'TIME TO GO', 'ARRIVE', 'CLOSING', 'OFF LINE', 'CHART DEPTH'];
 function navDashBuild(box) {   // built once; every GPS fix then only changes the words, so the arrow turns smoothly and the phone does little work
   box.innerHTML = `<div class="nd-msg" hidden></div><div class="nd-steer idle"><svg class="nd-arrow" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2 L33 33 L20 25 L7 33 Z"/></svg><span class="nd-t"><span class="nd-big"></span><small></small></span>${locBtn('nav')}</div>
     <div class="nd-grid">${ND_TILES.map((k, i) => `<div class="nd${i === 1 ? ' go' : ''}"><small>${k}</small><b></b><i></i></div>`).join('')}</div><div class="nd-more"></div>`;
@@ -10082,16 +12413,16 @@ function navDashFit() {   // held sideways the last line gives way first; only t
 }
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
-  const on = S.navDash !== false && $('#optPanel').hidden, box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
+  const on = S.navDash !== false && !document.body.classList.contains('opt-open'), box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
   box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); wxUI(); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
   if (!on || !navTo) return;
   if (!box._el) navDashBuild(box);
   const E = box._el, set = (el, v) => { if (el.textContent !== v) el.textContent = v; }, tiles = v => v.forEach(([b, i, bad], k) => { set(E.tiles[k].b, b); set(E.tiles[k].i, i || ' '); if (k === 6) E.tiles[k].d.classList.toggle('bad', !!bad); });
-  E.msg.hidden = !msg; if (msg) set(E.msg, msg);
+  E.msg.hidden = !msg; if (msg) set(E.msg, msg); set(E.tiles[7].d.querySelector('small'), navTo.again ? 'OFF NEW LINE' : 'OFF LINE');   // (the last line, which says why, gives way on a small phone)
   if (!navFix || navDenied) { E.steer.className = navDenied ? 'nd-steer idle denied' : 'nd-steer idle'; set(E.big, navDenied ? 'Location is off' : msg || 'Waiting for GPS…'); set(E.sub, navDenied ? 'The app can’t see the boat.' : '');
     E.msg.hidden = true; tiles(ND_TILES.map(() => ['—', ''])); set(E.more, ''); return; }
   const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
-  const moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
+  const moving = !msg && navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
   const vmg = navVmg(rel), here = navHere(nm), rough = navNear(nm) && !here, away = rough || moving && !navCloses(rel);
   let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
@@ -10100,58 +12431,245 @@ function navDash(msg) {
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
   E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
-  set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
-  set(E.sub, navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
+  set(E.big, msg ? '—' : here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°T` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  set(E.sub, msg || navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
   const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
-  tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
-    [`${brg3(brg)}°`, 'steer for this'],
+  const readings = [[moving && navFix.cog != null ? `${brg3(navFix.cog)}°T` : '—', moving ? 'your course' : 'not moving'],
+    [`${brg3(brg)}°T`, msg ? 'bearing °T' : 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
     [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
     [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
     [eta ? eta.replace(/\s?[AP]M$/, '') : here ? 'Now' : '—', eta ? `${eta.slice(-2)}${moving ? '' : ` at ${S.speed} kn`}` : ''],
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
-    [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`],
-    Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
-  set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
+    [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? (navTo.again ? 'new start' : 'from your start') : Math.abs(xte) < .01 ? (navTo.again ? 'nm · new start' : 'nm · on it') : `nm ${xte > 0 ? 'right' : 'left'}`],
+    Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']];
+  // Keep bearing, distance, offset and depth. No live motion or arrival on a doubtful fix.
+  if (msg) for (const i of [0, 2, 4, 5, 6]) readings[i] = ['—', ''];
+  tiles(readings);
+  set(E.more, [wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
-function loadHist() {
-  if (!histP) histP = fetch('data/history.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(h => { if (!h || !Array.isArray(h.days) || !h.days.length || !h.days.every(d => d && /^\d{4}-\d\d-\d\d$/.test(d.day) && d.t && [d.t, d.t16 || d.t].every(s => unpack(s).length === G.nx * G.ny))) throw new Error('history'); HIST = h; return h; }).catch(() => { histP = null; return null; });
-  return histP;
+const dayAsks = new Set();   // when each past days' file on its way was asked for
+function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
+const loopRegion = () => bajaView() ? 'baja' : 'main';
+let loopArea = 'main';
+function syncLoopRegion() {
+  if (!CFG.twentyDays || loopArea === loopRegion()) return;
+  stopDayLoop();
+  dayPick++;
+  loopArea = loopRegion();
+  if (dayIdx != null) setDay(null);
+  HIST = histP = null;
+  if (shelfOf === 'temps') shelfAgain();
+  wbUI();
+}
+const loopPath = region => 'data/temp-loop/' + region + '/';
+const loopDate = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && dayFrom(value, 0) === value;
+
+async function historyIndex(region) {
+  const response = await sea('history', { cache: 'no-cache' }, loopPath(region) + 'index.json');
+  if (!response.ok) throw new Error('history index');
+  const index = await response.json();
+  if (index.v !== 1 || index.region !== region || !Array.isArray(index.days) || index.days.length > 20 ||
+      !Array.isArray(index.missing) || !index.missing.every(loopDate)) throw new Error('history index');
+  const missing = new Set(index.missing);
+  const days = index.days.flatMap((row, i) => {
+    if (!loopDate(row?.day) || (i && row.day <= index.days[i - 1].day)) throw new Error('history day');
+    if (typeof row.file !== 'string' || !row.file.startsWith(row.day + '.') ||
+        !/^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(row.file) ||
+        !Number.isSafeInteger(row.bytes) || row.bytes < 1) {
+      // Keep the date in the missing list, and never fetch an unusable entry.
+      missing.add(row.day);
+      return [];
+    }
+    return [{ region, day: row.day, file: row.file, bytes: row.bytes }];
+  });
+  // Look up immutable day names without reading any grids into memory.
+  if (window.caches) await Promise.all(days.map(async row => {
+    try { row.saved = !!(await caches.match(loopPath(region) + row.file)); } catch { row.saved = false; }
+  }));
+  const passRows = rows => (Array.isArray(rows) ? rows : []).filter(p =>
+    p && loopDate(p.day) && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) &&
+    Number.isFinite(Date.parse(p.t)) && laDay(new Date(p.t)) === p.day &&
+    Number.isFinite(p.seen) && p.seen >= 20 && p.seen <= 100 &&
+    typeof p.file === 'string' && p.file.startsWith(p.day + '.') && /^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(p.file) &&
+    Number.isSafeInteger(p.bytes) && p.bytes > 0
+  ).map(p => ({ region, day: p.day, t: Date.parse(p.t), file: p.file, seen: p.seen, bytes: p.bytes }));
+  const passDays = Array.isArray(index.passDays) ? index.passDays.filter(loopDate) : [];
+  const passes = passRows(index.passes);
+  const repairDays = passRows(index.passRepair).map(p => p.day);
+  return { region, days, missing: [...missing].sort(), passes, passDays, repairDays };
+}
+
+async function historyJSON(row) {
+  const path = loopPath(row.region) + row.file;
+  const response = await sea('history', {}, path, async () => {
+    const cached = window.caches && await caches.match(path).catch(() => null);
+    if (cached) return cached;
+    if (navigator.onLine === false) throw new Error('needs signal');
+    return fetch(path);
+  });
+  if (!response.ok) throw new Error('daily map');
+  const raw = await response.arrayBuffer();
+  if (raw.byteLength !== row.bytes) throw new Error('daily map size');
+  const sum = await crypto.subtle.digest('SHA-256', raw);
+  const id = Array.from(new Uint8Array(sum, 0, 8), n => n.toString(16).padStart(2, '0')).join('');
+  if (row.file !== row.day + '.' + id + '.json') throw new Error('daily map content');
+  return JSON.parse(new TextDecoder().decode(raw));
+}
+async function historyFrame(row) {
+  const path = loopPath(row.region) + row.file;
+  const frame = await historyJSON(row);
+  const south = row.region === 'baja', grid = south ? BT : G;
+  if (south && (!Array.isArray(frame.range) || frame.range.length !== 2 ||
+      !frame.range.every(Number.isFinite) || frame.range[0] > frame.range[1] ||
+      typeof frame.source !== 'string' || !frame.source)) throw new Error('Baja source');
+  if (frame.v !== 1 || frame.region !== row.region || frame.day !== row.day ||
+      !['lat0', 'lon0', 'res', 'nx', 'ny'].every(key => frame.grid?.[key] === grid[key]) ||
+      !(south ? /^t15:/ : /^t(8|16):/).test(frame.temp) || !Array.isArray(frame.brk) ||
+      !(frame.clear === null || (Number.isFinite(frame.clear) && frame.clear >= 0 && frame.clear <= 100))) throw new Error('daily map grid');
+  const values = unpack(frame.temp);
+  if (values.length !== grid.nx * grid.ny) throw new Error('daily map cells');
+  if (window.caches) row.saved = !!(await caches.match(path).catch(() => null));
+  return { f: sampler(values, 100, -9000, south ? frame.grid : null), brk: frame.brk,
+    clear: frame.clear, range: frame.range, source: frame.source };
+}
+
+function loadHist() {   // (an answer that a newer chart has already replaced isn't used: whoever waits gets the newer one)
+  if (histP) return histP;
+  if (CFG.twentyDays) {
+    loopArea = loopRegion();
+    const pending = histP = dayFile(historyIndex(loopArea).then(index => {
+      if (histP !== pending) return histP;
+      HIST = index;
+      return index;
+    }).catch(() => {
+      if (histP !== pending) return histP;
+      histP = null;
+      return null;
+    }));
+    return pending;
+  }
+  const me = histP = dayFile(sea('history', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(h => { if (!h || !Array.isArray(h.days) || !h.days.length || !h.days.every(d => d && /^\d{4}-\d\d-\d\d$/.test(d.day) && d.t && [d.t, d.t16 || d.t].every(s => unpack(s).length === G.nx * G.ny))) throw new Error('history'); if (me !== histP) return histP; HIST = h; return h; }).catch(() => { if (me !== histP) return histP; histP = null; return null; }));
+  return me;
+}
+// ---------- one satellite pass (data/daypass.json, pipeline/day_pass.py): what NOAA-20 saw crossing once, the newest of the last 24 hours ----------
+// The last choice in the temperature days ("Today 1:40 PM"); dayIdx is PASS_K while it's on the map. Clouds leave holes: they are striped, never filled in.
+// A file that is not exactly as expected leaves the choice out, and so does a full map of that day or a later one.
+const PASS_K = -1, PASS_MS = 864e5, PM_WORDS = 'Surface, afternoon: on calm, sunny days it can be warmer than a boat’s gauge';
+let livePass = null;
+const passInWindow = p => p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
+let PASS = null, passWhy = '';   // passWhy: why the one on the map went (a refresh by hand says it with its own news)
+function passFrom(j) {
+  const p = j && j.v === 1 && j.pass, g = p && p.grid, t = p && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) ? Date.parse(p.t) : NaN;
+  if (!Number.isFinite(t) || p.sat !== 'NOAA-20' || typeof p.credit !== 'string' || !p.credit || !Number.isFinite(p.seen) || p.seen < 20 || p.seen > 100 || typeof p.t16 !== 'string' || !p.t16.startsWith('t16:')) return null;
+  if (!g || ![g.lat0, g.lon0, g.res].every(Number.isFinite) || !(g.res > 0) || ![g.nx, g.ny].every(n => Number.isInteger(n) && n > 1 && n < 1000)) return null;
+  // it has to reach across the whole chart, or water it doesn't cover would be striped as cloud
+  if (g.lat0 > G.lat0 + g.res || g.lon0 > G.lon0 + g.res || g.lat0 + g.res * (g.ny - 1) < G.lat0 + G.res * (G.ny - 1) - g.res || g.lon0 + g.res * (g.nx - 1) < G.lon0 + G.res * (G.nx - 1) - g.res) return null;
+  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { t, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g, true) } : null; } catch (e) { return null; }
+}
+const passNow = () => { if (!PASS || !D) return null; if (PASS.archived) return passInWindow(PASS) ? PASS : null; const age = Date.now() - PASS.t, full = (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
+const dayOn = () => dayIdx === PASS_K ? PASS : dayIdx != null && HIST ? HIST.days[dayIdx] : null;   // the day or pass on the map; null: Latest
+const passDay = p => p.archived ? lab(p.day) : p.day === laDay(new Date()) ? 'Today' : dayWord(p.day), dayTag = d => d === PASS ? `${passDay(d)} ${fmtClock.format(d.t)}` : lab(d.day);
+const passPM = () => { if (dayIdx !== PASS_K) return false; const h = hourOf(PASS.t); return h >= 12 && h < 18; };
+const cloudAt = ll => dayIdx === PASS_K && inChartGrid(ll.lat, ll.lng) && PASS.f(ll.lat, ll.lng) == null && (todayTemp().chart || todayTemp())(ll.lat, ll.lng) != null && !onLand(ll.lat, ll.lng);   // water the pass's satellite could not see
+function passCheck() {   // its time is up, or that day's full map is here
+  if (PASS && !passNow() && dayIdx !== PASS_K) { PASS = null; shelfUI(); }
+  if (dayIdx !== PASS_K || passNow()) return;
+  if (PASS?.archived) { dayPick++; setDay(null); shelfSays = 'Pass outside saved days. Showing latest map.'; shelfUI(); return; }
+  dayPick++; setDay(null); passGone();
+}
+function passGone(why) { passWhy = `${why || (Date.now() - PASS.t >= PASS_MS ? 'That satellite pass is 24 hours old.' : 'That satellite pass isn’t the newest look any more.')} Showing Latest.`; PASS = null; hud(); shelfUI(); toast(passWhy, 5000); }
+let passRequest = 0;
+async function loadPass() {
+  const request = ++passRequest;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+  let j; try { const r = await fetch('data/daypass.json', { cache: 'no-cache', signal: ctl.signal }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
+  finally { clearTimeout(timer); }
+  if (!D || request !== passRequest) return; const was = PASS, p = passFrom(j), on = dayIdx === PASS_K; if (!p && !was) return;
+  if (on && PASS?.archived) { livePass = p; passCheck(); shelfUI(); return; }
+  if (p) {
+    // Keep the selected sampler and its cloud mask together across an unchanged refresh.
+    const same = was && p.t === was.t && p.raw === was.raw && p.seen === was.seen && p.credit === was.credit
+      && ['nx', 'ny', 'lat0', 'lon0', 'res'].every(k => p.f.raw.grid[k] === was.f.raw.grid[k]);
+    PASS = same ? was : p;
+    if (on && passNow() && !same) { await setDay(PASS_K); hud(); }
+  }
+  else if (on) { dayPick++; setDay(null); passGone('That satellite pass is no longer offered.'); } else PASS = null;
+  passCheck(); shelfUI();
 }
 const todayTemp = () => NOWD ? NOWD.temp : temp;   // the catch log and spot list always use today's best guess
 async function setDay(k) {   // k = index into HIST.days, or null for today's best guess
   if (!D) return;
   if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
-  if (k != null) { const h = HIST || await loadHist(); if (!h || !h.days[k]) { toast('The 6-day history isn’t available right now.'); k = null; } }
+  if (k === PASS_K) { if (!passNow()) k = null; }
+  else if (k != null) {
+    const build = buildNo, selection = dayPick, h = HIST || await loadHist();
+    if (build !== buildNo) return;
+    if (CFG.twentyDays) {
+      const row = h?.days[k];
+      const late = () => build !== buildNo || selection !== dayPick || h !== HIST || h?.region !== loopRegion() || (navTo && !navHid()) || !tempsOn() || S.ov !== 'temp';
+      if (late() || !row) return false;
+      if (!row.f) {
+        try {
+          const frame = await dayFile(historyFrame(row));
+          if (late()) return false;
+          Object.assign(row, frame);
+        } catch {
+          if (late()) return;
+          shelfSays = orNo('history', lab(row.day) + (navigator.onLine === false ? ' needs signal.' : ' couldn’t be loaded.'));
+          shelfUI();
+          return false;
+        }
+      }
+    }
+    if (!h || !h.days[k]) { toast(orNo('history', 'The 6-day history isn’t available right now.')); k = null; }
+  }
+  if (CFG.twentyDays && dayIdx != null && dayIdx !== PASS_K && dayIdx !== k) {
+    const previous = HIST.days[dayIdx];
+    delete previous.f;
+    delete previous.brk;
+  }
+  if (k !== PASS_K && PASS?.archived) { PASS = livePass; livePass = null; }
   dayIdx = k;
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
+  else if (k === PASS_K) {
+    lastColorView = '';   // Different crossings share the same day index and viewport.
+    temp = PASS.f; D.brk = []; D.iso = [];
+  }   // no break lines: a cloud's edge can look like one
   else { const d = HIST.days[k]; temp = d.f || (d.f = sampler(unpack(d.t16 || d.t), 100)); D.brk = d.brk || []; D.iso = []; }
-  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdFresh();
+  buildLines(); computeRange(); creditWater(); water.redraw(); apply(); paintStamp(); rdFresh();
 }
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
+  if (D && southSaid(southLook()) !== stSouth) paintStamp();   // the label at the top follows the map across the border, and a newer Baja map, too
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
   bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
-  const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
+  const chl = S.ov === 'chl', one = !chl && dayIdx === PASS_K, sat = !chl && !one && dayIdx != null && HIST;
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
-  $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
-  $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
+  $$('#srcPick button').forEach(b => b.classList.toggle('on', !one && b.dataset.src === (sat ? 'sat' : 'best')));
+  $('#tbSrc').hidden = chl || CFG.twentyDays; $('#tbDays').hidden = !sat || CFG.twentyDays;
   const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {
-    const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
+    const days = (D.chl && D.chl.days) || [], c = colorLook(), one = colorPass();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
     const alone = D.chl && D.chl.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
-    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
+    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ${one ? `Today ${fmtClock.format(one.t)}: ${one.pct}% of the map. ` : c.days === 0 && chlShare() < 50 ? `Today: ${chlShare()}% of the map. ` : ''}` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
+  } else if (one) {
+    $('#tbNote').textContent = `One NOAA-20 satellite pass, ${dayTag(PASS)}. It saw ${Math.round(PASS.seen)}% of the chart’s water. Striped gray is cloud: not seen, and never filled in. Break lines are off, because the edge of a cloud can look like one.${passPM() ? ` ${PM_WORDS}.` : ''}`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
-    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
+    if (HIST.region === 'baja') {
+      const age = daysSince(d.day);
+      $('#tbNote').textContent = `Baja · ${d.source} for ${lab(d.day)}, ${age === 1 ? 'a day behind' : daysOld(age)}. No buoys here to check it.`;
+    } else $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
     const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
@@ -10169,12 +12687,13 @@ function dayUI() {
     $('#tbNote').classList.toggle('upw', upS && !tbBaja);
   }
   if (chl) { warn = !!(colorLook() && colorLook().late); if (warn) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`); }
-  if (chl || sat || warn) $('#tbNote').classList.remove('upw');
+  if (chl || sat || one || warn) $('#tbNote').classList.remove('upw');
   $('#tbNote').classList.toggle('warn', warn);
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) { dayPick++; setOv(b.dataset.ov); } };
 $('#srcPick').onclick = async e => {
   const b = e.target.closest('button[data-src]'); if (!b) return; if (playT) { clearInterval(playT); playT = null; }
+  ovBack = false;
   const me = ++dayPick; if (b.dataset.src === 'best') { setDay(null); return; }
   const h = HIST || await loadHist(); if (me !== dayPick) return; if (!h || !h.days.length) { toast(tempsBlend() ? 'No sharp satellite days in this build: NOAA’s sharp map hasn’t downloaded.' : 'The satellite days aren’t available right now.'); return; }
   setDay(h.days.length - 1);
@@ -10182,7 +12701,7 @@ $('#srcPick').onclick = async e => {
 $('#daySlider').addEventListener('input', e => { if (playT) { clearInterval(playT); playT = null; } dayPick++; setDay(+e.target.value); });
 $('#dayPlay').onclick = async () => {
   if (playT) { clearInterval(playT); playT = null; dayUI(); return; }
-  const me = ++dayPick, h = HIST || await loadHist(); if (me !== dayPick) return; if (!h) { toast('The 6-day history isn’t available right now.'); return; }
+  const me = ++dayPick, h = HIST || await loadHist(); if (me !== dayPick) return; if (!h) { toast(orNo('history', 'The 6-day history isn’t available right now.')); return; }
   let k = dayIdx == null || dayIdx >= h.days.length - 1 ? 0 : dayIdx + 1; await setDay(k);
   playT = setInterval(() => { k++; if (k >= h.days.length) { clearInterval(playT); playT = null; dayUI(); return; } setDay(k); }, 1400);   // stops on the newest satellite day
   dayUI();
@@ -10368,7 +12887,10 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
 const spotLines = text => String(text).split(/\r?\n/).flatMap(l => {
   if (!l.includes(';')) return [l]; const parts = l.split(';'), all = parts.join(', '), read = (t, from) => parseLine(ocrFix(t), false, from), r = read(all); if (!r && posLike(all.replace(/\s+/g, ' ')) && !parts.some(t => read(t))) return [all]; if (!r || read(all, r.k + r.f) || parts.filter(t => read(t)).length > 1 || parts.filter(across).length > 1) return parts;
   return r.two || !parts.some(t => { const o = read(t); return o && !elseWhere(r, o); }) ? [all] : parts; });
-const parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null })));
+function parseSpots(text) {
+  const bad = [], table = parseTable(text, bad);
+  return table ? { spots: table, bad } : parseBlock(spotLines(text).map(t => ({ t, c: null })));
+}
 // A position in a file is read whole or not at all: "33-17.400" is never cut short to 33, and one that isn't certain is left out and counted, never guessed.
 const plainDeg = v => typeof v === 'number' ? v : /^\s*[-+]?\d+(?:\.\d*)?(?:e[-+]?\d+)?\s*$/i.test(v || '') ? +v : NaN;
 function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: degrees, bare: no sign and no letter, whole: whole degrees only }; null: not certain, or south or east
@@ -10378,7 +12900,7 @@ function cellDeg(v, isLon) {   // one latitude or longitude in a table: { v: deg
   const [, h1, sign, d, mi, se, h2] = m, h = h1 || h2, dot = x => x.includes('.'); if (h && h !== (isLon ? 'W' : 'N')) return null;
   if (isLon ? sign === '+' && !h : sign === '-') return null;   // this coast: north and west
   if ((mi && (dot(d) || +mi >= 60)) || (se && (dot(mi) || +se >= 60))) return null;
-  return { v: (+d + (mi || 0) / 60 + (se || 0) / 3600) * (isLon ? -1 : 1), bare: !h && !sign, whole: !mi && !dot(d) };
+  return { v: (+d + (mi || 0) / 60 + (se || 0) / 3600) * (isLon ? -1 : 1), bare: !h && !sign, whole: !mi && !dot(d), minutes: !!mi && !dot(mi) && !se };
 }
 const leftTxt = (n, what = 'place', why = 'outside the app’s area, or the position couldn’t be read') => n ? ` ${n.toLocaleString('en-US')} ${what}${n === 1 ? ' was' : 's were'} left out: ${why}.` : '';
 // files other apps make: Google Maps saved places and anything else in GeoJSON; a spreadsheet saved as CSV with named columns; KMZ
@@ -10396,21 +12918,171 @@ function parseGeo(text) {
   }
   return out;
 }
-function parseTable(text) {   // CSV (or tab-separated) with a header row naming the latitude and longitude columns; null if it isn't one
-  const rows = String(text).replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim()); if (rows.length < 2) return null;
-  const sep = (rows[0].match(/\t/g) || []).length ? '\t' : (rows[0].match(/;/g) || []).length > (rows[0].match(/,/g) || []).length ? ';' : ',';
-  let torn = false;   // the row just cut ended inside quotes: a note with a line break in it
-  const cut = l => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"' && !cur.trim()) q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); torn = q; return out.map(x => x.trim()); };
-  const head = cut(rows[0]).map(h => h.toLowerCase()), col = re => head.findIndex(h => re.test(h));
-  const iLa = col(/^(lat|latitude|y)(\s*\(.*\))?$/), iLo = col(/^(lon|lng|long|longitude|x)(\s*\(.*\))?$/); if (iLa < 0 || iLo < 0) return null;
-  if (head.some((h, i) => i !== iLa && i !== iLo && (/^(lat|lon|lng).*(min|sec)/.test(h) || (i === iLa + 1 && /^min/.test(h))))) return null;   // minutes in a column of their own: read as a pasted list is
-  const iN0 = col(/^(name|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?)$/), out = [];
-  const flip = (i, re) => new RegExp(`\\((?:[^)]*[^a-z)])?(?:${re})\\)`).test(head[i]), east = flip(iLo, 'e|east'), south = flip(iLa, 's|south'), side = (c, i) => i !== iN && i !== iD && /^(?:n|s|e|w|north|south|east|west)$/i.test(c[i] || '') ? ` ${c[i][0]}` : '';   // (N or S, E or W in a column of their own, after the numbers or in the heading)
-  const list = rows.slice(1, 5001).map(l => { const cont = torn, c = cut(l); if (cont) torn = !torn; return { c, cont, la: cellDeg((c[iLa] || '') + side(c, iLa + 1), false), lo: cellDeg((c[iLo] || '') + side(c, iLo + 1), true) }; });
-  out.left = 0; if (rows.length > 5001) out.of = rows.length - 1;
-  for (const { c, cont, la: a, lo: o } of list) { const la = a ? a.v : NaN, lo = o ? o.v : NaN;
-    if (!a || !o || !inBox(la, lo) || (a.whole && o.whole) || (o.bare && east) || (a.bare && south)) { if (c.some(x => x) && !(cont && !a && !o)) out.left++; continue; }   // (a longitude with no minus and no letter is west, as every one here is; only one that says east isn't)
-    const note = iD >= 0 ? (c[iD] || '').slice(0, 300) : ''; out.push({ name: iN >= 0 ? (c[iN] || '').slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
+// One heading describes at most one part. Ignore unrelated labels, but keep an
+// unrecognized position label distinct from those: the file must stop there.
+function tableField(label) {
+  const words = label.toLowerCase().replace(/[º°˚]\s*['′’]/g, ' deg ').replace(/[º°˚]/g, ' deg ')
+    .replace(/['′’]{2}|[″”"]/g, ' sec ').replace(/['′’]/g, ' min ').trim().split(/[\s_./()[\]-]+/).filter(Boolean);
+  const key = words.join('');
+  // Unrelated headings can contain a direction or axis as a substring (sur, lat).
+  if (!key || /^(?:minutesunderway|platform|surfacetemperature|surveydate)$/.test(key)) return null;
+  if (/^(?:lat(?:itude?)?|lon(?:g(?:itude?)?)?|lng)dd$/.test(key))
+    return { axis: key.startsWith('lat') ? 0 : 1, part: 'deg' };
+  if (/^(?:ns|sn|northsouth|nortesur)$/.test(key)) return { axis: 0, part: 'dir' };
+  if (/^(?:ew|we|eo|oe|eastwest|esteoeste)$/.test(key)) return { axis: 1, part: 'dir' };
+  const unknown = { problem: true };
+  // Read compact labels too (e.g. LatSecN). Every word has to be accounted for.
+  const tokens = words.flatMap(w => w.match(/latitude?|lat|longitude?|long?|lng|[xy]|north|norte|south|sur|west|oeste|east|este|degrees?|deg|grados?|(?:arc)?(?:minutes?|minutos?|mins?(?!im)|seconds?|secs?(?!t)|segundos?|segs?)|decimal|dec|de|of|[nsewo]/g) || []);
+  if (tokens.join('') !== key) {
+    const looks = tokens.some(t => t.length >= 3 && !t.startsWith('dec')) ||
+      label.toLowerCase().split(/[^a-z]+/).some(w => /^(?:[xynewso]|ns|ew|eo|[dms]{2,})$/.test(w));
+    return looks ? unknown : null;
+  }
+  let axis, dir, part, decimal = false;
+  for (const t of tokens) {
+    if (t === 'of' || t === 'de') continue;
+    if (t === 'dec' || t === 'decimal') { decimal = true; continue; }
+    if (/^(?:lat|lon|lng|[xy])/.test(t)) {
+      if (axis != null) return unknown;
+      axis = /^(?:lat|y)/.test(t) ? 0 : 1;
+    } else if (/^(?:degrees?|deg|grados?|(?:arc)?(?:min|sec|seg))/.test(t)) {
+      const unit = /^(?:deg|grado)/.test(t) ? 'deg' : /^(?:arc)?min/.test(t) ? 'min' : 'sec';
+      if (part && part !== unit) return unknown;
+      part = unit;
+    } else {
+      if (t === 's' && part === 'sec' && /\(s\)$/i.test(label)) continue;   // unit suffix
+      if (dir != null || /^(?:s|south|sur|e|east|este)$/.test(t)) return unknown;
+      dir = t[0] === 'n' ? 0 : 1;
+    }
+  }
+  if (axis != null && dir != null && axis !== dir) return unknown;
+  if (!part && axis == null && dir == null) return null;
+  if (decimal && !part && axis == null) return unknown;
+  return { axis: axis ?? dir, part: part || (axis != null ? 'deg' : 'dir') };
+}
+function parseTable(text, bad = null) {   // CSV (or tab-separated) with a header row naming the latitude and longitude columns; null if it isn't one
+  const rows = String(text).replace(/^﻿/, '').split(/\r?\n/), header = rows.findIndex(l => l.trim());
+  if (header < 0 || !rows.slice(header + 1).some(l => l.trim())) return null;
+  const head = rows[header], sep = head.includes('\t') ? '\t' : (head.match(/;/g) || []).length > (head.match(/,/g) || []).length ? ';' : ',';
+  // Only commit to a continuation once the quoted field closes. On a broken
+  // quote the caller can retry the next physical line as a new spot.
+  function cut(start) {
+    const cells = [];
+    let cur = '', quoted = false;
+    for (let end = start; end < rows.length; end++) {
+      const line = rows[end];
+      // A broken quote can run into the next spot just where its own
+      // quoted note starts with a newline. Give that spot its own row.
+      if (quoted && line.endsWith(sep + '"') && iD > lastPosition) {
+        const next = line.slice(0, -1).split(sep).map(v => v.trim());
+        if (next.length === iD + 1 && position(next)) return null;
+      }
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (quoted) {
+          if (ch !== '"') cur += ch;
+          else if (line[i + 1] === '"') { cur += '"'; i++; }
+          else {
+            quoted = false;
+            // A quote opening the next row's name cannot close this note.
+            if (end > start) {
+              while (line[i + 1] !== sep && /[ \t]/.test(line[i + 1] || '')) i++;
+              if (i + 1 < line.length && line[i + 1] !== sep) return null;
+            }
+          }
+        } else if (ch === '"' && !cur.trim()) quoted = true;
+        else if (ch === sep) { cells.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      if (!quoted) { cells.push(cur); return { cells, end }; }
+      if (start === header) return null;
+      cur += '\n';
+    }
+    return null;
+  }
+  const names = cut(header)?.cells.map(v => v.trim());
+  if (!names || names.length < 2) return null;
+  const fields = names.map(tableField);
+  if (!fields.some(Boolean) || (!fields.some(f => f?.part === 'deg') && parseLine(head))) return null;
+  const warning = (i, h = names[i]) => `Couldn’t read column ${i + 1} “${h}”. All spots left out.`;
+  const stop = (i, h) => Object.assign([], { problem: warning(i, h) });
+  const coords = [{}, {}];
+  let last;
+  for (const [i, field] of fields.entries()) {
+    if (!field) { last = undefined; continue; }
+    const { axis, part } = field, which = axis ?? last;
+    if (field.problem || which == null || coords[which][part] != null) return stop(i);
+    coords[which][part] = i;
+    last = which;
+  }
+  for (const coord of coords) if (coord.deg == null) return stop(Object.values(coord)[0] ?? fields.findIndex(Boolean));
+  const col = re => names.findIndex(h => re.test(h.toLowerCase()));
+  const iN0 = col(/^(name|nombre|title|waypoint|label|spot|mark)$/), iN = iN0 < 0 ? col(/name/) : iN0, iD = col(/^(desc|description|notes?|comments?|notas?)$/), out = [];
+  const read = (c, { deg, dir, min, sec }, index) => {
+    const lon = index === 1, h = dir ?? (deg + 1), letter = (c[h] || '').toLowerCase();
+    const v = cellDeg(c[deg].replace(/grados?/gi, '°').replace(/minutos?/gi, 'min').replace(/segundos?/gi, 'sec')
+      .replace(/norte/gi, 'N').replace(/(^|[^a-z])o(?:este)?(?![a-z])/gi, '$1W'), lon);
+    if (!v) return null;
+    if (dir != null && !(lon ? /^(?:w|o|west|oeste)$/ : /^(?:n|north|norte)$/).test(letter)) return null;
+    if (dir == null && h !== iN && h !== iD && (lon ? /^(?:e|east|este)$/ : /^(?:s|south|sur)$/).test(letter)) return null;
+    const amount = (i, re) => {
+      const x = c[i].replace(re, '').trim().replace(',', '.');
+      return /^\d{1,2}(?:\.\d+)?$/.test(x) && +x < 60 ? x : null;
+    };
+    const mi = min == null ? null : amount(min, /(?:[′']|min(?:utes?|utos?)?\.?)$/i);
+    const se = sec == null ? null : amount(sec, /(?:[″"]|sec(?:onds?)?\.?|seg(?:undos?)?\.?)$/i);
+    if ((min != null && !mi) || (sec != null && !se)) return null;
+    // A fractional part already completes a coordinate. Keep the row for
+    // editing, but do not let Add save any row until the conflict is gone.
+    const sign = lon ? -1 : 1;
+    if (mi && !v.whole) return { ...v, conflict: min };
+    if (mi) { v.v += sign * mi / 60; v.whole = false; v.minutes = !mi.includes('.'); }
+    if (se && !v.minutes) return { ...v, conflict: sec };
+    if (se) v.v += sign * se / 3600;
+    return v;
+  };
+  const lastPosition = Math.max(...coords.flatMap(c => Object.values(c)));
+  const position = c => {
+    if (c.length <= lastPosition) return null;
+    const a = read(c, coords[0], 0), o = read(c, coords[1], 1);
+    return a && o && inBox(a.v, o.v) && !(a.whole && o.whole) ? [a, o] : null;
+  };
+  out.left = 0;
+  let count = 0;
+  const omit = at => { out.left++; if (bad) bad.push(rows[at]); };
+  for (let next = header + 1; next < rows.length;) {
+    const at = next++;
+    if (!rows[at].trim()) continue;
+    const record = cut(at);
+    if (!record) { count++; omit(at); continue; }
+    const { cells, end } = record;
+    const c = cells.map(v => v.trim());
+    next = end + 1;
+    if (!c.some(Boolean)) continue;
+    if (++count > 5000) { if (bad) omit(at); continue; }
+    // A second header could change column order halfway through the file.
+    if (!c.some(cell => /\d/.test(cell))) {
+      const i = c.findIndex(h => tableField(h)?.part === 'deg');
+      if (i >= 0) return stop(i, c[i]);
+    }
+    // Missing final cells are fine once both positions are complete.
+    // A bare separator can only be repaired in a final, trailing note.
+    while (c.length > names.length && !c[c.length - 1]) c.pop();
+    if (c.length > names.length) {
+      if (iD !== names.length - 1 || iD <= lastPosition || iD <= iN) { omit(at); continue; }
+      c[iD] = cells.slice(iD, c.length).join(sep).trim();
+      c.length = names.length;
+    }
+    const pair = position(c);
+    if (!pair) { omit(at); continue; }
+    const [a, o] = pair;
+    const conflict = a.conflict ?? o.conflict;
+    if (conflict != null) out.problem ||= warning(conflict);
+    const note = (c[iD] || '').slice(0, 300);
+    out.push({ name: (c[iN] || '').slice(0, 60), lat: +a.v.toFixed(6), lon: +o.v.toFixed(6), ...(note ? { note } : {}),
+      ...(conflict != null ? { two: true } : {}), ...(bad ? { at, f: 2, raw: rows.slice(at, next).join('\n') } : {}) });
+  }
+  if (count > 5000) out.of = count;
   return out;
 }
 async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml inside and unpack it with the browser's own unzipper
@@ -10540,8 +13212,8 @@ function asNames(r) {   // what each row says about its name. Never rebuilds a b
 }
 function asCount() {
   const r = asList(), n = r.spots.length, plan = spotPlan(r.spots), ol = $('#asList'), focus = document.activeElement;
-  $('#asFound').textContent = n ? `Found ${n} spot${n === 1 ? '' : 's'}${r.bad.length ? `; ${r.bad.length} line${r.bad.length === 1 ? '' : 's'} didn’t look like a position in this area` : ''}.` : r.bad.length ? 'No positions recognized yet. Try 32 45.123 N 117 22.456 W.' : '';
-  $('#asFound').classList.toggle('quiet', n > 0 && !r.bad.length);
+  $('#asFound').textContent = r.spots.problem || (n ? `Found ${n} spot${n === 1 ? '' : 's'}${r.bad.length ? `; ${r.bad.length} line${r.bad.length === 1 ? '' : 's'} didn’t look like a position in this area` : ''}.` : r.bad.length ? 'No positions recognized yet. Try 32 45.123 N 117 22.456 W.' : '');
+  $('#asFound').classList.toggle('quiet', n > 0 && !r.bad.length && !r.spots.problem);
   const doubt = x => x.two || (x.row.c != null && x.row.c < 60), reach = Math.min(1000, r.spots.reduce((m, x, i) => doubt(x) ? i + 1 : m, 0)), rows = r.spots.slice(0, Math.max(80, reach)), rest = r.spots.slice(rows.length), hard = rest.filter(doubt).length;   // every spot that's hard to read is listed
   rows.forEach((x, i) => { const p = plan[i], pic = p.twin == null && x.row.pic, pos = esc(gps(L.latLng(x.lat, x.lon))), had = p.had ? (S.hide || !p.had.name ? 'Already saved.' : `Already saved as “${esc(p.had.name)}”.`) : p.twin != null ? `Same place as spot ${p.twin + 1}.` : '';
     const html = `${pic ? '<span class="asstrip" role="img" aria-label="The numbers in your photo, enlarged"></span>' : ''}<button type="button" class="aspos" title="Show it on the map"><span class="asname0"></span>${pos}</button>${doubt(x) ? '<small><i class="ic ic-alert" aria-hidden="true"></i> Hard to read: check every digit</small>' : ''}${had ? `<small class="ashad">${had} It won’t be added again.</small>` : `<input type="text" class="asname" maxlength="80" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="done" aria-label="Name for spot ${i + 1}">`}`;
@@ -10617,7 +13289,7 @@ $('#asText').addEventListener('input', () => { $('#asMiss').hidden = true; asCou
 $('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li || e.target.closest('input')) return; const x = asList().spots[+li.dataset.i]; if (x) asShow(L.latLngBounds([[x.lat, x.lon]]), Math.max(map.getZoom(), 13)); };   // zoom to that pin
 $('#mineAdd').onclick = () => { asForget(); $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; asMiss(''); asOpenCard(); asCount(); };
 $('#asClose').onclick = asShut;
-$('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } const shots = r.spots.some(x => x.row.c != null); if (addSpots(r.spots, shots ? 'your screenshot' : 'your paste', r.bad.length, 'line')) { asShut(); sheet(false); } };
+$('#asAdd').onclick = () => { const r = asCount(); if (r.spots.problem) { toast(r.spots.problem, 8000); return; } if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } const shots = r.spots.some(x => x.row.c != null); if (addSpots(r.spots, shots ? 'your screenshot' : 'your paste', r.bad.length, 'line')) { asShut(); sheet(false); } };
 
 // ---------- spots from a screenshot: the picture is read on this phone, never uploaded ----------
 // The reader is Tesseract compiled to WebAssembly, hosted with the app (web/vendor/ocr, put there by the build: see
@@ -10878,6 +13550,7 @@ async function importAny(file) {
   else text = await file.text();
   if (/<gpx[\s>]/i.test(text)) { if (await importGpx(zip ? new File([text], file.name.replace(/\.\w+$/, '.gpx')) : file)) asShut(); return; }
   const kml = /<kml[\s>]/i.test(text), geo = !kml && /^\s*\{/.test(text) ? parseGeo(text) : null, table = !kml && !geo ? parseTable(text) : null;
+  if (table?.problem && !table.length) { note(`${file.name.slice(0, 40)}: ${table.problem}`, 8000); return; }
   if (!kml && !geo && !table && !/-?\d{1,3}[.°]\d*/.test(text)) { note(`${file.name} isn’t a file of spots this app reads (GPX, KML, KMZ, CSV or Google Maps saved places).`, 6000); return; }
   const plain = kml || geo || table ? null : parseSpots(text), list = kml ? parseKml(text) : geo || table || plain.spots;
   if (list.some(x => x.two)) { asLater.push(text.trim()); return; }
@@ -10892,7 +13565,7 @@ const unb64u = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(
 const LINK_MAX = 300;   // spots one link can carry
 function shareSpots(list, label) {
   if (!list.length) { toast('No spots to share yet.'); return; } list = list.slice(0, LINK_MAX);
-  const url = `${NATIVE ? SFCN.site : location.origin + location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.map(m => { const a = [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin'], t = btagList(m.bot); return t.length ? [...a, t.join(',')] : a; }) }))}`;
+  const url = `${siteAddr()}#spots=${b64u(JSON.stringify({ v: 1, s: list.map(m => { const a = [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin'], t = btagList(m.bot); return t.length ? [...a, t.join(',')] : a; }) }))}`;
   const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (Saltwater Dashboard). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
   const title = list.length === 1 ? label : `${list.length} fishing spots`;
   if (NATIVE) SFCN.share({ title, text, url }).catch(() => copy(`${text} ${url}`));
@@ -10921,7 +13594,7 @@ const sharedL = L.layerGroup(); let sharedFrom = '';
 function sharedShut() { pendingShare = null; $('#shareIn').hidden = true; sharedL.clearLayers(); if (map.hasLayer(sharedL)) map.removeLayer(sharedL); }
 function sharedList(list) {   // each with its protected-area or Mexican-waters note; past 8, the others open with a tap
   const li = x => `<li>${emo((TYPES[x.type] || TYPES.pin)[0])} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}${emo(esc(placeNote(L.latLng(x.lat, x.lon))))}</small></li>`, rest = list.slice(8), noted = rest.filter(x => placeNote(L.latLng(x.lat, x.lon))).length, was = $('#siList details[open]');
-  $('#siList').innerHTML = `${MPAS ? '' : '<li><small>The reserve map hasn’t loaded, so these aren’t checked against the no-fishing areas.</small></li>'}${list.slice(0, 8).map(li).join('')}${rest.length ? `<li><details${was ? ' open' : ''}><summary>…and ${rest.length} more${noted ? ` (${noted} in a protected area or Mexican waters)` : ''}</summary><ul class="silist">${rest.map(li).join('')}</ul></details></li>` : ''}`;
+  $('#siList').innerHTML = `${MPAS ? '' : '<li><small>The reserve map hasn’t loaded, so these spots aren’t checked against the reserves.</small></li>'}${list.slice(0, 8).map(li).join('')}${rest.length ? `<li><details${was ? ' open' : ''}><summary>…and ${rest.length} more${noted ? ` (${noted} in a protected area or Mexican waters)` : ''}</summary><ul class="silist">${rest.map(li).join('')}</ul></details></li>` : ''}`;
 }
 function sharedCard(list, from = '', mine = false) {   // from: who shared them in a chat ('' = a link). Their pins show while the card is up. mine: your own, so there's nothing to add
   sharedShut(); pendingShare = list; sharedFrom = from; homeHook('show', 'map');   // (Home: the map, where the card and the spots show)
@@ -11267,7 +13940,7 @@ async function crewRemoveMany(c, mids, rev = null) {   // several at once, with 
 }
 async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
-const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
+const crewLink = c => `${siteAddr()}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
 function crewInvite(c) {
   const url = crewLink(c), text = `Join my code group “${c.n}” on Saltwater Dashboard. We share spots and hot bites, private to the group. Open the link to join:`;
   if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
@@ -11402,6 +14075,7 @@ function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make l
     + (many ? '<li class="cwmany" hidden><button type="button" class="btn ghost cwrm" id="cwRmMany"></button></li>' : '');   // Dec 23: more than one ticked: out together
 }
 const MEM_CHANGED = 'Someone joined while you were looking, so nobody was removed. Check the list and try again.';
+const crewHeld = () => memTicked().length > 0 || !!$('#cwLeave[data-armed="1"]');   // members ticked, or Leave tapped once (8 seconds): a check that ends meanwhile doesn't draw the card again and take the choice away
 const memTicked = () => $$('#cwMemList [data-pick]:checked').map(x => x.closest('[data-m]'));   // the members the leader has ticked: while there are any, a check doesn't draw the card again
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
@@ -11468,7 +14142,7 @@ function crewOpen(id, refresh = true) {
       crewOpen(id, false); renderCrews();
     };
   });
-  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !memTicked().length) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
+  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden && !crewHeld()) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
 }
 async function crewWipe(c, say) {   // Dec 23: deletes this phone's own posts and messages in a group (what it has the delete tokens for; the server's lists say which) -> { done, left, cant }; left: -1 when the group couldn't be read, out: the server doesn't know this phone in it
   const mine = new Map(); let done = 0, left = 0, cant = 0;
@@ -11635,7 +14309,7 @@ async function crewPoll(full = false) {   // full: every post, so deleted ones g
   if (CFG.friends) await friendsCall('synced');   // v0.30: friends' names (and a waiting link that's been accepted), from their member lists when they changed
   renderCrews(); drawCrew();
   if ([...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length) { livePoll(); liveTimerOn(); }
-  if (crewView && !$('#crewCard').hidden && !memTicked().length) crewOpen(crewView, false);
+  if (crewView && !$('#crewCard').hidden && !crewHeld()) crewOpen(crewView, false);
   if (chatOn()) { const c = crews.find(x => x.i === chatView); if (c) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } }
   crewToast(fresh, freshChat); renameSay();
   pushCheck(); if (crewNext) { crewNext = false; crewPoll(true); }
@@ -12120,7 +14794,7 @@ const pushIsOn = () => pushCan() && store.get('pushOn', false) === true && Notif
 const b64Url = s => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const subOut = s => { const j = s.toJSON(); return { endpoint: j.endpoint, p: b64Url(j.keys && j.keys.p256dh), a: b64Url(j.keys && j.keys.auth) }; };
 const subHash = async ep => toHex(await sha256(ep)).slice(0, 16);   // this device's address, as each group knows it (v0.23.1: a member may have 3 devices)
-const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise((ok, no) => setTimeout(() => no(new Error('no service worker')), 8000))]);
+const swReg = () => (swGo(), Promise.race([navigator.serviceWorker.ready, new Promise((ok, no) => setTimeout(() => no(new Error('no service worker')), navigator.serviceWorker.controller ? 8000 : 20000))]));   // (a first visit is still storing the app)
 let pushKeyMem = null, pushPrepP = null;
 // The server's key and the service worker, fetched before the tap that turns notifications on: Safari on an iPhone lets a page
 // subscribe only right after a tap, so nothing slow may sit between the tap and the subscribe. Started when a chat or Settings opens.
@@ -12248,92 +14922,231 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 
 // ---------- load ----------
 // O6: with no worker yet (a first visit) nothing ends a download that has stopped. Nothing new for 30 seconds counts as failed, so the app says so instead of waiting for ever
-async function pullWhole(u, opt) {
-  if (NATIVE || typeof AbortController !== 'function' || ('serviceWorker' in navigator && navigator.serviceWorker.controller)) return fetch(u, opt);
-  const ctl = new AbortController(); let t = 0; const alive = () => { clearTimeout(t); t = setTimeout(() => ctl.abort(), 30000); }; alive();
+async function pullWhole(u, opt, early) {   // early: the answer boot.js has asked for already
+  if (NATIVE || typeof AbortController !== 'function' || ('serviceWorker' in navigator && navigator.serviceWorker.controller)) return early || fetch(u, opt);
+  const ctl = new AbortController(); let t = 0; const alive = () => { clearTimeout(t); t = setTimeout(() => (early && early.stop ? early.stop() : ctl.abort()), 30000); }; alive();
   try {
-    const r = await fetch(u, { ...opt, signal: ctl.signal }); if (!r.ok || !r.body || !r.body.getReader) return r;
+    const r = await (early || fetch(u, { ...opt, signal: ctl.signal })); if (!r.ok || !r.body || !r.body.getReader) return r;
     const rd = r.body.getReader(), got = []; for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); got.push(value); }
     return new Response(new Blob(got), { status: r.status, headers: r.headers });
   } finally { clearTimeout(t); }
 }
-async function load() {
-  const harbors = pullWhole('data/spots.json').then(r => r.json());
-  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+async function loadHarbors() {
+  const r = await pullWhole('data/spots.json');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const b = await r.json();
+  if (!Array.isArray(b?.ports) || !b.ports.length || !Array.isArray(b.spots) ||
+      !b.ports.every(p => p?.n && Number.isFinite(p.lat) && Number.isFinite(p.lon))) throw new Error('Incomplete harbor list');
+  return b;
+}
+function setHarbors(b) {
+  SP = b;
+  const first = !harborsIn, trip = $('#planPort').value;   // trip: the harbor picked in Plan, kept when the list comes again
+  harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
+  keepWaters();
+  mapToPort();
+  // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
+  const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
+  $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
+  $('#planPort').innerHTML = opts; $('#planPort').value = !first && SP.ports[trip] ? trip : S.port; planPortUI();
+  $('#port').value = $('#port2').value = S.port;
+}
+// Wait from the end of each attempt. Coming back to the map can spend one overdue retry.
+const dayDelays = [30000, 120000, 600000];
+let dayStep = 0, dayDue = 0, dayTimer = 0, dayRetry = null, dayRetryAt = 0;
+function retryDay() {
+  clearTimeout(dayTimer);
+  if (!dayDue || D || noSea() || document.visibilityState !== 'visible') return;
+  const wait = dayDue - Date.now();
+  if (wait > 0) dayTimer = setTimeout(retryDay, wait);
+  else { dayRetryAt = Date.now(); dayRetry = load({ automatic: true }).finally(() => { dayRetry = null; }); }
+}
+document.addEventListener('visibilitychange', retryDay);
+// everything that needs the harbors but not the day's water
+let othersIn = false;
+function loadOthers(refresh) {
+  othersIn = true;
+  const wet = [loadCurrents(), loadNow()], forecast = loadForecast(refresh); loadTides(); loadCatches(); farAgain();
+  // a catch's readings wait for the day's water, unless it isn't included at all
+  if (D || noSea()) { wetGo(wetIn = soon(Promise.allSettled(wet), 45000)); wetIn.then(() => { wetHere = true; if (form && !form.fast) refreshCond(); pendFinish(); }); }
+  loadWind(); loadBait(); loadLandings(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+  return forecast;
+}
+// The chart kept on this phone (sw.js), when it's under a day old: the age up to which a chart that can't be checked is not marked old (tempsLook)
+async function chartSaved() {
+  if (NATIVE || SITE.edition || !('caches' in window)) return null;   // (another site can say no to the day's data, and then a kept copy isn't shown either: its answer comes first there)
+  try {   // (the copy from the last visit first; after a first visit there's only the one saved with the app)
+    const u = new URL('data/app.json', document.baseURI).href, r = await caches.match(u, { cacheName: 'sfc-data', ignoreSearch: true }) || await caches.match(u, { ignoreSearch: true }), j = r && await r.json();
+    const age = j ? Date.now() - Date.parse(j.built) : NaN;
+    return wholeDay(j) && age < 864e5 && age > -36e5 ? j : null;   // (built an hour or more from now: the phone's clock is behind, so its age isn't known)
+  } catch (e) { return null; }
+}
+const chartAsk = early => sea('app', { cache: 'no-cache' }, undefined, early);
+function chartFirst() {   // boot.js asked right after the first paint; if that one got no answer, once more (not when it stopped: that was 30 seconds already)
+  const p = window.sfcChart, ask = early => pullWhole('data/app.json', { cache: 'no-cache' }, early); window.sfcChart = null;
+  return chartAsk(p ? () => ask(p).catch(e => { if (e && e.name === 'AbortError') throw e; return ask(); }) : ask);
+}
+const chartWater = c => JSON.stringify([c.temp15 || c.temp, c.brk, c.chl && c.chl.now, c.chl && c.chl.cbrk]);   // what a plan ranks on
+var ovBack = false;   // Water color was the saved view, and the kept chart has none: back to it with a chart that has
+const noChart = base => { D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else CH = depth = null; };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
+let chartN = 0, chartSeen = 0;   // chartN: each asking has a number, and only the last one asks again; chartSeen: when the newest chart that has come was built (a past day can hold it back)
+async function load({ refresh = false, automatic = false, again = null } = {}) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
+  clearTimeout(dayTimer); dayDue = 0;
+  let forecast, retry = false;
+  const harbors = (automatic || again) && harborsIn ? Promise.resolve(SP) : loadHarbors();
+  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); renderAlerts(); homeHook('ports', b.ports); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
   if (!D) try { renderAlerts(); } catch (e) { console.error(e); }   // a warning saved on the phone leads from the start
-  const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
+  const slow = setTimeout(() => { if (!refresh && !D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
+  const n = ++chartN, ask = again || chartFirst(); let kept = false, mine = false, drew = false, c = null, base = null; ask.catch(() => {});
   try {
-    const [a, b] = await Promise.all([pullWhole('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
-    D = a; SP = b; G = D.grid; creditWater(); copyYears();
-    temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
-    if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-    if (S.port >= SP.ports.length) S.port = 0;
-    keepWaters(); loadBad = false;
-    mapToPort();
-    // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
-    const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
-    $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
-    $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
-    $('#port').value = $('#port2').value = S.port;
-    buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    const wet = [loadCurrents(), loadNow()]; loadTides(); loadForecast(); loadAlerts(); loadCatches(); wetGo(wetIn = soon(Promise.allSettled(wet), 45000)); farAgain(); wetIn.then(() => { wetHere = true; if (form && !form.fast) refreshCond(); pendFinish(); }); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
-    document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (asked for before the harbor was known)
+    let a = again ? null : await chartSaved(); kept = !!a; mine = kept && !D; if (mine) chartAsking = chartDue = true;   // a saved chart shows at once, and the site's newest takes its place when it comes (below)
+    if (!a) try { c = await ask.then(chartFrom); a = c.j; } catch (e) { if (!e.no) throw e; }   // (not included: the person's own things, the charts, tides and warnings go on without it)
+    const b = await harbors;
+    if (!a && !CH) await soon(chartAlone(), 4000);   // (4 seconds at most: a later one is drawn when it comes)
+    if (D) {   // another load got through first: this one's answer counts like any later one
+      let r = null; if (kept) chartCheck(ask, n); else if (c) { try { r = chartNew(c); } catch (e) { console.error(e); } if (!r || r.again) chartLater(n, 0); } return { fresh: !!r && r.fresh };
+    }
+    if (a) {
+      drew = true; base = CH; setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); chlNow = chlAge = null;
+      if (c && c.at) chartOkAt = c.at;
+      if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+    }
+    loadBad = false; lastRefresh = Date.now(); setHarbors(b);
+    labHold = true; try { if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); } finally { labHold = false; labelsSoon(); }   // the labels are placed once, by drawBorder, not after each of these
+    if ($('#home').hidden) water.redraw(); else setTimeout(() => water.redraw());   // under Home the colors can wait until Home itself is up to date
+    drawBorder(); redrawChartReadout();
+    forecast = loadOthers(refresh); if (D) loadPass(); if (!refresh) loadAlerts(); loadStorms();
+    dayStep = 0; document.body.dataset.ready = '1'; homeHook('ready'); if (mfAsked) loadMarine();   // (dayStep: only once it's drawn. mfAsked: asked for before the harbor was known)
+    if (kept) chartCheck(ask, n); else { chartIn(); if (c && c.saved) { chartDue = true; chartLater(n, 0); } }
   } catch (e) {
-    console.error(e); if (document.body.dataset.ready === '1') return;   // another try got through meanwhile
+    console.error(e); if (mine && (drew || !D)) chartAsking = chartDue = false; if (mine && document.body.dataset.ready !== '1') { clearTimeout(slow); noChart(drew ? base : CH); return load({ refresh, automatic, again: ask }); }
+    chartIn(); if (drew) noChart(base);   // (a chart that couldn't be drawn is no chart: the site is asked again below)
+    else if (document.body.dataset.ready === '1' && (D || noSea())) return;   // another try got through meanwhile (without a chart and without a no, the app goes on asking)
+    retry = !D && !noSea();
     loadBad = true; wetGo();
+    if (!CH) chartAlone();
+    // The harbor list and the chart can arrive in either order. Neither holds up the warning.
+    harbors.then(b => {
+      if (D || othersIn) return;
+      setHarbors(b); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); planFormUI(); computeRange(); apply(); drawBorder(); redrawChartReadout(); loadOthers(false);
+      homeHook('ready');
+    }).catch(err => console.warn('spots.json', err));
+    if (automatic) return;   // keep the current screen and the independent warning checks
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
-    homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
-  } finally { clearTimeout(slow); }
+    homeHook('ready'); if (!refresh) loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
+  } finally {
+    clearTimeout(slow);
+    if (retry) {
+      dayDue = Date.now() + dayDelays[Math.min(dayStep++, dayDelays.length - 1)];
+      retryDay();
+    }
+  }
   if (NATIVE) mirrorHome();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
+  return { fresh: !!c && !c.saved, forecast: refresh ? await forecast : undefined };
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
-async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
-  if (!D) { await load(); return { fresh: !!D, ok: !!D }; }   // v0.18.4: the first load failed: try it again (this used to answer "Up to date")
-  lastRefresh = Date.now(); let fresh = false, ok = true;
+const dayOpen = () => !!dayLoop || (dayIdx != null && dayIdx !== PASS_K) || !!playT || (!!curSel && curSel.k === 'past' && curShown() !== 'off') || [...dayAsks].some(at => Date.now() - at.t < 15000);   // a past day is on the map, or was just tapped and its file is on the way (15 seconds at the most)
+function chartAsked(also) { if (!chartAsking && !also) return; chartAsking = false; dayUI(); spotsNote(); renderHeads(); homeHook('draw'); }   // from now on a line may say it couldn't be checked
+// The phone's copy answered, or nothing did: asked again after half a minute and after two more, unless something else has asked meanwhile. (Then the half-hour check goes on.)
+function chartLater(n, tries) {
+  if (tries < 2) setTimeout(() => { if (chartN === n) { const m = ++chartN; chartCheck(chartAsk(), m, tries + 1); } }, tries ? 120000 : 30000);
+}
+async function chartCheck(ask, n, tries = 0) {   // the saved chart is up: now the site's answer
+  const quit = setTimeout(chartAsked, 15000);   // (an answer that stops halfway is no answer)
   try {
-    const r = await fetch('data/app.json', { cache: 'no-cache' });
-    if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
-    const a = await chartFrom(r);
-    if (a && D && a.built !== D.built) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); depth = sampler(unpack(D.depth), 1, -1);
-      chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-      buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
-      { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+    const c = await ask.then(chartFrom); clearTimeout(quit); chartIn(); if (c.saved || Date.parse(c.j.built) < Date.parse(D.built)) chartLater(n, tries);   // (older than the one that's up: ask again too)
+    if (c.j.built !== D.built) { chartHeld = true; const at = Date.parse(c.j.built); if (at > Date.parse(D.built)) { chartDue = true; chartSeen = Math.max(chartSeen, at); } while (at > Date.parse(D.built) && dayOpen() && (document.body.dataset.sec || 'map') === 'map') await new Promise(ok => setTimeout(ok, 1000)); }   // a past day someone picked meanwhile stays until they're back on the latest, or leave the map: Home, Plan and the Log book go by the newest
+    chartNew(c);
+  } catch (e) { if (!e.no) chartLater(n, tries); /* no signal: the saved one stays */ }
+  clearTimeout(quit); chartHeld = false; chartAsked(true); chartIn();
+}
+async function refreshData(all) {   // all: Refresh, which asks for the forecasts and tides itself
+  const warnings = all && loadAlerts(true);
+  if (!D) {   // v0.18.4: the first load failed: try it again (this used to answer "Up to date"). Only the site's own answer counts, not the chart kept on the phone
+    const auto = dayRetry, t0 = auto ? dayRetryAt : Date.now(), { forecast: own } = await (auto || load({ refresh: !!all })) || {};
+    while (D && chartAsking && !chartHeld) await nap(200);
+    const forecast = all && (auto || !own) ? await loadForecast(true) : own, fresh = !!D && chartOkAt >= t0;   // (the retry nobody asked for doesn't wait for its forecast, and an opening that got through first has its own; a request still out is shared)
+    return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
+  }
+  const forecast = all && loadForecast(true);
+  lastRefresh = Date.now(); const n = ++chartN, { fresh, ok, again } = await chartAsk().then(chartFrom).then(chartNew).catch(e => ({ fresh: false, ok: !!e.no, again: !e.no }));   // (offline: keep what we have)
+  if (again) chartLater(n, 0);   // (this asking took the place of one that would have tried again)
+  if (!chartHeld) chartAsked();
+  await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
+  return { fresh, ok, warnings: await warnings, forecast: await forecast };
+}
+function daysDrop() { stopDayLoop(); if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; buildNo++; if (curSel && curSel.k === 'past') curSel = null; }   // a new build: back to today, history reloads on demand
+function shelfAgain() { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+function chartDraw(a, keepPass) {
+  setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D));
+  chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); if (ovBack && S.ov === 'temp') S.ov = 'chl'; ovBack = false; } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+  if (keepPass && passNow()) {
+    NOWD = { temp, brk: D.brk, iso: D.iso };
+    dayIdx = PASS_K; temp = PASS.f; D.brk = []; D.iso = []; creditWater();
+  }
+  labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); } finally { labHold = false; labelsSoon(); }   // (the labels once, as in load)
+}
+function chartNew(c) {   // the site's answer (or the saved copy the phone gave for it) takes the place of the chart that's up. again: ask once more in a while
+  const a = c.j, ok = !c.saved, was = D, fresh = a.built !== was.built;   // not ok: the offline copy answered (no signal, or too slow): don't call it up to date
+  if (Date.parse(a.built) < Date.parse(was.built)) return { fresh: false, ok, again: true };   // (older than the one that's up: a server of the content network that is minutes behind. A newer one always goes up, also when it was asked for before the one that's up)
+  const okWas = chartOkAt, dueWas = chartDue, ovWas = S.ov, backWas = ovBack; if (c.at) { chartOkAt = Math.max(chartOkAt, c.at); chartDue = Date.parse(a.built) < chartSeen; }
+  if (fresh) {
+    if (NOWD) { D.brk = NOWD.brk; D.iso = NOWD.iso; }   // (a past day on the map lends D its breaks)
+    const keepPass = dayIdx === PASS_K, hour = curSel; daysDrop(); const n = waterN; if (chartWater(a) !== chartWater(was)) waterN++;
+    try { chartDraw(a, keepPass); } catch (e) { chartOkAt = okWas; chartDue = dueWas; waterN = n; S.ov = ovWas; ovBack = backWas; daysDrop(); chartDraw(was, keepPass); shelfAgain(); dayUI(); throw e; }   // it couldn't be drawn: the one that was up stays
+    shelfAgain();
+    if (keepPass && dayIdx !== PASS_K) passGone();
+    else if (keepPass && hour && hour.k === 'past') {
+      const pick = dayPick;
+      loadPast().then(() => {
+        if (pick !== dayPick || dayIdx !== PASS_K || curSel || !curHours(laDay(new Date(hour.t))).includes(hour.t)) return;
+        curSel = hour; apply(); hud(); refreshTappedCurrent(); shelfUI();
+      });
     }
-    loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
-  } catch (e) { ok = false; /* offline: keep what we have */ }
-  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
-  return { fresh, ok };
+    if (rdArgs && !$('#readout').hidden) { const [ll, spot, b] = rdArgs; showReadout(ll, spot, b && (D.buoys.find(y => y.id === b.id) || b)); }   // an open spot card answers for the chart that's up
+    if (!$('#p-log').hidden) renderSpotMatch(); for (const f of waterSubs) try { f(); } catch (e) { console.error(e); }
+    refreshPlanWarnings();   // a plan says it was ranked on the water before
+    if (form && !form.saving) refreshCond(); if (early.length) { readAgain(); setTimeout(readAgain, 15000); }   // (and once more, for a form that was being saved just now)
+  }
+  loadBad = false; dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
+  return { fresh, ok, again: !ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
 // Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
 let refreshing = null;
 const NOW_MS = 5 * 6e4;   // what "checked just now" may be old
 function refreshAll() {
-  if (refreshing) return refreshing;
+  if (refreshing) {   // still at it: only the weather requests that haven't answered are looked at again, and one that has been out over 15 seconds is sent again
+    const key = forecastKey(SP.ports[S.port]);
+    if (weatherRequests.has('alerts')) loadAlerts(true); if (key && weatherRequests.has(key)) loadForecast(true); if (portZones().some(z => weatherRequests.has('mf.' + z))) loadMarine();
+    return refreshing;
+  }
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
   const run = async again => {   // again: once more, when the phone slept before the last answer came
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
-    toast('Refreshing…', 0); const t0 = Date.now();
-    const [{ fresh, ok }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
+    toast('Refreshing…', 0); passWhy = ''; const t0 = Date.now();
+    const [{ fresh, ok, warnings, forecast }, newApp] = await Promise.all([refreshData(true), swCheck(), loadMarine(true), loadLive(true), loadTides()]);
     if (Date.now() - t0 > NOW_MS && !again) return run(true);   // hours can lie between the first answer and this one: asked for again, so "just now" is true
-    if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
+    if (noSea()) { toast(`${noSea()}. No newer ocean data was loaded.`, 6000); fbFlush(); tidePrefetch(); crewPoll(true); return; }
+    if (!ok) { toast(`${passWhy ? `${passWhy} ` : ''}Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.`, 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
-    // (loadAlerts, loadForecast and loadWind keep what they had when they fail, so each records when it last got through)
+    // A shared check can have started before the tap. Only count the answers this Refresh received.
     const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? wkd(+bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     const since = Math.max(t0, Date.now() - NOW_MS);   // (and asleep twice, only what has just come)
-    (alertsAt >= since && !alertsFailed ? did : miss).push('warnings'); ((SP.ports[S.port]?.mx ? wxAsForecast(harborPoint(3)) && windOkAt : fcOkAt) >= since ? did : miss).push('forecasts'); (windOkAt >= since ? did : miss).push('wind');
+    (warnings && alertsCurrent(Date.now()) && under(alertsAt, NOW_MS) && !watersLost() ? did : miss).push('warnings');
+    const home = SP.ports[S.port];
+    ((home?.mx ? wxAsForecast(harborPoint(3)) && windOkAt >= since : forecast && fcTried === forecastKey(home) && fcOkAt >= since) ? did : miss).push('forecasts');
+    (windOkAt >= since ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
-    toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
+    toast(`${passWhy ? `${passWhy} ` : ''}${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);
   };
   refreshing = run().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
@@ -12346,10 +15159,22 @@ $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 let hourWas = '', hourDay = '';
 function hourTurn() {
   if (wxTurn()) wxUI();
-  const now = Date.now(), old = NOW ? NOW.stations.reduce((n, s) => n + ['windT', 'waveT', 'waterT'].filter(k => s[k] && obsAgeH(s[k]) > 12).length, 0) : 0, gone = LIVE.filter(o => now - o.t > OBS_OLD_MS).length;
-  const sig = [Math.floor(now / 36e5), old, gone].join(' '), day = laDay(new Date(now)); if (sig === hourWas) return; hourWas = sig;
+  // One field can expire just as a future reading comes into range. Remember
+  // which readings are usable, not just how many, across a sleep or clock change.
+  const now = Date.now(), day = laDay(new Date(now));
+  const stations = NOW ? NOW.stations.map(s =>
+    (obsAgeH(s.windT) <= 12 ? 1 : 0) + (obsAgeH(s.waveT) <= 12 ? 2 : 0) + (obsAgeH(s.waterT) <= 12 ? 4 : 0)
+  ).join('') : '';
+  const live = LIVE.map(o => liveOk(o) ? '1' : '0').join('');
+  const sig = [Math.floor(now / 36e5), displayedRequest, stations, liveAt, live].join(' ');
+  if (sig !== hourWas || fcClockDue(now)) {
+    const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`);
+    if (f) renderForecast(f, fcStale || nwsPaused());
+  }
+  if (sig === hourWas) return;
+  hourWas = sig;
   renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
-  const p = harborPoint(3), f = p && fcSaved(`fc.${p.lat},${p.lng}`); if (f) renderForecast(f, fcStale); if (mfAsked) renderMarine();
+  if (mfAsked) renderMarine();
   if (day === hourDay) return; hourDay = day;
   if (!$('#p-today').hidden) renderBoat();
   if (tideDue()) loadTides();
@@ -12358,8 +15183,15 @@ let displayedRadar = '';
 function refreshRadarAge() {
   if (document.hidden) return;
   hourTurn();
+  // Baja drift changes between frames and expires independently of the radar.
+  // Keep the row buttons in place when the displayed readings have not changed.
+  if (BC || (!D && C)) {
+    for (const [s, text] of spotCurrents) {
+      if (spotCurrent(s) !== text) { renderSpots(); break; }
+    }
+  }
   if (!D) { if (loadBad || alertsAsked) { stormsExpire(); renderAlerts(); } return; }   // the warnings still start and end
-  curTick();
+  curTick(); passCheck();
   const signature = radarSignature() + (curSel ? curSel.t : '');
   if (signature !== displayedRadar) {
     displayedRadar = signature;
@@ -12370,10 +15202,12 @@ function refreshRadarAge() {
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
   if (stormsExpire()) renderAlerts();
-  if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); }   // midnight: an open row of days starts from the new day
+  if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); if (dayIdx === PASS_K) { apply(); paintStamp(); rdFresh(); } }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now()),a.onset>Date.now()+60e3]);   // (the last: a warning that has started stops saying "from")
-  const state = JSON.stringify(change);
+  // A manual check can succeed between age ticks, just before the phone sleeps.
+  // Repaint on wake even if the previous tick also saw an unchecked feed.
+  const state = JSON.stringify([alertSignal, checkedSignal, alertsAt, alertApplied, warnUnchecked(), change]);
   if (state!==displayedAlertState) {
     displayedAlertState=state;
     renderAlerts();
@@ -12381,27 +15215,41 @@ function refreshRadarAge() {
   }
 }
 let displayedAlertState = '', displayedLook = '', shelfDay = laDay(new Date());
-for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshRadarAge());
+window.addEventListener('offline', () => {
+  alertSignal++;
+  clearTimeout(askTimer);
+  refreshRadarAge();
+});
+window.addEventListener('online', refreshRadarAge);
 // still no chart: warnings at least, when the signal or the app comes back. One at a time: a check that failed is tried again 5 seconds after it went out, one with no answer after 15
 let askTimer = 0;
 function askAgain() {
-  clearTimeout(askTimer); if (D || !alertsAsked || document.visibilityState !== 'visible') return;
-  const open = alertsBusy || alertsFailed, wait = alertsAsked + (alertsBusy ? 15e3 : alertsFailed ? 5e3 : 60e3) - Date.now();
-  if (wait <= 0) loadAlerts(); else if (open) askTimer = setTimeout(askAgain, wait);
+  clearTimeout(askTimer);
+  if (document.visibilityState !== 'visible') return;
+  if (alertRetryAt) { retryAlerts(); return; }
+  if (!alertsAsked) return;
+  // One timer per reconnect, even if the chart has not loaded yet.
+  const reconnect = checkedSignal !== alertSignal;
+  if ((D && !reconnect) || (reconnect && navigator.onLine === false)) return;
+  const delay = reconnect ? 60e3 : alertsBusy ? 15e3 : alertsFailed ? 5e3 : 60e3;
+  const wait = alertsAsked + delay - Date.now();
+  if (wait <= 0 || wait > delay) loadAlerts();
+  else if (reconnect || alertsBusy || alertsFailed) askTimer = setTimeout(askAgain, wait);
 }
 window.addEventListener('online', askAgain); document.addEventListener('visibilitychange', askAgain);
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
-setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && !under(lastRefresh, 20 * 60000)) refreshData(); });
+const refreshSoon = () => { if (document.visibilityState !== 'visible') return; if (D) refreshData(); else if (noSea()) { lastRefresh = Date.now(); loadStorms(); } };   // (without the day's data storms are still warnings: they are read again all the same)
+setInterval(refreshSoon, 30 * 60000);
+document.addEventListener('visibilitychange', () => { if (!under(lastRefresh, 20 * 60000)) refreshSoon(); });
 tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.
 // Out past the signal, a message waits on the phone and sends itself when there's a connection again.
 const FB_URL = 'https://api.web3forms.com/submit';
 const FB_KINDS = { bug: 'Something’s wrong', idea: 'Idea', fish: 'Fishing tip or missing spot', like: 'I like it' };
-let fbKind = null, fbFlushing = false;
+let fbKind = null, fbFlushing = false, fbSession = 0, fbReset = 0, fbAttempt = 0;
 function fbDevice() {
   const ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
   const dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || touchMac ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux|CrOS/.test(ua) ? 'Linux' : 'other';
@@ -12424,11 +15272,19 @@ function fbInfo() {
     + (waiting ? `<br>${waiting} earlier message${waiting > 1 ? 's are' : ' is'} waiting for a connection.` : '');
 }
 function fbOpen() {
+  fbSession++;
   fbKind = null; $$('#fbKind button').forEach(b => b.classList.remove('on'));
   $('#fbText').value = (store.get('fbDraft', null) || {}).text || ''; $('#fbWho').value = store.get('fbWho', '');
   $('#fbSend').disabled = false; fbInfo(); $('#fbForm').hidden = false;
 }
-function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').value = ''; } $('#fbForm').hidden = true; $('#fbSend').disabled = false; }
+function fbClose(sent) {
+  if (sent) {
+    // A second window may already have started another note.
+    if (store.get('fbDraft', null)?.text === $('#fbText').value) store.set('fbDraft', null);
+    $('#fbText').value = '';
+  }
+  $('#fbForm').hidden = true; $('#fbSend').disabled = false;
+}
 async function fbPost(item) {
   if (navigator.onLine === false) return 'offline';
   const { id, ...fields } = item, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
@@ -12437,20 +15293,57 @@ async function fbPost(item) {
   try {
     const r = await fetch(FB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
     const j = await r.json().catch(() => ({}));
-    return r.ok && j.success !== false ? 'sent' : 'failed';
+    return r.ok && j?.success === true ? 'sent' : 'failed';
   } catch (e) { return navigator.onLine === false ? 'offline' : 'failed'; } finally { clearTimeout(t); }
+}
+// An earlier send may finish after the form closes and a new action offers Undo.
+function fbNotice(message, ms) {
+  if (!actionNotice()) toast(message, ms);
 }
 async function fbFlush() {   // send messages saved while offline
   if (fbFlushing || !CFG.feedbackKey || navigator.onLine === false || !store.get('fbQueue', []).length) return;
   fbFlushing = true; const sent = new Set();
   for (const it of store.get('fbQueue', [])) if (await fbPost(it) === 'sent') sent.add(it.id);
   const left = store.get('fbQueue', []).filter(it => !sent.has(it.id)); store.set('fbQueue', left.length ? left : null); fbFlushing = false;
-  if (sent.size) toast(`Sent ${sent.size} saved feedback message${sent.size > 1 ? 's' : ''}. Thanks!`);
+  if (sent.size) fbNotice(`Sent ${sent.size} saved feedback message${sent.size > 1 ? 's' : ''}. Thanks!`);
+}
+// Storage refused the message. Keep its text on this page even if a newer
+// draft is open. Never turn the copy into another submission.
+function fbFailed(raw, from, choice, attempt) {
+  const warning = 'Couldn’t send or save this message. Copy it before closing.';
+  let panel = [...$$('#fbForm .fbFailed')].find(el => el.matchesDraft(raw, from, choice));
+  if (!panel) {
+    const box = document.createElement('div'), label = document.createElement('label');
+    box.matchesDraft = (note, who, kind) => note === raw && who === from && kind === choice;
+    box.className = 'fbFailed'; box.setAttribute('role', 'alert');
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'x'; close.textContent = '×';
+    close.setAttribute('aria-label', 'Close'); close.onclick = () => fbDismiss(box);
+    const copy = document.createElement('textarea');
+    copy.className = 'txt'; copy.rows = 3; copy.readOnly = true; copy.value = raw;
+    label.className = 'lf-full'; label.append(warning, copy); box.append(close, label);
+    $('#fbForm .lf-body').prepend(box); panel = box;
+  }
+  panel.attempt = Math.max(attempt, panel.attempt || 0);
+  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.h; }
+}
+function fbDismiss(panel) {
+  // Only dismiss the warning for this exact attempt, never a newer action.
+  if (panel.notice && panel.notice === toast.h) { clearTimeout(toast.h); $('#toast').hidden = true; }
+  panel.remove();
 }
 async function fbSend() {
-  const text = $('#fbText').value.trim();
+  // A late reply owns only the draft that was sent, never a reopened form or a later edit.
+  const session = fbSession, reset = fbReset, raw = $('#fbText').value, from = $('#fbWho').value, choice = fbKind;
+  const text = raw.trim();
+  function finish(saved) {
+    if (reset !== fbReset) return;
+    if (session !== fbSession) return;
+    $('#fbSend').disabled = false;
+    if (saved && raw === $('#fbText').value && from === $('#fbWho').value && choice === fbKind) fbClose(true);
+  }
   if (!text) { toast('Type a few words first'); return; }
-  const who = $('#fbWho').value.trim(); store.set('fbWho', who || null);
+  const who = from.trim(); store.set('fbWho', who || null);
   const kind = FB_KINDS[fbKind] || 'Feedback';
   const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext(), written: new Date().toISOString() };
   if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
@@ -12459,16 +15352,29 @@ async function fbSend() {
       if (NATIVE) { if (!await SFCN.share({ title: 'Saltwater Dashboard feedback', text: msg })) return; }
       else if (navigator.share) await navigator.share({ title: 'Saltwater Dashboard feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
-      fbClose(true);
+      finish(true);
     } catch (e) { /* share menu closed without sending: keep the message */ }
     return;
   }
   $('#fbSend').disabled = true;
+  const attempt = ++fbAttempt;
   const r = await fbPost(item);
-  if (r === 'sent') toast('Thanks! Sent to the developer. 🎣', 4000);
-  else { const q = store.get('fbQueue', []); q.push(item); store.set('fbQueue', q.slice(-20));
-    toast(r === 'offline' ? 'No signal, so it’s saved. It sends by itself when you’re back in range.' : 'Couldn’t send right now, so it’s saved. It retries by itself.', 6000); }
-  fbClose(true);
+  if (reset !== fbReset) return;
+  if (r !== 'sent') {
+    const q = store.get('fbQueue', []);
+    if (!Array.isArray(q) || !store.set('fbQueue', [...q, item])) {
+      finish(false);
+      fbFailed(raw, from, choice, attempt);
+      return;
+    }
+  }
+  for (const panel of $$('#fbForm .fbFailed')) {
+    if (panel.attempt < attempt && panel.matchesDraft(raw, from, choice)) fbDismiss(panel);
+  }
+  if (attempt !== fbAttempt) { finish(true); return; }
+  if (r === 'sent') fbNotice('Thanks! Sent to the developer. 🎣', 4000);
+  else fbNotice(r === 'offline' ? 'No signal, so it’s saved. It sends by itself when you’re back in range.' : 'Couldn’t send right now, so it’s saved. It retries by itself.', 6000);
+  finish(true);
 }
 $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 
@@ -12477,20 +15383,20 @@ function setOpen() {
   $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
   $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
-  const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true'); optShow(false);
+  const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true'); optShow(false); drawTop();
 }
 function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); homeHook('setClosed'); }
 $('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };
 $('#setClose').onclick = setClose;
 $$('[data-set]').forEach(b => b.onclick = () => { sheet(false); setOpen(); });
-$('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { if (lastPlan || planStatus === 'Working it out…') planRun(); if (navTo) navHud(); } });
+$('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { speedPlan(); if (navTo) navHud(); } });
 $('#setDash').onchange = e => { S.navDash = e.target.checked; save(); if (navTo) navHud(); };
 // A button whose card opens over Settings (spec: Tester fixes 2; Kyle, Dec 15): the Settings page stays under it, and closing the card or Back returns to it
 // (pages.js). The old card, with the page off, closes first as before.
 const setStay = () => { if (!(window.sfcSetUp && window.sfcSetUp())) setClose(); };
 $('#setLoc').onclick = () => { setStay(); locHelp(''); };
 $('#setBackup').onclick = () => { setStay(); backupAll(); };
-$('#setRestore').onclick = () => { setStay(); pickFile('.json,application/json', restoreFile); };
+$('#setRestore').onclick = () => { setStay(); pickFile('.json,application/json', f => restoreFile(f)); };
 $('#setNews').onclick = () => { setStay(); newsShow(); };
 // ---------- 📏 How accurate is Saltwater Dashboard? (v0.24.0) ----------
 // Every 3 hours tools/accuracy_log.py (accuracy.yml) opens the live app, saves what it shows (the temperature map at the buoys,
@@ -12542,7 +15448,7 @@ $('#accClose').onclick = () => { $('#accCard').hidden = true; };
 $('#setCard [data-fb]').onclick = () => { setStay(); fbOpen(); };   // (the feedback form opens under Settings otherwise)
 $('#setMe').addEventListener('change', e => crewRename(e.target.value));
 $('#fbClose').onclick = () => fbClose(false);
-$('#fbSend').onclick = fbSend;
+$('#fbSend').onclick = () => holdUpdate(fbSend);
 $('#fbText').oninput = () => store.set('fbDraft', { text: $('#fbText').value });
 $$('#fbKind button').forEach(b => b.onclick = () => { fbKind = fbKind === b.dataset.k ? null : b.dataset.k; $$('#fbKind button').forEach(x => x.classList.toggle('on', x.dataset.k === fbKind)); });
 window.addEventListener('online', () => setTimeout(fbFlush, 3000));
@@ -12554,6 +15460,9 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
   document.documentElement.classList.add('native');
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
 }
+if (SITE.backupNote) $('#backupNote').textContent = SITE.backupNote;
+if (SITE.edition) $$('[data-other]').forEach(el => { el.textContent = el.dataset.other; });   // where another site keeps things differs, so the words do
+for (const k of ['privacy', 'terms']) if (SITE[k]) for (const a of $$(`a[href="${k}.html"]`)) a.setAttribute('href', SITE[k]);
 copyYears();
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(true), 2500); setTimeout(() => checkPushLink(), 1200);
 if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
@@ -12561,36 +15470,235 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
   else liveStop(Date.now() - liveShare.until >= LIVE_GONE);   // it ended while the app was closed: the last position comes down now, unless it's long gone
 }
 liveUI();
-if (navTo) setTimeout(() => { homeHook('show', 'map'); startNav(L.latLng(navTo.lat, navTo.lon), navTo.name, navHid()); }, 900);   // keep navigating after the app reopens
+if (navTo) { const was = navTo; if (was.soft || !navFromOk(was.from)) { delete was.from; delete was.soft; was.again = true; }   // (no start worth keeping: the line begins where the boat is now, and says so)
+  setTimeout(() => { if (navTo !== was) return; homeHook('show', 'map'); startNav(L.latLng(was.lat, was.lon), was.name, navHid(), false, was); }, 900); }   // keep navigating after the app reopens, unless another course was picked meanwhile
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
-  plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
+driftOn();
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() { return bkMax; }, set bkMax(n) { bkMax = n; }, net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+  landDist, plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: full => crewPoll(full), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHits, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
+  get STORMS() { return STORMS; }, loadStorms, stormHits, tides: { get data() { return tideData; }, events: tideEvents, boat: renderBoat }, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { planStart, planReturn, enablePrint: () => { CFG.printTrip = true; }, paper: planPaper, pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), noHalibut, zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep, rough: c.roughFt })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), send: (i, body) => crewSend(crews.find(c => c.i === i), body), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, season: (name, iso) => seasonIssue(name, new Date(iso)), fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
+// Optional daily absolute dynamic topography, drawn independently of temperatures.
+function initSeaHeight() {
+  const control = $('#seaOpt'), button = $('#seaOpt button'), note = $('#seaNote');
+  const layer = L.layerGroup(), credit = 'Generated using E.U. Copernicus Marine Service Information';
+  let enabled = false, loading = false, unavailable = false, latest = null, grid = null, geometry = null;
+  control.hidden = false;
+  function valid(j) {
+    const shape = { both: [21.9375,-120.5625,94,101], main: [30.3125,-120.5625,39,34],
+      baja: [21.9375,-118.6875,79,81] }[j?.region];
+    return j?.v === 1 && Array.isArray(shape) && j.credit === credit && j.res === .125 &&
+      shape.every((n,i) => n === [j.lat0, j.lon0, j.nx, j.ny][i]) &&
+      typeof j.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(j.day) && dayFrom(j.day,0) === j.day &&
+      j.day <= new Date().toISOString().slice(0,10) && Array.isArray(j.mm) && j.mm.length === j.nx*j.ny &&
+      j.mm.some(Number.isFinite) && j.mm.every(n => n == null || (Number.isInteger(n) && Math.abs(n) <= 1500));
+  }
+  function retain(j) {
+    if (!valid(j)) return false;
+    if (!latest || latest.day <= j.day) {
+      let prior = null;
+      if (valid(j.prior) && j.prior.region === j.region && j.prior.day < j.day) prior = j.prior;
+      for (const other of [latest, latest?.prior]) {
+        if (other && other.region === j.region && other.day < j.day && (!prior || prior.day < other.day))
+          prior = other;
+      }
+      latest = {...j, prior:prior && {...prior, prior:null}};
+    }
+    return true;
+  }
+  async function request() {
+    loading = true; unavailable = false;
+    try { if (!latest) retain(JSON.parse(localStorage.getItem('sfc.seaHeight'))); } catch {}
+    draw();
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const r = await fetch('data/sea-height.json', { cache: 'no-cache', signal: ctl.signal });
+      if (!r.ok || !retain(await r.json())) throw new Error('height unavailable');
+      try { localStorage.setItem('sfc.seaHeight', JSON.stringify(latest)); } catch {}
+    } catch { unavailable = true; }
+    finally { clearTimeout(timer); loading = false; draw(); }
+  }
+  // Mark entire cells within 15 nm of any coastline segment. The cell center
+  // can be another 5.31 nm away from a corner. Use the smallest longitude
+  // distance in this area so the exclusion is conservative at every latitude.
+  function offshore(g) {
+    const blocked = new Uint8Array(g.mm.length), step = g.res, pad = 21;
+    function exclude(ring) {
+      for (let k=0; k<ring.length; k++) {
+        const [x,y] = ring[k], [u,v] = ring[(k+1)%ring.length];
+        const left = Math.max(0, Math.floor((Math.min(x,u)-g.lon0-.5)/step));
+        const right = Math.min(g.nx-2, Math.ceil((Math.max(x,u)-g.lon0+.5)/step));
+        const bottom = Math.max(0, Math.floor((Math.min(y,v)-g.lat0-.4)/step));
+        const top = Math.min(g.ny-2, Math.ceil((Math.max(y,v)-g.lat0+.4)/step));
+        const dx=(u-x)*49, dy=(v-y)*60;
+        for (let j=bottom; j<=top; j++) for (let i=left; i<=right; i++) {
+          const a=(g.lon0+(i+.5)*step-x)*49, b=(g.lat0+(j+.5)*step-y)*60;
+          const t=Math.max(0,Math.min(1,(a*dx+b*dy)/(dx*dx+dy*dy || 1)));
+          const distance=(a-t*dx)**2+(b-t*dy)**2, index=j*g.nx+i;
+          if (distance <= pad*pad) blocked[index]=1;
+          else if (distance <= 24*24 && !blocked[index]) blocked[index]=2;
+        }
+      }
+    }
+    exclude(CH.land);
+    for (const r of CH.rings || []) exclude(r);
+    for (const {r} of BT?.rings || []) exclude(r);
+    return blocked;
+  }
+  // Interpolate each segment in its own cell. Join tangents only where
+  // exactly two edges of the same height meet. Preserve gaps and saddles.
+  function heightCurve(edges) {
+    const links=new Map();
+    const key=(level,[y,x])=>level+'/'+y.toFixed(8)+'/'+x.toFixed(8);
+    for(const {level,pair:[a,b],near} of edges) {
+      for(const [p,q] of [[a,b],[b,a]]) {
+        const id=key(level,p);
+        if(!links.has(id)) links.set(id,[]);
+        links.get(id).push({q,near});
+      }
+    }
+    function control(p,q,level) {
+      const ends=links.get(key(level,p));
+      if(ends.length!==2) return p;
+      const r=ends.find(e=>e.q!==q)?.q;
+      if(!r) return p;
+      const dx=q[0]-r[0], dy=q[1]-r[1];
+      // Each control lies within 0.04 degrees (< 2.41 nm) of the
+      // original line. Inside the 24 nm coastal buffer use < 0.37 nm.
+      // A cubic stays in its controls' convex hull, as do our chords.
+      const limit=ends.some(e=>e.near) ? .006 : .04;
+      const scale=Math.min(1/6,limit/(Math.hypot(dx,dy)||1));
+      return [p[0]+dx*scale,p[1]+dy*scale];
+    }
+    return edges.map(({level,pair:[a,b]})=>{
+      const c=control(a,b,level), d=control(b,a,level);
+      if(c===a && d===b) return [a,b];
+      const points=[a];
+      for(let i=1;i<8;i++) {
+        const t=i/8, u=1-t;
+        points.push(a.map((v,k)=>u*u*u*v+3*u*u*t*c[k]+3*u*t*t*d[k]+t*t*t*b[k]));
+      }
+      points.push(b);
+      return points;
+    });
+  }
+  if (window.sfcT) window.sfcT.heightCurve=heightCurve;
+  function contours(g) {
+    const blocked = offshore(g), lines = [], centers = [], n = g.nx;
+    const at = (i,j) => [g.lat0+j*g.res, g.lon0+i*g.res];
+    for (let j=0; j<g.ny-1; j++) for (let i=0; i<n-1; i++) {
+      const k=j*n+i, [lat,lon]=at(i+.5,j+.5);
+      if (blocked[k]===1 || onLand(lat,lon)) continue;
+      if (!inChartGrid(lat,lon) && (!BT?.rings?.length || lat<BT.lat0 || lat>BT.top || lon<BT.lon0 || lon>BT.east ||
+          BT.rings.some(({r,bb}) => lat>=bb[0] && lat<=bb[1] && lon>=bb[2] && lon<=bb[3] && ringLL(r,lat,lon)))) continue;
+      const z=[k,k+1,k+n+1,k+n].map(m => g.mm[m]);
+      if (!z.every(Number.isFinite)) continue;
+      const corners=[at(i,j), at(i+1,j), at(i+1,j+1), at(i,j+1)];
+      // March a 5 cm contour through a cell. Leave ambiguous saddle cells
+      // open instead of guessing how two water masses connect.
+      for (let level=Math.ceil(Math.min(...z)/50)*50; level<Math.max(...z); level+=50) {
+        const pair=[];
+        for (let a=0; a<4; a++) {
+          const b=(a+1)%4;
+          if ((z[a]>level) === (z[b]>level)) continue;
+          const t=(level-z[a])/(z[b]-z[a]);
+          pair.push(corners[a].map((x,m) => x+t*(corners[b][m]-x)));
+        }
+        if (pair.length===2) lines.push({level,pair,near:blocked[k]===2});
+      }
+      if (i<2 || j<2 || i>=n-2 || j>=g.ny-2) continue;
+      const near=[-n-1,-n,-n+1,-1,1,n-1,n,n+1].map(o=>g.mm[k+o]);
+      if (!near.every(Number.isFinite)) continue;
+      const high=near.every(v=>v<=z[0]), low=near.every(v=>v>=z[0]);
+      if (high===low) continue;
+      const prominence = Math.max(...near.map(v=>Math.abs(v-z[0])));
+      if (prominence>=10) centers.push({point:corners[0], high, prominence});
+    }
+    return {lines:heightCurve(lines), centers:centers.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
+  }
+  function draw() {
+    layer.clearLayers();
+    labelsSoon();
+    // The Go To panel can replace the entire key. Keep the date with the contours.
+    note.hidden = !enabled || !$('#views').getClientRects().length;
+    if (note.hidden) return;
+    const today = laDay(new Date());
+    const visible = [latest,latest?.prior].find(g => g && g.day <= today);
+    if (visible !== grid) { grid = visible; geometry = null; }
+    const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
+    const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
+    note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
+    const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height not available. No saved map.') :
+      age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
+      age<0 ? 'Sea height hidden · Check the phone date.' :
+      badArea ? 'Sea height · '+date+' · No readings for this area.' :
+      'Sea height · '+date+(age>4?' · OLD · '+age+' days':' · offshore eddies')+(unavailable?' · saved':'');
+    note.replaceChildren();
+    const label = document.createElement('b'); label.textContent = text; note.append(label);
+    if (!grid || !CH || badArea || age<0 || age>7) return;
+    const by = document.createElement('small'); by.textContent = credit; note.append(by);
+    if (!geometry || geometry.coast!==CH || geometry.south!==BT) geometry=contours(grid);
+    if (!map.hasLayer(layer)) layer.addTo(map);
+    for (const [color, weight] of [['#fff',4],['#152b40',1.6]]) {
+      L.polyline(geometry.lines,{pane:'lines',className:'seaContour',color,weight,interactive:false,
+        smoothFactor:0,opacity:.96}).addTo(layer);
+    }
+    const used=[];
+    for (const c of geometry.centers) {
+      if (!map.getBounds().contains(c.point)) continue;
+      const pos=map.latLngToContainerPoint(c.point);
+      if (used.some(p=>p.distanceTo(pos)<80)) continue;
+      const word=c.high?'High':'Low', turn=c.high?'clockwise':'counterclockwise';
+      const icon=L.divIcon({className:'seaTurn '+(c.high?'high':'low'),iconSize:[62,34],
+        html:'<b aria-label="'+word+', '+turn+'">'+word+'</b>'});
+      L.marker(c.point,{pane:'lines',icon,keyboard:false,interactive:false}).addTo(layer);
+      used.push(pos);
+    }
+  }
+  button.onclick = () => {
+    enabled = !enabled;
+    button.classList.toggle('on',enabled);
+    button.setAttribute('aria-pressed',String(enabled));
+    button.querySelector('small').textContent = enabled?'On':'Off';
+    if (enabled && !loading) request(); else draw();
+  };
+  let lastDay = 0;
+  const refresh = () => { if (enabled) draw(); };
+  map.on('moveend resize',refresh);
+  new ResizeObserver(refresh).observe($('#views'));
+  document.addEventListener('visibilitychange',refresh);
+  setInterval(() => {
+    const day=laDay(new Date());
+    if (lastDay!==day) { lastDay=day; refresh(); }
+  },30000);
+  return refresh;
+}
+const refreshHeight = CFG.seaHeight ? initSeaHeight() : null;
+
 apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
-  window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, get windTried() { return windTried; },
-    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
+    alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
-    log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f),
+    log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, show: () => setHide(false), get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f), onWater: f => waterSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,
       edit: id => { editCatch(id); },
       chart: id => { const x = catches.find(c => c.id === id); if (hasPos(x)) { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); sheet(false); } },
-      restore: () => pickFile('.json,application/json', restoreFile),
+      restore: () => pickFile('.json,application/json', f => restoreFile(f)),
       backupDue: () => bkDue(), lastBackup: () => agoTxt(store.get('lastBackup', 0)), backup: () => backupAll(),
       // v0.36.0, slices 2 to 6: the details' Route, Bring in save out, My spots with Spot match, and the fill-in
       route: id => { const x = catches.find(c => c.id === id); if (!hasPos(x)) return false; sheet(false); startMeasure(); const port = SP.ports[S.port]; if (port) addRoutePt(L.latLng(port.lat, port.lon)); addRoutePt(L.latLng(x.lat, x.lon)); fitTo([[x.lat, x.lon], ...(port ? [[port.lat, port.lon]] : [])]); return true; },
@@ -12599,13 +15707,13 @@ if (typeof window.sfcHomeStart === 'function') try {
       chartAt: (lat, lon) => { map.setView([lat, lon], Math.max(map.getZoom(), 13)); sheet(false); },
       noBite: (lat, lon) => { openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
       spotMatch: sp => spotMatchRows(sp), SPOT_R, nm: (a, b) => nmBetween(L.latLng(a[0], a[1]), L.latLng(b[0], b[1])),
-      fill: () => bookFill(), pastNote, pastOn, filledText, gapText, sstTxt, pastDone, pastOk, seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
+      fill: () => bookFill(), pastNote, pastOn, filledText, gapText, sstTxt, sstChart, pastDone, pastOk, seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
 } catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) { el.inert = false; if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } } $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
 else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
 // Its own piece: CFG.friends = false shows no Friends at all, and a mistake in friends.js leaves the groups working.
 if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') try {
-  FR = window.sfcFriendsStart({ $, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, keysOk, PRIV, fmtWkd,
+  FR = window.sfcFriendsStart({ $, siteAddr, esc, store, CFG, NATIVE, toast, copy, b64u, unb64u, cleanStr, okNum, keysOk, PRIV, fmtWkd,
     crewApi, crewCreate, crewJoin, crewSync, crewMembers, crewLeave, crewCard, cwHead, meField, takeMe, crewMe, crewPosts, crewPostHtml, crewMine, crewLeads, crewWho, crewHas, twinMark, crewDelete,
     crewChat, crewKept, setCrewChat, setCrewKept, chatNew, chatSend, crewAgo, crewChatOpen, crewJoinGo, crewJoinCard, crewLink, liveCard, renderCrews, drawCrew, saveCrews, crewSpot,
     pals, palOk, palSure, crewFetch, liveDrop, iosTab, crewEnded, GONE_DAYS, grpTab: () => tab('groups'),
@@ -12634,14 +15742,19 @@ if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut
 if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(); return Math.round(labMs); }, areas: () => (S.mpa && MPAS && S.mode !== 'wind' ? MPAS.areas.map(a => a.rings) : []), ports: () => LAND.ports.filter(p => landDays(p.id).length), towns: () => PLACES.towns, temps: () => D.buoys.filter(b => b.f24 != null).map(b => [b.lat, b.lon]),
   held: () => labDown, route: () => rpts.map(p => [p.lat, p.lng]),
   lines: () => { const z = map.getZoom(), off = brkAll.filter(l => !brkShows(l, z)), d = fm.getLayers().find(l => l.options.color === '#13283f'); return { all: brkAll.length, shown: brkAll.length - off.length, biggestHidden: Math.max(0, ...off.filter(l => l.max >= brkFrom(z)).map(linePx)), depth: d ? d.options.opacity : null }; } };
+if (window.sfcT) window.sfcT.drift = { get D() { return DRIFT && DRIFT.state(); }, api: () => DRIFT, set: o => { if (o.cur !== undefined) fakeCur = o.cur; if (o.wind !== undefined) fakeWind = o.wind; }, off: () => { DRIFT = null; }, walls: () => DANA_WALLS, zoom: () => map.getZoom(), px: p => map.latLngToContainerPoint([p.lat, p.lon]), depth: (la, lo) => fetchDepth(L.latLng(la, lo)) };   // tools/test_drift_planner.py
+if (window.sfcT) window.sfcT.bottomRock = rockShares;
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
-if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
+if (window.sfcT) window.sfcT.layers = { apply, refresh: refreshData, today: (a, o) => todayTemp()(a, o), fixed: () => fm, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
   lastHour: () => Math.max(...FC.G.map(g => (g.t0h + Math.min(FC.hours, g.hours ?? FC.hours)) * 36e5)), fix: (a, o) => { lastFix = { ll: L.latLng(a, o), t: Date.now() }; hud(); }, esri: () => { CFG.esriKey = 'k'; creditsUI(); },
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: curPastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
 if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => { const w = t.el.width, d = t.el.getContext('2d').getImageData(0, 0, w, w).data; if (w === W) return d; const o = new Uint8ClampedArray(W * W * 4); for (let y = 0, k = 0; y < W; y++) for (let x = 0; x < W; x++, k += 4) { const i = ((y * w / W | 0) * w + (x * w / W | 0)) * 4; o[k] = d[i]; o[k + 1] = d[i + 1]; o[k + 2] = d[i + 2]; o[k + 3] = d[i + 3]; } return o; };
   const la = (c, y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + y + .5) / (W * 2 ** c.z)))) * 180 / Math.PI, lo = (c, x) => (c.x * W + x + .5) / (W * 2 ** c.z) * 360 - 180;
-  window.sfcT.maps = { breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b, r) => paintOf(temp, a, b, r), coastAt, mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
+  window.sfcT.maps = { pick: q => { CFG.match = true; S.mq = q; apply(); }, count: () => mqCount(), quick: () => { const n = tiles().filter(t => !t.el.mq).length; return [n, tiles().length - n]; }, field: (a, o) => { const f = mqNear()[0], x = Math.round((o - f.lon0) / f.c), y = Math.round((a - f.lat0) / f.c); return f.d[y * f.W + x]; },
+    matched: (step = 20) => { const out = []; for (const t of tiles()) { const w = waterLook(t.el, t.c, t.el.shore), p = px(t), m = w.match; for (let y = 6; y < 256; y += step) for (let x = 6; x < 256; x += step) { const X = Math.floor((x + .5) * W / 256), Y = Math.floor((y + .5) * W / 256), k = (Y * W + X) * 4, a = la(t.c, (y + .5) * W / 256 - .5), o = lo(t.c, (x + .5) * W / 256 - .5); if (p[k + 3] !== 255) continue; const r = [p[k], p[k + 1], p[k + 2]], ll = L.latLng(a, o), [f] = paintedAt(temp, 'temp', ll), [c] = paintedAt(chlNow, 'chl', ll), g = depthTile(ll), e = depth && depth(a, o), d = g ? g.ft : e == null ? null : DL.lowWaterFt(e * 3.28084, a, o); out.push({ a, o, m: m ? m[y * 256 + x] : 1, gray: Math.max(...r) - Math.min(...r) < 9 && Math.max(...r) < 80, t: f == null ? null : +f.toFixed(1), c: c == null ? null : 10 ** c, d: d == null ? null : Math.round(d), bad: DL.doubt(a, o) }); } } return out; },
+    grays: () => [SST, CHL].map(lut => { const v = Float32Array.from({ length: 256 }, (_, i) => i), go = match => [...SFCWater.paint({ v, W: 16, lo: 0, hi: 255, lut, band: null, light: null, sea: null, match, out: new Uint8ClampedArray(1024) })]; return [go(null), go(new Uint8Array(256))]; }),
+    breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b, r) => paintOf(temp, a, b, r), coastAt, mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
     settled: () => !litQ.length && !litBusy && !litDone.length && !(map.hasLayer(water) && Object.values(water._tiles).some(t => { const p = t.current && S.ov !== 'none' && bottomPic(t.coords); return p && !(t.el.lit && t.el.litBy === p); })) && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded)),
     drawn: () => { const z = map.getZoom(), on = brkAll.filter(l => brkShows(l, z)), lit = new Set(); breaks.eachLayer(l => { if (l.options.opacity) lit.add(l.brk); }); return { all: brkAll.length, shown: lit.size, max: [...lit].map(l => l.max), same: on.length === lit.size, widths: [...new Set(breaks.getLayers().filter(l => l.options.color === '#FAF6EE' && l.options.opacity).map(l => l.options.weight))], pieces: breaks.getLayers().filter(l => l.options.color === '#FAF6EE').map(l => [l.g, l.options.weight]) }; },
     pairs: () => { const by = new Map(); for (const m of labOn.values()) if (m.lab.side) { const k = `${m.lab.ll.lat}|${m.lab.ll.lng}`, o = by.get(k) || {}; by.set(k, o); const s = m.lab.side, n = s.warm ? 'warm' : 'cool'; o[n] = parseFloat(m.lab.html.replace(/<[^>]*>/g, '')); o[`${n}At`] = temp(s.la, s.lo); o.g = s.g; } return [...by.values()]; },
@@ -12664,7 +15777,11 @@ if (window.sfcT) window.sfcT.wood = { breaks: () => breaks.getLayers().map(l => 
   areas: () => { const l = mpaL.getLayers(); return MPAS.areas.map((a, i) => { const o = l[i].options; return { noTake: !!a.noTake, color: o.color, weight: o.weight, dash: o.dashArray, hatched: typeof o.fillColor === 'object', fill: o.fillOpacity }; }); } };   // tools/test_woodcut.py
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
+if (window.sfcT) window.sfcT.refresh = () => refreshData();   // tools/test_not_included.py
+if (window.sfcT) window.sfcT.links = { crew: () => crewLink(crews[0]), friend: () => FR.test.link(crews[0]), server: () => crewApi(), backup: async () => backupEnds(await DB.all()).join('') };   // tools/test_connection_points.py
+if (window.sfcT) window.sfcT.chart = Object.assign(() => ({ okAt: chartOkAt, asking: chartAsking, cur: curSel && curSel.k, day: dayIdx, hist: HIST && HIST.days.map(d => d.day) }), { pick: pickDay, past: loadPast });   // tools/test_open_fast.py
 if (window.sfcT) window.sfcT.fastTap = (la, lo) => openForm(L.latLng(la, lo), 'tap', null, false, true);   // tools/test_fast_catch.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
+door.late.ready = f => door.call(f, {}, () => {}); door.tell('ready', {});   // saved lists are loaded and the screen works; the day's data may still be on its way
 })();

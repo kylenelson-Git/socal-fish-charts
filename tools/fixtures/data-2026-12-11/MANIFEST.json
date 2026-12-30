@@ -36,6 +36,10 @@
    "bytes": 989084,
    "sha256": "f021944444136b5af2c52d54fe89cf7238cb7fa78b30b8defd2214b4702962c3"
   },
+  "chart.json": {
+   "bytes": 485300,
+   "sha256": "d4185159ce9d77735ac735a17c4ebbab97b9be3c15fc788b9e03ed0fc2b55404"
+  },
   "curfc.json": {
    "bytes": 486698,
    "sha256": "ffe597321c8cc6840cef516d9ceba1d6adecfe372cb7eeb85ea8f45c459d9b63"
@@ -43,6 +47,10 @@
   "currents.json": {
    "bytes": 244837,
    "sha256": "193a25624a9fe336e7011f30eb1b11e85b17faca77c47955a9978c4b10d89fca"
+  },
+  "daypass.json": {
+   "bytes": 47,
+   "sha256": "13ea409982ba7bbdfc4da195e650353038e262ed1e7311b3f92420bc3a2b9262"
   },
   "grounds.json": {
    "bytes": 8067,
@@ -61,8 +69,8 @@
    "sha256": "4e5535379ec2eafc4bd5a36fe30f4a5ac1a0fa1c2fc23a725f231df5b1be2401"
   },
   "mpa.json": {
-   "bytes": 72938,
-   "sha256": "b45f778acb27858fa7bfa4ff0117dce28d633fccb65f7052bd87be91fc99fc54"
+   "bytes": 73307,
+   "sha256": "f6c286c177b28d6f18648dc453559ebb8b9b67436fb74498474be1e4eb28ce7e"
   },
   "now.json": {
    "bytes": 5146,
@@ -78,16 +86,16 @@
    "note": "Added Dec 11, 2026 with v0.25.0, replaced the same evening with v0.26.0's and v0.26.1's (outfall positions): the committed web/data/pipes.json (pipeline/static_layers.py pipes), not from the 21:41 UTC capture"
   },
   "places.json": {
-   "bytes": 4305,
-   "sha256": "4e9b170f1eb2401109add6382e6f15a276c255a4bb4cbcbe412885a454a3457e"
+   "bytes": 4304,
+   "sha256": "d477ac3c0204aeccbdf7daaea207bc0fc67aaa7af70e177977f77dba76b5b868"
   },
   "rock.json": {
    "bytes": 82767,
    "sha256": "7400319d8dc141d6efcf09edb26d67d5cb71a32da05d7dbf237dd958003c3876"
   },
   "spots.json": {
-   "bytes": 17160,
-   "sha256": "c4910b20809f051052f17f30e8229ee4a9c59be97f3facf46237a5d1cd2a05b9"
+   "bytes": 17253,
+   "sha256": "5d771de21ad0a423f23478c038a38bbdb0794435e66d98d5ba907a0bf7675db0"
   },
   "status.json": {
    "bytes": 2367,
@@ -102,8 +110,8 @@
    "sha256": "6635e0facadc0c1c160d727d565c63dfcc8c74168496089ae0a20add04ebfd19"
   },
   "usgs.json": {
-   "bytes": 36142,
-   "sha256": "bb3f26fd690bf3a4ec85b789376b3f82713b359952cd8c3649bdbed17e0e6f75"
+   "bytes": 49033,
+   "sha256": "6954ab5c4c2a2771383caac61fd764cff197cae2d9251592085f0753fa864a05"
   },
   "wind.json": {
    "bytes": 791947,
@@ -112,6 +120,42 @@
   "zones.json": {
    "bytes": 12895,
    "sha256": "6b4122247d9fc5ef20f2f783e5a7e9023bbf8a9add76679ed4e4e9172d652b1f"
+  },
+  "temp-loop/main/2026-12-04.eaf12364a053b81c.json": {
+   "bytes": 402938,
+   "sha256": "eaf12364a053b81c8508c780ef2f08652391c74b42ac4dd80ac837dbb81f5b99"
+  },
+  "temp-loop/main/2026-12-05.5f0e528f48166d78.json": {
+   "bytes": 397119,
+   "sha256": "5f0e528f48166d78a78934e58e2af524d11521ee0b4091f018d407ce004373f9"
+  },
+  "temp-loop/main/2026-12-06.0994318b28702e94.json": {
+   "bytes": 408510,
+   "sha256": "0994318b28702e9466fedeaacda4a825d42109074ee5825570f0a9f911fb116f"
+  },
+  "temp-loop/main/2026-12-07.9b3afc08b6d2eaa0.json": {
+   "bytes": 401933,
+   "sha256": "9b3afc08b6d2eaa069769b1de8e450cd149f84dc8615d2c80ad1c0bf41e394d6"
+  },
+  "temp-loop/main/2026-12-08.ebbf1279221d915b.json": {
+   "bytes": 412963,
+   "sha256": "ebbf1279221d915bedc32a86bc1e366cc1d933fa669f5ac70e0a4b5bdebe3928"
+  },
+  "temp-loop/main/2026-12-09.71a72b663a283681.json": {
+   "bytes": 411218,
+   "sha256": "71a72b663a283681a1afbaad023de1c858ce3a0783ab8eb457c2acea42995ffc"
+  },
+  "temp-loop/main/index.json": {
+   "bytes": 765,
+   "sha256": "0eeb9d70f765b731673748bbba5d89580a274f3e7bd97d0f14ea82adf2d01f14"
+  },
+  "temp-loop/baja/2026-12-10.4be20af413e26afa.json": {
+   "bytes": 179752,
+   "sha256": "4be20af413e26afae2315b2b183ed8c951efad9d4d68db504d0506946a7b1639"
+  },
+  "temp-loop/baja/index.json": {
+   "bytes": 165,
+   "sha256": "30606a10ab84460a0a0e7b0e11e2b9abf7c90568ba4be3708e2bb0351bafab50"
   }
  }
 }

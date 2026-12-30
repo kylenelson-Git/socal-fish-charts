@@ -10,6 +10,7 @@ import re
 import sys
 
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -75,6 +76,7 @@ async def open_app(b, now, zone="America/Los_Angeles", running=False, state=None
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"features": []}, headers={"Access-Control-Allow-Origin": "*"}))
     await pg.add_init_script("""localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));
         if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', '%s');""" % (state or '{"port":2}'))
+    await enable_targets(pg)
     await ready(pg)
     return pg
 
@@ -122,15 +124,17 @@ async def tips(b, now, new, zone):
     check(f"bluefin tip names the declaration ({zone})", "2 bluefin per day" in t and "6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW" in t, t)
     if new:   # the boat closure's own limits: 14 CCR 27.20(b)(1)(D) and 28.55(b)(1), read Dec 25, 2026
         r = await pg.evaluate("t => sfcT.num.fishRule('Rockfish', t)", FIRST.isoformat())
-        check(f"closed season: a dive boat's gear ({zone})", "While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear, and must carry a descending device." in r and "Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas." in r, r)
-        check(f"closed season: no boat or kayak for shore anglers ({zone})", "Shore anglers may use no boat or kayak to catch or carry them." in r and "In California, boat-based fishing for rockfish" in r, r)
+        check(f"closed season: a dive boat's gear ({zone})", "While it’s closed to boats, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear. Divers taking or carrying them on a boat, kayak or other floating craft also need a descending device ready to use." in r and "Shore anglers and spear divers can fish year-round, outside Groundfish Exclusion Areas." in r, r)
+        check(f"closed season: no boat or kayak for shore anglers ({zone})", "Shore anglers may use no boat, kayak or other floating craft to help catch, carry or keep them." in r and "In California, boat-based fishing for rockfish" in r, r)
         s = await pg.evaluate("t => sfcT.num.fishRule('Sheephead', t)", FIRST.isoformat())   # 14 CCR 28.26(a)
-        check(f"sheephead closed season: the same two limits ({zone})", "Shore anglers may use no boat or kayak to catch or carry them." in s and "California’s boat-based sheephead season is closed" in s and "descending" not in s and "While it’s closed to boats, a diver’s boat may carry no fishing gear except spearfishing gear." in s and "reopens Mar 1" in s, s)
-        o = await pg.evaluate("t => sfcT.num.fishRule('Sheephead', t)", "2027-06-01T19:00:00Z"); check(f"sheephead open season names it too ({zone})", "Shore anglers and divers: year-round, but in Jan and Feb a diver’s boat may carry no fishing gear except spearfishing gear." in o, o)
+        check(f"sheephead closed season: the same two limits ({zone})", "Shore anglers may use no boat, kayak or other floating craft to help catch, carry or keep them." in s and "California’s boat-based sheephead season is closed" in s and "descending" not in s and "While it’s closed to boats, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear." in s and "reopens Mar 1" in s, s)
+        o = await pg.evaluate("t => sfcT.num.fishRule('Sheephead', t)", "2027-06-01T19:00:00Z"); check(f"sheephead open season names it too ({zone})", "Shore anglers and divers: year-round. Shore anglers may use no boat, kayak or other floating craft to help catch, carry or keep them. In Jan and Feb, a boat, kayak or other craft that divers use to take or carry them may have no fishing gear aboard except spearfishing gear." in o, o)
         for t, shut in (("2027-03-31T19:00:00Z", True), ("2027-04-02T19:00:00Z", True), ("2027-04-03T06:59:59.500Z", True), ("2027-04-03T07:00:00Z", False), ("2027-04-03T19:00:00Z", False), ("2027-04-04T06:59:59Z", False)):   # 14 CCR 27.80 as the state has published it; San Diego's midnight
             c = await pg.evaluate("t => sfcT.num.fishRule('Chinook salmon', t)", t); q = await pg.evaluate("t => sfcT.num.season('Chinook salmon', t)", t)
             check(f"salmon at {t} ({zone})", ("opens April 3, 2027, with 2 a day and 24 in minimum, total length" in c and "can change that" in c) if shut else "2027 ocean salmon dates and limits aren’t confirmed in this app" in c, c)
             check(f"salmon in a plan at {t} ({zone})", q and (q["k"] == "closed" and "until April 3, 2027" in q["txt"] if shut else q["k"] == "unconfirmed" and "ocean salmon dates and limits aren’t confirmed" in q["txt"] and "rockfish" not in q["txt"]), q)
+        g = await preset(pg, "blackseabass"); q = await pg.evaluate("t => sfcT.num.season('Black sea bass', t)", FIRST.isoformat())   # 14 CCR 28.10(a)
+        check(f"giant sea bass: put back at once, where it was caught ({zone})", all("One caught by accident must be put back right away, where it was caught." in x for x in (g, (q or {}).get("txt", ""))), [g, q])
         check(f"closed season: the four never kept ({zone})", "Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept in California" in r, r)
     await pg.context.close()
 
@@ -219,8 +223,9 @@ async def plan_left_open(b):
     for f, says in (("Rockfish", "is closed Jan 1 through Mar 31"), ("Lingcod", "is closed Jan 1 through Mar 31"), ("Sheephead", "is closed Jan 1 through the last day of February")):   # a season that closes at midnight
         pg = await open_app(b, dt.datetime(2026, 12, 31, 22, tzinfo=UTC), running=True)
         t = await plan(pg, f, "2026-12-31"); check(f"{f}: an afternoon plan for Dec 31 doesn't say it's closed", "It’s now" not in t and t.strip(), t)
-        await pg.clock.fast_forward((10 * 60 + 2) * 60000); t = await pg.evaluate(line)
-        check(f"{f}: still open past midnight, the plan says the season closed", "It’s now Jan 1. " in t and says in t, t)
+        await pg.clock.fast_forward((10 * 60 + 2) * 60000); t = await pg.evaluate("document.querySelector('#planOut .planseason')?.textContent || ''")   # since 0.36.98 in the red box, with no places left
+        n = await pg.evaluate("document.querySelectorAll('#planOut [data-plan-spot], #planOut [data-plan-bk]').length")
+        check(f"{f}: still open past midnight, the plan says the season closed", says in t and "No spots suggested" in t and n == 0, [n, t])
         await pg.context.close()
 
 

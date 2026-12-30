@@ -246,7 +246,7 @@ def write(path, passes, alt=True):
             for la, lo, cc in rr: f.write(f"{t},0.0,{la:.5f},{lo:.5f},{cc:.4f}\n" if alt else f"{t},{la:.5f},{lo:.5f},{cc:.4f}\n")
             if not rr: f.write(f"{t},0.0,{LAT0:.5f},{LON0:.5f},NaN\n" if alt else f"{t},{LAT0:.5f},{LON0:.5f},NaN\n")
 PACE_OFF = math.log10(1.2)   # PACE reads 1.2 times Sentinel-3
-def build(pace_file, switch):
+def build(pace_file, switch, passes=None, n20=None):   # passes: PACE's own list of (time, rows) instead of the usual four days; n20: NOAA-20's
     w = pathlib.Path(tempfile.mkdtemp())
     for f in ("big_chl.py", "big_cfg.py", "s3join.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, w / f)
     np.save(w / "b_bestF.npy", np.where(sea, 62.0 + 0.5 * np.sin(LO * 3), np.nan)); (w / "in").mkdir()
@@ -256,9 +256,10 @@ def build(pace_file, switch):
     if pace_file:   # PACE sees everything on days 0-3, at 1.2 times Sentinel-3; on day 3 it reads 0.3 higher in the band Sentinel-3 also saw
         (w / "in/pace").mkdir()
         # and a pass 9 days older than the newest Sentinel-3 pass (Dec 1): too old to be used (pace.FILL_MAX_D, 7 days)
-        write(w / "in/pace/v_PC.csv", [("2026-12-01T21:20:00Z", rows_(0, ALL, 0.0225, PACE_OFF))]
+        write(w / "in/pace/v_PC.csv", passes or [("2026-12-01T21:20:00Z", rows_(0, ALL, 0.0225, PACE_OFF))]
                                       + [(f"{d}T21:20:00Z", rows_(k, ALL, 0.0225, PACE_OFF, extra=np.where(BAND, 0.3, 0.0) if k == 3 else None))
                                          for k, d in enumerate(DAYS[:4])], alt=False)
+    if n20: write(w / "in/v_N20.csv", n20)
     env = {k: v for k, v in os.environ.items() if k != "SFC_PACE"}
     if switch is not None: env["SFC_PACE"] = switch
     p = subprocess.run([sys.executable, "big_chl.py"], cwd=w, capture_output=True, text=True, timeout=280, env=env)
@@ -290,6 +291,35 @@ if R2 is not None and R0 is not None:
     check("pace_adds_cover", k0 is not None and R2["ccube"][k0][sea & ~MID & (ds > 3)].size > 0 and np.mean(~np.isnan(R2["ccube"][k0][sea & ~MID & (ds > 3)])) > 0.9, k0)
     check("pace_older_than_7_days_not_used", "2026-12-01" not in R2["cdays"] and "'utc': '2026-12-01" not in log2_, [l for l in log2_.splitlines() if "2026-12-01" in l][:2])
     check("pace_matched_in_the_text", "PACE OCI" in R2["cstats"]["result"] and "PACE" in R2["cstats"]["what"], R2["cstats"]["result"][-400:])
+
+# The pass time for the app's label, and the level PACE gets before it has shared a clear day with Sentinel-3 (Kyle, Dec 29, 2026: "Yes, turn it on when it's ready").
+# Dec 11 is the day after Sentinel-3's newest look: only PACE has seen it, at noon Pacific.
+D5 = "2026-12-11T20:00:00Z"; PACE_USUAL = -0.10   # the usual match: the median of nine clear days, Dec 18 to 28, 2026 (README, "NASA PACE water color")
+check("no_pass_time_without_pace", R0 is not None and "cpass" not in R0, R0 and R0.get("cpass"))
+check("no_pass_time_when_sentinel3_is_newer", R2 is not None and not R2.get("cpass"), R2 and R2.get("cpass"))
+R3, log3, w3 = build(True, "1", [(D5, rows_(5, ALL, 0.0225, PACE_OFF))])
+check("pipeline_runs_with_one_new_pass", R3 is not None, log3[-800:])
+if R3 is not None:
+    off = sea & (ds > 3) & (R3["cage"] == R3["cdays"].index("2026-12-11")); d_ = float(np.median((R3["ccube"][-1] - truth(5))[off]))
+    check("a_lone_pass_gets_the_usual_level", off.sum() > 1000 and abs(d_ - (PACE_OFF + PACE_USUAL)) < 0.02, (int(off.sum()), d_, PACE_OFF + PACE_USUAL))
+    cp = R3.get("cpass") or {}; has = sea & (R3["cage"] >= 0); share = round(100 * float((R3["cage"][has] == R3["cdays"].index("2026-12-11")).mean()))
+    check("the_new_pass_gives_its_time_and_share", cp.get("t") == "2026-12-11T20:00Z" and cp.get("pct") == share and share > 90, (cp, share))
+R4, log4, w4 = build(True, "1", [(f"{DAYS[k]}T21:20:00Z", rows_(k, ALL, 0.0225, PACE_OFF)) for k in range(4)] + [("2026-12-11T19:55:00Z", rows_(5, WEST, 0.0225, PACE_OFF)), (D5, rows_(5, WEST & (LA < 32.5), 0.0225, PACE_OFF))])
+check("pipeline_runs_with_a_partial_pass", R4 is not None, log4[-800:])
+if R4 is not None:
+    k5 = R4["cdays"].index("2026-12-11"); off = sea & (ds > 3) & (R4["cage"] == k5); d_ = float(np.median((R4["ccube"][-1] - truth(5))[off])); has = sea & (R4["cage"] >= 0); share = round(100 * float((R4["cage"][has] == k5).mean())); cp = R4.get("cpass") or {}
+    check("days_shared_before_set_the_level", off.sum() > 500 and abs(d_) < 0.02, (int(off.sum()), d_))
+    check("a_partial_pass_says_its_share", cp.get("t") == "2026-12-11T19:55Z" and cp.get("pct") == share and 5 < share < 90, (cp, share))   # two files of one crossing: the one that saw the most water names the time
+
+# When the pass time stays away: another satellite saw the same water that day, PACE is less than half of the day, or two crossings 100 minutes apart share it
+DAY = lambda t, w: (f"2026-12-11T{t}:00Z", rows_(5, w, 0.0225, PACE_OFF)); SHARED = [(f"{DAYS[k]}T21:20:00Z", rows_(k, ALL, 0.0225, PACE_OFF)) for k in range(4)]
+for name, ps, n20 in (("another satellite saw the same water", [DAY("20:00", WEST)], [("2026-12-11T21:10:00Z", rows_(5, WEST, 0.0225, 0.0))]),
+                      ("PACE alone is under half of the day", [DAY("20:00", ALL)], [("2026-12-11T21:10:00Z", rows_(5, LO < -117.9, 0.0225, 0.0))]),
+                      ("two crossings share the day", [DAY("19:00", WEST), DAY("20:40", ~WEST)], None)):
+    r, log, w = build(True, "1", SHARED + ps, n20); on = r is not None and "2026-12-11" in r["cdays"] and int((sea & (r["cage"] == r["cdays"].index("2026-12-11"))).sum()) > 500
+    check(f"no pass time: {name}", on and not r.get("cpass"), (log[-300:] if r is None else r.get("cpass"), on))
+r, log, w = build(True, "1", SHARED + [DAY("19:00", WEST & (LA > 33.5)), DAY("20:40", ALL)]); check("a small earlier crossing doesn't take the time away", r is not None and (r.get("cpass") or {}).get("t") == "2026-12-11T20:40Z", r and r.get("cpass"))
+src = (PIPE / "make_app_data.py").read_text(encoding="utf-8"); check("make_app_data hands the pass on as chl.pass, only when there is one", '**({"pass": D["cpass"]} if D.get("cpass") else {})' in src)
 
 # ---------- 4. the probe's picture: the live app's water color, today's PACE pass, and the two together ----------
 def C8(A):   # the app's own packing (pipeline/big_export.py): log10 chlorophyll in steps of 1/60 from -2, 255 = no data

@@ -76,8 +76,9 @@ SHUT = "document.querySelector('#crewCard').hidden || document.querySelector('#c
 async def make(pg, name):   # a group -> its link
     await pg.evaluate("document.querySelector('#crewNew').click()"); await pg.fill("#cwName", name); await pg.click("#cwMake"); await pg.wait_for_selector("#cwLink", state="attached")
     link = await pg.evaluate("document.querySelector('#cwLink').value"); await pg.evaluate(SHUT); return link
-async def join(pg, link):
-    await ready(pg, link); await pg.click("#cwJoin"); await patient.until(pg, "sfcT.chat.crews.length > 0"); await pg.wait_for_timeout(800); await pg.evaluate(SHUT)
+async def join(pg, link, opened=False):
+    if not opened: await ready(pg, link)
+    await pg.click("#cwJoin"); await patient.until(pg, "sfcT.chat.crews.length > 0"); await pg.wait_for_timeout(800); await pg.evaluate(SHUT)
 async def chat(pg, i=0):
     await pg.evaluate("i => sfcT.chat.open(sfcT.chat.crews[i].i)", i); await pg.wait_for_selector("#chList"); await pg.wait_for_timeout(500)
 gid = lambda pg, i=0: pg.evaluate("i => sfcT.chat.crews[i].i", i)
@@ -261,8 +262,9 @@ async def part_d(b):
     # closed while it counts: said at the next opening
     await begin(); left = await a.evaluate("localStorage.getItem('sfc.shareOut')"); await a.evaluate("t => window.addEventListener('pagehide', () => localStorage.setItem('sfc.shareOut', JSON.stringify({ w: '2 spots', at: Date.now() - 60000 })))", 0)   # (a phone that ends the app gives it no pagehide)
     await a.goto("about:blank"); await a.goto(BASE + "index.html#groups"); await a.wait_for_selector("body[data-ready='1']", timeout=60000); h = await patient.until(a, f"/didn’t go/.test({SAID}) && {SAID}", 6000); check("d_closed_while_it_counted_is_said_at_the_next_opening", left and "2 spots" in left and "Your 2 spots didn’t go: the app closed" in str(h) and posts(g) == 0, [left, h, posts(g)]); await chat(a)
-    # someone new
-    d = await phone(b, "Newcomer"); await begin(); await join(d, link); await nothing("d_someone_new_stops_it", "Someone new joined since you checked"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "/Newcomer/.test(document.querySelector('#shPeople').textContent)")
+    # someone new, while it counts. Their page is open before the count begins: opening it can take longer than the 10 seconds, and then the
+    # share has rightly gone before anyone joined (seen on GitHub, Dec 29, 2026, and forced here)
+    d = await phone(b, "Newcomer"); await ready(d, link); await begin(); await join(d, link, opened=True); await nothing("d_someone_new_stops_it", "Someone new joined since you checked"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); await patient.until(a, "/Newcomer/.test(document.querySelector('#shPeople').textContent)")
     check("d_and_the_check_screen_names_them", "2 people: Deckhand, Newcomer" in await text(a), await text(a)); await a.click("#shNo"); await bye(d)
     # a spot deleted, or moved, meanwhile (sfcT.share.marks: the app's own list)
     await begin("Test spot 6", "Test spot 5"); await a.evaluate("sfcT.share.marks.splice(sfcT.share.marks.findIndex(m => m.name === 'Test spot 6'), 1)"); await nothing("d_a_spot_deleted_meanwhile_stops_it", "Something you picked was changed or deleted"); await a.click("#shAgain"); await a.wait_for_selector("#shSend"); t = await text(a)
@@ -342,8 +344,14 @@ async def part_e(b):
     check("e_a_friends_check_screen", "To Deckhand" in t and "Just the two of you" in t and "Send 1 spot to Deckhand" in t and "joins this group" not in t, t); await a.click("#shSend"); await gone_out(a)
     await chat(c); await got(c); r = (await c.evaluate(CARDS))[-1]; check("e_the_friend_gets_it", posts(g) == 1 and r["p"] == "Shared 1 spot" and len(r["rows"]) == 1, r)
     # the friendship ends while one counts down
-    await picker(a); await tick(a, "Test spot 2"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300)
-    await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200); await c.click("#frRemove"); await c.wait_for_timeout(1200); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
+    # The 10 seconds run on the real clock too: everything slow comes before them, and the server has the end before they're over.
+    over = lambda: any(m == "DELETE" and u == f"/v1/crews/{g}/members/me" for m, u in DEV.calls)
+    await picker(a); await tick(a, "Test spot 2"); await to_check(a); await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200)
+    await a.click("#shSend"); await a.wait_for_timeout(300); await c.click("#frRemove")
+    for _ in range(80):
+        if over(): break
+        await c.wait_for_timeout(100)
+    check("e_the_server_has_the_end", over()); await c.wait_for_timeout(300); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
     t = await text(a, "#chShare"); check("e_and_its_said", "Not sent: your 1 spot." in t, t)
     check("e_once_its_over_nothing_goes_and_there_is_no_plus", posts(g) == 1 and not await a.evaluate("!!document.querySelector('#chPlus')"), [posts(g), await text(a)])
     check("e_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)
@@ -387,7 +395,7 @@ async def part_f(b):
     check("f_no_reserve_map_is_said_and_the_rest_wait_for_a_tap", "aren’t checked against the no-fishing areas" in r["fine"] and len(r["rows"]) == 6 and mo == "Show 5 more", [r, mo])
     await z.click("#chList li:last-child [data-shmore]"); await z.wait_for_timeout(200); await got(z); r = (await z.evaluate(CARDS))[-1]; check("f_opened_it_stays_open", len(r["rows"]) == 11 and "Mexican waters" in r["rows"][9], r)
     await z.click("#chList li:last-child [data-shmap]"); await z.wait_for_timeout(600); m1 = await z.evaluate("[document.querySelector('#siTitle').textContent, document.querySelector('#siAdd').hidden, document.querySelector('#siList').textContent]"); hold["on"] = False
-    check("f_someone_called_you_isnt_you", m1[0] == "11 places from you" and not m1[1], m1); check("f_the_map_card_says_it_isnt_checked", "aren’t checked against the no-fishing areas" in m1[2] and "…and 3 more (1 in a protected area or Mexican waters)" in m1[2], m1)
+    check("f_someone_called_you_isnt_you", m1[0] == "11 places from you" and not m1[1], m1); check("f_the_map_card_says_it_isnt_checked", "these spots aren’t checked against the reserves" in m1[2] and "…and 3 more (1 in a protected area or Mexican waters)" in m1[2], m1)
     await z.evaluate("document.querySelector('#siNo').click()"); await chat(z); await z.click("#chList li:last-child [data-shmap]"); await patient.until(z, "/inside Laguna/.test(document.querySelector('#siList').textContent)"); m2 = await z.evaluate("document.querySelector('#siList').textContent"); check("f_and_is_drawn_again_once_it_is", "aren’t checked" not in m2 and "…and 3 more (2 in a protected area or Mexican waters)" in m2, m2)
     check("f_no_errors_there", not you.errs and not z.errs, [you.errs, z.errs]); await bye(you); await bye(z)
     # two groups with one name; and the module broken: the chat as before

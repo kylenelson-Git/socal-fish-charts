@@ -50,8 +50,8 @@ class Mem:   # (each send has a delete token of its own, as the app's do: the sa
     def box(self): return self.seal("name:" + self.g["i"], {"n": self.name})
     def make(self, mx=None):
         s, r = DEV.call("POST", "/v1/crews", {"id": self.g["i"], "auth": sha(self.inv()), "mtok": sha(self.m), "name": self.box(), **({"max": mx} if mx else {})}); assert s == 201, (s, r); self.mid = r["mid"]; return self
-    def join(self):
-        s, r = DEV.call("POST", self.path("join"), {"mtok": sha(self.m), "name": self.box()}, self.inv()); assert r.get("mid"), (s, r); self.mid = r["mid"]; return self
+    def join(self):   # (the list goes by when each joined, in milliseconds: two in the same one would stand in any order)
+        time.sleep(.003); s, r = DEV.call("POST", self.path("join"), {"mtok": sha(self.m), "name": self.box()}, self.inv()); assert r.get("mid"), (s, r); self.mid = r["mid"]; return self
     def rename(self, n): self.name = n; return DEV.call("POST", self.path("members/me/name"), {"name": self.box()}, self.m)[0]
     def kick(self, mid): j = b64u(os.urandom(32)); self.g["j"] = j; return DEV.call("POST", self.path(f"members/{mid}/remove"), {"auth": sha(self.inv()), "inv": self.seal("inv:" + self.g["i"], {"j": j})}, self.m)[0]
     def leave(self): return DEV.call("DELETE", self.path("members/me"), None, self.m)[0]
@@ -450,6 +450,11 @@ async def part_leave(b):
     # plain Leave is still two taps on the same button, and deletes nothing
     ctx.log.clear(); await open_group(pg, g2); await pg.click("#cwLeave"); await pg.click("#cwLeave"); await pg.wait_for_timeout(1200)
     check("leave_plain_deletes_nothing", me2.mid not in al.mids() and len(al.posts()) == 1 and len(al.chats()) == 1 and [u.split("/")[4] for m, u, d, s in ctx.log if m == "DELETE"] == ["members"], [len(al.posts()), len(al.chats())])
+    # the app's own check ends between the two taps (it runs 2.5 seconds after opening): the choice stays up, and goes by itself after 8 seconds
+    g4 = grp("Fourth boat"); al4 = Mem(g4, "Al").make(); me4 = Mem(g4, "Mo").join(); await pg.evaluate("l => sfcT.chat.into({ groups: l })", [saved(g4, me4)]); await again(pg); await open_group(pg, g4); await pg.wait_for_timeout(2000); al4.post({"t": "spot", "n": "New reef", "by": "Al", "la": 33.4, "lo": -117.7})
+    await pg.click("#cwLeave"); await poll(pg, 300); up = await pg.evaluate("[document.querySelector('#cwLeave').innerText, !!document.querySelector('#cwLeaveDel').getClientRects().length]"); check("leave_a_check_in_between_doesnt_take_the_choice_away", up[0].startswith("Tap again to leave") and up[1], up)
+    gone = await until(pg, "document.querySelector('#cwLeave').innerText === 'Leave' && !document.querySelector('#cwLeaveDel').getClientRects().length", 12000); await poll(pg, 600); now = await pg.evaluate(CARD); check("leave_the_choice_goes_after_8_seconds_and_a_check_draws_the_card_again", gone and "New reef" in now, [gone, now[:200]])
+    await pg.evaluate(CLOSE)
     # taken out by the leader a moment before: it says nothing could be deleted, and the group goes off the phone
     g3 = grp("Third boat"); Mem(g3, "Al").make(); me3 = Mem(g3, "Mo").join(); await pg.evaluate("l => sfcT.chat.into({ groups: l })", [saved(g3, me3)]); await again(pg); await open_group(pg, g3); await pg.click("#cwLeave"); await pg.wait_for_timeout(200)
     ctx.hook = lambda m, u, d: 401 if g3["i"] in u else None; await pg.click("#cwLeaveDel"); await pg.wait_for_timeout(2000); t = await pg.evaluate(TOASTS); ctx.hook = None
@@ -511,8 +516,10 @@ async def part_sent(b):
     await pg.evaluate("(() => { const k = 'sfc.srvSkew'; localStorage.removeItem(k); })()"); await pg.fill("#chText", "old words"); await pg.click("#chGo"); await pg.wait_for_timeout(900); at = await pg.evaluate(tries); ctx.hook = lambda m, u, d: (lambda j: {**j, "now": j["now"] + 3 * 3600e3}) if m == "GET" else None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(900)
     box = await pg.input_value("#chText"); t = await pg.evaluate(TOASTS); check("sent_older_words_like_it_dont_count_as_it", box == "old words" and not any("did go through" in x for x in t) and len(at) >= 1, [box, t, at])
     # two tries more than 5 minutes apart, both answers lost: the second asks the group first, so it has one, yours to delete
+    # (no signal until the app's own check 2.5 seconds after opening is over: had it found the first one, the box would be empty and the same words a new message. The wait is a timer in the page, set after the app's
+    # own and longer, so it can't end first. A clock that began with the page did, on a slow machine: GitHub, Dec 29, 2026)
     ctx.hook = None; await again(pg); await chat_open(); ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "fog twice"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
-    await pg.evaluate("(() => { const l = JSON.parse(localStorage.getItem('sfc.sendTok')); for (const k in l) for (const x of l[k]) x.at -= 6 * 60000; localStorage.setItem('sfc.sendTok', JSON.stringify(l)); })()"); ctx.off = True; await again(pg); await chat_open(); ctx.off = False; await pg.fill("#chText", "fog twice"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
+    await pg.evaluate("(() => { const l = JSON.parse(localStorage.getItem('sfc.sendTok')); for (const k in l) for (const x of l[k]) x.at -= 6 * 60000; localStorage.setItem('sfc.sendTok', JSON.stringify(l)); })()"); ctx.off = True; await again(pg); await chat_open(); await pg.evaluate("new Promise(ok => setTimeout(ok, 2600))"); ctx.off = False; await pg.fill("#chText", "fog twice"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
     two = await pg.evaluate("k => Object.entries(JSON.parse(localStorage.getItem('sfc.sendTok') || '{}')).filter(([x]) => x.endsWith(k)).map(([, l]) => l.length)", "fog twice"); await pg.fill("#chText", "something else"); ctx.hook = None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(1200); r = await pg.evaluate(mine("fog twice")); box = await pg.input_value("#chText")
     check("sent_two_tries_are_one_and_yours", two == [] and r == [True], [two, r]); check("sent_and_other_words_in_the_box_stay", box == "something else", box)
     # a spot a check has already shown as yours, sent again from the form still open: the same one for 5 minutes

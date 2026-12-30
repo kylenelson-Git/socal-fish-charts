@@ -3,7 +3,7 @@ all of it is here, and one visit is enough to open with no signal. The real serv
 of the app and a signal that drops, stalls, crawls or answers with a login page.
     python3 tools/run_gate.py --only test_offline_update.py   (or: python3 tools/test_offline_update.py [web dir])"""
 import asyncio, http.server, json, mimetypes, os, re, sys, threading, time, urllib.parse
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as PlaywrightError, async_playwright
 WEB = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('http') else 'web'
 ONLY = sys.argv[2:]   # (parts to run, while working on it)
 fails, passes = [], 0
@@ -12,21 +12,26 @@ def check(name, ok, info=None):
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:600] if info is not None else ''}", flush=True)
 read = lambda f: open(os.path.join(WEB, f), encoding='utf-8').read()
-CODE = ['index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'boot.js', 'home.js', 'pages.js', 'logpage.js', 'home.css', 'logpage.css', 'friends.js', 'friends.css', 'fish.js', 'fish.css', 'terms.html', 'privacy.html']
+CODE = ['index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'drift.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'boot.js', 'home.js', 'pages.js', 'logpage.js', 'home.css', 'logpage.css', 'friends.js', 'friends.css', 'fish.js', 'fish.css', 'terms.html', 'privacy.html']
 
 
 def release(f, n):
     """One of the app's files as release n would have it: its own numbers, and a mark that says which release it is from."""
     t = read(f)
+    if f == 'sw.js': t = re.sub(r'^const SUMS = \{.*\};$', 'const SUMS = {};', t, flags=re.M)   # (the packed code can carry the real files' checksums; these files are marked)
+    if f == 'sw.js': t = SEEN + t   # (for open_)
     if f == 'sw.js': return re.sub(r"const APP = '[\d.]+'", f"const APP = '0.{n}.0'", re.sub(r'sfc-shell-v\d+', f'sfc-shell-v{n}', t)).replace('CALM = 8000', 'CALM = 1500').encode()   # (the check that waits for a quiet moment waits less here)
     if f == 'app.js':   # (the app registers its worker only over https; this server has none)
         t, a = re.subn(r"""(\bVERSION ?= ?["'])[\d.]+""", rf'\g<1>0.{n}.0', t, count=1); t, b = re.subn(r"""location\.protocol ?=== ?["']https:["']""", 'true', t); assert a and b, (a, b)
     return (t + (f'<!--REL:{n}-->' if f.endswith('.html') else f'\n/*REL:{n}*/')).encode()
 
 
+SEEN = "self.addEventListener('fetch', e => { if (e.request.mode === 'navigate') setTimeout(() => fetch('still-here').catch(() => {}), 1000); });\n"   # a worker that was asked for the page, and is alive a second later
+
+
 class Site:
     def __init__(s):
-        s.n = 900; s.age = 0; s.rule = lambda p: None; s.log = []; s.files = {}; s.stop = False
+        s.n = 900; s.age = 0; s.rule = lambda p: None; s.log = []; s.alive = 0; s.files = {}; s.stop = False
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
             def log_message(h, *a): pass
@@ -44,7 +49,9 @@ class Site:
             return s.files[p, n]
         f = os.path.join(WEB, p); return open(f, 'rb').read() if os.path.isfile(f) else None
     def answer(s, h):
-        p = urllib.parse.unquote(urllib.parse.urlsplit(h.path).path).lstrip('/') or 'index.html'; m = s.rule(p); s.log.append(p if h.command == 'GET' else 'HEAD ' + p)
+        p = urllib.parse.unquote(urllib.parse.urlsplit(h.path).path).lstrip('/') or 'index.html'
+        if p == 'still-here': s.alive += 1; h.send_response(204); h.end_headers(); return   # (see SEEN)
+        m = s.rule(p); s.log.append(p if h.command == 'GET' else 'HEAD ' + p)
         if m == 'down': h.close_connection = True; h.connection.close(); return
         b, ct = s.body(p, m if isinstance(m, int) else s.n), 'text/javascript' if p.endswith('.js') else mimetypes.guess_type(p)[0] or 'application/octet-stream'
         code = 200 if b is not None else 404
@@ -84,7 +91,7 @@ async def main():
             end = time.time() + s
             while time.time() < end:
                 try:
-                    if await pg.evaluate(js): return True
+                    if await asyncio.wait_for(pg.evaluate(js), max(1, end - time.time())): return True   # (a page that never opened answers nothing at all)
                 except Exception: pass   # (a reload in between)
                 await asyncio.sleep(.15)
             return False
@@ -92,43 +99,58 @@ async def main():
             s = Site(); ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', JSON.stringify({ port: 0 })); } catch (e) {}")
             return s, ctx
-        async def open_(s, ctx, ready=20):
+        # Chrome can lose an opening that comes in the second between a new worker's skipWaiting() and its takeover: it starts the old worker again, asks it for the page and stops it some
+        # 20 ms later, before it can answer. Nobody else is asked, and the page stays empty for good (seen step by step Dec 28, 2026: 1 in 8 when aimed at that second, about 1 in 100 here).
+        # Only that is opened once more. A worker that was asked, is still there a second later and hasn't answered is the app's fault, and fails.
+        async def open_(s, ctx, ready=20, again=True):
             pg = await ctx.new_page(); pg.errs = []; pg.navs = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:200])); pg.on('domcontentloaded', lambda f: pg.navs.append(1))
+            was = s.alive
             try: await pg.goto(s.base, wait_until='commit', timeout=15000)
-            except Exception as e: pg.errs.append(str(e)[:100])
+            except Exception as e:
+                pg.errs.append(str(e)[:100])
+                if again and 'Timeout' in str(e) and was == s.alive: print("NOTE the test's browser lost an opening: it stopped the worker it had just asked for the page. Opened again.", flush=True); await asyncio.wait_for(pg.close(), 20); return await open_(s, ctx, ready, False)
             pg.up = await until(pg, READY, ready) if ready else None
             return pg
         async def used():   # a phone that has opened release 900 and has it whole
             s, ctx = await phone(); pg = await open_(s, ctx); assert await until(pg, CTRL, 40), 'the worker never took over'
             await pg.wait_for_timeout(1200); await pg.close(); pg = await open_(s, ctx); await pg.wait_for_timeout(1500); await pg.close(); return s, ctx
         down = lambda p: 'down'
+        async def told(pg, js, *args):
+            # boot.js can reload once to recover a lost file. Retry only an interrupted evaluation.
+            try:
+                return await pg.evaluate(js, *args)
+            except PlaywrightError as e:
+                if 'context was destroyed' not in str(e) or not await until(pg, READY, 20): raise
+                print("NOTE the page reopened during evaluation", flush=True)
+                return await pg.evaluate(js, *args)
+
         async def offline(s, ctx):   # opens with no signal: is the app up, and which release is each file from
-            s.rule = down; pg = await open_(s, ctx, 12); m = await pg.evaluate(MARKS, CODE); r = [pg.up, sorted({str(v) for v in m.values()}), {f: v for f, v in m.items() if v != m['app.js']}, pg.errs[:2]]
+            s.rule = down; pg = await open_(s, ctx, 12); m = await told(pg, MARKS, CODE); r = [pg.up, sorted({str(v) for v in m.values()}), {f: v for f, v in m.items() if v != m['app.js']}, pg.errs[:2]]
             await pg.close(); return r
         one = lambda r, n: r[0] and r[1] == [str(n)]
         async def end(s, ctx): s.stop = True; await ctx.close(); s.srv.shutdown()
         parts = {}
 
         async def page():   # O1: only the app's own page is answered with a login page (a phone of its own: files gathered by an earlier try would hide it)
-            s, ctx = await used(); s.n = 901; s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            s, ctx = await used(); s.n = 901; s.rule = lambda p: 'login' if p == 'index.html' else None; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx)
             check("o1_nor_the_apps_own_page_when_only_that_one_is_answered_so", one(r, 900), r)
-            s.rule = lambda p: None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx); check("o1_and_the_next_good_signal_brings_the_release", one(r, 901), r); await end(s, ctx)
+            s.rule = lambda p: None; pg = await open_(s, ctx); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx); check("o1_and_the_next_good_signal_brings_the_release", one(r, 901), r); await end(s, ctx)
 
         async def update():   # O1, O7: an update on a signal that drops, then one that gets through
             s, ctx = await used(); s.n = 901; was = s.body; s.body = lambda p, n: was(p, n) + (b'\0' if p == PIC and n == 901 else b''); s.rule = lambda p: 'stall' if p == 'app.js' else None   # (release 901 changes a picture too)
-            pg = await open_(s, ctx, 12); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            pg = await open_(s, ctx, 12); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx)
             check("o1_weak_signal_after_an_update_leaves_one_release_that_opens_with_no_signal", one(r, 900), r)
             s.rule = lambda p: 'login'; pg = await open_(s, ctx, 12); await pg.wait_for_timeout(2500); await pg.close(); r = await offline(s, ctx)
             check("o1_a_login_page_never_replaces_an_app_file", one(r, 900), r)
-            s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: 900 if p == 'app.js' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(9000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_old_app_js_handed_out_with_a_new_release_is_not_installed", one(r, 900), r)
-            s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(5000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: 'half' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(9000); c = await pg.evaluate(CACHES); await pg.close(); r = await offline(s, ctx)
             check("o7_an_install_cut_short_is_never_in_use_and_the_release_before_stays_whole", one(r, 900) and [k for k in c if c[k]] == ['sfc-shell-v900'], [r, c])
-            s.rule = lambda p: 'login' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); await pg.close(); r = await offline(s, ctx)
+            s.rule = lambda p: 'login' if p == 'home.css' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(8000); await pg.close(); r = await offline(s, ctx)
             check("o7_an_install_with_a_wrong_answer_is_dropped", one(r, 900), r)
-            s.rule = lambda p: None; s.log.clear(); pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:901'))", 25); await pg.wait_for_timeout(1500); up = await until(pg, READY); await pg.wait_for_timeout(800); n = len(pg.navs); asked = s.log.count('app.js'); size = len(was(PIC, 901)); pic = await pg.evaluate("p => fetch(p).then(r => r.arrayBuffer()).then(b => b.byteLength)", PIC); await pg.close(); r = await offline(s, ctx)
-            check("o1_one_opening_with_signal_brings_the_new_release_whole_with_one_reload", t and up and n == 2 and one(r, 901), [t, up, n, r])
+            s.rule = lambda p: None; s.log.clear(); pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:901'))", 25); await pg.wait_for_timeout(1500); up = await until(pg, READY); await pg.wait_for_timeout(800); n = len(pg.navs); how = await pg.evaluate("performance.getEntriesByType('navigation')[0].type"); asked = s.log.count('app.js'); size = len(was(PIC, 901)); pic = await pg.evaluate("p => fetch(p).then(r => r.arrayBuffer()).then(b => b.byteLength)", PIC); await pg.close(); r = await offline(s, ctx)
+            check("o1_one_opening_with_signal_brings_the_new_release_whole_with_one_reload", t and up and n in (1, 2) and how == 'reload' and one(r, 901), [t, up, n, how, r])   # (1: the new version took over before the first page had all its files, so boot.js opened it again)
             check("o1_what_had_arrived_before_is_not_downloaded_again", asked == 0, asked); check("o1_a_changed_picture_comes_with_its_release", pic == size + 1, [pic, size])
             s.n = 900; s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, "fetch('app.js').then(r => r.text()).then(t => t.includes('REL:900'))", 25); await pg.wait_for_timeout(1500); await pg.close(); r = await offline(s, ctx)
             check("o1_going_back_to_the_release_before_works_the_same_way", t and one(r, 900), [t, r]); await end(s, ctx)
@@ -145,7 +167,7 @@ async def main():
             s.rule = lambda p: None; pg = await open_(s, ctx); await pg.evaluate(AGE); await pg.close(); s.log.clear(); pg = await open_(s, ctx); await pg.wait_for_timeout(4500); await pg.close(); n1 = len([x for x in s.log if x in CODE])
             s.log.clear(); pg = await open_(s, ctx); await pg.wait_for_timeout(3500); c = await pg.evaluate(CACHES); await pg.close(); again = [x for x in s.log if x in CODE]
             check("o7_a_set_that_matches_is_compared_once_and_then_never_asked_for_again", n1 >= len(CODE) and not again and len(c) == 1, [n1, again, c])
-            await (pg := await open_(s, ctx)).evaluate("(async () => { for (const k of await caches.keys()) await caches.delete(k); })()"); await pg.close(); pg = await open_(s, ctx); up = pg.up; await pg.wait_for_timeout(5500); await pg.close(); r = await offline(s, ctx)
+            pg = await open_(s, ctx); await told(pg, "(async () => { for (const k of await caches.keys()) await caches.delete(k); })()"); await pg.close(); pg = await open_(s, ctx); up = pg.up; await pg.wait_for_timeout(5500); await pg.close(); r = await offline(s, ctx)
             check("o1_files_cleared_by_the_phone_come_back_as_a_whole_set", up and one(r, 900), [up, r]); await end(s, ctx)
         parts['repair'] = repair
 
@@ -154,11 +176,11 @@ async def main():
             newer = lambda b: re.sub(rb'"built": ?"[^"]+"', b'"built":"2026-12-11T20:01Z"', b, count=1) if len(b) > 1000 else b
             for m, name, limit in (('half', 'cut_in_the_middle', 6), ('stall', 'that_stalls_half_way', 14), ('cut', 'cut_short_with_a_length_that_fits', 6), ('login', 'that_is_a_login_page', 6)):
                 s.rule = lambda p, m=m: m if p in ('data/app.json', 'data/wind.json') else None; t = time.time(); pg = await open_(s, ctx, 20); took = time.time() - t
-                got = await pg.evaluate(BUILT); w = await until(pg, "sfcT.W && sfcT.W.T.length > 0", 4); check(f"o2_data_{name}_gives_way_to_the_saved_copy", pg.up and took < limit and got == was and w, [m, took, pg.up, got, w]); await pg.close()
+                got = await pg.evaluate(BUILT); w = await until(pg, "sfcT.W && sfcT.W.T.length > 0", max(4, limit - took)); check(f"o2_data_{name}_gives_way_to_the_saved_copy", pg.up and took < limit and got == was and w, [m, took, pg.up, got, w]); await pg.close()
             s.rule = lambda p: 'down' if p.startswith('data/') else None; pg = await open_(s, ctx); check("o2_none_of_those_answers_was_saved", pg.up and await pg.evaluate(BUILT) == was, None); await pg.close()
             big, s.body = s.body, None
             s.body = lambda p, n: newer(big(p, n)) if p == 'data/app.json' else big(p, n)
-            s.rule = lambda p: 'crawl' if p == 'data/app.json' else None; t = time.time(); pg = await open_(s, ctx, 30); took = time.time() - t; got = await pg.evaluate(BUILT)
+            s.rule = lambda p: 'crawl' if p == 'data/app.json' else None; t = time.time(); pg = await open_(s, ctx, 30); await until(pg, '(' + BUILT + ') === "2026-12-11T20:01Z"', 30); took = time.time() - t; got = await pg.evaluate(BUILT)   # (the saved chart shows until then)
             check("o2_a_slow_download_still_brings_the_days_chart", pg.up and took > 11 and got == "2026-12-11T20:01Z", [took, got]); await pg.close()
             s.rule = down; pg = await open_(s, ctx, 12); check("o2_and_it_is_the_saved_copy_from_then_on", await pg.evaluate(BUILT) == "2026-12-11T20:01Z", None); await pg.close(); await end(s, ctx)
         parts['data'] = data
@@ -172,7 +194,7 @@ async def main():
             await pg.close(); check("o1_the_depth_drawing_and_the_other_pages_work_with_no_signal", w == 'runs' and min(t) > 1000, [w, t])
             check("o4_after_one_visit_the_app_opens_with_no_signal_and_that_visits_wind_seas_buoys_and_currents", off and ok and all(f.split('/')[1] in left for f in twice), [off, ok, left, home[:200]])
             check("o4_the_page_is_not_reloaded_for_it", n == 1, n); check("o4_and_no_file_is_downloaded_twice", all(v <= 1 for v in twice.values()), twice); await end(s, ctx)
-            s, ctx = await phone(); s.rule = lambda p: 'half' if p == 'fish/squid-96.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); up, c = pg.up, await pg.evaluate(CACHES); await pg.close()
+            s, ctx = await phone(); s.rule = lambda p: 'half' if p == 'fish/squid-96.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(8000); up, c = pg.up, await pg.evaluate(CACHES); await pg.close()
             s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, CTRL, 40); await pg.close(); r = await offline(s, ctx)
             check("o7_a_first_visit_cut_short_uses_nothing_and_the_next_one_keeps_all", up and not any(c.values()) and t and one(r, 900), [up, c, t, r]); await end(s, ctx)
         parts['first'] = first
@@ -195,7 +217,7 @@ async def main():
         check("o7_the_version_in_sw_js_is_the_version_in_app_js", a and a.group(1) == v.group(1), [a and a.group(1), v.group(1)])
         async def part(k):
             t = time.time()
-            try: await parts[k]()
+            try: await asyncio.wait_for(parts[k](), 400)   # (a page that never opened answers nothing: said here, not by the runner's limit)
             except Exception as e: check(f"{k}_ran_to_the_end", False, f"{type(e).__name__}: {str(e)[:300]}")
             print(f"  ({k}: {time.time() - t:.0f} s)", flush=True)
         for ks in (('update', 'repair'), ('page',), ('data',), ('first', 'iphone')): await asyncio.gather(*[part(k) for k in ks if not ONLY or k in ONLY])   # (each phone has its own server; the two with nothing timed run side by side)

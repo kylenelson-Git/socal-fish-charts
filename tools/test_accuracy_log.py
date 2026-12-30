@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """v0.24.0 accuracy log (spec: "Accuracy log"): the scorer on made-up logs with known answers, the collector on a local copy of
 the app with made-up data, and the 📏 How accurate is Saltwater Dashboard? page.   usage: python3 tools/test_accuracy_log.py [ignored base URL]"""
-import base64, datetime as dt, functools, http.server, json, math, os, socket, sys, tempfile, threading
+import base64, datetime as dt, functools, http.server, json, math, os, re, socket, sys, tempfile, threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; WEB = ROOT / "web"
@@ -342,7 +342,7 @@ with tempfile.TemporaryDirectory() as d:
     finally: srv.shutdown()
 
 sw = (WEB / "sw.js").read_text()
-check("offline: the service worker keeps a saved copy of data/accuracy.json like the other data files", "|accuracy)\\.json$/" in sw)
+check("offline: the service worker keeps a saved copy of data/accuracy.json like the other data files", re.search(r"\|accuracy[|a-z]*\)\\\.json\$/", sw) is not None)
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)

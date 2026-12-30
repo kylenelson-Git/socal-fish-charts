@@ -36,6 +36,13 @@ def grid_f(t, g, lat, lon, f0=55, step=0.1):
     return s / w if w > 0.35 else None
 
 
+def chart_day(d):
+    """(built without the sharp map, the newest satellite day the chart was built from): the sharp map's, or, in a build without it
+    (SFC_BLEND_FALLBACK), the blend's. A chart with neither has no day, and never passes."""
+    blend = d["stats"].get("src") == "blend" and not d["sdays"]
+    return blend, d["sdays"][-1] if d["sdays"] else d["stats"].get("blendDay") if blend else None
+
+
 def check_app(d, live=False):
     bad = [f"missing {k}" for k in ("built", "grid", "temp", "range", "buoys", "stats", "headline", "sdays", "days", "land") if k not in d]
     if bad: return bad
@@ -68,12 +75,11 @@ def check_app(d, live=False):
     miss = [(abs(m - b24(b)), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b24(b), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
     if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
     elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
-    # The newest satellite day the chart was built from: the sharp map's, or, in a build without it (SFC_BLEND_FALLBACK), the blend's.
-    # Same limits either way; a chart with neither never passes.
-    blend = d["stats"].get("src") == "blend" and not d["sdays"]
-    newest = d["sdays"][-1] if d["sdays"] else d["stats"].get("blendDay") if blend else None
+    # The newest satellite day, 7 days old at most for a new chart. The live site's own has no age limit (plans/old-chart.md): it is on the site
+    # whether or not this run publishes, and refusing it stopped the buoys, wind and everything else too. The app says its age.
+    blend, newest = chart_day(d)
     if not isinstance(newest, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", newest): bad.append("no satellite day")
-    elif hours_old(newest + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest {'blend' if blend else 'satellite'} day is {newest}")
+    elif hours_old(newest + "T12:00") > 24 * 7 and not live: bad.append(f"newest {'blend' if blend else 'satellite'} day is {newest}")
     if blend and (d["stats"].get("fromSharp") or d.get("brk")): bad.append("a chart without the sharp map claims a sharp day or breaks")
     if not live and hours_old(d["built"]) > 6: bad.append(f"built {d['built']}, too old for a fresh build")
     return bad
@@ -282,7 +288,8 @@ LANDINGS_MAX = 250_000   # bytes, landings.json as published (Dec 11, 2026: 9.7 
 
 def check_landings(d, live=False):
     bad, t = [], d.get("trips") or []
-    if not t and d.get("paused") is not True: bad.append("no trips")   # (paused with no last copy to carry: an empty file that says so)
+    off, held = d.get("paused") is True, d.get("held") is True   # held: on again after a pause and no site has answered yet (landings.py)
+    if not t and not off and not held: bad.append("no trips")   # (paused with no last copy to carry: an empty file that says so)
     if len(t) > 1500: bad.append(f"{len(t)} trips")
     size = len(json.dumps(d, separators=(",", ":")))   # v0.36: 7 report days a site (was 3); a busy summer week is well under this
     if size > LANDINGS_MAX: bad.append(f"{size} bytes (the limit is {LANDINGS_MAX})")
@@ -294,11 +301,21 @@ def check_landings(d, live=False):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("d"))) or not (0 <= x.get("a", -1) <= 600): bad.append(f"trip {x.get('b')}"); break
         if any(not (isinstance(f, list) and len(f) >= 3 and isinstance(f[0], str) and len(f[0]) <= 40 and 0 <= f[1] <= 20000 and 0 <= f[2] <= 20000)
                for f in x.get("f", [])): bad.append(f"fish on {x.get('b')}"); break
-    if d.get("paused") is True: return bad   # the fish counts switch is off (landings.py): the last counts, kept as they were, however old
+    if off or (held and live): return bad   # the fish counts switch is off (landings.py), or was: the last counts, kept as they were, however old
     newest = max((x.get("d", "") for x in t), default="")
-    if newest and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
-    if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
+    if newest and not held and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
+    srcs = d.get("srcs") or []; rare = held or (srcs and all(x.get("stale") for x in srcs))   # both sites refuse: asked once a day at the least (landings.py), and the file waits with them
+    if hours_old(d["built"]) > (24 * 7 if live else 26 if rare else 3): bad.append(f"built {d['built']}")
     return bad
+
+
+def resumed(new, old):
+    """The live copy of the fish counts to fall back on. When the counts are on again (landings.py's new file isn't marked paused) and that
+    copy still says paused, it goes out as "held": the same counts and dates, never "paused" again."""
+    try: d = json.loads(old)
+    except (TypeError, ValueError): return old
+    if not isinstance(new, dict) or new.get("paused") is True or not isinstance(d, dict) or d.pop("paused", None) is not True: return old
+    return json.dumps({**d, "held": True}, separators=(",", ":")).encode()
 
 
 def live_copy(name):
@@ -374,6 +391,26 @@ def check_pastcur(d, live=False):
     return p
 
 
+def check_daypass(d, live=False, now=None):
+    """One satellite pass (day_pass.py). None is fine ("pass": null). One that is there must be whole, over the chart, under 24 hours old,
+    checked against its buoys, and hold about as much water as it says."""
+    if d.get("v") != 1 or "pass" not in d: return ["not the format the app reads"]
+    x = d["pass"]
+    if x is None: return []
+    from zoneinfo import ZoneInfo
+    p, now, g, b = [], now or dt.datetime.now(dt.timezone.utc), x["grid"], x["buoys"]
+    t = dt.datetime.strptime(x["t"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc); age = (now - t).total_seconds() / 3600
+    if not 0 <= age < 24: p.append(f"the pass is {age:.1f} hours old")
+    if x["day"] != t.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat(): p.append("its day isn't its time's")
+    if [g["nx"], g["ny"], g["res"], round(g["lat0"], 2), round(g["lon0"], 2)] != [242, 212, 0.02, 30.29, -120.61]: p.append("the map isn't over the chart")
+    v = [45 + 0.16 * c for c in raw(x["t16"], "t16:") if c != 255]
+    if len(raw(x["t16"], "t16:")) != g["nx"] * g["ny"]: p.append("the map is the wrong size")
+    if not 20 <= x["seen"] <= 100 or not 0.5 <= len(v) / (g["nx"] * g["ny"] * 0.7 * x["seen"] / 100) <= 2: p.append(f"it says it saw {x['seen']}% of the water and holds {len(v)} readings")
+    if v and not (45.9 <= min(v) and max(v) <= 82.1): p.append(f"temperatures of {min(v):.1f} to {max(v):.1f} F")
+    if b["n"] < 3 or abs(b["mid"]) > 2: p.append(f"{b['mid']} F from {b['n']} buoys")
+    return p
+
+
 def check_baja(d, live=False):
     """Baja to Cabo (baja.py): NASA's satellite temperatures ("t") and the Navy model's drift ("c"). Either part may be missing
     (the app shows what's there), but what's there must be whole, in a range Baja's water can have, and young enough."""
@@ -421,12 +458,49 @@ def check_storms(d, live=False):
     return p
 
 
+def check_tides(d, live=False, now=None):
+    """The highs and lows (tides.py): every table whole, and still reaching past today."""
+    import tides
+    if d.get("v") != 1 or not isinstance(d.get("st"), dict) or not d["st"]: return ["not the format the app reads"]
+    p, soon = [] if tides.when(d.get("built")) else ["doesn't say when it was made"], tides.minutes((now or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(days=1))
+    for s, x in d["st"].items():
+        try: tides.events(x)
+        except Exception as e: p.append(f"{s}: {e}"); continue  # noqa: BLE001
+        if x[1] < soon: p.append(f"{s}: ran out")
+    return p
+
+
+def history_with_live_chart(refused=False):
+    """The past-day maps (history.json) belong to the chart they were built with. When the live site's app.json goes out again (the
+    build failed, or the gate refused its chart), so does the live site's history.json. One that can't be had, can't be read or is
+    from another build is left out, with one warning: the app then says the past days aren't available. Never fails the build."""
+    path, why = os.path.join(DATA, "history.json"), None
+    try:
+        with open(os.path.join(DATA, "app.json")) as src: built = json.load(src)["built"]
+        try:
+            with open(path) as src: own = json.load(src)
+            if not refused and own["built"] == built and isinstance(own["days"], list) and own["days"]: print("history.json: already from the build of the chart that goes out"); return
+        except Exception: pass  # noqa: BLE001  (none, or not usable: the live site's then; a refused build's own never count, even from the same minute)
+        old = live_copy("history.json")
+        d = json.loads(old) if old is not None else None
+        if d is None: why = "no copy on the live site to go with it"
+        elif not isinstance(d.get("days"), list) or not d["days"]: why = "the live copy has no days in it"
+        elif d.get("built") != built: why = f"the live copy is from another build ({d.get('built')})"
+        else:
+            with open(path, "wb") as out: out.write(old)
+    except Exception as e: why = f"no usable live copy ({type(e).__name__})"  # noqa: BLE001
+    if not why: print("history.json: the live site's copy, to go with its chart"); return
+    if os.path.exists(path): os.remove(path)   # the refused build's own, or half a file
+    warn(f"history.json: {why}: left out of this update; the app goes without the past days until a good build")
+
+
 def main():
-    dry = "--dry" in sys.argv; failed = 0; stop = False
+    dry = "--dry" in sys.argv; failed = 0; stop = False; live_chart = os.path.exists("build_failed")   # (daily.yml's mark: app.json is already the live one)
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
-                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False),
-                               ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
+                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False), ("daypass.json", check_daypass, False),
+                               ("baja.json", check_baja, False), ("storms.json", check_storms, False),
+                               ("tides.json", check_tides, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
             got = restore_wind(path)
@@ -448,6 +522,7 @@ def main():
             if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
             os.remove(path); warn("wind.json: no good copy to restore (cache copy or live site): left out of this update; the app goes without the wind forecast until a good copy arrives"); continue
         old = live_copy(name)
+        if name == "landings.json": old = resumed(current, old)
         if name == "currents.json":
             try: previous = json.loads(old) if old else {}
             except (ValueError, RecursionError): previous = {}
@@ -473,9 +548,13 @@ def main():
         if old_ok:
             with open(path, "wb") as out: out.write(old)
             warn(f"{name}: kept the last good copy from the live site")
-            if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+            if name == "app.json":
+                live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+                day = chart_day(json.loads(old))[1]; days = hours_old(day + "T12:00") / 24
+                if days > 10: warn(f"app.json: the chart's newest satellite day is {day}, {days:.0f} days old. It stays up with its age, and everything else in this update goes out")
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
+    if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart(refused=os.path.exists("gate_kept_app"))   # (those lanes took both files from the live site already: lanes.py)
     print(f"publish checks done: {failed} file(s) failed")
     if stop: sys.exit(1)   # fails the build before the deploy step
 

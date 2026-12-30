@@ -159,32 +159,51 @@ async def main():
         check("on_a_375_px_screen_nothing_runs_off_the_side_and_the_card_stays_below_the_top_bar", s["cardFits"] and s["sw"] <= s["cw"] and s["bodySw"] <= s["cw"] and s["top"] > s["topBarBottom"] + 20 and s["open"], s)
         await pg.screenshot(path=f"{OUT}/card-375.png"); check("no_page_errors_375", not errs, errs); await ctx.close()
 
-        # ---- 7. the bait barge marks in the printmaker look (Kyle, Dec 14: his Gemini bait boat, a paper disc with an ink ring, everywhere it shows;
-        # spec: "Bait barge marks: the requirement"). In each look: the mark is his drawing as a one-ink mask (ic-bait), on a disc in the look's
-        # page color with a ring in its ink; the same drawing on the Layers line and the card's heading; ink on paper at 4.5 to 1 or more.
-        MARKS = """(() => { const rgb = c => { const d = document.createElement('i'); d.style.color = c; document.body.append(d); const v = getComputedStyle(d).color; d.remove(); return v; };
+        # ---- 7. the bait barge marks (Kyle, Dec 28: his new color drawing of the bait boat replaces the Dec 14 one-ink icon on the map, in Layers and on the
+        # bait card; the cream background cut away; a wider slot so the drawing keeps its own shape; the dark hull visible on the night map; spec: "Bait barge
+        # marks: the requirement", Dec 28 update). Dec 14 still holds: a plate in paper with an ink ring (now a wide pill, not a disc); in Night the plate is the
+        # light bone, so the dark hull and its outline read on the dark map; Night vision turns the drawing red like the rest of the screen.
+        HULL = "rgb(30, 45, 60)"   # the drawing's dark navy hull and outline
+        MARKS = """(([hull, bars]) => { const rgb = c => { const d = document.createElement('i'); d.style.color = c; document.body.append(d); const v = getComputedStyle(d).color; d.remove(); return v; };
           const L = v => { const n = (v.match(/[\\d.]+/g) || []).slice(0, 3).map(x => +x / 255).map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4); return .2126 * n[0] + .7152 * n[1] + .0722 * n[2]; };
           const cr = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
           const R = getComputedStyle(document.documentElement), page = rgb(R.getPropertyValue('--sd-page').trim()), ink = rgb(R.getPropertyValue('--sd-ink').trim());
-          const bm = document.querySelector('.baiticon .bm'), ic = bm && bm.querySelector('.ic.ic-bait'), cs = bm && getComputedStyle(bm), ics = ic && getComputedStyle(ic);
-          const lay = document.querySelector('#lBait + .baitsvg .ic.ic-bait'), card = document.querySelector('#baitCard .baitsvg'), cic = card && card.querySelector('.ic.ic-bait');
-          return { sd: document.documentElement.dataset.sd, page, ink, svg: !!(bm && bm.querySelector('svg')), ic: !!ic, mask: ics ? ics.webkitMaskImage || ics.maskImage : '',
-            bg: cs && cs.backgroundColor, ring: cs && cs.borderTopColor, ringW: cs && parseFloat(cs.borderTopWidth), fg: ics && ics.backgroundColor, icw: ic && ic.getBoundingClientRect().width,
-            size: bm && [bm.offsetWidth, bm.offsetHeight], cr: cs && ics ? cr(ics.backgroundColor, cs.backgroundColor) : 0,
-            lay: !!lay, layFg: lay && getComputedStyle(lay).backgroundColor, card: !!cic, cardBg: card && getComputedStyle(card).backgroundColor, cardFg: cic && getComputedStyle(cic).backgroundColor,
-            cardRing: card && getComputedStyle(card).borderTopColor }; })()"""
+          const mk = document.querySelector('.baiticon:not(.far)'), bm = mk && mk.querySelector('.bm'), img = bm && bm.querySelector('img.baitboat'), cs = bm && getComputedStyle(bm);
+          const box = bm && bm.getBoundingClientRect(), pt = mk && mk.getBoundingClientRect(), ir = img && img.getBoundingClientRect();
+          const shot = el => { const r = el && el.getBoundingClientRect(); return r ? { w: r.width, h: r.height, src: el.getAttribute('src'), done: el.complete && el.naturalWidth > 0, nat: el.naturalWidth / el.naturalHeight, filt: getComputedStyle(el).filter } : null; };
+          const lay = document.querySelector('#lBait + .baitsvg img.baitboat'), card = document.querySelector('#baitCard .baitsvg'), cimg = card && card.querySelector('img.baitboat');
+          return { sd: document.documentElement.dataset.sd, page, ink, old: !!(bm && bm.querySelector('svg, .ic-bait')), img: shot(img),
+            bg: cs && cs.backgroundColor, ring: cs && cs.borderTopColor, ringW: cs && parseFloat(cs.borderTopWidth), box: box && [box.width, box.height], mid: box && (() => { const b = sfcT.map.getContainer().getBoundingClientRect(), bar = bars.find(x => x.name === mk.title); if (!bar) return null; const p = sfcT.map.latLngToContainerPoint([bar.lat, bar.lon]); return [box.left + box.width / 2 - b.left - p.x, box.top + box.height / 2 - b.top - p.y]; })(),
+            hullCr: cs ? cr(hull, cs.backgroundColor) : 0, inside: !!(ir && box && ir.left >= box.left && ir.right <= box.right && ir.top >= box.top && ir.bottom <= box.bottom),
+            lay: shot(lay), card: shot(cimg), cardBox: card && [card.getBoundingClientRect().width, card.getBoundingClientRect().height], cardBg: card && getComputedStyle(card).backgroundColor,
+            cardHullCr: card ? cr(hull, getComputedStyle(card).backgroundColor) : 0 }; })"""
+        wide = lambda x: bool(x) and x["done"] and "bait-boat" in (x["src"] or "") and x["w"] > x["h"] * 1.6 and abs(x["w"] / x["h"] - x["nat"]) < .08   # its own shape, never squeezed
         for scr in ("day", "night", "sun", "nv"):
             ctx, pg, errs = await page(screen=None if scr == "nv" else scr)
             if scr == "nv": await pg.evaluate("(() => { sfcT.S.screen = 'night'; sfcT.S.nightRed = true; sfcT.screenApply(); })()")
-            await tap(pg); await pg.wait_for_timeout(300); m = await pg.evaluate(MARKS)
-            check(f"{scr}_bait_mark_is_the_printmaker_bait_boat_not_the_old_drawing", m["sd"] == scr and m["ic"] and not m["svg"] and "bait-" in m["mask"] and m["icw"] >= 24, m)
-            check(f"{scr}_bait_mark_is_a_paper_disc_with_an_ink_ring_and_ink_drawing", m["bg"] == m["page"] and m["ring"] == m["ink"] and m["fg"] == m["ink"] and m["ringW"] >= (2.5 if scr == "sun" else 2), m)
-            check(f"{scr}_bait_mark_keeps_its_size_and_ink_reads_4_5_to_1", m["size"] == [34, 34] and m["cr"] >= 4.5, m)
-            check(f"{scr}_layers_line_and_bait_card_use_the_same_drawing_in_the_looks_ink", m["lay"] and m["card"] and m["cardFg"] == m["ink"] and m["cardBg"] == m["page"] and m["cardRing"] == m["ink"], m)
+            await tap(pg); await pg.wait_for_timeout(500); m = await pg.evaluate(MARKS, [HULL, json.loads(bait())["barges"]])
+            check(f"{scr}_bait_mark_is_the_new_color_drawing_in_its_own_shape", m["sd"] == scr and not m["old"] and wide(m["img"]) and m["img"]["w"] >= 40 and m["inside"], m)
+            check(f"{scr}_bait_mark_sits_in_a_wide_slot_centred_on_the_barge", m["box"] and m["box"][0] >= 50 and m["box"][0] > m["box"][1] * 1.5 and m["mid"] and abs(m["mid"][0]) <= 1 and abs(m["mid"][1]) <= 1, m)
+            if scr == "nv":
+                check("nv_bait_mark_drawing_turns_red_like_the_screen", bool(m["img"] and m["card"]) and "sdnv" in (m["img"]["filt"] or "") and "sdnv" in (m["card"]["filt"] or "") and m["bg"] == m["page"], m)
+            else:
+                plate = m["ink"] if scr == "night" else m["page"]
+                check(f"{scr}_bait_mark_plate_and_ink_ring_with_the_dark_hull_readable", m["bg"] == plate and m["ring"] == (m["page"] if scr == "night" else m["ink"]) and m["ringW"] >= (2.5 if scr == "sun" else 2)
+                      and m["hullCr"] >= 3 and m["cardHullCr"] >= 3, m)
+            check(f"{scr}_layers_line_and_bait_card_show_the_same_drawing_unsqueezed", wide(m["lay"]) and wide(m["card"]) and bool(m["cardBox"]) and m["cardBox"][0] > m["cardBox"][1] * 1.4, m)
             await pg.screenshot(path=f"{OUT}/mark-{scr}.png"); check(f"no_page_errors_mark_{scr}", not errs, errs); await ctx.close()
-        try: icon = urllib.request.urlopen(BASE + "icons/ui/bait-96.webp"); got = (icon.status, len(icon.read()))
+        # the wide slot is what the map keeps clear: no label is placed over it (the mark's shape is its whole drawn box)
+        ctx, pg, errs = await page()
+        await tap(pg); await pg.evaluate("document.querySelector('#baitCard [data-bx]').click()"); await pg.wait_for_timeout(300)
+        lap = await pg.evaluate("""(() => { const b = document.querySelector('.baiticon:not(.far) .bm'); if (!b) return { none: true }; const r = b.getBoundingClientRect(), hit = [];
+          for (const e of document.querySelectorAll('.leaflet-tags-pane .lmt, .leaflet-tags-pane .buoytag, .leaflet-places-pane .plc span, .leaflet-tags-pane .lbl')) { const q = e.getBoundingClientRect();
+            if (q.width && q.left < r.right - 1 && q.right > r.left + 1 && q.top < r.bottom - 1 && q.bottom > r.top + 1) hit.push(e.textContent.slice(0, 40)); }
+          return { hit, box: [r.width, r.height] }; })()""")
+        check("no_label_sits_on_the_wide_bait_mark", not lap.get("none") and not lap["hit"], lap)
+        check("no_page_errors_mark_labels", not errs, errs); await ctx.close()
+        try: icon = urllib.request.urlopen(BASE + "icons/bait-boat.webp"); got = (icon.status, len(icon.read()))
         except Exception as e: got = (str(e)[:80], 0)
-        check("the_bait_icon_file_is_served", got[0] == 200 and got[1] > 500, got)
+        check("the_bait_boat_drawing_is_served", got[0] == 200 and got[1] > 2000, got)
 
         # ---- 6. a landing's sportboat pin already opens a card (not a note): the same checks as before, nothing changed
         ctx, pg, errs = await page()

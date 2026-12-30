@@ -99,7 +99,8 @@ async def main():
             await pg.clock.set_system_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort())
             pg.grid = grid or (lambda lat, lon: nws(T0, T0, F1(lat))); pg.wind = wind
-            async def alerts(r): await r.fulfill(json={"features": []}, headers=CORS)
+            async def alerts(r):
+                await r.fulfill(json={"type": "FeatureCollection", "updated": now.isoformat(), "features": []}, headers=CORS)
             async def points(r):
                 if pg.grid == "down": return await r.abort()
                 await r.fulfill(json={"properties": {"forecastGridData": "https://api.weather.gov/gridpoints/T/" + r.request.url.split("/points/")[1]}}, headers=CORS)
@@ -134,7 +135,12 @@ async def main():
             for _ in range(60):
                 if await pg.evaluate("([ms, n]) => new Promise(ok => setTimeout(() => ok(!n || document.querySelector('#portBtn .hpn').textContent === n), ms))", [ms, name]): return
                 ms = 100
-        async def clock(pg, t): await pg.clock.set_system_time(t); await pg.evaluate("window.sfcHome('draw')"); await drawn(pg, 250); return await read(pg)
+        async def clock(pg, t, *, fixed=False):
+            # A slow redraw can take 05:59:59 past 6 AM. Hold the requested instant for
+            # the boundary checks while letting the page's timers and redraws run.
+            if fixed: await pg.clock.set_fixed_time(t)
+            else: await pg.clock.set_system_time(t)
+            await pg.evaluate("window.sfcHome('draw')"); await drawn(pg, 250); return await read(pg)
         async def harbor(pg, n, ms=450): await pg.evaluate("i => { const s = document.querySelector('#port'); s.value = i; s.dispatchEvent(new Event('change', { bubbles: true })); }", str(PI[n])); await drawn(pg, ms, n); return await until(pg, lambda d: 'Loading' not in str(d))   # (Home draws the harbor's name and its numbers together: until the name is there, a slow machine still shows the last harbor)
         near_lat = lambda n: round(PORTS[PI[n]]["lat"] + 3 / 60 * math.cos(math.radians(PORTS[PI[n]].get("out", 240))), 4)
         cells = lambda d, k: d[k]["cells"] if d.get(k) else None
@@ -189,7 +195,7 @@ async def main():
         async def s_times():   # which half-days, at each kind of moment
             ctx, pg = await page(); D = (2026, 12, 12)
             for name, t in (("before_6_am", la(*D, 5, 59, 59)), ("just_after_6_am", la(*D, 6, 0, 1)), ("just_before_noon", la(*D, 11, 59, 50)), ("exactly_noon", la(*D, 12)), ("before_midnight", la(*D, 23, 59, 50)), ("after_midnight", la(2026, 12, 13, 0, 0, 5)), ("evening", la(*D, 18, 30))):
-                d = await clock(pg, t); want = [s[2] for s in slots(t + datetime.timedelta(seconds=.3))]
+                d = await clock(pg, t, fixed=True); want = [s[2] for s in slots(t + datetime.timedelta(seconds=.3))]
                 check(f"3_{name}", d.get("cols", [])[-3:] == want and cells(d, "near") == near_words(t + datetime.timedelta(seconds=.3), T0, F1(near_lat("Long Beach"))) and cells(d, "out") == out_words(OUT["Long Beach"], t + datetime.timedelta(seconds=.3)), [d, want])
             await pg.clock.set_system_time(la(2026, 12, 12, 5)); await pg.evaluate("window.sfcHome('draw')"); await pg.wait_for_timeout(250); await pg.clock.set_system_time(la(*D, 13)); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(300); d = await read(pg)
             check("3_coming_back_to_the_app_later_shows_the_next_ones", d.get("cols", [])[-3:] == ["Sun 6 AM–noon", "Sun Noon–6", "Mon 6 AM–noon"], d.get("cols")); await ctx.close()
@@ -239,9 +245,15 @@ async def main():
             ctx, pg = await page(wind=w); d = await read(pg); check("5_the_wind_map_missing_hours_never_fills_them", cells(d, "out")[1] == "No forecast" and cells(d, "out")[2] == want[2], [cells(d, "out"), want]); await ctx.close()
 
         async def s_loading():   # not tried yet is "Loading…"; tried and failed is "No forecast"
-            ev = asyncio.Event(); ctx, pg = await page(grid=ev); d = await read(pg); check("6_near_port_loading", cells(d, "near") == ["Loading…"] and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Wind map, 11:37 AM", d)
+            # Keep one reply held. Read both rows once the other row leaves Loading, even if it failed.
+            async def other_row(pg, key):
+                return await until(pg, lambda d: cells(d, key) and cells(d, key) != ["Loading…"], 20000)
+
+            ev = asyncio.Event(); ctx, pg = await page(grid=ev); d = await other_row(pg, "out")
+            check("6_near_port_loading", cells(d, "near") == ["Loading…"] and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Wind map, 11:37 AM", d)
             ev.set(); d = await until(pg, lambda d: "kn" in str(cells(d, "near"))); check("6_then_its_numbers", cells(d, "near") == near_words(FIX, T0, F1(near_lat("Long Beach"))), d); await ctx.close()
-            ev = asyncio.Event(); ctx, pg = await page(wind=ev); d = await read(pg); check("6_20_nm_out_loading", cells(d, "out") == ["Loading…"] and "kn" in str(cells(d, "near")), d)
+            ev = asyncio.Event(); ctx, pg = await page(wind=ev); d = await other_row(pg, "near")
+            check("6_20_nm_out_loading", cells(d, "out") == ["Loading…"] and "kn" in str(cells(d, "near")), d)
             ev.set(); d = await until(pg, lambda d: "kn" in str(cells(d, "out")), 1500); check("6_the_wind_draws_home_when_it_comes", cells(d, "out") == out_words(OUT["Long Beach"], FIX), d); await ctx.close()
             ctx, pg = await page(grid="down", wind="down"); d = await read(pg); check("6_no_signal_and_nothing_saved", set(cells(d, "near")) == {"No forecast"} == set(cells(d, "out")) and "Forecast," not in d["made"], d); await ctx.close()
             ctx, pg = await page("Ensenada", wind="down"); d = await read(pg); check("6_a_mexican_harbor_without_the_wind_map", set(cells(d, "near")) == {"No forecast"} and d["out"] is None, d); await ctx.close()
@@ -298,7 +310,7 @@ async def main():
             BOX = """(() => { const e = document.querySelector('#nextDays'), r = e.getBoundingClientRect(), h = document.querySelector('#home'), txt = [], over = [];
               for (const x of e.querySelectorAll('*')) { const own = [...x.childNodes].filter(n => n.nodeType === 3 && n.data.trim()); if (!own.length) continue; const px = parseFloat(getComputedStyle(x).fontSize); txt.push([own[0].data.trim(), px, !!x.closest('td b') && !x.matches('.hddir')]);
                 const c = (x.closest('td, th') || e).getBoundingClientRect(); for (const n of own) { const g = document.createRange(); g.selectNodeContents(n); const q = g.getBoundingClientRect(); if (q.right > c.right + 1 || q.left < c.left - 1 || q.bottom > r.bottom || q.right > r.right) over.push([n.data.trim(), Math.round(q.right - c.right)]); } }
-              const cut = [...document.querySelectorAll('#tiles .htile')].filter(t => { const i = t.querySelector('.hinner'); return i.scrollHeight > i.clientHeight + 1 || i.scrollWidth > i.clientWidth + 1 || t.querySelector('.htsub').scrollHeight > t.querySelector('.htsub').clientHeight + 1 || t.querySelector('.htname').getBoundingClientRect().top < t.querySelector('.hnum').getBoundingClientRect().bottom - 9; }).map(t => [t.innerText, t.querySelector('.hinner').scrollHeight, t.querySelector('.hinner').clientHeight]);
+              const cut = [...document.querySelectorAll('#tiles .htile')].filter(t => { const i = t.querySelector('.hinner'); return i.scrollHeight > i.clientHeight + 1 || i.scrollWidth > i.clientWidth + 1 || t.querySelector('.htsub').scrollHeight > t.querySelector('.htsub').clientHeight + 1 || t.querySelector('.htname').getBoundingClientRect().top < t.querySelector('.htop .ic').getBoundingClientRect().bottom; }).map(t => [t.innerText, t.querySelector('.hinner').scrollHeight, t.querySelector('.hinner').clientHeight]);
               const big = document.querySelector('.hbig .hinner'), lines = Math.max(...[...document.querySelectorAll('#line .hcell')].map(x => x.getBoundingClientRect().bottom)) <= document.querySelector('.hbelow').getBoundingClientRect().bottom;
               return { min: Math.min(...txt.map(t => t[1])), num: Math.min(...txt.filter(t => t[2]).map(t => t[1])), over, cut, map: lines, pic: document.querySelector('#homePic').clientHeight, last: [...document.querySelectorAll('#tiles .htile')].pop().getBoundingClientRect().bottom, H: innerHeight, side: h.scrollWidth <= h.clientWidth, box: Math.round(r.height), n: document.querySelectorAll('#home .htile').length }; })()"""
             wide = lambda lat, lon: nws(FIX - datetime.timedelta(hours=26), T0, lambda h: (10 + h % 6 * 3, 292, 8 + h % 6), gust=lambda h: 38)   # the widest it gets: "WNW 10–25", "gusts 38", "8–13 ft", "26 h old"

@@ -35,7 +35,8 @@ NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "open
 # an earlier version of this branch (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log; its fetch.py lines are not used:
 # fetch.py's count comes from running its code against fake servers). A build that finds a dataset gone (the first build
 # of an outage asks every address form, as main does) can go over: that is what the warning is for.
-BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 14 if ndbc_only() else 9, COOPS: 80, NHC: 2}
+TIDES = "api.tidesandcurrents.noaa.gov"   # tides.py: 25 stations, once a week
+BUDGET_BUILD = {TIDES: 28, CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 14 if ndbc_only() else 9, COOPS: 80, NHC: 2}
 
 
 def is_provider(host):

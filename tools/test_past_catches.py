@@ -164,7 +164,7 @@ async def main():
             await back(pg); rows, t = await detail(pg, "b"); await pg.evaluate("document.querySelector('.hldtitle').scrollIntoView()"); await shot(pg, "older")
             check("4_the_reason_is_shown", rows["Current"] == "No radar record that far back", rows); check("12_the_year_shows_on_its_page", "Fri, Aug 15, 2025 · 7:10 AM" in t, t)
             await back(pg); rows, t = await detail(pg, "old"); check("4_before_the_records_begin", all(rows[k] == "No record that far back" for k in ("Water", "Current", "Wind", "Waves")), rows)
-            await back(pg); rows, t = await detail(pg, "mine"); check("3_only_the_filled_line_is_marked", rows["Water"] == "50.5°F" and "Filled in later" in rows["Wind"], rows)
+            await back(pg); rows, t = await detail(pg, "mine"); check("3_only_the_filled_line_is_marked", rows["Water"] == "50.5°F, chart of Oct 14" and "Filled in later" in rows["Wind"], rows)
             await back(pg); await tap(pg, '.hlogfill button'); await pg.wait_for_timeout(200); check("1_ok_closes_it", await T(pg, '.hlogfill') == '')
             asked = sorted(pg.past); check("1_one_file_a_date_and_the_list", asked == ["2025/2025-08-15.json.gz", "2026/2026-10-15.json.gz", "index.json"], asked)
             bad = [u for u in pg.all if re.search(r"33\.41|118\.04|32\.61|117\.42|33%2E41", u)]; check("no_request_holds_a_catchs_place", not bad, bad)
@@ -280,7 +280,7 @@ async def main():
             fill = {"live": False, "sst": {"f": 71, "day": "2026-10-15", "src": "mur"}, "filled": {"sst": {"day": "2026-10-15"}}}
             ctx, pg = await page([entry("a", at(2026, 10, 15, 7, 10), BANK), entry("k", at(2026, 10, 14, 7, 10), BANK, cond=fill)], off=True); got = await book(pg, ms=900)
             check("13_off_asks_for_nothing_and_fills_nothing", pg.past == [] and not any(k in got["a"]["cond"] for k in reads), [pg.past, got["a"]]); check("13_what_was_filled_stays", got["k"]["cond"]["sst"]["f"] == 71)
-            rows, t = await detail(pg, "k"); check("13_and_is_still_marked", rows["Water"].startswith("About 71°F Filled in later · NASA’s satellite map for Oct 15"), rows); await back(pg); rows, t = await detail(pg, "a"); check("13_and_nothing_is_promised", "fill in" not in t and "only saved for catches logged within 6 hours" in t, t)
+            rows, t = await detail(pg, "k"); check("13_and_is_still_marked", rows["Water"].startswith("About 71°F, chart of Oct 15 Filled in later · NASA’s satellite map for Oct 15"), rows); await back(pg); rows, t = await detail(pg, "a"); check("13_and_nothing_is_promised", "fill in" not in t and "only saved for catches logged within 6 hours" in t, t)
             check("13_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_many():   # a long log: a few dates at a time, newest first

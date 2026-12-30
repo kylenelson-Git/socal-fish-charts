@@ -46,7 +46,8 @@ async def open_app(b, now, alerts=None, only=None, marks=(), no_mpa=False):
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
     await pg.route("**/sw.js", lambda r: r.abort())
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
-        json=alerts or {"features": []}, headers={"Access-Control-Allow-Origin": "*"}))
+        json={"type": "FeatureCollection", "updated": now.isoformat(), **(alerts or {"features": []})},   # the Weather Service dates every list, an empty one too
+        headers={"Access-Control-Allow-Origin": "*"}))
     if no_mpa:
         await pg.route("**/data/mpa.json*", lambda r: r.abort())
     if only:
@@ -214,6 +215,91 @@ async def limited_areas(b):
             check(f"{fish} from {port}: no stop, backup or share in {', '.join(names_)}", not any("Mark in" in n for n in named) and "Mark in" not in r["share"], named)
             check(f"{fish} from {port}: the plan says it left them out", all(f"Mark in {n}" in r["plan"] for n in names_), r["plan"][-700:])
         await pg.context.close()
+
+
+async def season_rollover(b):
+    """A Dec 31 plan may stay open until 3 AM, but its fish can close at midnight Pacific."""
+    start = dt.datetime(2026, 12, 31, 17, tzinfo=UTC)
+    midnight = dt.datetime(2027, 1, 1, 8, tzinfo=UTC)
+    for fish in ("Sheephead", *SEASONED, "Halibut"):
+        alert = gale(start, ["PZZ740", "PZZ745", "PZZ750", "PZZ655"]) if fish == "Rockfish" else None
+        pg = await open_app(b, start, alerts=alert)
+        try:
+            await pg.evaluate("document.querySelector('#planDays button').click()")
+            before = await run(pg, choose(fish))
+            check(f"{fish} has places and can share on Dec 31",
+                  before["P"]["spots"] and before["share"], before["plan"][:150])
+            await pg.clock.set_fixed_time(midnight - dt.timedelta(seconds=1))
+            await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            check(f"{fish} still open at 11:59:59 Pacific",
+                  await pg.locator("[data-plan-spot]").count() and await pg.locator("#planShare").is_enabled())
+            await pg.clock.set_fixed_time(midnight)
+            # Race a share against the first refresh. Other cases wake with the plan open.
+            if fish != "Sheephead":
+                await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            result = await pg.evaluate("""() => {
+              window.__shared = null;
+              document.querySelector('#planShare')?.click();
+              document.querySelector('#planShare')?.click();
+              const out = document.querySelector('#planOut');
+              return { places: out.querySelectorAll('[data-plan-spot],[data-plan-bk],[data-plan-skip]').length,
+                disabled: !out.querySelector('#planShare:enabled'), sent: !!window.__shared,
+                closure: out.querySelector('.planseason')?.innerText || '', plan: sfcT.plan.last() };
+            }""")
+            plan = result.pop("plan")
+            if alert:
+                check("season closure keeps the marine warning visible",
+                      "Gale Warning" in await pg.inner_text("#planOut"))
+            if fish == "Halibut":
+                check("an open season keeps its spots and sharing after midnight",
+                      result["places"] and not result["disabled"] and result["sent"], result)
+            else:
+                check(f"{fish} closed at midnight, no places or sharing",
+                      not result["places"] and not result["sent"] and result["disabled"]
+                      and "closed" in result["closure"].lower() and ("Jan 1" in result["closure"])
+                      and not (plan["spots"] or plan["all"] or plan["backups"]), result)
+        finally:
+            await pg.context.close()
+
+
+    # Touch before a timer, wake or Share refresh can replace the old controls.
+    # The app looks at the clock by itself once a minute. When that look falls between the test's midnight and its tap, the old control
+    # is rightly gone already (seen on GitHub, Dec 29, 2026): that try must show the closure too, and a new page tries the tap again.
+    for attr in ("spot", "bk"):
+      for left in range(4, -1, -1):
+        pg = await open_app(b, start, alerts=gale(start, ["PZZ740", "PZZ745", "PZZ750", "PZZ655"]))
+        try:
+            await pg.evaluate("document.querySelector('#planDays button').click()")
+            await run(pg, choose("Rockfish"))
+            await pg.clock.set_fixed_time(midnight - dt.timedelta(seconds=1))
+            await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            armed = await pg.evaluate("""attr => {
+              window.__oldPlace = document.querySelector('#planOut [data-plan-' + attr + ']');
+              return !!window.__oldPlace && document.querySelector('#readout').hidden
+                && !document.querySelector('#planShare').disabled;
+            }""", attr)
+            check(f"Dec 31 has an active {attr} control", armed)
+            await pg.clock.set_fixed_time(midnight)
+            state = await pg.evaluate("""() => {
+              const old = window.__oldPlace, wasHere = !!old?.isConnected;
+              old?.click();
+              const panel = document.querySelector('#planOut');
+              return { wasHere, mapOpen: !document.querySelector('#readout').hidden,
+                places: panel.querySelectorAll('[data-plan-spot],[data-plan-bk],[data-plan-skip]').length,
+                closed: panel.querySelector('.planseason')?.innerText || '',
+                disabled: !!panel.querySelector('#planShare:disabled'),
+                gale: panel.innerText.includes('Gale Warning') };
+            }""")
+            if left and not state["wasHere"] and not state["mapOpen"] and not state["places"] and state["disabled"] \
+                    and "closed" in state["closed"].lower() and state["gale"]:
+                print(f"(the app closed the season before the {attr} tap: once more)")
+                continue
+            check(f"{attr} tap before midnight refresh keeps closure and Gale instead of opening map",
+                  state["wasHere"] and not state["mapOpen"] and not state["places"] and state["disabled"]
+                  and "closed" in state["closed"].lower() and state["gale"], state)
+            break
+        finally:
+            await pg.context.close()
 
 
 async def overnight(b):
@@ -432,8 +518,18 @@ async def farnsworth(b):
             say = ("Unconfirmed", "how you fish") if fish == "Yellowtail" else ("Closed", f"{fish} can’t be taken here")
             check(f"{fish}: the plan says Farnsworth is {say[0].lower()} and why{tag}", "Farnsworth" in r["plan"] and all(s in r["plan"] for s in say)
                   and "spear only" in r["plan"], r["plan"][-700:])
+        for fish, how in (("Swordfish", "only by hook and line, and"), ("Chinook salmon", "only by hook and line in an open season, and"), ("Coho salmon", None)):   # pelagic in 14 CCR 632(a)(3), but 28.90 lets nobody spear them, and coho is never kept
+            await pg.evaluate("f => { const e = document.querySelector('#planFish'); e.value = f; e.dispatchEvent(new Event('change', { bubbles: true })); }", fish)
+            p = await pin(pg, "farns")
+            if how:
+                check(f"{fish}: Farnsworth says hook and line only, never by spear{tag}", p["off"] == "unconfirmed" and "(hook and line or spear)" not in p["text"]
+                      and f"{fish} can’t be taken by spear here, {how}" in p["text"] and "how you fish" in p["text"], p)
+            else:
+                check(f"{fish}: Farnsworth says it can never be kept, not how to catch it{tag}", p["off"] == "closed" and "can’t be kept anywhere in California" in p["text"]
+                      and "open season" not in p["text"] and "are allowed" not in p["text"], p)
         await run(pg, choose("Yellowtail"))
         p = await pin(pg, "farns")
+        check(f"yellowtail at Farnsworth: every way that's allowed is named{tag}", "(hook and line or spear), white seabass (spear only) and market squid (dip net) are allowed" in p["text"], p)
         check(f"Farnsworth's pin is gray, says Unconfirmed and why, with no Go to or Route here{tag}", p["off"] == "unconfirmed"
               and "Unconfirmed" in p["text"] and "how you fish" in p["text"] and not (p["nav"] or p["route"] or p["go"]), p)
         if no_mpa:
@@ -502,9 +598,15 @@ async def names(b):
     await pg.select_option("#planPort", label="Dana Point Harbor")
     r = await run(pg, choose("Yellowtail", "15"))
     check("Salt Creek stays, and says plainly what's allowed there", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
-          and "inside Dana Point SMCA: limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken" in r["share"]
-          and "limited take: fish by hook and line or spear" in r["plan"]
+          and "inside Dana Point SMCA: limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken" in r["share"]
+          and "limited take: fish by hook and line or spear (no salmon or swordfish by spear)" in r["plan"]
           and "tidepool" not in (r["plan"] + r["share"]).lower(), r["share"][:1200])
+    await pg.context.close()
+    pg = await open_app(b, APR, no_mpa=True)
+    await pg.select_option("#planPort", label="Dana Point Harbor")
+    r = await run(pg, choose("Yellowtail", "15"))
+    check("Salt Creek without the reserve map: still no salmon or swordfish by spear", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
+          and "inside Dana Point SMCA: a state conservation area where fish may be taken by hook and line or spear (no salmon or swordfish by spear)" in r["plan"], r["plan"][:1500])
     await pg.context.close()
     pg = await open_app(b, APR, only=["coronados"])
     r = await run(pg, choose("Yellowtail"))
@@ -526,7 +628,7 @@ async def main():
                 evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 10:30 PM", 3), evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 1:30 AM", 6),
                 gales(b, ["PZZ655"], "Yellowtail", "50", "Mission Bay", matters=False),   # a gale in water no stop is in doesn't lead
                 *(gales(b, [z], "best", nm, "Dana Point Harbor", matters=False) for z in ("PZZ655", "PZZ745", "PZZ740") for nm in ("25", "50")),
-                overnight(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
+                overnight(b), season_rollover(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
                 hidden_mark(b, "Point Loma", {"open coast": (32.66, -117.32), "Mexican waters": (32.45, -117.30), "exclusion area": (32.64, -117.91)}),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
         limit = asyncio.Semaphore(min(4, max(2, os.cpu_count() or 2)))

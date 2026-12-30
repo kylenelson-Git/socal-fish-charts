@@ -2,7 +2,7 @@
 Every catch, group and reading here is invented.
     python3 tools/run_gate.py --only test_small_screens2.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_small_screens2.py)
     SHOTS=folder saves pictures."""
-import asyncio, datetime, json, os, sys
+import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
@@ -27,7 +27,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def page(vp=(390, 844), look='day', path='index.html', store=None, log=None, zoom=100):
+        async def page(vp=(390, 844), look='day', path='index.html', store=None, log=None, zoom=100, spots_off=False):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', locale='en-US')
             s = {"test": "1", "ver": '"0.36.46"', "portSet": "1", "tipsSeen": "1", "lastBackup": str(int(FIX.timestamp() * 1000)), "state": json.dumps({"screen": "night" if look == "nv" else look, "nightRed": look == "nv", "port": 0}), **{k: json.dumps(v) for k, v in (store or {}).items()}}
             await ctx.add_init_script(GEO + f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(s)})) localStorage.setItem('sfc.' + k, v); }} catch (e) {{}}")
@@ -35,6 +35,13 @@ async def main():
             pg = await ctx.new_page(); pg.set_default_timeout(15000); pg.errs = []; pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             await pg.clock.set_system_time(FIX); await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort()); await pg.route("**/sw.js", lambda r: r.abort())
             await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(json=TIDES, headers={"Access-Control-Allow-Origin": "*"}))
+            if spots_off:
+                async def sheet(route):
+                    original = await route.fetch()
+                    script, n = re.subn(r"(pages:\s*\{[^}]*?\bspots:\s*)(?:true|!0)", r"\1false", await original.text())
+                    if n != 1: pg.errs.append("Spots switch not found exactly once")
+                    await route.fulfill(response=original, body=script)
+                await pg.route(BASE + "app.js", sheet)
             if log: await pg.goto(BASE + "licenses.html", timeout=60000); await pg.evaluate(PUT, log)
             await pg.goto(BASE + path, wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await still(pg); return ctx, pg
         still = lambda pg: pg.evaluate("() => document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 700))))")
@@ -87,7 +94,7 @@ async def main():
                 see = lambda c: c not in ('rgba(0, 0, 0, 0)', 'transparent')
                 check(f"12b_the_chat_button_has_the_home_buttons_plate_{look}", ok and s[0] == s[1] and see(s[1]["bg"]) and s[1]["w"] >= 44 and s[1]["h"] >= 44, s); await shot(pg, f"chat-{look}"); await ctx.close()
 
-        async def s_side():   # All layers and the Spots list at the side of a wide screen can be closed
+        async def s_side():   # All layers at the side of a wide screen can be closed, and Plan's Spots left
             for vp in ((1024, 768), (932, 430), (915, 412), (900, 700)):
                 ctx, pg = await page(vp=vp, path='index.html#map'); await pg.tap('#btnLayers'); await pg.wait_for_timeout(300); await pg.tap('#btnAll'); await until(pg, "document.querySelector('#sheet').dataset.state !== 'closed'"); await still(pg)
                 look = "() => { " + HIT + " const c = document.querySelector('#sheetClose'), r = c.getBoundingClientRect(), hits = [...document.querySelectorAll('#sheet .tabs button, #sheet .panel:not([hidden]) :is(button, h2, h3, select, input)')].filter(e => e.checkVisibility()).filter(e => { const g = document.createRange(); g.selectNodeContents(e); const q = (/^H/.test(e.tagName) ? g : e).getBoundingClientRect(); return Math.min(q.right, r.right) - Math.max(q.left, r.left) > 1 && Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) > 1; }).map(e => e.id || e.innerText.slice(0, 20)); return { hit: HIT(c), at: [r.left, r.top, r.right, r.bottom].map(Math.round), hits, state: document.querySelector('#sheet').dataset.state }; }"
@@ -95,9 +102,14 @@ async def main():
                 over = await pg.evaluate("async () => { const p = document.querySelector('#sheet .panel:not([hidden])'), out = new Set(); for (let y = 0; y < p.scrollHeight; y += 60) { p.scrollTop = y; await new Promise(r => requestAnimationFrame(r)); const x = document.querySelector('#sheetClose').getBoundingClientRect(), b = p.getBoundingClientRect(); if (b.top < x.bottom - 2) out.add('the list runs under it: ' + [b.top, x.bottom]); } p.scrollTop = 0; return [...out]; }"); check(f"12c_nothing_scrolls_under_it_{vp[0]}x{vp[1]}", not over, over)
                 if r["hit"]: await pg.tap('#sheetClose'); await pg.wait_for_timeout(500); check(f"12c_and_it_closes_{vp[0]}x{vp[1]}", await pg.evaluate("document.querySelector('#sheet').dataset.state === 'closed' && !document.querySelector('#sheet .panel:not([hidden])')?.checkVisibility() && !document.querySelector('#sheetClose').checkVisibility()"))
                 await ctx.close()
-                ctx, pg = await page(vp=vp); await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await until(pg, "!!document.querySelector('#hpage [data-pt=spots]')"); await pg.evaluate("document.querySelector('#hpage [data-pt=spots]').click()"); await until(pg, "document.querySelector('#sheet').dataset.state !== 'closed' && document.querySelector('#p-spots').checkVisibility()"); await still(pg)
-                r = await pg.evaluate(look); await shot(pg, f"side-spots-{vp[0]}x{vp[1]}"); check(f"12c_so_has_the_spots_list_{vp[0]}x{vp[1]}", r["hit"] and not r["hits"], r)
+                ctx, pg = await page(vp=vp); await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await until(pg, "!!document.querySelector('#hpage [data-pt=spots]')"); await pg.evaluate("document.querySelector('#hpage [data-pt=spots]').click()"); await until(pg, "document.querySelector('#hpage #p-spots')?.checkVisibility()"); await still(pg)   # the Spots list is a page since Dec 23 (tools/test_spots_page.py): the bar is its way out
+                r = await pg.evaluate("() => { " + HIT + " return { sheet: document.querySelector('#sheet').dataset.state, bar: [...document.querySelectorAll('#hbar button')].filter(b => b.checkVisibility()).map(b => HIT(b)), rows: document.querySelectorAll('#spotList li').length }; }"); await shot(pg, f"side-spots-{vp[0]}x{vp[1]}"); check(f"12c_the_spots_page_has_its_bar_{vp[0]}x{vp[1]}", r["sheet"] == "closed" and len(r["bar"]) == 5 and all(r["bar"]) and r["rows"] > 40, r)
+                await pg.tap('#hbar [data-bar=map]'); await pg.wait_for_timeout(500); check(f"12c_and_leaves_for_the_map_{vp[0]}x{vp[1]}", await pg.evaluate("document.body.dataset.sec === 'map' && document.querySelector('#hpage').hidden"))
+                await ctx.close()
+                ctx, pg = await page(vp=vp, spots_off=True); await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await until(pg, "!!document.querySelector('#hpage [data-pt=spots]')"); await pg.evaluate("document.querySelector('#hpage [data-pt=spots]').click()"); await until(pg, "document.querySelector('#sheet').dataset.state !== 'closed' && document.querySelector('#p-spots').checkVisibility()"); await still(pg)
+                r = await pg.evaluate(look); await shot(pg, f"side-spots-off-{vp[0]}x{vp[1]}"); check(f"12c_so_has_the_spots_list_{vp[0]}x{vp[1]}", r["hit"] and not r["hits"], r)
                 if r["hit"]: await pg.tap('#sheetClose'); await pg.wait_for_timeout(500); check(f"12c_and_that_closes_{vp[0]}x{vp[1]}", await pg.evaluate("document.querySelector('#sheet').dataset.state === 'closed'"))
+                check(f"12c_sheet_no_errors_{vp[0]}x{vp[1]}", not pg.errs, pg.errs)
                 await ctx.close()
 
         CELLS = """() => { const inn = document.querySelector('#mapTile .hinner').getBoundingClientRect(), L = [], out = [], w = document.createTreeWalker(document.querySelector('#mapTile .hbelow'), NodeFilter.SHOW_TEXT); let t;

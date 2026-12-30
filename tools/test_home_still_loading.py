@@ -54,6 +54,7 @@ function setup() {
   const port = () => harbor, portSet = () => true, todayTemp = () => null;
   const dataReady = true, failed = false, fcKey = () => null, upcomingTide = () => null, curAt = () => null;
   const stormHits = () => [], stormTitle = () => '';
+  const wxLiveOn = () => false, drawWx = () => {};   // the map's wind markers, closed here
   let warning = false;
   const when = () => '';
   const harborWindAlert = () => warning ? {
@@ -64,6 +65,7 @@ function setup() {
     assert.equal(path, 'data/now.json');
     return new Promise((resolve, reject) => fetches.push({ resolve, reject }));
   };
+  const sea = (name, opt) => fetch(`data/${name}.json`, opt);   // (app.js: the ocean data, wherever this site keeps it)
   const homeHook = kind => { if (kind === 'draw') { drawLine(); drawAlert(); } };
 
   /* LOADER */

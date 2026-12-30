@@ -6,13 +6,13 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('LOST_SHOTS')   # a folder for screenshots
 TEXT, WAIT = "Part of the app didn’t load. Check your signal and tap to try again.", "Still loading. The signal is weak."
-FILES = ['app.js', 'home.js', 'pages.js', 'logpage.js', 'friends.js', 'fish.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'app.css', 'home.css']
+FILES = ['app.js', 'home.js', 'pages.js', 'logpage.js', 'friends.js', 'fish.js', 'native.js', 'vendor/leaflet.js', 'depth.js', 'relief.js', 'drift.js', 'app.css', 'home.css']
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
-    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:500] if info is not None else ''}", flush=True)
-STATE = """(() => { const m = document.querySelector('#partLost'), h = document.querySelector('#home'), r = m && m.getBoundingClientRect(); return { up: !!(document.querySelector('#ver') || {}).textContent, ready: document.body.dataset.ready === '1',
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:1500] if info is not None else ''}", flush=True)
+STATE = """(() => { const m = document.querySelector('#partLost'), h = document.querySelector('#home'), r = m && m.getBoundingClientRect(); return { again: (performance.getEntriesByType('navigation')[0] || {}).type === 'reload', up: !!(document.querySelector('#ver') || {}).textContent, ready: document.body.dataset.ready === '1',
   home: !!h && !h.hidden && !!document.querySelector('#tiles .htile'), text: m ? m.textContent : '', seen: !!m && r.width > 200 && r.height >= 44 && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === m, stamp: (document.querySelector('#stamp') || {}).textContent }; })()"""
 CONTRAST = """(() => { const s = getComputedStyle(document.querySelector('#partLost')), L = c => { const [r, g, b] = c.match(/[\\d.]+/g).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const a = L(s.color), b = L(s.backgroundColor); return [(Math.max(a, b) + .05) / (Math.min(a, b) + .05), s.color, s.backgroundColor]; })()"""
@@ -53,7 +53,7 @@ async def main():
         for f in FILES:
             pg.rule = lambda g, r, f=f: 'drop' if g == f else None
             await go(pg); s = await until(pg, lambda s: s['text'] == TEXT, 15); await pg.wait_for_timeout(400); s = await pg.evaluate(STATE); n, times = len(pg.opened), pg.asked.count(f)
-            check(f"without_{f}_it_is_asked_for_once_more_and_then_the_screen_says_so", s['text'] == TEXT and s['seen'] and n == 1 and times == 2, [s, n, times])
+            check(f"without_{f}_it_is_asked_for_once_more_and_then_the_screen_says_so", s['text'] == TEXT and s['seen'] and n == 1 and times in (2, 3), [s, n, times])   # (3: boot.js asks for the code ahead of the page, and a browser may try again for the page when that one failed)
             if not s['text']: continue
             await pg.tap('#partLost'); await pg.wait_for_timeout(500); s = await until(pg, lambda s: s['text'] == TEXT, 5)
             pg.rule = lambda g, r: None; k = len(pg.opened); await pg.tap('#partLost'); s2 = await until(pg, good, 20)
@@ -63,8 +63,10 @@ async def main():
             left = [1]
             def once(g, r, f=f):
                 if g == f and left[0]: left[0] = 0; return 'drop'
-            pg.rule = once; await go(pg); await pg.wait_for_timeout(1500); s = await until(pg, good, 20); await pg.wait_for_timeout(600); s = await pg.evaluate(STATE)
-            check(f"{f}_lost_once_comes_by_itself", good(s) and len(pg.opened) == 2, [s, len(pg.opened)])
+            pg.rule = once; await go(pg); await pg.wait_for_timeout(1500); s = await until(pg, lambda s: good(s) and s['again'], 20); await pg.wait_for_timeout(600); s = await pg.evaluate(STATE)
+            ok = good(s)
+            if not ok: s = {**s, 'state': await pg.evaluate("document.readyState"), 'no answer yet': await pg.evaluate("(l => [...document.querySelectorAll('script[src], link[rel=stylesheet]')].map(e => (e.src || e.href)).filter(u => !l.includes(u)).map(u => u.split('/').pop()))(performance.getEntriesByType('resource').filter(r => r.responseEnd).map(r => r.name))"), 'asked': pg.asked[-30:]}   # (again: without app.css the first opening is up too, and on a slow machine it was taken for the second, which was then still loading)
+            check(f"{f}_lost_once_comes_by_itself", ok and len(pg.opened) == 2, [len(pg.opened), s])
         # it can be fetched, but never runs as a script (a filter, or a broken file): one try by itself, never round and round
         pg.rule = lambda g, r: 'drop' if g == 'home.js' and r.request.resource_type == 'script' else None; await go(pg); await pg.wait_for_timeout(6000); s = await pg.evaluate(STATE)
         check("a_file_that_never_runs_opens_the_page_again_only_once", s['text'] == TEXT and len(pg.opened) == 2, [s, len(pg.opened)])

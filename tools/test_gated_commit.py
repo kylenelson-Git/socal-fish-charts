@@ -1,6 +1,6 @@
 """Data runs deploy only a commit whose push run passed the gate (tools/gated_commit.py), and the workflow wires it in.
 Plain Python: no browser, no network (a local server stands in for GitHub).   python3 tools/test_gated_commit.py"""
-import json, os, re, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -507,6 +507,7 @@ pub = re.findall(r'uses: actions/deploy-pages@v5\n(.*\n.*\n)', dj)
 check('each attempt\'s upload has its own name, and both publishing steps ask for the one the build made ("Re-run all jobs" after a red gate would find two)',
       pub == ['        with:\n          artifact_name: ${{ needs.build.outputs.site }}\n'] * 2 and re.search(r'^      site: github-pages-\$\{\{ github\.run_attempt \}\}(?: |$)', build, re.M) is not None, pub)
 check('one deploy at a time, and none is cut off', '\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n' in wf, '')
+check('and a waiting run keeps its place when another arrives (queue: max): on Dec 29, 2026 the ten-minute timer threw a release\'s waiting publish out of the one waiting place', '\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n  queue: max' in wf, '')
 check('the minifier is asked for twice', 'run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }' in pj and 'run: npx --yes esbuild@0.25.0 --version || sleep 15' in build, '')
 check('no other shell anywhere: without -e a step would go on after a line that failed', not re.search(r'\bdefaults:|\bshell:', re.sub(r'#.*', '', wf)), '')
 check('a build that fails is never excused (only the fetch of the picked commit may fail)', build.count('continue-on-error') == 1 and 'continue-on-error: true' in co and 'continue-on-error: true\n' in dj and dj.count('continue-on-error') == 1 and '- id: live\n        continue-on-error: true' in dj, '')
@@ -525,6 +526,19 @@ sys.path.insert(0, os.path.join(ROOT, 'tools')); import run_gate   # noqa: E402
 line = re.search(r'- id: shipped\n        run: echo "code=\$\{\{ github\.run_attempt \}\} \$\(git rev-parse HEAD\) \$\((.+)\)" >> "\$GITHUB_OUTPUT"\n', build)
 there = subprocess.run(['bash', '-c', line[1]], cwd=ROOT, capture_output=True, text=True).stdout.strip() if line else ''
 check('the build and the gate\'s machines find the same number for the same code files', there == run_gate.code_mark(os.path.join(ROOT, 'web')) and len(there) == 64, there)
+# The offline code's checksums (tools/app_sums.py): the build fills them in only if daily.yml has the step, and then the gate's machines do too, from their folder of minified copies
+step = re.search(r'^      - name: Checksums[^\n]*\n        run: "?(.+?)"?\n', build, re.M)
+do = step[1] if step else '[ ! -f tools/app_sums.py ] || python3 tools/app_sums.py web'
+check('the gate fills in the checksums only when the build does, and a line taken out by # counts as gone', run_gate.sums_too() == bool(step) and run_gate.sums_too('        run: "' + do + '"\n') and not run_gate.sums_too('        # run: "' + do + '"\n'), step and step[0])
+with tempfile.TemporaryDirectory() as t:
+    shutil.copytree(os.path.join(ROOT, 'web'), os.path.join(t, 'web'), ignore=shutil.ignore_patterns('data', 'tiles', 'ocr')); os.makedirs(os.path.join(t, 'tools')); os.makedirs(os.path.join(t, 'min'))
+    shutil.copy2(os.path.join(ROOT, 'tools', 'app_sums.py'), os.path.join(t, 'tools'))
+    with open(os.path.join(t, 'web', 'sw.js'), encoding='utf-8') as f: sw = f.read()
+    with open(os.path.join(t, 'web', 'sw.js'), 'w', encoding='utf-8') as f: f.write(re.sub(r'^const SUMS = \{.*\};$', 'const SUMS = {};', sw, flags=re.M))   # (the gate's packed copy has them already)
+    for f in run_gate.CODE_FILES: shutil.copy2(os.path.join(t, 'web', f), os.path.join(t, 'min', f))
+    plain = run_gate.code_mark(os.path.join(t, 'web')); a = subprocess.run(['bash', '-ec', do], cwd=t, capture_output=True, text=True); b = subprocess.run([sys.executable, 'tools/app_sums.py', 'min', '--rest', 'web'], cwd=t, capture_output=True, text=True)
+    marks = [run_gate.code_mark(os.path.join(t, d)) for d in ('web', 'min')]; check('with the checksums in, both still find one number, another than without them', a.returncode == b.returncode == 0 and marks[0] == marks[1] != plain, [a.stderr[-300:], b.stderr[-300:], marks, plain])
+if step: check('the checksums come right after minifying and before anything is tested or numbered', build.index("name: Minify the app's code") < build.index(step[0]) < build.index('name: Smoke test the build') and not re.search(r'^      - ', build[build.index("name: Minify the app's code"):build.index(step[0])], re.M), step[0])
 mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
 check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
       'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)

@@ -71,11 +71,29 @@ async def main():
             check(f"{n}: and_a_screen_reader_hears_both", GALE.lower() in g["said"].lower() and FAIL in g["said"], g["said"])
             check(f"{n}: and_home_and_plan_tell_it", GALE in g["home"] and GALE in g["plan"], g)
             check(f"{n}: and_the_weather_service_was_asked", box["asked"] >= 1, box["asked"]); await ctx.close()
+        # A saved pair of LA forecast zones is also used by ports outside the extra warning area.
+        for port in (0, 8):
+            ctx, pg, errs, box = await phone(port, None, before=reply(alert(GALE, "PZZ745")), blocked=(APP, SPOTS))
+            g = await pg.evaluate(TOLD)
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWaters'))")
+            check(f"chartless_{port}_keeps_its_waters", saved == {"port": port, "z": ["PZZ655", "PZZ676"]} and
+                  (led(g, GALE) and GALE in g["home"] and GALE in g["plan"] if port == 0 else unsaid(g, GALE))
+                  and not errs, [g, saved, errs])
+            await ctx.close()
         ctx, pg, errs, box = await phone(2, reply(alert(SCA, "PZZ745")), before=reply()); g = await pg.evaluate(TOLD)
         check("a_warning_issued_since_is_told", led(g, SCA) and "offshore" in g["first"] and g["second"] == FAIL and SCA in g["home"] and not errs, [g, errs]); await ctx.close()
         ctx, pg, errs, box = await phone(2, reply(alert(GALE, "PZZ740")), before=reply(), width=320); g = await pg.evaluate(TOLD)
         check("the_label_fits_the_smallest_phone", led(g, GALE) and g["second"] == FAIL and not g["cut"], g); await ctx.close()
 
+        # The original pair stays the same. A southern coastal warning applies only to the two nearest harbors.
+        for port in (0, 11, 9):
+            ctx, pg, errs, box = await phone(port, None, before=reply(alert(GALE, "PZZ740")), blocked=(APP, SPOTS))
+            g = await pg.evaluate(TOLD)
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWaters'))")
+            check(f"chartless_southern_inshore_{port}", saved == {"port": port, "z": ["PZZ655", "PZZ676"]} and
+                  (led(g, GALE) and GALE in g["home"] and GALE in g["plan"] and "offshore" not in g["said"].lower()
+                   if port in (0, 11) else unsaid(g, GALE)) and not errs, [g, saved, errs])
+            await ctx.close()
         # ---- nothing to warn of, or not known
         ctx, pg, errs, box = await phone(2, reply(), before=reply(alert(GALE, "PZZ740"))); g = await pg.evaluate(TOLD)
         check("a_warning_that_is_gone_goes", g["all"] == FAIL and g["said"].startswith(FAIL) and not g["home"] and not g["plan"] and not g["red"], g); await ctx.close()
@@ -110,16 +128,17 @@ async def main():
         check("a_good_answer_counts_while_a_newer_check_hangs", n >= 2 and led(g, GALE) and GALE in g["home"] and GALE in g["plan"], [n, g])
         await answer(box["calls"][-1], reply()); g = await until(pg, lambda g: unsaid(g, GALE)); check("and_the_newer_answer_has_the_last_word", unsaid(g, GALE), g); await ctx.close()
         def dated(minutes, *w): return {**reply(*w), "updated": iso(-minutes / 60)}   # the service's list as it stood that many minutes ago
-        ctx, pg, errs, box = await phone(2, "hang", before=dated(5), blocked=(), fixed=False); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await pg.clock.run_for(500)
+        ctx, pg, errs, box = await phone(2, "hang", before=dated(5), blocked=(), fixed=False); await pg.clock.run_for(16000); await pg.evaluate("document.querySelector('[data-refresh]').click()")   # (a second request goes out only when the first has had 15 seconds)
+        await pg.clock.run_for(500)
         await until(pg, lambda g: len(box["calls"]) >= 2)
         await answer(box["calls"][-1], dated(60)); await until(pg, lambda g: False, most=8); await answer(box["calls"][0], dated(1, alert(GALE, "PZZ740"))); g = await until(pg, lambda g: led(g, GALE))
         check("an_old_copy_from_a_newer_check_never_blocks_the_new_list", len(box["calls"]) >= 2 and led(g, GALE) and GALE in g["home"], [len(box["calls"]), g]); await ctx.close()
         ctx, pg, errs, box = await phone(2, None, fixed=False); box["reply"] = gale; await pg.evaluate(BACK); await pg.clock.run_for(5000); g = await until(pg, lambda g: led(g, GALE))
         check("a_signal_back_in_2_seconds_isnt_missed", led(g, GALE), g); await ctx.close()
         ctx, pg, errs, box = await phone(2, "hang", blocked=(), slow=APP, fixed=False); await pg.clock.run_for(10000); n = len(box["calls"]); await box["held"][0].continue_()   # the chart comes just after the 10-second check went out
-        await until(pg, lambda g: "Loading" not in g["all"] and len(box["calls"]) >= 2)
+        await until(pg, lambda g: "Loading" not in g["all"])   # (the check that is out is the chart's too: no second request within 15 seconds)
         await answer(box["calls"][0], gale); g = await until(pg, lambda g: led(g, GALE))
-        check("the_10_second_checks_answer_counts_after_the_chart_comes", n == 1 and len(box["calls"]) == 2 and led(g, GALE) and GALE in g["home"] and "Loading" not in g["all"], [n, g]); await ctx.close()
+        check("the_10_second_checks_answer_counts_after_the_chart_comes", n == 1 and len(box["calls"]) == 1 and led(g, GALE) and GALE in g["home"] and "Loading" not in g["all"], [n, g]); await ctx.close()
         ctx, pg, errs, box = await phone(2, None, blocked=(), slow=APP, fixed=False); await pg.clock.run_for(12000); box["reply"] = gale; await pg.evaluate(BACK); await pg.clock.run_for(5000); g = await until(pg, lambda g: led(g, GALE))
         check("a_signal_back_while_the_chart_hangs_asks_too", led(g, GALE), g); await ctx.close()
         ctx, pg, errs, box = await phone(12, "hang", blocked=(), fixed=False); await pg.clock.run_for(16000); await pg.evaluate("(() => { const p = document.querySelector('#port'); p.value = '2'; p.dispatchEvent(new Event('change')); })()"); await pg.clock.run_for(1500); g = await pg.evaluate(TOLD)

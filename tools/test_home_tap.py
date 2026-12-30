@@ -81,6 +81,20 @@ async def main():
                 seen = await banner(pg, 3000); await pg.wait_for_timeout(ms); await down(pg, x + w / 2, y + 12); await pg.wait_for_timeout(60); await up(pg); await pg.wait_for_timeout(450)
                 got = await pg.evaluate(SEC); check(f"8_a_tap_{ms}_ms_after_the_move_opens_{k}", seen is not None and got == k, {"opened": got}); await ctx.close()
 
+        async def s_scrolled():   # After a redraw and a scroll, tap Log at its new position.
+            for vp in ((320, 568), (844, 390)):
+                ctx, pg = await page(vp=vp); await ask(pg); pg.gate.set(); seen = await banner(pg, 3000)
+                x, y, w, h, scrolled = await pg.evaluate("""s => {
+                    const home = document.querySelector('#home'), tile = document.querySelector(s), top = home.scrollTop;
+                    tile.scrollIntoView({block: 'end', behavior: 'instant'});
+                    const r = tile.getBoundingClientRect();
+                    return [r.x, r.y, r.width, r.height, home.scrollTop - top];
+                }""", TILES["log"])
+                await down(pg, x + w / 2, y + h / 2); await pg.wait_for_timeout(60); await up(pg); await pg.wait_for_timeout(450)
+                got = await pg.evaluate(SEC)
+                check(f"8_a_tap_after_the_move_and_a_scroll_opens_the_tile_under_it_{vp[0]}", seen is not None and scrolled > 20 and got == "log", {"opened": got, "scrolled": scrolled})
+                await ctx.close()
+
         async def s_shown():   # the warning isn't kept back: at once with no finger down, a moment after one lifts, about 2 s at the longest
             ctx, pg = await page(); await ask(pg); pg.gate.set(); t = await banner(pg, 3000)
             check("8_with_no_finger_down_the_warning_shows_at_once", t is not None and t < 700, t)
@@ -123,7 +137,7 @@ async def main():
                 check("7_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         ran = set(sys.argv[2:])
-        for f in (s_held, s_after, s_shown, s_minute, s_dates):
+        for f in (s_held, s_after, s_scrolled, s_shown, s_minute, s_dates):
             if ran and f.__name__ not in ran: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

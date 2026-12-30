@@ -37,6 +37,7 @@ if has_chl:
                   # per entry of days: the satellites a day is mostly built from on their usual match ("Aqua"), else None; only when
                   # a day has one (big_chl.py, Dec 15, 2026). The app labels it "Dec 13 (Aqua, estimated calibration)"; days stays "Dec 13"
                   **({"est": D["cest"]} if any(D.get("cest") or []) else {}),
+                  **({"pass": D["cpass"]} if D.get("cpass") else {}),   # the newest day is mostly one PACE pass: {t, pct}, for the label "Color 12 PM"
                   **({"s3": False} if D.get("cs3") is False else {}),   # NOAA-21 alone (big_chl.py): the app's credit and note leave Sentinel-3 out
                   "cbrk": (D.get("cbrk") or [[]])[-1]}   # the color-break lines on this map (1.33x a nm, big_chl.py), read by the Trip plan (Kyle, Dec 13: "use them"); already built, no new download
 os.makedirs("../web/data", exist_ok=True)
@@ -67,6 +68,21 @@ def history_days(D):   # each day: "t" the t8 map exactly as before (55 to 80.4 
         if D.get("scube16"):
             sharp16 = water(D["scube16"][k])
             e["t16"] = fill(sharp16, water(D["cube16"][mk]))[0] if mk is not None else sharp16
+        # Evidence is optional. Never infer it from a filled temperature or clear percentage.
+        masks = D.get("seen")
+        if (sea is not None and isinstance(masks, list) and len(masks) == len(D["sdays"])
+                and isinstance(masks[k], str) and len(masks[k]) == 4 * ((sea.size + 23) // 24)):
+            try:
+                bits = np.frombuffer(base64.b64decode(masks[k], validate=True), "u1")
+            except ValueError:
+                bits = None
+            if (bits is not None and bits.size == (sea.size + 7) // 8 and bits.size
+                    and not int(bits[-1]) & ((1 << (-sea.size % 8)) - 1)
+                    and base64.b64encode(bits).decode() == masks[k]):
+                source = sharp16 if "t16" in e else sharp
+                sharp_cells = np.frombuffer(base64.b64decode(source.split(":")[1]), "u1")
+                seen = np.unpackbits(bits)[:sea.size] & (sharp_cells != 255) & (sea != 0)
+                e["seen"] = base64.b64encode(np.packbits(seen)).decode()
         days.append(e)
     return days
 hist = {"v": 1, "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": history_days(D)}

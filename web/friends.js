@@ -43,7 +43,7 @@ window.sfcFriendsStart = A => {
   const find = id => A.crews.find(c => c.i === id && c.pr);
   const waiting = c => c.own && !c.fm;   // my link, nobody's accepted it yet
   const nameOf = c => c.n || 'your friend';
-  const site = () => (NATIVE ? window.SFCN.site : location.origin + location.pathname);
+  const site = () => A.siteAddr();
 
   // ---------- the link ----------
   const linkOf = c => `${site()}#friend=${b64u(JSON.stringify({ v: 2, i: c.i, k: c.k, j: c.j, f: A.crewMe() || 'A friend' }))}`;
@@ -285,7 +285,7 @@ window.sfcFriendsStart = A => {
   render();
   const endedNote = c => `No longer friends. This saved chat stays on this phone until ${ended(c)}.`;
   return { render, link, open, gone, synced, pickHtml, pickWire, picked, pickSend, endedNote,
-    test: { list: () => pals().map(c => ({ i: c.i, n: c.n, own: !!c.own, fm: c.fm || null, gone: c.gone || null, wait: waiting(c) })), open: id => open(id), posts: id => A.crewPosts(id), fromLink } };
+    test: { link: linkOf, list: () => pals().map(c => ({ i: c.i, n: c.n, own: !!c.own, fm: c.fm || null, gone: c.gone || null, wait: waiting(c) })), open: id => open(id), posts: id => A.crewPosts(id), fromLink } };
 };
 
 /* Spots and catches in a chat (spec: "Share spots and catches in a chat", Kyle, Dec 24, 2026: "Ensure they can't fat finger"). A + beside the
@@ -390,7 +390,7 @@ window.sfcChatShareStart = B => {
     box.onclick = e => { const r = e.target.closest('[data-sh]'); if (!r) return; if (r.dataset.sh === 'live') { B.chatStop(); B.liveCard(true, c.i); } else start(c.i, r.dataset.sh); };
     B.toEnd();
   }
-  const HIDDEN = 'Hide my stuff is on, so your spots and catches are hidden here too. Switch it off first.';
+  const HIDDEN = 'Hide my stuff is on, so your spots and catches are hidden here too. Tap Show my stuff in your Log book first.';
   async function start(id, k) {
     if (B.hidden()) { toast(HIDDEN, 5000); return; }
     let all; try { all = k === 's' ? spotsNow() : await catchesNow(); } catch (e) { toast('Couldn’t read your Log book. Try again.', 4000); return; }

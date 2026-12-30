@@ -11,6 +11,7 @@ window.sfcPagesStart = (A, H) => {
   const { $, $$, esc, store, CFG, tab, setSheet, sheetEl, laDay, fmtWkd, fmtClock, lab } = A;
   const ON = Object.assign({ frame: false, plan: false, trip: false, log: false }, CFG.pages || {});
   ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
+  ON.spots = !!ON.spots && ON.plan;   // and so is Spots (Dec 23; app.js draws its rows)
   ON.log = ON.log && ON.frame;   // the Log book page (logpage.js, v0.33.0) lives with the bottom bar
   ON.settings = ON.settings && ON.frame;   // the Settings page (Dec 14) lives with the bottom bar too
   ON.groups = ON.groups && ON.frame;   // the Groups page (Dec 14, layout A) too
@@ -98,7 +99,7 @@ window.sfcPagesStart = (A, H) => {
   const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
   const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
-  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navAsk', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navAsk', 'navBack', 'anchorBar', 'cross', 'recPill', 'driftBack', 'tempWarning', 'tempColors'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
   function buildPlan() {
     const pt = $('#p-today'); if (!pt) return;
@@ -144,6 +145,7 @@ window.sfcPagesStart = (A, H) => {
       if (!tp) { tp = make('div', { className: 'panel', id: 'p-trip' }); tp.hidden = true; moveInto($('#planBox'), tp); }   // (Home's plan order off: the planner was in Today)
       moveInto(tp, panes);
     }
+    if (ON.spots) moveInto($('#p-spots'), panes);   // Spots: app.js's own list, on its own pane
     cardsWere = bodyOf;
     darkRules();
   }
@@ -207,6 +209,7 @@ window.sfcPagesStart = (A, H) => {
       const cards = $('#hsetCards'), secs = []; let cur = null;
       for (const k of kids) {
         if (k === head) continue;
+        if (k.id === 'setTop') { cards.appendChild(k); continue; }   // another site's card: first, with cards of its own (app.js)
         if (k.tagName === 'H2') { cur = { els: [k] }; secs.push(cur); continue; }
         if (k.id === 'setGroup') { cur = { els: [k] }; secs.push(cur); continue; }
         if (cur) cur.els.push(k); else { cur = { els: [k] }; secs.push(cur); }
@@ -252,10 +255,25 @@ window.sfcPagesStart = (A, H) => {
       }));
       for (const [c] of OVER) overMo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
       sundo.push(() => overMo.disconnect());
-      const step = sg(sub => {
+      // ---------- another site's own page (app.js, PAGES: none here): in place of the cards, under the same title bar and Back ----------
+      const h1 = $('#hsetTitle'), word = h1.lastChild; let pg = null, pgName = null, listAt = 0;
+      const title = t => { if (pg) word.nodeValue = t; };
+      const closePage = again => {
+        if (!pg) return; const n = pgName; pg.remove(); pg = pgName = null; word.nodeValue = 'Settings'; el.classList.remove('hsetsub'); A.leftPage(n);
+        if (again) { A.drawTop(); el.scrollTop = listAt; h1.focus({ preventScroll: true }); }
+      };
+      const openPage = name => {
+        if (!A.PAGES.has(name)) { closePage(true); return !!A.SITE.edition; }   // (its script may still come: home.js, 'pages')
+        if (pgName === name) return true;
+        if (!pg) listAt = el.scrollTop; closePage(false); closeOver();
+        pg = document.createElement('div'); pg.id = 'hsetPage'; pg.dataset.page = pgName = name; cards.appendChild(pg); el.classList.add('hsetsub'); el.scrollTop = 0;
+        title(name[0].toUpperCase() + name.slice(1)); A.drawPage(name, pg); h1.focus({ preventScroll: true }); return true;
+      };
+      sundo.push(() => closePage(false));
+      const step = sg((sub, id) => {
         if (sub === 'card') return !!over();
-        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return !sub; }   // another card opened before the step back landed: it stays, with a step of its own
-        closeOver(); return !sub; });
+        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return sub === 'page' ? openPage(id) : (closePage(true), !sub); }   // another card opened before the step back landed: it stays, with a step of its own
+        closeOver(); if (sub === 'page') return openPage(id); closePage(true); return !sub; });
       window.sfcSetUp = () => !gone && !el.hidden; sundo.push(() => { window.sfcSetUp = null; });
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
@@ -266,9 +284,9 @@ window.sfcPagesStart = (A, H) => {
         setTimeout(sg(() => { up = !!over(); if (up && !el.hidden && !onStep()) H.step('card'); }), 0);   // a card that was open before (What's new after an update) gets its step too, once the router is done
         return true;
       });
-      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); } });   // (hidden first: a card closed by leaving takes no step back)
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); closePage(false); } });   // (hidden first: a card closed by leaving takes no step back)
       if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
-      return { show, hide, step, covers: () => !gone && !el.hidden, el, off };
+      return { show, hide, step, title: sg(title), covers: () => !gone && !el.hidden, el, off };
     } catch (e) { off(e); return null; }
   }
   // ---------- the Groups page (spec: "Groups and Settings pages: the requirement", Groups 1 to 4 and 8 to 12; Kyle Dec 14, 9:52 AM; layout A, 11:46 AM) ----------
@@ -396,12 +414,15 @@ window.sfcPagesStart = (A, H) => {
     const on = force != null ? force : !open[k]; open[k] = on;
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
-    if (on && k === 'wind') A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
+    if (k === 'wind') {
+      drawWind();
+      if (on) A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
+    }
   }
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
     const none = body.querySelector('.hcnone'), any = [...body.children].some(el => el !== none && !el.hidden);
-    none.hidden = any; if (!any) none.textContent = body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
+    none.hidden = any; if (!any) none.textContent = (k === 'now' && A.noSea()) || body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
   }
   // the old panel's colors for a dark page: app.css's Night rules, read from the page's own stylesheet and applied under the page
   // (same order and weight as the originals), so every part keeps its contrast without a second copy of app.css to keep in step
@@ -432,19 +453,20 @@ window.sfcPagesStart = (A, H) => {
   }
   const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
   function drawWarn() {
-    let hw = null, storms = []; try { hw = A.harborAlert(); storms = A.stormHits(); } catch (e) { /* not loaded */ }
-    const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
+    const regional = !H.portSet();
+    let hw = null, storms = []; try { hw = A.harborAlert(regional); storms = A.stormHits(); } catch (e) { /* not loaded */ }
+    const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = regional ? null : H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
-    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = A.homeMx;
-    const more = A.harborOthers(hw, now);
+    const unread = A.watersLost || !A.alertsCurrent(now), mx = A.homeMx;
+    const more = A.harborOthers(hw, now, regional);
     const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
     const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs || later?.rank > 2 || more.some(a=>a.rank>2));
     const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.prefix}${later.event} from ${S.format(later.onset)}` : 'Notices for today';
     const active = hw || later;
     const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', active.overdue?`Was due to end ${S.format(active.ends)} PT · End unconfirmed · Check NWS for updates`:Number.isFinite(active.ends)?`Scheduled to end ${S.format(active.ends)} PT`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
-    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
+    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs || !p ? '' : `No marine warnings for ${p.n}’s waters`;
     const checked = A.alertsAt && A.alertsAt<=now && !mx && !A.watersLost ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
     for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);
@@ -464,13 +486,25 @@ window.sfcPagesStart = (A, H) => {
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
     setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
+  const windClock = new Intl.DateTimeFormat('en-US', {
+    timeZone: fmtClock.resolvedOptions().timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+  });
+  let windTimer;
+  document.addEventListener('visibilitychange', drawWind);
+  undo.push(() => { clearTimeout(windTimer); document.removeEventListener('visibilitychange', drawWind); });
   function drawWind() {
+    clearTimeout(windTimer);
+    if (dead || !page || page.hidden || $('#p-today').hidden || document.hidden) return;
     const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
-    const key = H.fcKey(), f = key ? A.fcSaved(key) : null, now = Date.now(), h = A.fcMadeH(f), age = Number.isFinite(h) ? H.ageSaid(h) : '';   // (app.js: by when it was issued; Mexico's copy by its wind map)
-    if (!A.fcNow(f)) {
+    const key = H.fcKey(), snapshot = A.windSnapshot(key ? A.fcSaved(key) : null);
+    const { f, now, current, hours: h, expires } = snapshot, age = Number.isFinite(h) ? H.ageSaid(h) : '';
+    const detail = open.wind && f && Array.isArray(f.wind) ? A.paintForecast(snapshot) : Infinity;
+    if (!current) {
       setCard('wind', line('', !f || !Array.isArray(f.wind) ? 'Forecast not loaded yet. Tap to load it.' : !age ? 'The forecast doesn’t say when it was made, so it isn’t shown here.' : A.fcNewest(f) ? `The newest forecast is ${age}.` : `The saved forecast is ${A.fcKept(f) ? 'over 12 hours old' : age}. Tap to load a new one.`), ''); return;
     }
-    const m = H.nextMorning(), t0 = Math.ceil(now / 36e5) * 36e5;
+    const m = H.nextMorning(f, now), t0 = Math.ceil(now / 36e5) * 36e5;
+    // At exactly h:00 the column for that hour is still valid. It moves on the next millisecond.
+    let next = Math.min(detail, expires, now === t0 ? t0 + 1 : t0);
     const bars = []; let hi = null;
     for (let i = 0, t = t0; i < 16; i++, t += 3 * 36e5) {
       const from = i === 0 ? now : t;   // extend only the first bar back to now, keeping the three-hour boundaries
@@ -478,6 +512,7 @@ window.sfcPagesStart = (A, H) => {
       for (const [start, duration, speed] of f.wind) {
         if (speed == null || !(duration > 0 && start < t + 3 * 36e5 && start + duration > from)) continue;
         const value = speed / 1.852, when = Math.max(start, from);
+        if (!i) next = Math.min(next, start + duration);
         if (kn == null || value > kn) kn = value;
         if (!hi || value > hi.kn || (value === hi.kn && when < hi.t)) hi = { kn: value, t: when };
       }
@@ -485,11 +520,19 @@ window.sfcPagesStart = (A, H) => {
     }
     const top = Math.max(20, ...bars.filter(x => x != null));
     const hrs = t => `${fmtWkd.format(t)} ${fmtClock.format(t)}`;
+    let peakTime = 'now';
+    if (hi && hi.t > now) {
+      next = Math.min(next, hi.t);
+      const t = hi.t, label = hrs(t);
+      peakTime = label === hrs(t - 36e5) || label === hrs(t + 36e5)
+        ? `${fmtWkd.format(t)} ${windClock.format(t)}` : label;
+    }
     const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
       <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
     const [big, ...rest] = (m || '').split(': ');
     setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + (h > A.FC_SAY_H ? `<span class="hcsub old">Forecast, ${esc(H.ageWords(h))}</span>` : '') + chart
-      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${hi.t === now ? 'now' : esc(hrs(hi.t))}. Orange bars: 15 kn or more.</span>` : ''), '');
+      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(peakTime)}. Orange bars: 15 kn or more.</span>` : ''), '');
+    windTimer = setTimeout(drawWind, Math.max(0, next - Date.now()));
   }
   function drawTides() {
     const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
@@ -498,14 +541,14 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawBait() {
     const b = A.baitHead();
-    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : 'Bait report didn’t load'), ''); return; }
+    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }
   function drawCounts() {
     const c = A.landHead();
-    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
+    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : A.noSea('landings') || 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
     if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
@@ -513,11 +556,17 @@ window.sfcPagesStart = (A, H) => {
     setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>` + (c.paused ? `<span class="hcsub">${esc(c.paused)}</span>` : ''), '');   // the fish counts switch is off: the last counts, and one line
   }
   function drawOffline() {
-    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n), part = ok && rec.failed > rec.n * .1;   // (app.js: partSaved)
-    setCard('offline', part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>` : ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
+    const { rec, wm, whole, mapOk, unknown, part, count } = A.boatStatus();
+    const summary = whole && !part && !unknown ? line('', 'Whole map saved') + `<span class="hcsub">${esc(A.whenTxt(wm.at))}</span>`
+      : whole ? line('', 'Whole map saved') + `<span class="hcsub old">${unknown ? 'Couldn’t verify the harbor map' : 'Harbor map partly saved'}</span>`
+      : unknown ? line('', 'Couldn’t verify the saved map', 'old')
+      : part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>`
+      : mapOk ? line('', `${rec.nm} nm around ${rec.port} saved`) + `<span class="hcsub">${esc(A.whenTxt(rec.at))}${rec.mb ? ` · About ${rec.mb} MB` : ''}</span>`
+      : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`;
+    setCard('offline', summary + (count ? `<span class="hcsub boat-outside">${esc(count)}</span>` : ''), '');
   }
   function drawChart() {
-    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
+    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }
     const t = A.tempsLook();
     setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
@@ -540,7 +589,15 @@ window.sfcPagesStart = (A, H) => {
     if (!on) { while (inert.length) inert.pop().inert = false; for (const id of UNDER) { const el = document.getElementById(id); if (el && el.dataset.pgHid) { el.removeAttribute('aria-hidden'); delete el.dataset.pgHid; } } }   // Dec 14 review, item 5: aria-hidden too
   }
   undo.push(() => setUnder(false));
+  let shownSub = null, spotsTop = 0, spotsFocus, spotsAt = 0;
+  const keepTop = () => {
+    if (!page || page.hidden || shownSub !== 'spots') return;
+    spotsTop = page.scrollTop;
+    const b = document.activeElement?.closest('#spotList button'); spotsFocus = b?.id; if (b) spotsAt = b.getBoundingClientRect().top;
+  };
   const show = guard(function show(s, sub, from) {
+    clearTimeout(windTimer);
+    keepTop();   // (before anything hides the page: hidden, it forgets)
     if (LOG && s !== 'log') LOG.hide();
     if (SET && s !== 'settings') SET.hide();
     if (GRP && s !== 'groups') GRP.hide();
@@ -553,13 +610,13 @@ window.sfcPagesStart = (A, H) => {
       if (SET && SET.show(from)) { mode = 'page'; drawFrame(); return true; }
     }
     if (s === 'log' && LOG) { if (page) page.hidden = true; const r = LOG.show(sub, from); mode = LOG.mode(); drawFrame(); return !!r; }   // Log book: its own page
-    const was = covers();
+    const was = covers(), fresh = !page || page.hidden;
     if (!owns(s)) {   // Home has its own tiles. The map and panels keep their own controls.
       if (page) page.hidden = true; setUnder(false); mode = null;
       showBar(false); drawFrame(); return false;
     }
-    const isPage = sub === 'today' || (sub === 'trip' && ON.trip);
-    if (!isPage) {   // a part that isn't a page yet (Spots; Trip plan with its switch off): v0.29.1's panel over the map
+    const isPage = sub === 'today' || (sub === 'trip' && ON.trip) || (sub === 'spots' && ON.spots);
+    if (!isPage) {   // a part that isn't a page yet (Spots or Trip plan with its switch off): v0.29.1's panel over the map
       page.hidden = true; setUnder(false); mode = 'panel'; showBar(false);
       if (from !== s) tab(sub); setSheet('full'); drawFrame(); return true;
     }
@@ -568,7 +625,21 @@ window.sfcPagesStart = (A, H) => {
     page.hidden = false; mode = 'page'; setUnder(true); showBar(!!bar);
     for (const b of page.querySelectorAll('.hpgtabs [data-pt]')) { const on = b.dataset.pt === sub; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     draw();
-    if (!was) { page.scrollTop = 0; if (from && from !== s) $('#hpgTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+    const backToSpots = sub === 'spots' && sub === shownSub && from === 'map';
+    if (sub !== shownSub || fresh) page.scrollTop = backToSpots ? spotsTop : 0;   // another part starts at its top; the list, back from a spot on the map, where it was
+    shownSub = sub;
+    if (!was && from && from !== s) {
+      // A closure can remove Go to while the chart is open. Keep focus on the same spot.
+      const opener = backToSpots && spotsFocus && (document.getElementById(spotsFocus) ||
+        (spotsFocus.startsWith('spot-go-') && document.getElementById('spot-view-' + spotsFocus.slice('spot-go-'.length))));
+      if (backToSpots && spotsFocus && !opener) page.scrollTop = 0;
+      if (opener) {   // keep the same position unless the window got shorter or a new note made the row taller
+        const r = opener.getBoundingClientRect(), bar = $('#hbar'), view = page.getBoundingClientRect();
+        const bottom = Math.min(view.bottom, bar && !bar.hidden ? bar.getBoundingClientRect().top : innerHeight);
+        page.scrollTop += r.top - Math.max(view.top, Math.min(spotsAt, bottom - r.height));
+      }
+      (opener || $('#hpgTitle')).focus({ preventScroll: true });
+    }
     return true;
   });
   undo.push(() => { if (page) page.hidden = true; showBar(false); });
@@ -577,8 +648,8 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
-  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
+  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step, title: t => { if (SET) SET.title(t); } };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
 };

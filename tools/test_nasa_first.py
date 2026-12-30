@@ -18,7 +18,7 @@ class Both:
     def __call__(s, req, timeout):
         u = req.full_url; s.log.append(u); f = s.s if "L3S" in u or (s.last is s.s and "urs." in u) else s.b; s.last = f; return f(req, timeout)
     last = None; n = lambda s, part: sum(part in u for u in s.log)
-real_get = fetch.get; fetch.DEAD_FILE = os.path.abspath("dead-hosts.txt")
+REFUSAL = ["curl: (22) error: 403"]; real_get = fetch.get; fetch.DEAD_FILE = os.path.abspath("dead-hosts.txt")
 def run(nasa, blend=None, sharp=None, copy=None, scopy=None, age_h=5, via=None, keep=False, first="1", mur="1", l3="1", login=True):
     """fetch.main(). blend, sharp: NOAA's newest day (days ago), or None when it fails; copy, scopy: the copies in hand (via: whose)."""
     if not keep:
@@ -29,7 +29,7 @@ def run(nasa, blend=None, sharp=None, copy=None, scopy=None, age_h=5, via=None, 
     asked = []
     def get(name, urls, report, **kw):
         asked.append(name); k = {"m_mur": blend, "m_l3s": sharp}.get(name, 0)
-        if k is None: report[name] = {"ok": False, "errors": [{"url": "u", "curl": "curl: (22) error: 403", "unknown": False}], "unknown": False}; return False
+        if k is None: report[name] = {"ok": False, "errors": [{"url": "u", "curl": REFUSAL[0], "unknown": False}], "unknown": False}; return False
         shutil.copy({"m_mur": f"src/noaa{k}.csv", "m_l3s": f"{sharp_src}/noaa{k}.csv"}.get(name, f"src/{name}.csv"), f"in/{name}.csv"); ok, info = fetch.check(name, f"in/{name}.csv"); report[name] = {"ok": ok, "url": "NOAA", **info}; return ok
     fetch.get = get; fetch.nasa_spent[0] = 0; pace.default_http = lambda: nasa; open(polite.LOG, "w").close(); fetch.T_START = time.monotonic()
     os.environ.update(SFC_NASA_FIRST=first, SFC_MUR_NASA=mur, SFC_L3S_NASA=l3, EARTHDATA_USERNAME=B["USER"], EARTHDATA_PASSWORD=B["PW"])

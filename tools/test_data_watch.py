@@ -125,6 +125,24 @@ f = fish(paused=True); f['landings'].update(trips=[], srcs=[]); f['stamps']['fee
 check('B. paused with no counts to carry: quiet', bad(f) == set(), bad(f))
 del f['stamps']['feeds']['landings']
 check('B. paused with no counts to carry and no time in the stamp: quiet', bad(f) == set(), bad(f))
+# on again after a pause while the sites still refuse ("held", landings.py): judged by the counts' own days, however new or old the file is
+for built in (1, 300):
+    f = fish(days=12, stale=BOTH, built=built, held=True); f['stamps']['feeds']['landings'] = ago(built); got = watch.assess(NOW, f); w = watch.words(['counts'], got[0], NOW, got[2])
+    check(f'B. fish counts on again after 12 days, both sites refusing (file {built} hours old): speaks, from the newest counts\' own day', set(got[0]) == {'counts'} and got[2]['counts'][0] == 'refused' and got[0]['counts'] == watch.assess(NOW, fish(days=12, stale=BOTH))[0]['counts'], got)
+    check(f'B. and it doesn\'t say they will leave the app (file {built} hours old)', 'until a site answers' in w and 'leave the app' not in w, w)
+f = fish(days=12, held=True); got = watch.assess(NOW, f); w = watch.words(['counts'], got[0], NOW, got[2])
+check('B. a site answers but its new file is refused: it doesn\'t say to wait for an answer, and points at the pages', 'At least one count site answers' in w and 'until a site answers' not in w and 'until a new file passes' in w and 'changed their pages' in w, w)
+# the longer the sites refuse, the less often they're asked (landings.py): the file then says when it began and when they were last asked
+def rare(now, first, last, built=1, **kw):
+    f = fish(now, stale=BOTH, built=built, **kw); f['stamps']['feeds']['landings'] = ago(built, now)
+    for x in f['landings']['srcs']: x.update(since=(now - dt.timedelta(hours=first)).isoformat(timespec='seconds'), tried=(now - dt.timedelta(hours=last)).isoformat(timespec='seconds'))
+    return f
+f = rare(NOW, 60, 25, 25, days=3); got = watch.assess(NOW, f); check('B. both refuse and the file is 25 hours old, between two daily tries: still from the newest counts\' day', got[0] == watch.assess(NOW, fish(days=3, stale=BOTH))[0] and got[2]['counts'][0] == 'refused', got)
+how_ = {'counts': ('refused', '')}
+check('B. two reads have failed already: no need to wait for a third', watch.newer('counts', {'counts': NOW}, f, f, how_))
+f = rare(NOW, 2, 2, 2, days=3); check('B. only one read has failed: wait for another', not watch.newer('counts', {'counts': NOW}, f, f, how_))
+f = fish(days=0, stale=BOTH, held=True); check('B. on again within a day, the sites refused once: quiet, and not called working', bad(f) == set() and 'counts' not in watch.assess(NOW, f)[1], bad(f))
+f = fish(held=True); f['landings'].update(trips=[], srcs=[]); check('B. on again with no counts at all: missing', watch.assess(NOW, f)[0] == {'counts': None}, watch.assess(NOW, f)[0])
 f = good(); f['stamps']['feeds']['baja'] = day_ago(100)
 check('B. Baja: a newest day over 72 hours old speaks', bad(f) == {'baja'}, bad(f))
 f = good(); f['stamps']['feeds']['baja'] = '2026-12-21'   # noon UTC on the 21st: 63 hours
@@ -408,7 +426,8 @@ check('G12e. paused after the message: nothing more is said, and it isn\'t calle
 f = good(); few(f, 'waveT', 2); b, ok, how = watch.assess(NOW, f)
 check('G13. few buoys: the title and the text say few, not missing', 'few' in watch.title(['buoys'], b, how) and '2 with waves' in watch.words(['buoys'], b, NOW, how) and 'missing' not in watch.title(['buoys'], b, how), (watch.title(['buoys'], b, how)))
 check('G13b. few buoys: it says one more message can follow', 'unless' in watch.words(['buoys'], b, NOW, how) and 'unless' not in watch.words(['wind'], {'wind': NOW}, NOW))
-check('G14. the ones that stop every build after ten days say so', all('Ten days' in watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning')))
+check('G14. an old chart stops nothing else, and the ones that hold the chart back say so', all('hold up the rest' in watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning'))
+      and not any(re.search(r'ten days|no build can publish', v, re.I) for s in watch.SOURCES.values() for v in s.values() if isinstance(v, str)), [watch.SOURCES[k]['then'] for k in ('chart', 'blend', 'tuning')])
 check('G7. none of the words the app avoids, no @ that GitHub would turn into a notice, no raw server text', not re.search(r'\b(no-go|go fishing|safe)\b|@|http://|erddap|404', allt, re.I), re.findall(r'\b(no-go|go fishing|safe)\b|@|http://|erddap|404', allt, re.I))
 check('G8. no old product name', not re.search(r'\bscb\b', allt, re.I))
 
