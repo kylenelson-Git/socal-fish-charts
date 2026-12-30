@@ -4874,7 +4874,9 @@ function fitLabels() {
   // Places that touch, or nearly, say it once between them (the 60 Mile's), so the words never crowd out the name
   const inDoubt = ({ m }) => DL.doubt(m.getLatLng().lat, m.getLatLng().lng), said = [], meets = (a, b) => { const [p, q, r, s] = [at(a[2], a[1]), at(a[0], a[3]), at(b[2], b[1]), at(b[0], b[3])], m = 36; return p.x < s.x + m && q.x > r.x - m && p.y < s.y + m && q.y > r.y - m; };
   if (z >= 11) for (const s of spots) if (!s.m.sfcOff && inDoubt(s) && near(s.p)) spotName(s);
-  if (z >= 11) for (const box of DL.DOUBT) part(() => {
+  // (on the one that shows most, never on a sliver under the top bar)
+  const seenOf = b => { const p = at(b[2], b[1]), q = at(b[0], b[3]); return Math.max(0, Math.min(q.x, W) - Math.max(p.x, 0)) * Math.max(0, Math.min(q.y, H) - Math.max(p.y, 0)); };
+  if (z >= 11) for (const box of DL.DOUBT.map(b => [b, seenOf(b)]).sort((x, y) => y[1] - x[1]).map(x => x[0])) part(() => {
     const [s, w, n, e] = box; if (said.some(b => meets(b, box))) { said.push(box); return; }
     const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < Math.min(6, c.x - a.x) || d - u < Math.min(6, c.y - a.y)) return;
     const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return; said.push(box);
