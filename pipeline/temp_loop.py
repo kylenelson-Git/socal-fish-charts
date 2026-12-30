@@ -27,6 +27,8 @@ from zoneinfo import ZoneInfo
 
 VERSION = 1
 KEEP_DAYS = 20
+KEEP_BAJA_PASSES = False  # Uses the same --passes run and the local daypass-baja.json only.
+BAJA_PASS_GRID = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
 PACIFIC = ZoneInfo("America/Los_Angeles")
 GRID_FIELDS = ("lat0", "lon0", "res", "nx", "ny")
 ENCODINGS = {"main": ("t8", "t16"), "baja": ("t15",)}
@@ -265,6 +267,8 @@ def export(folder, shards, index):
 def pass_files(data, carry, previous, today, index, shards, passes):
     """Keep the checked crossings separately so opening the shelf reads only metadata."""
     window = {str(today - timedelta(days=n)) for n in range(20)}
+    region = index['region']
+    south = region == 'baja'
     recorded, latest, identities = set(), {}, {}
 
     def accept(t, built, row):
@@ -278,6 +282,12 @@ def pass_files(data, carry, previous, today, index, shards, passes):
     def keep(one, built, expected=None):
         if not isinstance(one, dict) or not built or one.get('sat') != 'NOAA-20':
             return
+        if south:
+            checks = one.get('buoys')
+            if (one.get('grid') != BAJA_PASS_GRID or not isinstance(checks, dict)
+                    or type(checks.get('n')) is not int or checks['n'] < 3
+                    or not number_in(checks.get('mid'), -2, 2)):
+                return
         day, t = one.get('day'), timestamp(one.get('t'))
         if (not t or not isinstance(day, str) or day not in window or str(pacific_day(t)) != day
                 or t > built or not number_in(one.get('seen'), 20, 100)
@@ -287,7 +297,10 @@ def pass_files(data, carry, previous, today, index, shards, passes):
                 or not one['t16'].startswith('t16:')):
             return
         try:
-            raw = json_bytes({'v': 1, 'pass': one})
+            shard = {'v': 1, 'pass': one}
+            if south:
+                shard['region'] = region
+            raw = json_bytes(shard)
         except (ValueError, TypeError):
             return
         obj = MapFile(raw, built)
@@ -300,9 +313,9 @@ def pass_files(data, carry, previous, today, index, shards, passes):
 
     for archive in previous if previous is not None else [None]:
         def read(name):
-            return read_bytes(carry / name) if archive is None else archive_read(archive, 'main', name)
+            return read_bytes(carry / name) if archive is None else archive_read(archive, region, name)
         old = read_object(read('index.json'))
-        if old.get('v') != 1 or old.get('region') != 'main':
+        if old.get('v') != 1 or old.get('region') != region:
             continue
         if isinstance(old.get('passDays'), list):
             recorded.update(d for d in old['passDays'] if isinstance(d, str) and d in window)
@@ -320,13 +333,17 @@ def pass_files(data, carry, previous, today, index, shards, passes):
                         or not name.startswith(day+'.') or type(row.get('bytes')) is not int):
                     continue
                 if accept(t, built, row):
-                    keep(read_object(read(name)).get('pass'), built, row)
+                    shard = read_object(read(name))
+                    if shard.get('v') == 1 and shard.get('region', 'main') == region:
+                        keep(shard.get('pass'), built, row)
 
     if not passes and not identities and not recorded:
         return
-    feed = read_object(read_bytes(data / 'daypass.json' if passes is True else passes)) if passes else {}
+    path = data / 'daypass-baja.json' if south else (data / 'daypass.json' if passes is True else passes)
+    feed = read_object(read_bytes(path)) if passes else {}
     built = timestamp(feed.get('built'))
-    if feed.get('v') == 1 and built and str(pacific_day(built)) in window:
+    if (feed.get('v') == 1 and feed.get('region', 'main') == region
+            and built and str(pacific_day(built)) in window):
         keep(feed.get('pass'), built)
         if isinstance(feed.get('passes'), list):
             recorded.add(str(pacific_day(built)))
@@ -397,7 +414,7 @@ def write_region(data, carry, today, region, previous, passes=False):
     if repair:
         index["repair"] = repair
     shards = {held[day].name(day): held[day].raw for day in days}
-    if region == "main":
+    if region == "main" or (region == "baja" and KEEP_BAJA_PASSES):
         pass_files(data, carry, previous, today, index, shards, passes)
     index = json_bytes(index)
     for folder in (carry, data / "temp-loop" / region):

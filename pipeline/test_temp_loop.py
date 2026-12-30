@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import temp_loop
@@ -362,6 +363,48 @@ class TemperatureLoopTest(unittest.TestCase):
             with ZipFile(self.out/'carry.zip') as archive:
                 for row in rows:
                     self.assertEqual(archive.read('main/'+row['file']), self.day_file(row).read_bytes())
+
+    def test_baja_pass_files(self):
+        self.main_maps([frame(20)])
+        self.baja_map(20)
+        t = '2026-12-21T01:00Z'  # Dec 20 in California
+        one = dict(t=t, day='2026-12-20', sat='NOAA-20', credit='Example', seen=63,
+                   grid=dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02),
+                   t16=packed('t16', bytes([95]) * (497*504)), buoys=dict(n=3, mid=-2))
+        feed = dict(v=1, region='baja', built='2026-12-21T02:00Z', **{'pass':one})
+        self.save('daypass-baja.json', feed)
+        self.save('daypass.json', dict(feed, region='main', **{'pass':dict(one, grid=GRID, t16=packed('t16'))}))
+        temp_loop.write(self.data, self.carry, TODAY, passes=True)
+        self.assertNotIn('passes', self.index('baja'))
+        self.enterContext(patch.object(temp_loop, 'KEEP_BAJA_PASSES', True))
+        temp_loop.write(self.data, self.carry, TODAY, passes=self.data / 'daypass.json')
+        saved = self.index('baja')
+        self.assertEqual(saved.get('passDays'), [one['day']])
+        self.assertEqual([r['t'] for r in saved['passes']], [t])
+        row = saved['passes'][0]
+        self.assertNotEqual(row['file'], self.index()['passes'][0]['file'])
+        obj = json.loads(self.day_file(row, 'baja').read_bytes())
+        self.assertEqual(obj, {'v':1, 'region':'baja', 'pass':one})
+        self.save('daypass-baja.json', dict(feed, **{'pass':None}))
+        temp_loop.write(self.data, self.carry, TODAY, previous=[self.out/'carry.zip'], passes=True)
+        self.assertEqual(self.index('baja')['passes'], [row])
+        self.day_file(row, 'baja', self.carry).write_bytes(b'bad')
+        temp_loop.write(self.data, self.carry, TODAY, passes=True)
+        self.assertEqual(self.index('baja')['passRepair'], [row])
+        self.assertEqual(self.index('baja')['passes'], [])
+        for change in [dict(grid=GRID, t16=packed('t16')), dict(buoys=None), dict(buoys=dict(n=2,mid=0)),
+                       dict(buoys=dict(n=4,mid=2.01)), dict(day=str(TODAY)), dict(t16=packed("t16"))]:
+            self.save('daypass-baja.json', dict(feed, **{'pass':dict(one, **change)}))
+            temp_loop.write(self.data, self.carry, TODAY, passes=True)
+            self.assertFalse(self.index('baja')['passes'])
+        self.save('daypass-baja.json', dict(feed, region='main'))
+        temp_loop.write(self.data, self.carry, TODAY, passes=True)
+        self.assertFalse(self.index('baja')['passes'])
+        self.save('daypass-baja.json', feed)
+        temp_loop.write(self.data, self.carry, TODAY, passes=True)
+        self.assertEqual(self.index('baja')['passes'], [row])
+        temp_loop.write(self.data, self.carry, TODAY+timedelta(days=20), passes=True)
+        self.assertFalse(self.index('baja')['passes'])
 
     def test_pass_retention_reuses_writers_and_does_not_invent_pass_days(self):
         def sample(hour, seen):
