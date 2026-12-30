@@ -24,7 +24,7 @@ window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, screenApply, crewApi, grpNew,
-    harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curNow, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
@@ -662,14 +662,14 @@ window.sfcHomeStart = A => {
         words.push('next tide unavailable');
       }
     }else{
-      const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
+      const c = curNow(hp.lat, hp.lng), d = c ? curDesc(c) : null;
       if (d) {
         const bound = d.word === 'Slack' ? (d.kn === 0 ? 'No direction' : 'Under 0.1 kn') : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
         // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
         // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
         const ch = A.curAgeH ? A.curAgeH(c) : null, old = ch != null && ch > (A.CUR_OLD_H || 6);   // (app.js's own, through its exports: home.js can't see inside app.js)
-        cells.push({ label: 'Current', value: c.allZero && !c.baja && !c.model && !c.near ? '0 KN' : d.word.toUpperCase(), sub: c.baja || c.model ? 'Model' : old ? ageWords(ch) : c.near ? 'Nearby' : bound, old });
-        words.push(`current ${c.allZero && !c.baja && !c.model && !c.near ? 'measured zero knots, no direction' : d.word.toLowerCase()}${A.observationLabel ? `, ${A.observationLabel(c)}` : old ? `, ${ageWords(ch)}` : ''}`);
+        cells.push({ label: 'Current', value: c.allZero && !c.baja && !c.model && !c.near ? '0 KN' : d.word.toUpperCase(), est: !!c.est, sub: c.baja || c.model ? 'Model' : old ? ageWords(ch) : c.near ? 'Nearby' : bound, ...(c.est ? { sub2: 'Estimated' } : {}), old });
+        words.push(`current ${c.allZero && !c.baja && !c.model && !c.near ? 'measured zero knots, no direction' : d.word.toLowerCase()}${c.est ? `, ${A.observationLabel(c).replace(/^E/, 'e')}` : A.observationLabel ? `, ${A.observationLabel(c)}` : old ? `, ${ageWords(ch)}` : ''}`);
       } else {
         const why = A.C && A.radarGap ? A.radarGap(hp.lat, hp.lng) : notIn('currents') || (p.mx ? 'None here' : 'Didn’t load');
         none('Current', why);
@@ -677,7 +677,7 @@ window.sfcHomeStart = A => {
       }
     }
     const s = words.length ? words.join(', ') : 'no readings near the harbor right now';
-    return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1)}.` };
+    return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1).replace(/\.$/, '')}.` };
   }
   function drawLine() {
     const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;

@@ -74,7 +74,7 @@ def newest_hour(ds):
 
 
 def fetch(ds, la, lo, a, b, once=False):
-    """Hours a..b (epoch hours): (hours[n], lat, lon, u[n, y, x], v) in cm/s with NaN. once: one request, no retry, no spare server."""
+    """Hours a..b: hours, lat, lon, u and v in cm/s, plus seconds and original m/s for the readings map only."""
     iso = lambda h: dt.datetime.fromtimestamp(h * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
     q = f"[({iso(a)}):1:({iso(b)})][({la[0]}):1:({la[1]})][({lo[0]}):1:({lo[1]})]"
     raw = None
@@ -84,13 +84,16 @@ def fetch(ds, la, lo, a, b, once=False):
             print(f"  {s.split('/')[2]}: {e}")
     if raw is None: raise RuntimeError("no server answered")
     with netcdf_file(io.BytesIO(raw), mmap=False) as f:
-        hrs = (np.array(f.variables["time"][:], dtype="float64") // H).astype("int64"); lat = np.array(f.variables["latitude"][:], dtype="float64"); lon = np.array(f.variables["longitude"][:], dtype="float64")
+        seconds = np.array(f.variables["time"][:], dtype="float64")
+        hrs = (seconds // H).astype("int64"); lat = np.array(f.variables["latitude"][:], dtype="float64"); lon = np.array(f.variables["longitude"][:], dtype="float64")
         def var(n):
             v = f.variables[n]; x = np.array(v[:], dtype="float32"); fill = getattr(v, "_FillValue", None)
             if fill is not None: x[x == fill] = np.nan
             x[np.abs(x) > 5] = np.nan   # m/s: past 10 knots is junk
-            return x * 100
-        return hrs, lat, lon, var("water_u"), var("water_v")
+            return x * 100, np.where(v[:] == fill, np.nan, v[:])
+        u, east = var("water_u")
+        v, north = var("water_v")
+        return hrs, lat, lon, u, v, seconds, east, north
 
 
 def dods(raw):
@@ -131,14 +134,43 @@ def fetch_ndbc(nds, la, lo, a, b, axes, once=False):
     if not (np.array_equal(d["time"].astype("float64"), secs[t0:t1 + 1]) and same(d["lat"], lat[j0:j1 + 1]) and same(d["lon"], lon[i0:i1 + 1])):
         raise RuntimeError("its reply is for other hours or grid lines than the indexes asked for (its window moved?)")
     conv = lambda x: np.where(x == fill, np.nan, x.astype("float32") * scale * 100).reshape(shape)
-    return hrs[t0:t1 + 1], lat[j0:j1 + 1], lon[i0:i1 + 1], conv(d["u"]), conv(d["v"])
+    reading = lambda x: np.where(x == fill, np.nan, x.astype("float64") * scale).reshape(shape)
+    return (hrs[t0:t1 + 1], lat[j0:j1 + 1], lon[i0:i1 + 1], conv(d["u"]), conv(d["v"]),
+            d["time"], reading(d["u"]), reading(d["v"]))
+
+
+def map_run(path):
+    """Identify the local readings file and, on the builder, its run and attempt."""
+    try:
+        s = os.stat(path)
+    except OSError:
+        return ""
+    return f"{os.getenv('GITHUB_RUN_ID', '')}:{os.getenv('GITHUB_RUN_ATTEMPT', '')}:{s.st_ino}:{s.st_mtime_ns}"
+
+
+def map_samples(z, cells):
+    """Original m/s by epoch hour, for currents.grid only."""
+    hours, uv = z["map_hours"], z["map_uv"]
+    if (hours.ndim != 1 or hours.dtype.kind not in "iu" or not 1 <= len(hours) <= 25
+            or uv.shape != (len(hours), 2, cells) or uv.dtype.kind != "f"):
+        raise ValueError("invalid map samples")
+    hours = hours.tolist()
+    if hours != sorted(set(hours)) or hours[-1] - hours[0] >= 25:
+        raise ValueError("invalid map hours")
+    return dict(zip(hours, uv))
 
 
 def record(ds, la, lo, now_h):
     """The cell-by-hour record ending at the radar's newest hour: (h0, lat, lon, U[T, C], V[T, C]) in cm/s, NaN where missing."""
     path = os.path.join(IN, f"hfr_{ds}.npz"); old = None
+    run = map_run(os.path.join(os.path.dirname(OUT), "currents.json"))
+    recent = {}   # m/s for the map's 25-hour window only, separate from the forecast record
     try:
-        z = np.load(path); old = (int(z["h0"]), z["lat"], z["lon"], z["u"], z["v"])
+        with np.load(path) as z:
+            old = (int(z["h0"]), z["lat"], z["lon"], z["u"], z["v"])
+            if "map_hours" in z:
+                try: recent = map_samples(z, old[3].shape[1])
+                except Exception: pass  # optional metadata never determines whether the forecast can use the record
         # Dec 17, 2026 (plans/radar-axis-check.md): a kept grid every reply is checked against must itself be sound
         if not (good_axis(old[1]) and good_axis(old[2]) and old[3].ndim == 2 and len(old[3]) and old[3].shape[1] == len(old[1]) * len(old[2]) and old[4].shape == old[3].shape):
             print(f"  {ds}: the saved record's grid is unreadable (axes empty, not finite or not 1-D, or values not its cells); reading the whole {KEEP_DAYS} days again"); old = None
@@ -146,6 +178,7 @@ def record(ds, la, lo, now_h):
             print(f"  {ds}: the saved record is for another box; reading the whole {KEEP_DAYS} days again"); old = None
     except Exception:  # noqa: BLE001
         pass
+    if not old: recent.clear()
     srcs = []   # (newest hour, who, how to fetch hours a..b): the freshest first, the other as a spare
     e = newest_hour(ds) if SERVERS else None
     if e is not None and e <= now_h + 2: srcs.append((e, "CoastWatch", lambda a, b, once=False: fetch(ds, la, lo, a, b, once=True) if once else fetch(ds, la, lo, a, b)))
@@ -174,10 +207,31 @@ def record(ds, la, lo, now_h):
         same = lambda x, y: len(x) == len(y) and np.allclose(x, y, rtol=0, atol=1e-3)
         if not (same(la_, lat) and same(lo_, lon)): raise RuntimeError("it is on other grid lines than the record")
         n = len(la_) * len(lo_); i = hrs - h0; ok = (i >= 0) & (i < T); U[i[ok]] = u[ok].reshape(-1, n); V[i[ok]] = v[ok].reshape(-1, n)
+    held = set()   # every hour a reply held this run
+    off_hour = set()
     def take(src, a, b, once=False):
         """src's hours a..b placed (only those: a reply's hours outside them aren't used); the newest hour it held, or None."""
-        hrs, la_, lo_, u, v = src[2](a, b, once=True) if once else src[2](a, b); m = (hrs >= a) & (hrs <= b)
-        place(hrs[m], la_, lo_, u[m], v[m]); return int(hrs[m].max()) if m.any() else None
+        nonlocal run
+        hrs, la_, lo_, u, v, *raw = src[2](a, b, once=True) if once else src[2](a, b); m = (hrs >= a) & (hrs <= b)
+        place(hrs[m], la_, lo_, u[m], v[m])
+        if not m.any(): return None
+        hi = int(hrs[m].max())
+        if not raw:   # an hour-only reader supplies no map samples
+            run = ""
+            held.update(int(h) for h in hrs[m])
+            return hi
+        seconds, east, north = raw
+        for k in np.flatnonzero(m):
+            h = int(hrs[k])
+            # A NumPy Float32 comparison can round the exact hour to the sample's precision.
+            if float(seconds[k]) != h * H or h in held: off_hour.add(h)
+            held.add(h)
+            if h >= hi - 24:
+                recent[h] = np.stack((east[k], north[k])).reshape(2, -1)
+                if h in off_hour: recent[h].fill(np.nan)
+        for h in list(recent):
+            if not hi - 24 <= h <= hi: del recent[h]
+        return hi
     have = h0 - 1
     if old:
         oh0, ola, olo, ou, ov = old; hrs = oh0 + np.arange(len(ou))
@@ -212,7 +266,12 @@ def record(ds, la, lo, now_h):
     # Dec 24, 2026: hours no source answered for (each failed partway, or doesn't reach them) aren't saved as the record's, or the next run, which rereads only the
     # record's last few hours, would never ask for them again
     n = min(T, asked - h0 + 1)
-    if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]))
+    # The hours a reply held this run and when it was saved: past_currents.freshen() trusts only those (plans/radar-late-reading.md)
+    marks = {"got": sorted(held), "at": time.time(), "map_run": run} if held and not off_hour else {}
+    if recent:
+        hours = sorted(recent)
+        marks.update(map_hours=hours, map_uv=[recent[h] for h in hours])
+    if n > 0: os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U[:n]), v=q(V[:n]), **marks)
     return h0, lat, lon, U, V
 
 
@@ -497,6 +556,8 @@ def main():
                 import traceback; print(f"  outer waters: no wind part this run ({e}; line {traceback.extract_tb(e.__traceback__)[-1].lineno}); the outer score stays the windless one"); wg = None
         pack[~ok] = 0; q = np.clip(np.rint(pack), -127, 127); q[~ok, 0] = -128   # -128 in the first slot = no forecast in this cell
         g["p"] = b64(q); g["cells"] = int(ok.sum())
+        heard = (np.isfinite(U) & np.isfinite(V))[::-1]; silent = np.where(heard.any(0), heard.argmax(0), 127)   # hours since each place's last reading, at the start hour
+        g["ago"] = b64(np.where(ok, np.minimum(silent, 127), 0))
         if wg: g["wind"] = wg
         grids.append(g); t0s.append(h0 + t)
       except Exception as ex:  # noqa: BLE001
