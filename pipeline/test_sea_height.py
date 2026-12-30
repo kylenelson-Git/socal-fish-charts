@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import os
 import unittest
 from unittest.mock import Mock
 
@@ -169,6 +170,44 @@ class HeightTest(unittest.TestCase):
             self.run_day(Mock(side_effect=[value]), TODAY+timedelta(days=n))
             self.assertEqual(self.out.read_bytes(), good)
 
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permissions')
+    def test_modes(self):
+        mask = os.umask(0o077)
+        try:
+            self.run_day(Mock(return_value=invented()))
+            self.assertEqual(self.out.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(self.out.parent.stat().st_mode & 0o777, 0o755)
+        finally:
+            os.umask(mask)
+
+    def test_republish_without_login_on_fresh_machine(self):
+        old = self.root / 'old'
+        sea.save(old, dict(sea.read(invented(), TODAY, 'both'), attempt=str(TODAY)))
+        call = Mock()
+        sea.from_previous(self.out, old, TODAY+timedelta(days=1), 'both', True, {}, call)
+        self.assertEqual(self.out.read_bytes(), old.read_bytes())
+        call.assert_not_called()
+
+    def test_site_missing_and_failed_read_keeps_grid_and_attempt(self):
+        old = self.root / 'kept'
+        sea.save(old, dict(sea.read(invented(), TODAY, 'both'), attempt=str(TODAY)))
+        tomorrow = TODAY+timedelta(days=1)
+        call = Mock(side_effect=OSError("provider unavailable"))
+        sea.from_previous(self.out, [self.root/'missing',old], tomorrow, 'both', True, LOGIN, call)
+        self.assertEqual(json.loads(self.out.read_bytes())['day'], str(TODAY))
+        retry = self.root / 'retry'
+        sea.from_previous(retry, [old,self.out], tomorrow, 'both', True, LOGIN, call)
+        self.assertEqual(retry.read_bytes(), self.out.read_bytes())
+        call.assert_called_once()
+
+    def test_two_daily_slices_for_pacific_midnight(self):
+        yesterday = TODAY-timedelta(days=1)
+        pair = xr.concat([invented(yesterday), invented()], dim='time')
+        self.run_day(Mock(return_value=pair))
+        grid = json.loads(self.out.read_bytes())
+        self.assertEqual(grid['day'], str(TODAY))
+        self.assertEqual(grid['prior'], sea.read(invented(yesterday), TODAY, 'both'))
 
     def test_published_attempt_is_the_budget_on_a_fresh_machine(self):
         prev = self.root / "previous.json"

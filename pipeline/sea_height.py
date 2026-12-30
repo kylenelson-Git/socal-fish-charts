@@ -76,12 +76,15 @@ def cached(path, region, today):
 
 def save(path, grid):
     raw = json.dumps(grid, separators=(',', ':'), allow_nan=False).encode()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.chmod(0o755)
     with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         pending = Path(tmp.name)
         try:
             tmp.write(raw)
             tmp.close()
+            pending.chmod(0o644)
             pending.replace(path)
         finally:
             pending.unlink(missing_ok=True)
@@ -156,35 +159,55 @@ def update(out, state, today, region, enabled, env, fetch=provider):
                        coordinates_selection_method="inside",
                        start_datetime=f"{today - timedelta(days=7)}T00:00:00",
                        end_datetime=f"{today}T00:00:00") as source:
-                candidate = read(source, today, region)
+                # Read both days together. A UTC product day can still be
+                # tomorrow in California. The phone picks one at PT midnight.
+                pair = source[["adt"]].isel(time=slice(-2, None)).load()
+                candidate = read(pair, today, region)
+                if pair.sizes["time"] == 2 and candidate["day"] == str(today):
+                    try:
+                        candidate["prior"] = read(pair.isel(time=slice(0, 1)), today, region)
+                    except ValueError:
+                        pass
         except Exception:  # remote errors can include the request, so never print them
             print("Sea height unavailable or invalid. No further attempt today.")
     publish(out, state, today, region, candidate)
 
 
-def from_previous(out, previous, today, region, enabled, env, fetch=provider):
-    """A fresh runner needs the last published attempt, even after a failure.
-
-    A deliberate first publication is {"v":1,"region":"both","day":null,"attempt":null}.
-    Missing or invalid published state is never permission to make a request.
-    """
-    if not enabled or not all(env.get('COPERNICUSMARINE_SERVICE_' + key, '').strip()
-                              for key in ('USERNAME', 'PASSWORD')):
-        return
+def previous_state(path, region, today):
     try:
-        old = json.loads(previous.read_bytes())
+        old = json.loads(path.read_bytes())
         if old['v'] != 1 or old['region'] != region:
-            raise ValueError
+            return None
         attempt = old['attempt']
         if attempt is not None and not (date.fromisoformat(attempt).isoformat() == attempt <= str(today)):
-            raise ValueError
-        if old['day'] is not None and (not attempt or not cached(previous, region, today) or old['day'] > attempt):
-            raise ValueError
+            return None
+        if old['day'] is not None and (not attempt or not cached(path, region, today) or old['day'] > attempt):
+            return None
+        return old
     except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def from_previous(out, previous, today, region, enabled, env, fetch=provider):
+    """Use --previous twice for the site and a redundant kept copy.
+
+    Seed once with {"v":1,"region":"both","day":null,"attempt":null}.
+    Missing or invalid published state is never permission to make a request.
+    """
+    if not enabled:
+        return
+    paths = previous if isinstance(previous, (list, tuple)) else [previous]
+    copies = [item for path in paths if (item := previous_state(path, region, today))]
+    if not copies:
         print("Published sea height state unreadable. No Copernicus request.")
         return
-    if attempt == str(today):
-        save(out, old)
+    old = max(copies, key=lambda item: item["day"] or "").copy()
+    attempt = max((item["attempt"] or "" for item in copies)) or None
+    old["attempt"] = attempt
+    if attempt == str(today) or not all(env.get("COPERNICUSMARINE_SERVICE_" + key, "").strip()
+                                        for key in ("USERNAME", "PASSWORD")):
+        if attempt:
+            save(out, old)
         return
     # Work in a new directory even when an old build left a file in the site.
     with TemporaryDirectory() as scratch:
@@ -194,6 +217,9 @@ def from_previous(out, previous, today, region, enabled, env, fetch=provider):
             save(result, old)
         update(result, root / 'state', today, region, True, env, fetch)
         data = cached(result, region, today) or dict(v=1, region=region, day=None)
+        if (data["day"] == str(today) and old["day"] and
+                data.get("prior", {}).get("day", "") < old["day"] < data["day"]):
+            data["prior"] = {k: v for k, v in old.items() if k not in ("prior", "attempt")}
         save(out, {**data, 'attempt': str(today)})
 
 
@@ -203,7 +229,7 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--state', type=Path)
-    source.add_argument('--previous', type=Path)
+    source.add_argument('--previous', type=Path, action='append')
     parser.add_argument('--region', choices=BOX, default='both')
     args = parser.parse_args()
     runner = from_previous if args.previous else update
