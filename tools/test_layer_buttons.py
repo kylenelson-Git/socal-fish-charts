@@ -279,7 +279,11 @@ async def main():
                 ctx, pg, errs = await page(files={"temp-loop/main/index": f}); s = await press(pg, "#tempsDay", 900); check(f"a_{n}_list_of_days_leaves_only_today", [x["t"] for x in s["days"]] == ["Today Dec 11"] and "available" in s["shelfText"], [s["days"], s["shelfText"]]); await close(ctx, f"hist_{n}", errs)
             # the rest of today is one step from Now
             ctx, pg, errs = await page(state={"cur": "now"}); s = await press(pg, "#curDay", 1200); check("the_hour_row_starts_at_now", s["hour"] == "Now" and s["hours"][0]["off"] and not s["hours"][1]["off"], [s["hour"], s["hours"]])
-            s = await press(pg, "#wbShelf .hr button:last-child"); r = await pg.evaluate(read, AT); check("later_today_is_the_forecast_and_says_so", s["hour"] == "2 PM" and s["notes"] == "Current forecast, Fri 2 PM" and s["cDay"]["t"].startswith("Fri 2 PM") and r["cur"]["kind"] == "fc", [s["hour"], s["notes"], s["cDay"], r])
+            s = await press(pg, "#wbShelf .hr button:last-child"); r = await pg.evaluate(read, AT)
+            if await pg.evaluate("sfcT.hourBars.on()"):
+                check("later_today_is_the_forecast_and_says_so", s["hour"] == "1 PM" and s["notes"] == "Current forecast, Fri 1 PM" and s["cDay"]["t"].startswith("Fri 1 PM") and r["cur"]["kind"] == "fc", [s["hour"], s["notes"], s["cDay"], r])
+            else:
+                check("later_today_is_the_forecast_and_says_so", s["hour"] == "2 PM" and s["notes"] == "Current forecast, Fri 2 PM" and s["cDay"]["t"].startswith("Fri 2 PM") and r["cur"]["kind"] == "fc", [s["hour"], s["notes"], s["cDay"], r])
             s = await press(pg, "#wbShelf .hr button:first-child"); check("and_back_to_now", s["hour"] == "Now" and s["notes"] == "" and s["shelf"], [s["hour"], s["notes"]])
             await day(pg, 'cur', 'Thu'); await pg.evaluate("document.querySelector('#curMode [data-cur=now]').click()"); s = await st(pg); check("now_in_all_layers_means_now", s["cDay"]["t"].startswith("Now") and s["notes"] == "", [s["cDay"], s["notes"]])
             await pg.evaluate("document.querySelector('#wbShelf').hidden && document.querySelector('#curDay').click()"); await pg.wait_for_timeout(300); await pg.clock.set_fixed_time(FIX + 13 * H); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg); check("an_open_shelf_turns_with_the_day", "No radar" in s["shelfText"] and "Fri Dec 11" in s["shelfText"], s["shelfText"]); await close(ctx, "today", errs)

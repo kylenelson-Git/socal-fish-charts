@@ -481,7 +481,7 @@ window.sfcPagesStart = (A, H) => {
   function drawCur() {
     const st = state(); if (st !== 'ok') { setCard('cur', line('', WAIT[st]), ''); return; }
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
-    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
+    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.est ? `${c.sub} · estimated` : c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
   const windClock = new Intl.DateTimeFormat('en-US', {
     timeZone: fmtClock.resolvedOptions().timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short'

@@ -146,7 +146,12 @@ async def main():
         async def s_review():   # what the fresh review found (Dec 25)
             src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'app.js')).read(); names = re.findall(r"^(?:async )?function (\w+)\(", src, re.M); twice = sorted({n for n in names if names.count(n) > 1}); check("8_no_two_functions_share_a_name", not twice, twice)   # (the later one silently replaces the earlier: this took every current forecast away)
             tap = lambda pg: pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", (32.80, -117.45)); read = "document.querySelector('#readout').textContent"
-            ctx, pg = await page(cur="now"); await tap(pg); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(500); t = await pg.evaluate(read); check("8_a_spot_has_its_current_forecast", "First forecast" in t or "Next" in t and "uphill" in t, t[:900]); await pg.evaluate("document.querySelector('#readout .x').click()")
+            ctx, pg = await page(cur="now"); await tap(pg); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(500); t = await pg.evaluate(read)
+            if await pg.evaluate("sfcT.hourBars.on()"):
+                check("8_a_spot_has_its_current_forecast", "Forecast from the coastal radar, made from readings to" in t and "Today" in t, t[:900])
+            else:
+                check("8_a_spot_has_its_current_forecast", "First forecast" in t or "Next" in t and "uphill" in t, t[:900])
+            await pg.evaluate("document.querySelector('#readout .x').click()")
             await press(pg, "#btnFc"); await press(pg, "#curDay", 1500); await press(pg, "#wbShelf .fu button", 800); await press(pg, "#btnFc"); r = await pg.evaluate("sfcT.layers.reading(32.80, -117.45)"); check("8_a_forecast_current_reads_at_a_point", bool(r and r.get("cur") and r["cur"].get("kind") == "fc"), r); await tap(pg); await pg.wait_for_timeout(900); t = await pg.evaluate(read); check("8_and_in_its_card", "No forecast here at this hour" not in t and "kn" in t, t[:500]); await close(ctx, pg, "8_cur")
             # what isn't now is never called now
             ctx, pg = await page(mode="wind", at=24 * 7); s = await st(pg, 600); await shot(pg, "390-old-wind"); check("8_an_old_wind_forecast_says_so", s["fc"] == "Wed 11 AM ▴ Old forecast" and s["fcAway"] and not s["now"] and not clash(s) and not any(x["cut"] for x in s["row"]), [s["fc"], s["now"], clash(s), s["row"]]); s = await press(pg, "#btnLayers", 500); check("8_with_layers_open_too", s["wx"] and "old forecast" in s["wxText"], [s["wx"], s["wxText"]]); await close(ctx, pg, "8_old")
