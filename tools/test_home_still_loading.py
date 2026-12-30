@@ -25,7 +25,8 @@ program = r"""
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-function setup() {
+function setup(bearingChoice = false) {
+  const CFG = { bearingChoice };
   const harbor = { n: 'Sample Harbor', lat: 33, lon: -118, out: 270 };
   const S = { port: 0 }, SP = { ports: [harbor] }, D = {}, C = null;
   const navigator = { onLine: true };
@@ -129,6 +130,13 @@ test('slow request and body show loading, then measured readings', async () => {
   measured(app, /NW 12 KN/, /3\.2 FT/);
   assert.equal(app.cell(WIND).old, false);
   assert.equal(app.cell(WAVES).old, false);
+});
+
+test('bearing choice labels a measured wind direction as true', async () => {
+  const app = setup(true), pending = app.loadNow();
+  app.response(0, [app.reading(0.5)]);
+  await pending;
+  measured(app, /NW true 12 KN/, /3\.2 FT/);
 });
 
 test('server failure says Didn’t load after it answers', async () => {

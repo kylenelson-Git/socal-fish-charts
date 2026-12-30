@@ -3,13 +3,29 @@
   - a plan made with no signal stops saying so; other water color counts as newer water;
   - a view chosen meanwhile stays; the Log book's spot match is worked out again; ↻ Refresh on a first visit doesn't promise a new version.
     python3 tools/run_gate.py --only test_open_days.py        (needs: cryptography)"""
-import asyncio, datetime as dt, json, os, re, sys
+import asyncio, base64, datetime as dt, hashlib, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_open_fast import CHART, HOLD, SAY, SWAP, WEB, built, chart, check, done, now, phones, ready, reset, until
 from test_open_swap import warmer
 from plan_steps import plan_form
 
 LOOP = 'data/temp-loop/main/index.json'   # the saved days' list
+
+
+def playback_days(today):
+    # Keep Play available even when the fixture's saved days have aged out.
+    grid = CHART['grid']
+    days = []
+    for ago in (2, 1):
+        day = (today - dt.timedelta(days=ago)).isoformat()
+        cells = bytes([100 + 10 * ago]) * (grid['nx'] * grid['ny'])
+        temp = 't8:' + base64.b64encode(cells).decode()
+        frame = json.dumps(dict(v=1, region='main', day=day, grid=grid, temp=temp,
+                                brk=[], clear=74, note='Invented daily map')).encode()
+        name = f"{day}.{hashlib.sha256(frame).hexdigest()[:16]}.json"
+        SWAP[os.path.join(os.path.dirname(LOOP), name)] = frame
+        days.append(dict(day=day, file=name, bytes=len(frame)))
+    SWAP[LOOP] = json.dumps(dict(v=1, region='main', days=days, missing=[])).encode()
 
 
 async def main():
@@ -22,8 +38,11 @@ async def main():
         await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await until(pg, 'sfcT.layers.ready()', 8); await pg.evaluate("(() => { if (sfcT.layers.S.mode === 'temps') document.querySelector('#btnTemps').click(); if (sfcT.layers.S.cur === 'off') document.querySelector('#btnCur').click(); })()"); await pg.evaluate("async () => { const h = await fetch('data/pastcur.json').then(r => r.json()); const d = new Date(h.grids[0].h[0] * 36e5 + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); await sfcT.chart.past(); await sfcT.chart.pick('cur', d); return d; }")
         a = (await pg.evaluate(LOOK)).get('cur'); HOLD.clear(); await until(pg, "performance.getEntriesByType('resource').some(e => /data.app.json/.test(e.name) && e.responseEnd > 0)", 10); await asyncio.sleep(2.5); k = await pg.evaluate(LOOK); s = await pg.evaluate(SAY)
         check('12a a past day picked for the currents alone stays', a == 'past' and k.get('cur') == 'past' and s['built'] == old, [a, k, s['built']]); await pg.evaluate("sfcT.chart.pick('cur', null)"); check('12b and back at now the site’s chart takes its place', await until(pg, built(new), 5)); await c.close()
-        c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer()); HOLD.update({'data/app.json': 3, LOOP: 6}); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
-        await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await pg.evaluate(TAP % '#tempsDay'); await asyncio.sleep(4.5); mid = (await pg.evaluate(SAY))['built']; days = await until(pg, "(b => !!b && (b.click(), true))(document.querySelector('#wbShelf .dayPlay'))", 8)   # tapped in the same moment it's seen: the newer chart, let in once the list is here, draws the row again
+        c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer())
+        today = await pg.evaluate("new Date().toLocaleDateString('en-CA', {timeZone:'America/Los_Angeles'})")
+        playback_days(dt.date.fromisoformat(today))
+        HOLD.update({'data/app.json': 3, LOOP: 6}); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
+        await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await pg.evaluate(TAP % '#tempsDay'); await asyncio.sleep(4.5); mid = (await pg.evaluate(SAY))['built']; HOLD.pop(LOOP, None); days = await until(pg, "(b => !!b && (b.click(), true))(document.querySelector('#wbShelf .dayPlay'))", 8)   # tapped in the same moment it's seen: the newer chart, let in once the list is here, draws the row again
         up = days and await until(pg, "sfcT.chart().day != null", 6); check('12c the days opened while their list is on the way hold the newer chart back, and Play then plays them', mid == old and up, [mid, days, up, (await pg.evaluate(SAY))['day'], await pg.evaluate(LOOK), old])
         check('12d and the new chart comes when it has played', (await pg.evaluate("(document.querySelector('#wbShelf .dayPlay').click(), sfcT.layers.day(null))") or True) and await until(pg, built(new), 5)); await c.close()
 
