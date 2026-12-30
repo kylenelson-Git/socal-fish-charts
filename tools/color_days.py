@@ -82,6 +82,10 @@ def check(browser, files, width, height, enabled=True):
     if enabled:
         page.route('**/app.js', enable)
     page.route('**/data/app.json*', current)
+    temp = 't8:' + base64.b64encode(bytes([114])*GRID['nx']*GRID['ny']).decode()
+    page.route('**/data/history.json*', lambda r: r.fulfill(json=dict(v=1,days=[
+        dict(day=f'2026-12-{d:02}', t=temp, brk=[], clear=80) for d in (4,8,9)
+    ])))
     page.route('**/data/temp-loop/color/*', serve)
     page.goto(BASE, wait_until='domcontentloaded')
     page.wait_for_selector('body[data-ready="1"]', timeout=45000)
@@ -112,6 +116,44 @@ def check(browser, files, width, height, enabled=True):
     assert 'Color Dec 9' in page.locator('#stamp').inner_text()
     shot('selected')
     assert page.evaluate('sfcT.maps.colors().n') > 0
+    if width == 390:
+        def change(overlay):
+            page.locator("#btnLayers").click()
+            page.locator(f'#ovPick [data-ov="{overlay}"]').click()
+            page.locator('#optClose').click()
+
+        def reopen():
+            if not page.locator('#tempsDay').is_visible():
+                page.locator('#btnFc').click()
+            if not shelf.is_visible():
+                page.locator('#tempsDay').click()
+
+        def selected(label):
+            page.locator('#tempsDay').filter(has_text=label).wait_for(state='attached',timeout=4000)
+
+        # An explicit archived day follows the layer switch in both directions.
+        pick(8).click()
+        pick(8).and_(page.locator('[aria-pressed=true]')).wait_for()
+        change('temp')
+        selected("Dec 8")
+        assert 'Dec 8' in page.locator('#stamp').inner_text()
+        change('chl')
+        selected("Dec 8")
+        reopen()
+        pick(8).and_(page.locator('[aria-pressed=true]')).wait_for()
+
+        # This date is in the color archive only. Explain the change and
+        # avoid retaining the earlier selection under the current chart.
+        pick(10).click()
+        pick(10).and_(page.locator('[aria-pressed=true]')).wait_for()
+        change('temp')
+        page.locator('#toast').filter(has_text='Dec 10').wait_for(timeout=4000)
+        assert 'latest' in page.locator('#toast').inner_text().lower()
+        assert 'Dec 10' not in page.locator('#tempsDay').text_content()
+        change('chl')
+        reopen()
+        pick(9).click()
+        pick(9).and_(page.locator('[aria-pressed=true]')).wait_for()
     pick(5).click()
     shelf.get_by_text('Couldn’t load', exact=False).wait_for()
     assert pick(9).get_attribute('aria-pressed') == 'true'
@@ -174,6 +216,17 @@ def check(browser, files, width, height, enabled=True):
     assert 'Custom' not in page.locator('#legend .keystrip').inner_text()
     if width == 390:
         assert page.evaluate("JSON.parse(localStorage['sfc.state']).tempColors") == [64,70]
+    if width == 390:
+        page.evaluate('connected=true')
+        reopen()
+        pick(8).click()
+        pick(8).and_(page.locator('[aria-pressed=true]')).wait_for()
+        page.locator('#tempsDay').click()
+        page.evaluate("void sfcT.map.fire('click',{latlng:L.latLng(33.07,-118.32)})")
+        page.locator('#goIt').click()
+        page.locator('#navbar').wait_for()
+        assert 'Color Dec 8' not in page.locator('#stamp').inner_text()
+        assert reading() == before_color
     assert not errors, errors
     print('PASS water color days', width, flush=True)
     ctx.close()

@@ -920,6 +920,7 @@ async function openColorShelf() {
     colorMessage = colorIndex.length ? '' : 'No saved color maps yet.';
   } catch { if (job !== colorJob) return; colorIndex = null; colorMessage = 'Water color days unavailable.'; }
   colorShelf();
+  return job;
 }
 function colorShelf() {
   if (!colorShelfOn()) return;
@@ -993,9 +994,39 @@ async function pickColor(row, play = false) {
     await new Promise(done=>{colorTimer=setTimeout(done,1400);});
   }
 }
+// An explicit archive choice follows the layer switch. A newer chart,
+// another tap or the navigation panel always has the final say.
+async function followWaterDate(day, overlay) {
+  const build = buildNo, selection = dayPick;
+  const stale = () => build !== buildNo || S.ov !== overlay || !tempsOn() || (navTo && !navHid());
+  if (overlay === 'temp') {
+    const job = colorJob;
+    await pickDay('temps',day);
+    if (stale() || dayPick !== selection+1 || colorJob !== job || dayOn()?.day === day) return;
+  } else {
+    const job = await openColorShelf();
+    const late = () => stale() || selection !== dayPick || job !== colorJob;
+    if (late()) return;
+    const row = colorIndex?.find(r=>r.day===day);
+    if (row) {
+      try {
+        const frame = await readColorDay(row);
+        if (!late()) { drawColorDay(frame); colorShelf(); }
+        return;
+      } catch {
+        if (late()) return;
+        row.saved = false;
+      }
+    }
+  }
+  toast(lab(day)+' is unavailable. Showing the latest map.', 4500);
+}
 function colorClick(b) {
   if (b.hasAttribute('data-color-back')) {
     stopColor(); drawColorDay(null); shelf(null); fcShow(false); return;
+  }
+  if (navTo && !navHid()) {
+    colorMessage = 'Open Full map for earlier days.'; colorShelf(); return;
   }
   if (b.hasAttribute('data-color-play')) {
     if (colorPlaying) { stopColor(); colorMessage=''; colorShelf(); }
@@ -4750,10 +4781,15 @@ $('#tbNote').onclick = () => { const n = $('#tbNote'), w = n.classList.contains(
 new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
+  const from = S.ov;
+  const day = CFG.colorDays && from !== v && v !== 'none' && !(navTo && !navHid())
+    ? (from === 'temp' ? dayOn()?.day : colorFrame?.day) : null;
+  if (CFG.colorDays && from !== v) { dayPick++; stopColor(); }
   ovBack = false;
   S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
-  if (S.ov === 'chl' && dayIdx != null) setDay(null);   // water color has no satellite days: back to today
+  if (S.ov === 'chl' && dayIdx != null) setDay(null);
   tempsSet(S.ov !== 'none'); apply(); if (D) { computeRange(); water.redraw(); legend(); }
+  if (day && S.ov === v) followWaterDate(day,v);
 }
 $('#overlays').onclick = e => { const b = e.target.closest('button'); if (b) setOv(b.dataset.ov); };
 for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp', 'ovOp']]) $('#' + id).addEventListener('input', e => { S[k === 'chartOp' && reliefOn() ? 'chartOpR' : k] = +e.target.value; apply(); });
@@ -11396,6 +11432,11 @@ function stopNav() {
 const navHid = () => !!(navTo && navTo.hid);
 function navShow() {   // what shows: the panel, the one button that brings it back, or neither
   const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
+  if (CFG.colorDays && navTo && !hid && S.ov === 'chl') {
+    stopColor();
+    if (shelfOf === 'temps') shelf(null);
+    if (colorFrame) drawColorDay(null);
+  }
   if (!navTo || hid) { document.body.classList.remove('navdash'); $('#navDash').hidden = true; }
   clearInterval(navTick); navTick = navTo ? setInterval(navAge, 5000) : null; if (!hid) navSaid('');   // the last position grows old without any news from the GPS
   viewsPlace(); wbUI(); wxUI(); if (dayIdx === PASS_K) paintStamp();
