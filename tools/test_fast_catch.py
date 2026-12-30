@@ -206,7 +206,7 @@ async def main():
 
         async def s_fail():   # storage full, and the app closed right after the tap
             ctx, pg = await page(); await new(pg); await pg.evaluate("window.__full = true"); await pg.tap(fish("Yellowtail")); await pg.wait_for_timeout(500)
-            check("9_a_save_that_fails_says_so_and_stays", await see(pg, '#logForm') and not await see(pg, '#savedCard') and 'Couldn’t save' in await T(pg, '#toast') and await logs(pg) == {}, [await T(pg, '#toast'), await logs(pg)])
+            check("9_a_save_that_fails_says_so_and_stays", await see(pg, '#logForm') and not await see(pg, '#savedCard') and 'Save failed.' in await T(pg, '#toast') and await logs(pg) == {}, [await T(pg, '#toast'), await logs(pg)])
             await pg.evaluate("window.__full = false"); await tapped(pg); check("9_and_the_next_tap_saves", len(await logs(pg)) == 1, await logs(pg))
             await again(pg); l = list((await logs(pg)).values()); check("9_closed_right_after_the_tap_it_is_still_there", len(l) == 1 and l[0]["species"] == "Yellowtail" and l[0]["lat"] is None, l); check("9_no_errors", not pg.errs, pg.errs); await ctx.close()
             ctx, pg = await page(); await new(pg); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(200); await tapped(pg); await filled(pg); await pg.evaluate(PUT, [cut(next(iter((await logs(pg)).values())))]); await again(pg)
@@ -233,7 +233,7 @@ async def main():
                 check(f"13_the_fish_dont_move_when_gps_gives_up_{vp[0]}", y2 == y or len(await logs(pg)) == 1, [y, y2]); await calm(pg)
                 check(f"13_and_the_place_can_still_be_set_{vp[0]}", await see(pg, '#lfMove') and 'No position yet' in await T(pg, '#lfPos')); await ctx.close()
             ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("window.__fullFill = true"); await pg.evaluate("__geo.go(33.29, -118.27)"); await filled(pg); t = await T(pg, '#savedCard'); e = list((await logs(pg)).values())
-            check("13_a_failed_fill_is_said", len(e) == 1 and '°F' not in t and 'couldn’t be saved' in t, [t, e]); await ctx.close()
+            check("13_a_failed_fill_is_said", len(e) == 1 and '°F' not in t and 'Tap Details to check location and water readings' in t, [t, e]); await ctx.close()
             ctx, pg = await page(); await new(pg); await tapped(pg); await pg.evaluate("__geo.go(33.29, -118.27, 10, 600)"); await filled(pg); e = list((await logs(pg)).values()); check("13_a_position_measured_ten_minutes_ago_isnt_used", len(e) == 1 and e[0]["lat"] is None, e); await ctx.close()
             ctx, pg = await page(last={"species": "Yellowtail", "kept": "kept", "bait": "Sardine", "method": "Fly-line", "unit": "lb"}); await new(pg); await tapped(pg, "Halibut"); await calm(pg); await pg.tap('#svClose'); await new(pg); await pg.tap('#lfMore'); await calm(pg)
             check("13_the_full_form_brings_no_bait_from_another_fish", await pg.evaluate("[document.querySelector('#lfBait').value, document.querySelector('#lfMethod').value]") == ['', '']); await ctx.close()

@@ -61,7 +61,7 @@ async def main():
         check("too_big_the_oldest_photo_stays_out", sorted(d["photos"]) == ["p2", "p3"] and len(d["log"]) == 3, sorted(d["photos"])); check("too_big_it_says_so", "1 photo of your oldest catches doesn’t fit in one file and isn’t in it." in t and "older backups" in t, t); check("too_big_the_file_is_one_the_app_opens", size <= 20000, size); await ctx.close()
         ctx, pg = await phone(); await pg.evaluate("sfcT.bkMax = 20000"); t = await restore(pg, d); check("too_big_it_comes_back_and_names_the_missing_photo", "Restored 1 mark" in t and "3 catches" in t and "1 photo wasn’t in the file" in t, t); await ctx.close()
         ctx, pg = await phone(); await restore(pg, FILE); await pg.evaluate("sfcT.bkMax = 300"); d, t, _ = await backup(pg); check("too_big_without_any_photo_it_is_no_backup_to_rely_on", d["photos"] == {} and "too big for the app to open again" in t and not await last(pg), t)
-        t = await restore(pg, d); check("and_the_app_does_refuse_it", "too big" in t, t); await ctx.close()
+        t = await restore(pg, d); check("and_the_app_does_refuse_it", "Choose a backup of 300 MB or less." in t, t); await ctx.close()
 
         # saved while the backup is being built: neither the file nor its size changes under it
         SLOW = "() => { const f = FileReader.prototype.readAsDataURL; FileReader.prototype.readAsDataURL = function (b) { if (!window.__late) { window.__late = 1; %s } return f.call(this, b); }; }"

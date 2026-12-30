@@ -661,6 +661,27 @@ async def end_refused(a):
     assert (await a.read())["mode"] == "live" and not (await a.read())["points"]
 
 
+async def remove_from_phone(a):
+    # Explicit removal must also stop GPS and prevent the checkpoint timer restoring the position.
+    await a.start()
+    await a.fix(O, .6, 90)
+    await a.checkpoint()
+    assert await a.page.evaluate("!!localStorage.getItem('sfc.driftOwner')")
+    other = await second_tab(a)
+    assert (await other.read())["watches"] == 1
+    assert await a.page.evaluate("sfcDoor.clear()")
+    await other.page.wait_for_function("!sfcT.drift.D && !gpsWatches()")
+    await a.tick(16)
+    for stage in ("after clear", "after reload"):
+        state = await a.read()
+        assert not state.get("mode") and state["watches"] == 0, stage
+        assert await a.page.evaluate("""() => !localStorage.getItem('sfc.drift') &&
+            !localStorage.getItem('sfc.driftOwner') && document.querySelector('#driftBack').hidden &&
+            !document.querySelector('#readout.dp:not([hidden])')"""), stage
+        if stage == "after clear":
+            await a.reload(False)
+
+
 async def cleared(a):
     # The phone's store is emptied mid-drift: the next save puts the drift back, and End still offers Undo.
     empty = "() => { for (const k of ['sfc.drift', 'sfc.driftOwner']) localStorage.removeItem(k); }"
@@ -890,7 +911,7 @@ async def clock_back_between(a):
 CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
-         second_tab_closed, clock_back, clock_back_little, end_refused, cleared, folded_ahead,
+         second_tab_closed, clock_back, clock_back_little, end_refused, cleared, remove_from_phone, folded_ahead,
          clock_back_after_other_tab, clock_back_cached, ended_while_emptied,
          begun_while_full, clock_back_stamps_ahead, clock_back_other_tab_goes_on,
          clock_back_into_gap, clock_back_between, rules_late, rules_late_no_gps)

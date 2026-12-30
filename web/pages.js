@@ -466,7 +466,7 @@ window.sfcPagesStart = (A, H) => {
     const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.prefix}${later.event} from ${S.format(later.onset)}` : 'Notices for today';
     const active = hw || later;
     const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', active.overdue?`Was due to end ${S.format(active.ends)} PT · End unconfirmed · Check NWS for updates`:Number.isFinite(active.ends)?`Scheduled to end ${S.format(active.ends)} PT`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
-    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs || !p ? '' : `No marine warnings for ${p.n}’s waters`;
+    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Warnings not checked. Check the National Weather Service before leaving.' : hs || !p ? '' : `No marine warnings for ${p.n}’s waters`;
     const checked = A.alertsAt && A.alertsAt<=now && !mx && !A.watersLost ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
     for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);
@@ -568,7 +568,7 @@ window.sfcPagesStart = (A, H) => {
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }
     const t = A.tempsLook();
-    setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
+    setCard('chart', line('', t?.day ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t?.day ? A.daysOld(t.days).replace(/^t/, 'T') : t?.words || 'Buoys and satellites'}</span>`, '');
   }
   const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart]];
   function draw() {

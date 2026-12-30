@@ -46,7 +46,7 @@ async def connection(ctx):
     await p.clock.run_for(500)
     summary = await p.evaluate("card()")
     check("lost signal replaces all-clear with time of last check",
-          "couldn’t be checked" in summary and "Last complete check" in summary and "No marine warnings" not in summary, summary)
+          "Warnings not checked" in summary and "Last complete check" in summary and "No marine warnings" not in summary, summary)
     await sim.expect(p, "map strip and alert details", """
         /couldn’t be checked/.test(document.querySelector('#stamp').getAttribute('aria-label')) &&
         /not checked since/.test(text('alertBox'))""")
@@ -76,10 +76,10 @@ async def connection(ctx):
     await p.evaluate("connect(false);connect(true);net.release()")
     await p.clock.run_for(500)
     await sim.expect(p, "late response from prior signal cannot restore all-clear",
-                     "/couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())")
+                     "/Warnings not checked/.test(card()) && !/No marine warnings/.test(card())")
     await p.evaluate("window.after=count();for(let i=0;i<4;i++){connect(false);connect(true)}")
     await p.clock.run_for(500)
-    await sim.expect(p, "another outage still redraws", "/couldn’t be checked/.test(card())")
+    await sim.expect(p, "another outage still redraws", "/Warnings not checked/.test(card())")
     await p.clock.fast_forward(55000)
     await sim.expect(p, "flapping within a minute stays quiet", "count()===after")
     await p.clock.run_for(5500)
@@ -87,7 +87,7 @@ async def connection(ctx):
     await sim.expect(p, "deferred success verifies new connection", "/No marine warnings/.test(card())")
     await p.evaluate("net.status.alerts=0; w.loadAlerts(true)")
     await p.clock.run_for(400)
-    await sim.expect(p, "failed even though phone says online", "w.failed && /couldn’t be checked/.test(card())")
+    await sim.expect(p, "failed even though phone says online", "w.failed && /Warnings not checked/.test(card())")
     # Force an age tick on the failure. Then the phone sleeps immediately after a
     # successful manual check, before another tick can see that success.
     await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -98,7 +98,7 @@ async def connection(ctx):
     await p.clock.set_system_time(sim.NOW + dt.timedelta(minutes=35))
     await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     await p.clock.run_for(500)
-    await sim.expect(p, "online but over 31 minutes old", "/couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())")
+    await sim.expect(p, "online but over 31 minutes old", "/Warnings not checked/.test(card()) && !/No marine warnings/.test(card())")
 
 
 async def poll(ctx):
@@ -198,7 +198,7 @@ async def reopen_older(ctx):
     await p.close()
     p = await phone(ctx, "net.offset=-12/60;", ms=120000)  # 12:17, only a 12:05 copy
     check("older empty list cannot verify the reopened phone",
-          await p.evaluate("read('alerts').partial && /couldn’t be checked/.test(card()) && !/No marine warnings/.test(card())"),
+          await p.evaluate("read('alerts').partial && /Warnings not checked/.test(card()) && !/No marine warnings/.test(card())"),
           await p.evaluate("card()"))
     check("older copy preserves both saved times", await p.evaluate("[w.at,read('alerts').seen]") == [at, seen])
     await sim.move(p, 240000)
