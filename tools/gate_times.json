@@ -182,6 +182,7 @@
   "test_late_history.py": 165,
   "test_pipes.py": 31,
   "test_warning_connection.py": 29,
+  "test_wind_together.py": 8,
   "test_wind_peak.py": 27,
   "test_map_speed.py": 26,
   "test_catch_two_tabs.py": 25,
@@ -251,5 +252,6 @@
   "test_small_faults_a.py": 1,
   "test_throttle.py": 1,
   "test_warning_timing.py": 1,
-  "test_wind_waves.py": 1
+  "test_wind_waves.py": 1,
+  "test_harbor_weather.py": 1
  }}
