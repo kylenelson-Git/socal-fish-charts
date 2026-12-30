@@ -50,6 +50,7 @@ def serve(route):
         ;window.historyTrial = {
           enableRow: () => { CFG.twentyDays = true; },
           unpacked: () => HIST.days.filter(d => d.f).length,
+          currents: on => { setCurrents({grids:[]}); S.cur = on ? 'now' : 'off'; },
           panel: visible => {
             navTo = visible ? {name: 'Test', lat: 33, lon: -118} : null;
             navShow();
@@ -240,6 +241,25 @@ def day_row(browser, width, height, night):
     page.evaluate("window.latePick")
     assert page.evaluate("historyTrial.sample().day") is None
     assert page.evaluate("historyTrial.unpacked()") == 0
+    # The map day must be selected even while the matching currents are pending.
+    page.evaluate("historyTrial.currents(true)")
+    delayed = []
+    page.route("**/data/pastcur.json", lambda route: delayed.append(route))
+    with page.expect_request("**/data/pastcur.json", timeout=6000):
+        page.evaluate("() => { window.choice = historyTrial.pickDay('temps', '2026-12-23'); }")
+    picked = row.locator(".on").get_attribute("data-day")
+    delayed[0].fulfill(json=payload(True)["pastcur.json"])
+    page.evaluate("window.choice")
+    page.evaluate("historyTrial.currents(false)")
+    page.evaluate("historyTrial.pickDay('temps', '2026-12-05')")
+    page.evaluate("historyTrial.shelf(null)")
+    page.clock.set_fixed_time(DAY + timedelta(days=2))
+    page.evaluate("historyTrial.shelf('temps')")
+    expired = page.evaluate("historyTrial.sample()")
+    assert picked == "2026-12-23" and expired["day"] is None, (picked, expired)
+    assert row.locator(".on").get_attribute("data-day") == ""
+    assert "Dec 5" in expired["note"] and "latest" in expired["note"]
+    page.clock.set_fixed_time(DAY)
     for count in (0, 1, 7):
         index.update(days=days[len(days)-count:], missing=[])
         page.evaluate("historyTrial.reopen()")

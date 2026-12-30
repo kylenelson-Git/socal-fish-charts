@@ -2565,7 +2565,7 @@ function apply() {
 }
 // The app left open past midnight in San Diego: the fish tip, the deep-reef depths and an open plan's rule line go by the date, so they're drawn again on the new day
 let ruleDay = laDay(new Date());
-const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
+const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); if (CFG.twentyDays && shelfOf === 'temps') shelfUI(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
 setInterval(newRuleDay, 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newRuleDay(); });
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
@@ -4683,6 +4683,7 @@ async function pickDay(of, iso) {   // iso: null for Latest or Now
   if (of === 'temps') {
     ovBack = false; const h = iso ? HIST || await loadHist() : null, k = h ? h.days.findIndex(d => d.day === iso) : -1; if (late() || (iso && k < 0)) return;
     const picked = await setDay(iso ? k : null); if (picked === false || late()) return;
+    if (cur && CFG.twentyDays && shelfOf === 'temps') shelfUI();
     if (cur) { if (iso) await loadPast(); if (late()) return; curPickDay(iso); }
   } else {
     if (!curPickDay(iso)) return;
@@ -4822,6 +4823,14 @@ function shelfUI() {
   const withDays = CFG.twentyDays && of === 'temps' && S.ov === 'temp';
   el.classList.toggle('withDays', withDays);
   if (withDays) {
+    const selected = dayIdx == null ? null : HIST.days[dayIdx];
+    if (selected && !keptDays(HIST).includes(selected)) {
+      stopDayLoop();
+      dayPick++;
+      if (curDayNow() === selected.day) curPickDay(null);
+      setDay(null);
+      shelfSays = lab(selected.day) + ' is outside the saved days. Showing the latest map.';
+    }
     html = dayPicker(HIST, dayIdx == null ? null : HIST.days[dayIdx], tempsDayLatest(), btn);
   } else if (of === 'temps') {
     const chl = S.ov === 'chl', at = chl || dayIdx == null ? null : HIST.days[dayIdx].day, back = chl ? [] : tempsBack().map(d => d.day); if (at && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
