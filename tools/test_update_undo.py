@@ -266,7 +266,7 @@ def one_more_refused(page):
     page.evaluate("refuseSecond()")
     page.clock.run_for(4000)
     assert page.evaluate("visit") == 1, "reload hid the failed save warning"
-    assert "Couldn’t save the catch" in page.locator("#toast").inner_text()
+    assert "Save failed. Check Log book before logging the catch again." in page.locator("#toast").inner_text()
     page.clock.run_for(1500)
     updated(page)
     assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
