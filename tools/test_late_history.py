@@ -709,6 +709,89 @@ def temperature_colors(browser, width, height):
     page.close()
 
 
+def partial_archive(browser, width, height):
+    """Every listed file fails independently. Keep both neighbours and the current map."""
+    page = browser.new_page(viewport=dict(width=width, height=height), service_workers='block',
+                            timezone_id='America/Los_Angeles', is_mobile=True, has_touch=True)
+    page.set_default_timeout(7000)
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    page.add_init_script("""
+        Object.defineProperty(navigator, "onLine", {get: () => true});
+        for (const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:"9.9.9",
+            state:{mode:'temps',ov:'temp',cur:'off',port:0,screen:'SCREEN'}})) localStorage.setItem('sfc.'+k,JSON.stringify(v));
+    """.replace("SCREEN", "night" if width == 320 else "day"))
+    errors, requests, files, days = [], [], {}, []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    for n in range(16, 25):
+        day = f"2026-12-{n}"
+        frame = dict(v=1, region="main", day=day, grid=chart()["grid"], temp=packed("t8", n),
+                     clear=60, brk=[], note="Example")
+        body = json.dumps(frame).encode()
+        name = f"{day}.{hashlib.sha256(body).hexdigest()[:16]}.json"
+        days.append(dict(day=day, file=name, bytes=len(body)+(n == 18)))
+        files[name] = (n, body)
+
+    def answer(route):
+        name = urlsplit(route.request.url).path.split('/')[-1]
+        if name == "index.json":
+            return route.fulfill(json=dict(v=1, region='main', days=days, missing=[]))
+        n, body = files[name]
+        requests.append(n)
+        if n == 17:
+            body = body[:-2]
+        if n == 19:
+            return route.fulfill(status=404, body="")
+        if n == 20:
+            return route.fulfill(status=500, body="")
+        if n == 21:
+            return route.abort("failed")
+        if n == 22:
+            body = body.replace(b"Example", b"Changed")
+        route.fulfill(body=body, content_type="application/json")
+
+    page.route("**/data/temp-loop/**", answer)
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.enableRow();historyTrial.shelf('temps')")
+    card = page.locator("#wbShelf")
+    row = card.locator(".dayRow")
+    play = card.locator(".dayPlay")
+    status = card.locator('[role="status"]')
+    row.locator('[data-day="2026-12-16"]').tap()
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-16'")
+    for n in range(17, 23):
+        row.locator(f'[data-day="2026-12-{n}"]').tap()
+        status.filter(has_text=f"Dec {n}").wait_for()
+        assert page.evaluate("historyTrial.sample().temperature") == 56.6
+        assert "Dec 16" in page.locator("#stamp").get_attribute("aria-label")
+        assert row.locator('.on').get_attribute("data-day") == "2026-12-16"
+        assert status.evaluate("""s => s.getBoundingClientRect().bottom <= s.parentNode.getBoundingClientRect().bottom + 1"""), (width, n)
+    card.locator('.backToday').tap()
+    assert page.evaluate("historyTrial.sample().temperature") == 65
+    # One entry has an unusable declared length, even before a fetch.
+    days[-2]['bytes'] = 0
+    page.evaluate("historyTrial.reopen()")
+    assert row.locator('[data-day="2026-12-16"]').count() and row.locator('[data-day="2026-12-24"]').count(), card.inner_text()
+    assert "Dec 23" in card.inner_text()
+    requests.clear()
+    play.tap()
+    for n in [16, 24, 16]:
+        page.wait_for_function("n => historyTrial.sample().day === '2026-12-' + n", arg=n)
+        assert "Stop" in play.inner_text()
+    assert all(requests.count(n) == 1 for n in range(17, 23)), requests
+    assert 23 not in requests
+    assert "Can’t show" in status.inner_text() and all(f"Dec {n}" in status.inner_text() for n in range(17, 23))
+    assert "Missing: Dec 23" in card.inner_text()
+    play.tap()
+    card.locator('.backToday').tap()
+    assert page.evaluate("historyTrial.sample().temperature") == 65
+    assert not errors, errors
+    print("Partial archive passed", width, height, flush=True)
+    page.close()
+
+
 def main():
     failures = []
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
@@ -719,6 +802,8 @@ def main():
         temperature_colors(browser, 320, 568)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
+        partial_archive(browser, 390, 844)
+        partial_archive(browser, 320, 568)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):
             page = browser.new_page(service_workers='block', timezone_id='America/Los_Angeles')
             page.route('**/*', serve)
