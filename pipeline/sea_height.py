@@ -1,0 +1,146 @@
+"""Optional daily Copernicus sea height subset. Run with a persistent state directory.
+
+The main chart and Baja share one subset request. Keep its dated grid unchanged
+on a bad update. The display must mask coasts and hide grids over seven days old.
+"""
+import argparse
+from datetime import date, datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import numpy as np
+
+
+# SEALEVEL_GLO_PHY_L4_NRT_008_046, standard all-satellite daily product
+DATASET = "cmems_obs-sl_glo_phy-ssh_nrt_allsat-l4-duacs-0.125deg_P1D"
+CREDIT = "Generated using E.U. Copernicus Marine Service Information"
+STEP = .125
+# South, north, west, east, matching big_cfg.py and baja.py.
+BOX = {"main": (30.30, 34.50, -120.60, -115.80), "baja": (21.90, 31.95, -118.80, -108.90)}
+BOX["both"] = tuple(fn(a, b) for fn, a, b in zip((min, max, min, max), BOX["main"], BOX["baja"]))
+
+
+def axes(region):
+    south, north, west, east = BOX[region]
+    lat = np.arange(-90 + STEP / 2, 90, STEP)
+    lon = np.arange(-180 + STEP / 2, 180, STEP)
+    return lat[(lat >= south) & (lat <= north)], lon[(lon >= west) & (lon <= east)]
+
+
+def read(dataset, today, region):
+    """Validate the decoded ADT coordinate grid and newest daily slice before packing."""
+    lat, lon = axes(region)
+    data = dataset.get("adt")
+    if (data is None or data.dims != ("time", "latitude", "longitude")
+            or data.attrs.get("units") != "m"
+            or data.attrs.get("standard_name") != "sea_surface_height_above_geoid"
+            or not np.array_equal(data.latitude.values, lat)
+            or not np.array_equal(data.longitude.values, lon)):
+        raise ValueError("not the requested height grid")
+    times = data.time.values
+    if (not len(times) or times.dtype.kind != 'M' or np.isnat(times).any()
+            or (times != times.astype('datetime64[D]')).any() or (times[1:] <= times[:-1]).any()):
+        raise ValueError("invalid daily times")
+    day = times[-1].astype('datetime64[D]').item()
+    if not today - timedelta(days=7) <= day <= today:
+        raise ValueError("height date outside available week")
+    field = data.isel(time=-1).values
+    if (field.dtype.kind not in 'fi' or np.isinf(field).any() or np.isnan(field).all()
+            or np.nanmax(np.abs(field.astype(float))) > 1.5):
+        raise ValueError("invalid height in metres")
+    # Missing cells remain holes. The two regions share a single set of readings.
+    mm = [None if np.isnan(v) else int(v) for v in np.rint(field.astype(float).ravel() * 1000)]
+    return dict(v=1, day=day.isoformat(), region=region, lat0=float(lat[0]), lon0=float(lon[0]),
+                ny=len(lat), nx=len(lon), res=STEP, mm=mm, credit=CREDIT)
+
+
+def cached(path, region, today):
+    try:
+        item = json.loads(path.read_bytes())
+        lat, lon = axes(region)
+        if (item["v"] == 1 and item["region"] == region and item["credit"] == CREDIT
+                and date.fromisoformat(item["day"]).isoformat() == item["day"] <= today.isoformat()
+                and (item["lat0"], item["lon0"], item["ny"], item["nx"], item["res"])
+                == (lat[0], lon[0], len(lat), len(lon), STEP)
+                and isinstance(item["mm"], list) and len(item["mm"]) == len(lat) * len(lon)
+                and any(v is not None for v in item["mm"])
+                and all(v is None or (type(v) is int and abs(v) <= 1500) for v in item["mm"])):
+            return item
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def save(path, grid):
+    raw = json.dumps(grid, separators=(',', ':'), allow_nan=False).encode()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        pending = Path(tmp.name)
+        try:
+            tmp.write(raw)
+            tmp.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def provider(**request):
+    import copernicusmarine
+    return copernicusmarine.open_dataset(**request)
+
+
+def update(out, state, today, region, enabled, env, fetch=provider):
+    if not enabled:
+        return
+    user = env.get("COPERNICUSMARINE_SERVICE_USERNAME", "").strip()
+    password = env.get("COPERNICUSMARINE_SERVICE_PASSWORD", "").strip()
+    if not (user and password):
+        return
+    state.mkdir(parents=True, exist_ok=True)
+    last = state / f"{region}.json"
+    stored = cached(last, region, today)
+    local = cached(out, region, today)
+    heights = max((item for item in (stored, local) if item), key=lambda item: item["day"], default=None)
+    # Claim before opening the dataset, including failed attempts. All regions
+    # use the same daily marker. A second hourly build only republishes.
+    marker = state / (today.isoformat() + ".attempt")
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        pass
+    else:
+        south, north, west, east = BOX[region]
+        try:
+            with fetch(dataset_id=DATASET, variables=["adt"], username=user, password=password,
+                       minimum_latitude=south, maximum_latitude=north,
+                       minimum_longitude=west, maximum_longitude=east,
+                       coordinates_selection_method="inside",
+                       start_datetime=f"{today - timedelta(days=7)}T00:00:00",
+                       end_datetime=f"{today}T00:00:00") as source:
+                candidate = read(source, today, region)
+        except Exception:  # remote errors can include the request, so never print them
+            print("Sea height unavailable or invalid. No further attempt today.")
+        else:
+            if not heights or candidate["day"] >= heights["day"]:
+                heights = candidate
+    if heights:
+        if heights != stored:
+            save(last, heights)
+        if heights != local:
+            save(out, heights)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--enable', action='store_true')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--state', type=Path, required=True)
+    parser.add_argument('--region', choices=BOX, default='both')
+    args = parser.parse_args()
+    update(args.out, args.state, datetime.now(timezone.utc).date(), args.region, args.enable, os.environ)
+
+
+if __name__ == "__main__":
+    main()

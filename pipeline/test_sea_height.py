@@ -1,0 +1,149 @@
+"""Daily height subset, entirely from invented local NetCDF data."""
+from datetime import date, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+import unittest
+from unittest.mock import Mock
+
+import numpy as np
+import xarray as xr
+
+import sea_height as sea
+
+
+TODAY = date(2026, 12, 11)
+LOGIN = dict(COPERNICUSMARINE_SERVICE_USERNAME="test", COPERNICUSMARINE_SERVICE_PASSWORD="test")
+
+
+def invented(day=TODAY, region="both"):
+    # The product uses cell centers, not whole multiples of 1/8 degree.
+    south, north, west, east = {"main": (30.3, 34.5, -120.6, -115.8),
+                                "baja": (21.9, 31.95, -118.8, -108.9),
+                                "both": (21.9, 34.5, -120.6, -108.9)}[region]
+    lat = np.arange(-89.9375, 90, .125)
+    lon = np.arange(-179.9375, 180, .125)
+    lat = lat[(lat >= south) & (lat <= north)]
+    lon = lon[(lon >= west) & (lon <= east)]
+    data = np.full((1, len(lat), len(lon)), .25)
+    data[0, 0, :3] = np.nan, -1.50, 1.50
+    return xr.Dataset({"adt": (("time", "latitude", "longitude"), data,
+                               {"units": "m", "standard_name": "sea_surface_height_above_geoid"})},
+                      coords={"time": [np.datetime64(str(day), "ns")], "latitude": lat, "longitude": lon})
+
+
+class HeightTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / 'site' / 'sea-height.json'
+        self.state = self.root / 'state'
+
+    def run_day(self, provider, day=TODAY, enabled=True, env=LOGIN, region='both'):
+        return sea.update(self.out, self.state, day, region, enabled, env, provider)
+
+    def test_off_and_missing_login(self):
+        call = Mock()
+        self.run_day(call, enabled=False)
+        self.run_day(call, env={})
+        self.run_day(call, env={**LOGIN, 'COPERNICUSMARINE_SERVICE_PASSWORD': ' '})
+        call.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_invented_file_both_areas_and_next_publish(self):
+        path = self.root / 'sample.nc'
+        invented().to_netcdf(path, engine='scipy', encoding={'adt': dict(dtype='int32', scale_factor=.0001,
+                                                                       _FillValue=-2147483647)})
+        call = Mock(return_value=xr.open_dataset(path, engine='scipy'))
+        self.run_day(call)
+        data = json.loads(self.out.read_bytes())
+        self.assertEqual(data['day'], '2026-12-11')
+        self.assertEqual(data['region'], 'both')
+        self.assertEqual(data['mm'][:4], [None, -1500, 1500, 250])
+        self.assertLess(self.out.stat().st_size, 65000)
+        self.out = self.root / 'second' / 'sea-height.json'
+        self.run_day(call)
+        self.assertEqual(json.loads(self.out.read_bytes()), data)
+        call.assert_called_once()
+        self.assertEqual(call.call_args.kwargs['variables'], ['adt'])
+        self.assertEqual(call.call_args.kwargs['dataset_id'], 'cmems_obs-sl_glo_phy-ssh_nrt_allsat-l4-duacs-0.125deg_P1D')
+
+    def test_regions_and_grid(self):
+        for region in ('main', 'baja', 'both'):
+            grid = sea.read(invented(region=region), TODAY, region)
+            self.assertEqual(len(grid['mm']), grid['nx'] * grid['ny'])
+            self.assertEqual(grid['res'], .125)
+        with self.assertRaises(ValueError):
+            sea.read(invented(region='main'), TODAY, 'both')
+
+    def test_unavailable_and_invalid_never_retry_that_day(self):
+        for i, bad in enumerate((OSError("unavailable"), ValueError("bad data"), invented(TODAY+timedelta(days=4)))):
+            call = Mock(side_effect=[bad])
+            self.run_day(call, TODAY+timedelta(days=i))
+            self.run_day(call, TODAY+timedelta(days=i))
+            call.assert_called_once()
+            self.assertFalse(self.out.exists())
+
+    def test_reject_wrong_values_units_dates_and_area(self):
+        wrong = [invented(TODAY-timedelta(days=8)), invented(TODAY+timedelta(days=1)),
+                 invented().rename({'adt':'sla'}), invented().isel(latitude=slice(None,None,-1)),
+                 invented().assign_coords(time=[np.datetime64('2026-12-11T06:00:00','ns')]),
+                 invented().assign_coords(longitude=lambda d: d.longitude + .125)]
+        for value in (-1.501, 1.501, np.inf, -2147483647):
+            ds = invented()
+            ds.adt.values[0, 1, 1] = value
+            wrong.append(ds)
+        empty = invented()
+        empty.adt.values[:] = np.nan
+        wrong.append(empty)
+        units = invented()
+        units.adt.attrs['units'] = 'cm'
+        wrong.append(units)
+        for i, ds in enumerate(wrong):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                sea.read(ds, TODAY, 'both')
+
+    def test_newest_slice_and_age_limits(self):
+        source = xr.concat([invented(TODAY-timedelta(days=5)), invented(TODAY-timedelta(days=4))],dim="time")
+        self.assertEqual(sea.read(source, TODAY, 'both')['day'], '2026-12-07')
+        self.assertEqual(sea.read(invented(TODAY-timedelta(days=7)), TODAY, 'both')['day'], '2026-12-04')
+
+    def test_newer_local_copy_survives_an_older_cache(self):
+        self.run_day(Mock(return_value=invented(TODAY - timedelta(days=1))))
+        actual = sea.read(invented(), TODAY, "both")
+        self.out.write_text(json.dumps(actual))
+        self.run_day(Mock(side_effect=OSError("down")), TODAY + timedelta(days=1))
+        self.assertEqual(json.loads(self.out.read_bytes())["day"], actual["day"])
+        self.out = self.root / "fresh" / "sea-height.json"
+        self.run_day(Mock(), TODAY + timedelta(days=1))
+        self.assertEqual(json.loads(self.out.read_bytes()), actual)
+
+    def test_damaged_state_and_bad_subset_cannot_replace_a_good_site(self):
+        self.run_day(Mock(return_value=invented()))
+        good = self.out.read_bytes()
+        (self.state / "both.json").write_bytes(b"not a chart")
+        self.run_day(Mock(return_value=invented(region='main')), TODAY+timedelta(days=1))
+        self.assertEqual(self.out.read_bytes(), good)
+        self.assertEqual((self.state / "both.json").read_bytes(), good)
+
+    def test_shared_daily_budget_across_region_settings(self):
+        request = Mock(return_value=invented(region="main"))
+        self.run_day(request, region="main")
+        self.run_day(request, region="baja")
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_args.kwargs["minimum_latitude"], 30.3)
+        self.assertEqual(request.call_args.kwargs["maximum_longitude"], -115.8)
+
+    def test_keep_last_good_with_its_own_date(self):
+        self.run_day(Mock(return_value=invented()))
+        good = self.out.read_bytes()
+        for n, value in [(1, invented(TODAY-timedelta(days=1))), (2, invented(region="baja")),
+                         (3, OSError("server down")), (8, invented())]:
+            self.out = self.root / str(n) / 'sea-height.json'
+            self.run_day(Mock(side_effect=[value]), TODAY+timedelta(days=n))
+            self.assertEqual(self.out.read_bytes(), good)
+
+
+if __name__ == '__main__':
+    unittest.main()
