@@ -1544,6 +1544,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     #seaOpt:not([hidden]) {display:flex; gap:10px; align-items:center; margin:6px 0; color:var(--ink); font-size:13px;line-height:1.28}
     #seaOpt button {flex:none;display:grid;place-content:center;padding:4px 8px;min-height:48px;font:inherit;font-weight:700;background:var(--panel);color:var(--ink);border:1.5px solid var(--ink);border-radius:8px}
     #seaOpt button.on{color:#0b1218;background:#d89a35}
+    #seaOpt a { color: var(--sd-link, inherit); }
     #seaNote:not([hidden]) {display:grid;position:fixed;z-index:450;pointer-events:none;left:8px;right:8px; background:var(--panel); color:var(--ink); border:1.5px solid var(--ink);border-radius:8px; padding:5px 7px; font-size:13px; line-height:1.25}
     #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
 
