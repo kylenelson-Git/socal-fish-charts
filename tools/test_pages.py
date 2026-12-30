@@ -531,7 +531,7 @@ async def main():
         # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters
         ctx, pg, errs = await page(state={"port": 3}, extra=seed(alerts={"at": MS - 5 * 60000, "list": []}), aborts=("https://api.weather.gov/alerts/active*",))
         await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
-        check("dec14_1_failed_refresh: a_failed_refresh_never_says_none", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked", w["sum"]) is not None, w)
+        check("dec14_1_failed_refresh: a_failed_refresh_never_says_none", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"Warnings not checked", w["sum"]) is not None, w)
         await ctx.close()
         LATER = {**STAMPED, "features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
         ctx, pg, errs = await page(state={"port": 3}, alerts=LATER)
