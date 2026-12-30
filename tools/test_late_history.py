@@ -263,7 +263,7 @@ def first_crossing(browser, width, height):
         title = card.locator(':scope > h6').inner_text()
         assert title == "Today", title   # (the time stands on its own gold button, and on the label)
         assert "11:00 AM" in page.locator("#tempsDay").inner_text()
-        card.locator('.backToday').tap()
+        card.locator('.backToday[data-day=""]').tap()
         assert page.evaluate("historyTrial.sample().day") is None
         if missing:
             assert 'Missing: Dec 22' in card.inner_text()
@@ -274,7 +274,7 @@ def first_crossing(browser, width, height):
         card.get_by_text("64% clear", exact=False).wait_for()
         assert "Passes weren’t kept" in card.inner_text()
         assert page.evaluate("colorsTrial.read().display") == [62,68]
-        card.locator('.backToday').tap()
+        card.locator('.backToday[data-day=""]').tap()
         if len(numbers) >= 2:
             play.tap()
             for number in numbers + [numbers[0]]:
@@ -282,7 +282,7 @@ def first_crossing(browser, width, height):
                 assert f"Dec {number}" in page.locator('#stamp').get_attribute("aria-label")
                 assert page.evaluate("colorsTrial.read().display") == [62,68]
             play.tap()
-            card.locator('.backToday').tap()
+            card.locator('.backToday[data-day=""]').tap()
         assert page.evaluate("historyTrial.sample().temperature") == 65
     assert not errors, errors
     print('First crossing passed', width, height, flush=True)
@@ -514,7 +514,7 @@ def day_row(browser, width, height, night):
         if day == 19:
             shelf = page.locator("#wbShelf").inner_text()
             assert "Pass data unavailable" in shelf and "No clear pass" not in shelf, shelf
-    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .backToday[data-day=""]').click()
     page.locator('#wbShelf .dayRow [aria-pressed=true][data-day=""]').wait_for(timeout=4000)
     assert page.evaluate("historyTrial.sample().temperature") == 65
     assert len(requests) == 12, requests  # includes two extra crossing changes
@@ -577,7 +577,7 @@ def day_row(browser, width, height, night):
         page.wait_for_function("() => window.passOutcome !== 'pending'", timeout=5000)
         assert page.evaluate("window.passOutcome") == "done", late_result
         check_dec22("after " + late_result)
-        page.locator("#wbShelf .backToday").click(timeout=5000)
+        page.locator('#wbShelf .backToday[data-day=""]').click(timeout=5000)
         row.locator('[aria-pressed=true][data-day=""]').wait_for(timeout=5000)
         assert page.evaluate("historyTrial.sample().day === null && historyTrial.unpacked() === 0")
     page.evaluate("() => { delete window.passOutcome; }")
@@ -640,7 +640,7 @@ def day_row(browser, width, height, night):
     assert "Dec 20" in page.locator("#wbShelf").inner_text()
     play.click()
     assert "Play" in play.inner_text()
-    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .backToday[data-day=""]').click()
     # Only two immutable files are on this phone. Offline playback must not ask for the others.
     saved = {d['file']: files[d['file']].decode() for d in days if d['day'][-2:] in ("22", "23")}
     page.evaluate("""async files => {
@@ -673,12 +673,12 @@ def day_row(browser, width, height, night):
     page.clock.set_fixed_time(DAY + timedelta(hours=12))  # midnight Pacific
     play.filter(has_text="Play").wait_for(timeout=4500)
     assert "Dec 26" in row.inner_text()
-    page.locator('#wbShelf .backToday').click()
+    page.locator('#wbShelf .backToday[data-day=""]').click()
     for age in (2, 8):
         page.clock.set_fixed_time(DAY + timedelta(days=age))
         page.evaluate("historyTrial.reopen()")
         page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
-        page.locator('#wbShelf .backToday').click()
+        page.locator('#wbShelf .backToday[data-day=""]').click()
         stamp = page.locator("#stamp").inner_text()
         assert f"{age} days old" in stamp and "Dec 25" in stamp, stamp
     index.update(region="baja")
@@ -723,7 +723,7 @@ def day_row(browser, width, height, night):
         assert 'Baja' in page.locator('#stamp').inner_text()
         assert 'buoys' in page.locator('#wbShelf').inner_text()
         assert page.evaluate('historyTrial.scale()') == [61,77]
-        page.locator('.backToday').click()
+        page.locator('.backToday[data-day=""]').click()
         play.click()
         for day in ('2026-12-22','2026-12-23'):
             page.wait_for_function("d=>historyTrial.sample().day === d",arg=day,timeout=5000)
@@ -1201,7 +1201,7 @@ def partial_archive(browser, width, height):
         assert "Dec 16" in page.locator("#stamp").get_attribute("aria-label")
         assert row.locator('.on').get_attribute("data-day") == "2026-12-16"
         assert status.evaluate("""s => s.getBoundingClientRect().bottom <= s.parentNode.getBoundingClientRect().bottom + 1"""), (width, n)
-    card.locator('.backToday').tap()
+    card.locator('.backToday[data-day=""]').tap()
     assert page.evaluate("historyTrial.sample().temperature") == 65
     # One entry has an unusable declared length, even before a fetch.
     days[-2]['bytes'] = 0
@@ -1218,7 +1218,7 @@ def partial_archive(browser, width, height):
     assert "Can’t show" in status.inner_text() and all(f"Dec {n}" in status.inner_text() for n in range(17, 23))
     assert "Missing: Dec 23" in card.inner_text()
     play.tap()
-    card.locator('.backToday').tap()
+    card.locator('.backToday[data-day=""]').tap()
     assert page.evaluate("historyTrial.sample().temperature") == 65
     # An undated slot gives us no day to list as missing or to request.
     days[1] = None
@@ -1230,7 +1230,7 @@ def partial_archive(browser, width, height):
     row.locator('[data-day="2026-12-24"]').tap()
     page.wait_for_function("() => historyTrial.sample().day === '2026-12-24'")
     assert requests == [24], requests
-    card.locator('.backToday').tap()
+    card.locator('.backToday[data-day=""]').tap()
     # An undated gap must never allow the same date twice.
     days[3] = days[0]
     page.evaluate("historyTrial.reopen()")
