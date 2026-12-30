@@ -3215,7 +3215,7 @@ const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
-  const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // a built-in spot that's closed or unconfirmed gets no directions
+  const shut = () => !!(spot?.id || spot?.mine) && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // Built-in spots and saved marks use the same reserve check.
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(chlNow, 'chl', ll);
@@ -10280,7 +10280,7 @@ function markActions(r, m) {
   const fish = entries.filter(e => !e.obs).length, obs = entries.length - fish;
   const label = [fish && nOf(fish, 'catch', 'catches'), obs && nOf(obs, 'report')].filter(Boolean).join(' · ');
   r.querySelector('#markIt').classList.add('xb');
-  r.querySelector('#goIt').insertAdjacentHTML('afterend', '<button class="btn ghost" type="button" id="shareMark"><i class="ic ic-share" aria-hidden="true"></i> Share</button>');
+  (r.querySelector('#goIt') || r.querySelector('#markIt')).insertAdjacentHTML('afterend', '<button class="btn ghost" type="button" id="shareMark"><i class="ic ic-share" aria-hidden="true"></i> Share</button>');
   r.querySelector('#shareMark').onclick = () => shareSpots([m], m.name);
   r.querySelector('#rdNums').insertAdjacentHTML('beforebegin', `<button type="button" id="rdHere"><i class="ic ic-${fish ? 'catch' : 'eye'}" aria-hidden="true"></i>${label} here</button>`);
   const b = r.querySelector('#rdHere');
