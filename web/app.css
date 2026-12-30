@@ -1622,7 +1622,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 @media (max-width: 359px) {
   #wbShelf[data-of=color] { padding:5px; gap:3px; }
   #wbShelf[data-of=color] .colorActions { gap:3px; }
-  #wbShelf[data-of=color] .colorActions b { font-size:13px; }
+  #wbShelf[data-of=color] .colorActions b { font-size:13px; flex:1 1 min-content; }
   #wbShelf[data-of=color] .colorActions button { min-width:46px; padding-inline:4px; font-size:12.5px; }
 }
 
