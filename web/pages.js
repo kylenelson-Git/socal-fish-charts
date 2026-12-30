@@ -11,6 +11,7 @@ window.sfcPagesStart = (A, H) => {
   const { $, $$, esc, store, CFG, tab, setSheet, sheetEl, laDay, fmtWkd, fmtClock, lab } = A;
   const ON = Object.assign({ frame: false, plan: false, trip: false, log: false }, CFG.pages || {});
   ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
+  ON.spots = !!ON.spots && ON.plan;   // and so is Spots (Dec 23; app.js draws its rows)
   ON.log = ON.log && ON.frame;   // the Log book page (logpage.js, v0.33.0) lives with the bottom bar
   ON.settings = ON.settings && ON.frame;   // the Settings page (Dec 14) lives with the bottom bar too
   ON.groups = ON.groups && ON.frame;   // the Groups page (Dec 14, layout A) too
@@ -98,7 +99,7 @@ window.sfcPagesStart = (A, H) => {
   const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
   const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
-  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navAsk', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navAsk', 'navBack', 'anchorBar', 'cross', 'recPill', 'driftBack', 'tempWarning', 'tempColors'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
   function buildPlan() {
     const pt = $('#p-today'); if (!pt) return;
@@ -144,6 +145,7 @@ window.sfcPagesStart = (A, H) => {
       if (!tp) { tp = make('div', { className: 'panel', id: 'p-trip' }); tp.hidden = true; moveInto($('#planBox'), tp); }   // (Home's plan order off: the planner was in Today)
       moveInto(tp, panes);
     }
+    if (ON.spots) moveInto($('#p-spots'), panes);   // Spots: app.js's own list, on its own pane
     cardsWere = bodyOf;
     darkRules();
   }
@@ -586,8 +588,15 @@ window.sfcPagesStart = (A, H) => {
     if (!on) { while (inert.length) inert.pop().inert = false; for (const id of UNDER) { const el = document.getElementById(id); if (el && el.dataset.pgHid) { el.removeAttribute('aria-hidden'); delete el.dataset.pgHid; } } }   // Dec 14 review, item 5: aria-hidden too
   }
   undo.push(() => setUnder(false));
+  let shownSub = null, spotsTop = 0, spotsFocus, spotsAt = 0;
+  const keepTop = () => {
+    if (!page || page.hidden || shownSub !== 'spots') return;
+    spotsTop = page.scrollTop;
+    const b = document.activeElement?.closest('#spotList button'); spotsFocus = b?.id; if (b) spotsAt = b.getBoundingClientRect().top;
+  };
   const show = guard(function show(s, sub, from) {
     clearTimeout(windTimer);
+    keepTop();   // (before anything hides the page: hidden, it forgets)
     if (LOG && s !== 'log') LOG.hide();
     if (SET && s !== 'settings') SET.hide();
     if (GRP && s !== 'groups') GRP.hide();
@@ -600,13 +609,13 @@ window.sfcPagesStart = (A, H) => {
       if (SET && SET.show(from)) { mode = 'page'; drawFrame(); return true; }
     }
     if (s === 'log' && LOG) { if (page) page.hidden = true; const r = LOG.show(sub, from); mode = LOG.mode(); drawFrame(); return !!r; }   // Log book: its own page
-    const was = covers();
+    const was = covers(), fresh = !page || page.hidden;
     if (!owns(s)) {   // Home has its own tiles. The map and panels keep their own controls.
       if (page) page.hidden = true; setUnder(false); mode = null;
       showBar(false); drawFrame(); return false;
     }
-    const isPage = sub === 'today' || (sub === 'trip' && ON.trip);
-    if (!isPage) {   // a part that isn't a page yet (Spots; Trip plan with its switch off): v0.29.1's panel over the map
+    const isPage = sub === 'today' || (sub === 'trip' && ON.trip) || (sub === 'spots' && ON.spots);
+    if (!isPage) {   // a part that isn't a page yet (Spots or Trip plan with its switch off): v0.29.1's panel over the map
       page.hidden = true; setUnder(false); mode = 'panel'; showBar(false);
       if (from !== s) tab(sub); setSheet('full'); drawFrame(); return true;
     }
@@ -615,7 +624,21 @@ window.sfcPagesStart = (A, H) => {
     page.hidden = false; mode = 'page'; setUnder(true); showBar(!!bar);
     for (const b of page.querySelectorAll('.hpgtabs [data-pt]')) { const on = b.dataset.pt === sub; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
     draw();
-    if (!was) { page.scrollTop = 0; if (from && from !== s) $('#hpgTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+    const backToSpots = sub === 'spots' && sub === shownSub && from === 'map';
+    if (sub !== shownSub || fresh) page.scrollTop = backToSpots ? spotsTop : 0;   // another part starts at its top; the list, back from a spot on the map, where it was
+    shownSub = sub;
+    if (!was && from && from !== s) {
+      // A closure can remove Go to while the chart is open. Keep focus on the same spot.
+      const opener = backToSpots && spotsFocus && (document.getElementById(spotsFocus) ||
+        (spotsFocus.startsWith('spot-go-') && document.getElementById('spot-view-' + spotsFocus.slice('spot-go-'.length))));
+      if (backToSpots && spotsFocus && !opener) page.scrollTop = 0;
+      if (opener) {   // keep the same position unless the window got shorter or a new note made the row taller
+        const r = opener.getBoundingClientRect(), bar = $('#hbar'), view = page.getBoundingClientRect();
+        const bottom = Math.min(view.bottom, bar && !bar.hidden ? bar.getBoundingClientRect().top : innerHeight);
+        page.scrollTop += r.top - Math.max(view.top, Math.min(spotsAt, bottom - r.height));
+      }
+      (opener || $('#hpgTitle')).focus({ preventScroll: true });
+    }
     return true;
   });
   undo.push(() => { if (page) page.hidden = true; showBar(false); });

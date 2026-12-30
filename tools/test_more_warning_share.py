@@ -6,7 +6,7 @@ import asyncio
 
 from playwright.async_api import async_playwright
 
-from test_more_warning_order import IN, alert, check, errors, no_plan, open_home, plan
+from test_more_warning_order import BASE, IN, alert, check, errors, no_plan, open_home, plan
 
 LEAD = "Gale Warning · Inshore waters · Zone match · Exact route not checked."
 STORM = "May apply · Storm Warning"
@@ -52,10 +52,34 @@ def check_share(text):
                 "Warnings may have changed. Check NWS.")
 
 
+CLEAR_MAP = dict(areas=[dict(
+    name="Invented Outer Reserve", type="Reserve", noTake=True, rule="No fishing.",
+    rings=[[[31.49, -118.76], [31.49, -118.74], [31.51, -118.74],
+            [31.51, -118.76], [31.49, -118.76]]],
+)])
+
+
+class ClearTripContext:
+    """Keep open_home's context routes. Override just this page's reserve response."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.route = ctx.route
+        self.route_web_socket = ctx.route_web_socket
+
+    async def new_page(self):
+        page = await self.ctx.new_page()
+        # Page routes take precedence over the shared catch-all, including at startup.
+        await page.route(BASE + "data/mpa.json*", lambda route: route.fulfill(json=CLEAR_MAP))
+        return page
+
+
 async def check_trip(page):
     await page.locator("#hpage [data-pt=trip]").dispatch_event("click")
     await page.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
     trip = await plan(page)
+    check("Trip checked against the distant reserve",
+          await page.evaluate("sfcT.labels.areas()") == [CLEAR_MAP["areas"][0]["rings"]])
     out = page.locator("#planOut")
     lead = " ".join((await out.locator(".planlead").inner_text()).split())
     check("The plan leads with the zone match and its limits", lead == LEAD, lead)
@@ -92,7 +116,7 @@ async def main():
                     service_workers="block", timezone_id="America/Los_Angeles",   # online, as in test_more_warning_order.py: open_home answers or refuses every request
                     viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
                 ) as ctx:
-                    page = await open_home(ctx, feed)
+                    page = await open_home(ClearTripContext(ctx), feed)
                     await check_trip(page)
     if errors:
         raise SystemExit("FAILED: " + "; ".join(errors))

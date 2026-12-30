@@ -309,7 +309,7 @@ def main(screenshot):
             check("resume schedules one expiry", page.evaluate("dueAt", ms(end)), 1)
             page.locator('[data-pt="spots"]').click()
             check("leaving Today cancels the expiry", page.evaluate("dueAt", ms(end)), 0)
-            page.locator('[data-tab="today"]:visible').first.click()
+            page.locator('#hpage [data-pt="today"]').click()
             check("return to Today schedules one expiry", page.evaluate("dueAt", ms(end)), 1)
             page.evaluate("sfcT.pages.uninstall()")
             check("disposal cancels the expiry", page.evaluate("dueAt", ms(end)), 0)
