@@ -189,6 +189,28 @@ async def printable(b):
     await pg.context.close()
 
 
+async def paper_refresh(b):
+    # The peak and warning stay the same. Only the low end and read time move.
+    pg = await open_plan(b, DEC)
+    await pg.select_option("#planPort", value=await pg.evaluate("String(sfcT.layers.S.port)"))
+    await pg.evaluate("sfcT.plan.enablePrint()")
+    await pg.evaluate(choose("Halibut"))
+    await pg.wait_for_selector("#planPrint", state="attached", timeout=30000)
+    for minute, low in [(12, 8), (14, 10)]:
+        paper = await pg.evaluate("""([minute,low])=>{
+            const at=Date.UTC(2026,11,11,20,minute), h=3600000;
+            const hourly=f=>Array.from({length:72},(_,i)=>[Date.UTC(2026,11,11)+i*h,h,f(i)]);
+            const fc={at,updated:new Date(at).toISOString(),wind:hourly(i=>(i%2?22:low)*1.852),
+                      gust:hourly(()=>26*1.852),wave:hourly(()=>1),dir:hourly(()=>270),per:hourly(()=>12)};
+            localStorage.setItem('sfc.'+sfcT.plan.fcKey(),JSON.stringify(fc));
+            const p=sfcT.plan.paper();
+            return [p.weather,p.forecastRead];
+        }""", [minute, low])
+        check(f"second forecast keeps wind and time together at 12:{minute}",
+              f"{low}–22 kn" in paper[0] and paper[1] == f"Forecast read Fri, Dec 11, 12:{minute} PM PT", paper)
+    await pg.context.close()
+
+
 async def paper_age(b):
     # The read times belong to the file used by the trip, not the print clock.
     names = ["Gale Warning", "Small Craft Advisory", "Storm Warning"]
@@ -676,7 +698,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (paper_refresh, paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:
