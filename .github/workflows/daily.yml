@@ -72,6 +72,10 @@ jobs:
           built=$(curl -sf -m 30 "https://${owner}.github.io/${repo}/data/now.json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('built',''))" 2>/dev/null || true)
           age=$(python3 -c "import datetime as d,sys; s=sys.argv[1]; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()//60))" "$built" 2>/dev/null || echo 9999)
           echo "Live data built $built, $age minutes ago."
+          # NASA posts the noon water color (pipeline/pace.py) by about 3:15 PM Pacific, and the outside timer's full builds are 3 hours apart. So the first
+          # firing from 23:20 UTC on (3:20 PM Pacific, 4:20 PM in summer) starts one, unless a full build has come out since. Over at 01:00 UTC.
+          color=$(curl -sf -m 30 "https://${owner}.github.io/${repo}/data/stamps.json" | python3 -c "import datetime as d,json,sys; t=lambda s: d.datetime.fromisoformat(s.replace('Z','+00:00')); now=t(sys.argv[1]); due=(now-d.timedelta(hours=1)).replace(hour=23,minute=20,second=0); print('yes' if d.timedelta(0)<=now-due<=d.timedelta(minutes=100) and t(json.load(sys.stdin)['lanes']['full'])<due else 'no')" "$(date -u +%FT%TZ)" 2>/dev/null || echo no)
+          if [ "$color" = yes ]; then echo "The afternoon's full build, for the noon water color."; echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$age" -ge "$MAX_AGE_MIN" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
       # push run passed (that run included the test gate); if that run failed or is still going, the newest other commit that
