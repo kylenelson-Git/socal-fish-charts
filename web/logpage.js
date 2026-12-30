@@ -543,10 +543,9 @@ window.sfcLogPage = (A, H, K) => {
     Promise.resolve(LG.spotMatch ? LG.spotMatch(null) : null).then(guard(r => {
       const box = $('#hlogSm'); if (my !== smSeq || !box || view !== 'spots') return;
       smRows = (r && r.rows) || [];
-      const water = r.waterDated ? 'water right now' : 'water';
-      if (!smRows.length) { box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Log two or more times at a spot (catches, and the stops with no bite) and this ranks your spots against the current, tide and ${water}. Current direction matters most: lots of spots only bite on one.</p>`; return; }
+      if (!smRows.length) { box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Log two or more times at a spot (catches, and the stops with no bite) and this ranks your spots against the current, tide and water. Current direction matters most: lots of spots only bite on one.</p>`; return; }
       const mark = ok => ok === true ? '<b class="hlok">Matches:</b> ' : ok === false ? '<b class="hlno">Differs:</b> ' : '';
-      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against the current${r.when ? ` (radar to ${esc(r.when)})` : ''}, tide and ${water}, from your own log.</p>
+      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against the current${r.when ? ` (radar to ${esc(r.when)})` : ''}, tide and water, from your own log.</p>
         ${smRows.map((x, i) => `<div class="hlsmrow sm-${esc(x.verdict)}"><p class="hlsmv"><b>${esc(x.word)}</b> · ${esc(x.n)} <small>${plural(x.fish, 'fish', 'fish')}${x.none ? ` · ${x.none} no-bite` : ''}</small></p>
           <ul>${x.why.map(w => `<li>${mark(w.ok)}${esc(noEmoji(w.txt))}</li>`).join('') || '<li>No current, tide or water reading here right now.</li>'}</ul>
           <div class="hlogacts"><button type="button" class="hlogbtn" data-smshow="${i}">Show on chart</button><button type="button" class="hlogbtn" data-smnone="${i}">No bite here now</button></div></div>`).join('')}`;

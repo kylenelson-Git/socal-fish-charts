@@ -7318,7 +7318,7 @@ async function makePlan(id) {
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   f = fcSaved(forecastKey(port)) || f;   // (a newer one can have come in during these waits)
   if(id!==planRevision || port!==departurePort())return;
-  const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend() };   // the water this plan is ranked on
+  const waterAt = { n: waterN, look: tempsLook(), blend: tempsBlend(), bajaDay: BT ? BT.day || null : undefined };   // the water this plan is ranked on
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
   // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
   const chlAt = (la, lo) => { if (planFix) { if (planFix.noChl) return null; const z = (planFix.chlAt || []).find(q => nmBetween(L.latLng(q[0], q[1]), L.latLng(la, lo)) <= q[2]); if (z) return z[3]; if (planFix.chl != null) return planFix.chl; }
@@ -7548,6 +7548,10 @@ function planClosedToday(P) {
   const issue = seasonIssue(P.pick, now);
   return issue?.k === 'closed' ? issue : null;
 }
+function planWaterSame(P) {
+  const w = P.waterAt;
+  return w.n === waterN && w.look?.day === tempsLook()?.day && w.blend === tempsBlend() && w.bajaDay === (BT ? BT.day || null : undefined);
+}
 function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
   if (!lastPlan || !$('#planShare')) return;
@@ -7566,7 +7570,7 @@ function refreshPlanWarnings() {
     if (sp.gap0 === undefined) sp.gap0 = sp.fcGap; sp.fcGap = sp.news ? spotFcGap(sp.ll, sp.news.wx, P.travel.trip ? P.travel.back : P.sun.set) : sp.gap0;   // a stop with no forecast until the newer map had one
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
-  const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice(next, Date.now()), planFcOld(next), news]);
+  const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice(next, Date.now()), planFcOld(next), news, planWaterSame(next), laDay(new Date())]);
   if (P.warningState !== state || (!P.warningStops && planClosedToday(P))) { renderPlan(next, true); homeHook('draw'); }
 }
 // The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this lists every
@@ -7760,10 +7764,15 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (namedLater.length) gaps.push('Some places have no wind or seas forecast for the whole trip. Planning details names them.');
   gaps.unshift(...coverageLines(P));
   for (const n of P.advs?.beyond || []) gaps.push(`${n} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.`);
-  const same = P.waterAt.n === waterN, was = P.waterAt.look, blend = same ? tempsBlend() : P.waterAt.blend;   // newer water since: what's said here stays about the water it was ranked on, its age as of now; whether the phone can check is about the newer one
+  const was = P.waterAt.look, blend = P.waterAt.blend;
+  const same = planWaterSame(P);   // newer water since: what's said here stays about the water it was ranked on, its age as of now; whether the phone can check is about the newer one
   const look = same || !was ? same ? tempsLook() : null : !was.day ? was : { ...was, why: '', late: was.late || daysSince(was.day) >= 3, words: `${lab(was.day)}, ${daysOld(Math.max(0, daysSince(was.day)))}` };
   if (blend) gaps.push('No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.');
-  if (look && look.late) gaps.push(`Water temperatures are from ${look.words}, so the spots are ranked on old water. ${look.why}`.trim());
+  // The two charts may have different source days. A plan need not use both.
+  const baja = P.waterAt.bajaDay, mixedDays = baja !== undefined && baja !== look?.day;
+  const chartDates = mixedDays && look ? `Water temperatures by chart: northern chart ${look.words}${blend ? ' (NASA’s blend tuned to the buoys)' : ''}, Baja ${validReportDay(baja) ? lab(baja) : 'an unknown day'}.` : '';
+  if (chartDates) gaps.push((chartDates + ' ' + look.why).trim());
+  else if (look && look.late) gaps.push(`Water temperatures are from ${look.words}, so the spots are ranked on old water. ${look.why}`.trim());
   const again = (planFcOld(P) || P.news || !same) && P.dayStr >= laDay(new Date()) ? '<p class="planwx"><button type="button" class="linkbtn" id="planAgain">Rebuild this plan</button></p>' : '';   // an old forecast, a newer rougher one, or newer water: the plan can be made again as it is
   const gapList = (gaps.length ? `<ul class="plangaps">${gaps.map(n => `<li>${alertIc} <span>${esc(n)}</span></li>`).join('')}</ul>` : '') + again;
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
@@ -7801,7 +7810,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   }
   if (!seasonFirst) h.push(seasonBox);
   if (cautionFirst) h.push(title);
-  P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, notes, planFcOld(P), P.news || null]);
+  P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, notes, planFcOld(P), P.news || null, planWaterSame(P), laDay(new Date())]);
   if (P.gea) h.push('<div class="planverdict rough">' + esc(geaCaution) + '</div>');
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const later = laterSpotCautions(P, false);
@@ -7824,7 +7833,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.day.length ? '' : ' ' + noTides}</span>`}</p>`);
   // ---- where
   const old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
-  const water = !look ? '' : `Water temperatures are from ${look.words}${blend ? ' (NASA’s blend tuned to the buoys)' : ''}${old ? ': the spots are ranked on them' : ''}.`;
+  const water = !look ? '' : chartDates || `Water temperatures are from ${look.words}${blend ? ' (NASA’s blend tuned to the buoys)' : ''}${old ? ': the spots are ranked on them' : ''}.`;
   const tempScope = P.isToday ? '' : ' This chart does not predict trip-day water temperatures.';
   const staleGrids = [], grids = (C?.G || []).filter(g => !g.model).map(g => {
     const status = gridIssue(g);
@@ -7833,10 +7842,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     return line;
   });
   // Old, stale or missing data is said here as well as under About this plan. A row's label isn't enough.
-  const biteNone = !P.bite && P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote) ? (BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo) + (P.lead || !look?.day ? '' : ' This pick is from today’s water, not from counts.') : '';
+  const biteNone = !P.bite && P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote) ? (BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo) + (P.lead || !look?.day ? '' : mixedDays ? ' This pick is based on water temperatures, not counts.' : ` This pick is from water on ${lab(look.day)}, not from counts.`) : '';
   const noRecent = P.biteWhy === 'old' || P.biteWhy === 'none' ? (biteNone && P.biteNo?.paused ? 'Fish counts are paused. ' : '') + biteNone : '';
   const noCounts = P.fleetNote && !P.bayOnly && !/^(Counts loaded|Fish counts are paused\. Showing)/.test(P.fleetNote);
-  const dataNotes = [old && !look.late ? water + tempScope : '', staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : '', noRecent,
+  const dataNotes = [old && !look.late && !chartDates ? water + tempScope : '', staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : '', noRecent,
     /No current used here/.test(P.currentNote) && !(P.miss || []).some(m => /^No current/.test(m)) ? P.currentNote : ''].filter(Boolean);
   const drifts = P.pick === 'Halibut';
   if (!P.season) h.push('<h3>' + (drifts ? 'Halibut drift areas' : P.searchOffshore ? 'Offshore search areas' : 'Where') + '</h3>');
@@ -10559,12 +10568,23 @@ function spotTally(g) {   // per bucket: [fish, no-fish logs, fish counted for t
   }
   return t;
 }
-const spotWaterDated = () => validReportDay(tempsDay());
+// Capture the day with the temperature, including both charts in the overlap.
+function spotWaterDays(g, tt) {
+  const main = tempsDay();
+  if (!BT || g.lat > BT.top || !tt.chart) return [main];
+  const a = tt.chart(g.lat, g.lon);
+  if (a != null && g.lat >= G.lat0 + SEAM || BT.f(g.lat, g.lon) == null) return [main];
+  return a == null || g.lat <= G.lat0 ? [BT.day] : [main, BT.day];
+}
+function spotWaterWhen(days) {
+  const date = day => validReportDay(day) ? lab(day) : 'an unknown day';
+  return days.length === 1 || days[0] === days[1] ? 'from ' + date(days[0]) : `(chart ${date(days[0])}, Baja ${date(days[1])})`;
+}
 async function spotNow(g) {   // right now at the spot: the radar's current (or the model's), the tide, today's water
   const n = {}, cd = C ? curDesc(curAt(g.lat, g.lon, 'now')) : null;
   if (cd) { n.dir = curSimple(cd.word); n.str = cd.word === 'Slack' ? 'light' : strBucket(cd.kn); n.cd = cd; }
   try { const td = await tideAt(g.lat, g.lon, Date.now()); if (td) n.tide = tideWord(td); } catch (e) { /* offline: no tide */ }
-  const tt = todayTemp(), f = tt ? tt(g.lat, g.lon) : null; if (f != null) n.f = f;
+  const tt = todayTemp(), f = tt ? tt(g.lat, g.lon) : null; if (f != null) { n.f = f; n.days = spotWaterDays(g, tt); }
   return n;
 }
 const SM_WORD = { dir: v => v, str: v => `${SEEN_STR[v] || v} current`, tide: v => `${v} tide` };
@@ -10586,7 +10606,7 @@ function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a sco
   }
   if (n.f != null && t.ff.length >= 2) {
     const lo = Math.min(...t.ff), hi = Math.max(...t.ff), ok = n.f >= lo - .5 && n.f <= hi + .5 ? true : t.ff.length >= 3 && (n.f < lo - 1.5 || n.f > hi + 1.5) ? false : null;   // two readings aren't enough to rule a temperature out
-    why.push({ ok, txt: `${n.f.toFixed(1)}°F ${spotWaterDated() ? 'now' : 'from an unknown day'} · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
+    why.push({ ok, txt: `${n.f.toFixed(1)}°F ${spotWaterWhen(n.days)} · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
     if (ok === true) score += 1; else if (ok === false) score -= 1;
   }
   const blind = !n.dir && why.length && why[0].ok === null && /^No current reading/.test(why[0].txt);   // can't see the thing that matters most
@@ -10606,7 +10626,7 @@ async function renderSpotMatch() {
   const sp = logFilter === 'All' ? null : logFilter, es = catches.filter(e => e.obs || !sp || e.species === sp);
   const groups = spotGroups(es).map(g => ({ g, t: spotTally(g) })).filter(x => x.t.trips >= 1 && x.g.es.length >= 2);
   if (!groups.length) {
-    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: <i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions) and this ranks your spots against the current, tide and water${spotWaterDated() ? ' right now' : ''}. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
+    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: <i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions) and this ranks your spots against the current, tide and water. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
     return;
   }
   const my = ++smSeq;
@@ -10614,13 +10634,13 @@ async function renderSpotMatch() {
   if (my !== smSeq || S.hide || !$('#logSpots')) return;   // a newer render won, or they were hidden while the tides were on their way
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
-  box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''}${spotWaterDated() ? ' · your spots against right now' : ''}</div>
+  box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''}</div>
     <ol class="smlist">${rows.slice(0, 8).map((r, i) => `<li class="sm sm-${r.verdict}"><details${i < 3 ? ' open' : ''}><summary><span class="smv">${emo(SM_V[r.verdict][0])} ${SM_V[r.verdict][1]}</span> <b>${esc(r.g.n)}</b>
       <small>${r.t.fish} fish${r.t.none ? ` · ${r.t.none} no-bite` : ''}</small></summary>
       <ul class="smwhy">${r.why.map(w => `<li class="${w.ok === true ? 'ok' : w.ok === false ? 'no' : 'na'}">${esc(w.txt)}</li>`).join('') || '<li class="na">No current, tide or water reading here right now.</li>'}</ul>
       <div class="smhist">${smHistory(r.t)}</div>
       <div class="row"><button type="button" class="btn ghost" data-smshow="${i}">Show on chart</button><button type="button" class="btn ghost" data-smnone="${i}"><i class="ic ic-nobite" aria-hidden="true"></i> No bite here now</button></div></details></li>`).join('')}</ol>
-    <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and ${spotWaterDated() ? 'today’s water' : 'water from an unknown day'}. The current reading you log yourself wins over the app’s.</p></div>`;
+    <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and water. The current reading you log yourself wins over the app’s.</p></div>`;
   box._rows = rows;
 }
 async function spotMatchRows(sp) {   // the Log book page's My spots (logpage.js, v0.36.0): the panel's Spot match ranking, as plain words
@@ -10629,7 +10649,7 @@ async function spotMatchRows(sp) {   // the Log book page's My spots (logpage.js
   const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
-  return { when: curWhen(), waterDated: spotWaterDated(), rows: rows.slice(0, 8).map(r => ({ n: r.g.n, lat: r.g.lat, lon: r.g.lon, verdict: r.verdict, word: SM_V[r.verdict][1], why: r.why.map(w => ({ ok: w.ok, txt: w.txt })), fish: r.t.fish, none: r.t.none })) };
+  return { when: curWhen(), rows: rows.slice(0, 8).map(r => ({ n: r.g.n, lat: r.g.lat, lon: r.g.lon, verdict: r.verdict, word: SM_V[r.verdict][1], why: r.why.map(w => ({ ok: w.ok, txt: w.txt })), fish: r.t.fish, none: r.t.none })) };
 }
 $('#logSpots').onclick = e => {
   const b = e.target.closest('button'); if (!b) return; const rows = $('#logSpots')._rows || [], r = rows[+(b.dataset.smshow ?? b.dataset.smnone)]; if (!r) return;
@@ -11065,6 +11085,9 @@ function loadBaja(force = false) {
     .catch(() => { if (request === bjP) { bjP = null; bjFail = Date.now(); } return BJ; });   // offline or not built: try again in a few minutes
   return bjP;
 }
+function refreshSpotWater() {
+  if (!$('#p-log').hidden) renderSpotMatch(); for (const f of waterSubs) try { f(); } catch (e) { console.error(e); }
+}
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
   // New Baja data can arrive without a new northern chart. Keep a selected
   // past map in place, but renew the open Latest row and its dated index.
@@ -11076,6 +11099,7 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     wbUI();
   } else syncLoopRegion();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
+  if (D) { refreshSpotWater(); refreshPlanWarnings(); }
   if (D || BC || spotCurrents.size) renderSpots();   // The model can arrive or disappear without a northern chart.
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
@@ -14652,7 +14676,7 @@ function chartNew(c) {   // the site's answer (or the saved copy the phone gave 
       });
     }
     if (rdArgs && !$('#readout').hidden) { const [ll, spot, b] = rdArgs; showReadout(ll, spot, b && (D.buoys.find(y => y.id === b.id) || b)); }   // an open spot card answers for the chart that's up
-    if (!$('#p-log').hidden) renderSpotMatch(); for (const f of waterSubs) try { f(); } catch (e) { console.error(e); }
+    refreshSpotWater();
     refreshPlanWarnings();   // a plan says it was ranked on the water before
     if (form && !form.saving) refreshCond(); if (early.length) { readAgain(); setTimeout(readAgain, 15000); }   // (and once more, for a form that was being saved just now)
   }
