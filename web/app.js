@@ -6367,7 +6367,7 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   list.unknown=scope.unknown;
   list.routeMissing=routeMissing;
   // "None found" needs all of it: the trip's times, a known forecast zone for the harbor and every stop (a bay has none), and no loaded warning, at any hour, on those zones or without one.
-  list.none=!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
+  list.none=!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!spots.some(sp=>inMexico(sp.ll))&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
   list.cancelled=alertNotices.filter(n=>n.zones.some(k=>mine.has(k)||legs.some(l=>l?.zone===k)));
   return list;
 }

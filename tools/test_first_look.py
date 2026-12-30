@@ -88,6 +88,31 @@ async def warnings(b):
     check("with a saved spot the share doesn't say after sunset", "after sunset" not in r["share"], r["share"][:900])
     await pg.context.close()
 
+    # A complete check for a US harbor cannot speak for a stop outside the feed.
+    feed = dict(type="FeatureCollection", updated=APR.isoformat(), features=[])
+    pg = await PS.open_plan(b, APR, port="Point Loma", only=["coronados"], alerts=feed)
+    await pg.wait_for_function("""() => {
+        const a = JSON.parse(localStorage.getItem('sfc.alerts'));
+        return a && a.at === Date.now() && a.seen === a.at && !a.partial && !a.damaged
+               && a.list.length === 0 && navigator.onLine;
+    }""", timeout=12000)
+    r = await PS.plan(pg, "Point Loma to Coronados", choose("Yellowtail", "50"))
+    p = r["P"]
+    stop = next((s for s in p["spots"] if s["n"] == "Coronado Islands (Islas Coronado)"), None)
+    outside = stop and await pg.evaluate("""async ({lat, lon}) => {
+        const q = sfcT.plan;
+        return q.mex(lat, lon) && (await q.zoneAt(lat, lon)) === null && !!q.landDist(lat, lon);
+    }""", stop)
+    check("Point Loma picked public Coronados outside the loaded zones",
+          p["departure"] == "Point Loma" and p["pick"] == "Yellowtail" and not p["advs"]
+          and outside and not stop["inBay"] and not any(s["mine"] for s in p["spots"]), p["spots"])
+    for view, text in (("Plan", r["seen"]), ("Share", r["share"])):
+        check(f"Coronados {view} keeps the coverage warning and plain check time",
+              "Mexican waters are outside this marine alert feed" in text and OLD.search(text)
+              and not re.search(r"\bno marine warnings (?:were )?found\b", text, re.I)
+              and not CALLS_IT.search(text), text[:1200])
+    await pg.context.close()
+
 
 async def sunset(b):
     pg = await PS.open_plan(b, DEC)
@@ -185,6 +210,30 @@ async def home(b):
               c[1].querySelector('.hval').textContent = '—'; c[1].querySelector('.hsub').textContent = 'Over 12 h old'; const h = () => document.querySelector('#line').getBoundingClientRect().height, a = h(); c[3].querySelector('.hlab').textContent = 'Tide'; return [a, h()]; }""")
             check("home under a gale: the row is no taller than with the short label", tall[0] <= tall[1] + 1, tall)
         await pg.context.close()
+
+    # Only the visible Waves subtitle counts. Wind and the spoken sentence also say Forecast.
+    pg = await open_home(b, forecast(key, 4.2, age_h=13, grid=True))
+    c = await pg.evaluate(CELLS)
+    check("13 h grid waves keep the old style and spoken age", c["Waves"]["old"]
+          and "forecast waves 4 feet, 13 hours old" in c["said"].lower(), (c["Waves"], c["said"]))
+    for view, selector, label, value, sub in (
+            ("Home", "#line .hcell", ".hlab", ".hval", ".hsub"),
+            ("Today", "#hpage [data-card=now] .hcc", ".hccl", ".hccv", ".hccs")):
+        if view == "Today":
+            await pg.locator("#tiles [data-go=plan]").click(timeout=8000)
+        row = pg.locator(selector).filter(has=pg.locator(label, has_text=re.compile("^Waves$", re.I)))
+        await row.locator(sub).wait_for(state="visible", timeout=8000)
+        detail = " ".join((await row.locator(sub).inner_text()).split())
+        height = await row.locator(value).inner_text()
+        check(f"{view} still shows the same 13 h grid wave height",
+              await pg.evaluate("""([k, made]) => {
+                  const f = JSON.parse(localStorage.getItem('sfc.' + k));
+                  return sfcT.home.fcKey() === k && f?.src === 'grid' && f.made === made;
+              }""", [key, MS - 13 * 3600000]) and await row.locator(value).is_visible()
+              and height.strip().upper() == "4 FT", (height, detail))
+        check(f"{view} labels 13 h waves as a forecast and retains the age",
+              re.search(r"\bforecast\b", detail, re.I) and re.search(r"\b13 h old\b", detail, re.I), detail)
+    await pg.context.close()
 
 
 async def depth(b):

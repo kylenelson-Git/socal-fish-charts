@@ -618,7 +618,7 @@ window.sfcHomeStart = A => {
       const f = fcWaves();
       if (f) {
         const n = Math.round(f.ft), old = f.h > A.FC_SAY_H;   // whole feet, as the next days give them: a buoy's tenth would look measured
-        cells.push({ label: 'Waves', value: `${n < 1 ? '<1' : n} FT`, sub: old ? `${f.grid ? 'Wind map' : 'Forecast'}, ${ageWords(f.h)}` : f.grid ? 'Forecast, wind map' : 'Forecast', old });
+        cells.push({ label: 'Waves', value: `${n < 1 ? '<1' : n} FT`, sub: (f.grid ? 'Forecast, wind map' : 'Forecast') + (old ? `, ${ageWords(f.h)}` : ''), old });
         words.push(`forecast waves ${n < 1 ? 'under 1 foot' : `${n} ${n === 1 ? 'foot' : 'feet'}`}${old ? `, ${ageSaid(f.h)}` : ''}`);
       } else noObs('Waves', wv, fcWhy);
     }
