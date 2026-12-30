@@ -132,6 +132,45 @@ async def sunset(b):
             check(f"{tag}: the minutes are right, to 5", abs(int(m.group(1) or 0) * 60 + int(m.group(2) or 0) - (z - a)) <= 3, (m.group(), a, z))
     await pg.context.close()
 
+    # Dana Point, Sat Dec 12, sunset 4:45 PM Pacific. Read the first render
+    # before Share, navigation or a tap on Planning details.
+    warning = gale(DEC, ["PZZ740", "PZZ745", "PZZ750", "PZZ775"], 2, 40)
+    for back, clock, feed, expected in (
+            ("19:45", "7:45 PM", warning, "Planned return is about 3 hours after sunset."),
+            ("23:30", "11:30 PM", None, "Planned return is about 6 hours 45 minutes after sunset."),
+            ("00:00", "Sun 12:00 AM", None, "Planned return is before sunrise."),
+            ("03:30", "Sun 3:30 AM", None, "Planned return is before sunrise.")):
+        pg = await PS.open_plan(b, DEC, alerts=feed)
+        try:
+            tag = f"Pacific return {back}" + (" under a gale" if feed else "")
+            await pg.evaluate("v => { document.querySelector('#backTime').value = v; }", back)
+            stamp = await pg.evaluate("sfcT.plan.stamp()")
+            await pg.evaluate(choose("Yellowtail", "25"))
+            await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=stamp, timeout=20000)
+            await pg.locator("#planOut .planverdict").first.wait_for(state="visible", timeout=10000)
+            p = await pg.evaluate("sfcT.plan.last()")
+            seen = await pg.evaluate(PS.SEEN)
+            # Time cells may be folded. Use them only to verify the fixture.
+            times = await pg.locator("#planOut .tripTimes").evaluate(r"""el => Object.fromEntries(
+                [...el.querySelectorAll(':scope > div > div')].map(c => [c.querySelector('span').textContent,
+                    c.querySelector('b').textContent.replace(/\s+/g, ' ').trim()]))""")
+            check(f"{tag} has stops, the expected warning state and Pacific times",
+                  p["departure"] == "Dana Point Harbor" and p["pick"] == "Yellowtail" and p["spots"]
+                  and times.get("Sunset") == "4:45 PM" and times.get("Return") == clock
+                  and any(a["event"] == "Gale Warning" for a in p["advs"]) == bool(feed), (times, p["advs"]))
+            notices = re.findall(r"(?:Planned|Estimated) return is [^.]+\.", seen)
+            check(f"{tag} shows one correct notice without a tap", notices == [expected], (notices, seen[:1200]))
+            if feed:
+                before = seen.partition(expected)[0]
+                check(f"{tag} keeps the warning first and the trip details folded",
+                      0 <= before.find("Gale Warning") < before.find("25 to 35 kt")
+                      and "Planning details" in seen
+                      and await pg.locator("#planOut details.planning-details:not([open])").count() == 1
+                      and not any(s["n"] in seen for s in p["spots"])
+                      and not re.search(r"calculated start|calc\. start|best bet", seen, re.I), seen[:1200])
+        finally:
+            await pg.context.close()
+
 
 CELLS = """() => Object.fromEntries([...document.querySelectorAll('#line .hcell')].map(c => [c.querySelector('.hlab').textContent, { val: c.querySelector('.hval').textContent.trim(),
   sub: [...c.querySelectorAll('.hsub')].map(s => s.textContent.trim()), old: c.querySelector('.hsub').classList.contains('old'), wide: c.scrollWidth > c.clientWidth + 1 }]).concat([['said', document.querySelector('#line').getAttribute('aria-label')]]))"""

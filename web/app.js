@@ -6513,9 +6513,11 @@ function stopGapLines(P, note = reserveNote) {   // each stop with its reserve o
 // The return against the harbor's sunset, on the plan itself (Kyle, Dec 29). Only a day trip's own night: past the next sunrise it says nothing.
 function darkReturnLine(P) {
   const t = P.travel.trip ? P.travel.back : null, set = P.sun.set, rise = P.sun.rise; if (!Number.isFinite(t) || !Number.isFinite(set) || !Number.isFinite(rise)) return '';
-  const who = P.travel.estimated ? 'Estimated return' : 'Planned return', next = rise + 864e5;
-  if (t < rise || (t > set + 6 * 36e5 && t < next)) return `${who} is before sunrise.`;
-  if (t <= set || t >= next) return '';
+  const who = P.travel.estimated ? 'Estimated return' : 'Planned return', day = laDay(new Date(t));
+  if (day !== P.dayStr && day !== dayAdd(P.dayStr, 1)) return '';
+  const sunrise = day === P.dayStr ? rise : +sunTimes(dayNoon(day), P.port.lat, P.port.lon).rise;
+  if (t < sunrise) return `${who} is before sunrise.`;
+  if (day !== P.dayStr || t <= set) return '';
   const m = Math.round((t - set) / 3e5) * 5, h = Math.floor(m / 60), r = m % 60;
   return `${who} is ${m ? `about ${[h ? `${h} hour${h === 1 ? '' : 's'}` : '', r ? `${r} minutes` : ''].filter(Boolean).join(' ')}` : 'just'} after sunset.`;
 }
@@ -7142,10 +7144,12 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const seasonBox = P.season ? `<div class="planverdict ${P.season.k === 'closed' ? 'rough' : 'unk'} planseason"><i class="ic ic-stop" aria-hidden="true"></i> ${esc(P.season.txt)} <b>No spots suggested for ${esc(P.pick.toLowerCase())}. ${esc(P.season.short)}.</b></div>` : '';
   const title = `<div class="plantitle"><span class="planfish">${fishImg(P.pick, 40, 'ptart')}<b>${esc(P.pick)}</b>${P.withFish ? `, with ${fishImg(P.withFish, 40, 'ptart')}${esc(P.withFish.toLowerCase())}` : ''}${P.best && !cautionFirst && !P.unsure ? ' <span class="fine">(best bet)</span>' : ''}</span> <span class="planfrom">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}</span> <span class="planset">up to ${P.ctx.range} nm · ${P.speed} kn</span> <button type="button" class="btn ghost" id="planChange" aria-controls="planForm">Change</button></div>`;
   let hoursSaid = false;   // the forecast line gives the same hours the warnings were checked for
+  const showDarkReturn = () => { const dark = darkReturnLine(P); if (dark) h.push(`<p class="plandark">${esc(dark)}</p>`); };
   if (priorityAlert) {   // the warning leads: its name and waters, then when, how strong and when it was last checked
     const a = priorityAlert, at = P.summary.indexOf(a.event), end = at + a.event.length;
     h.push(`<div class="planverdict ${style} planlead">${esc(P.summary.slice(0, at))}<b>${esc(a.event)}</b><span class="dot"> · </span>${esc(P.summary.slice(end).replace(/^ · /, ''))}</div>`);
     h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div><p class="planbite plannodep">${esc(timedNote)}</p>`);
+    showDarkReturn();
   }
   // The flags name the first stop: in Mexican waters or a protected area its note goes with the name.
   const noted = t => { const x = P.spots[0], n = x && reserveNote(x); return n && t.includes(x.n) && !t.includes(x.n + n) ? t.replace(x.n, () => x.n + n) : t; };
@@ -7191,7 +7195,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     const valid = Number.isFinite(t), different = valid && laDay(new Date(t)) !== P.dayStr;
     return `${i === 2 ? '</div><div>' : ''}<div><span>${label}</span> <b>${valid ? (different ? fmtWkd.format(t) + ' ' : '') + tm(t).replace(/\s*([AP]M)$/, ' <small>$1</small>') : 'Unknown'}</b></div>`;
   }).join('') + '</div></div>');
-  { const dark = darkReturnLine(P); if (dark) h.push(`<p class="plandark">${esc(dark)}</p>`); }
+  if (!priorityAlert) showDarkReturn();
   h.push(`<p class="plantide">${P.tides.best ? `Moving water <b>${span(tm(P.tides.best.from), tm(P.tides.best.to))}</b> PT, ${P.tides.best.word}.` : `<span class="fine">Times are Pacific.${P.tides.day.length ? '' : ' ' + noTides}</span>`}</p>`);
   // ---- where
   const old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
