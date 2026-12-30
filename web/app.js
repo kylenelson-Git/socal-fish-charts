@@ -5301,9 +5301,8 @@ $('#wbShelf').onclick = async e => {
     }
     if (b.dataset.compare === 'start') { stopDayLoop(); return compareDays(); }
     if (changeEdit && b.dataset.side) {
-      dayPick++;
+      // Choosing which end to edit leaves the pending date pair unchanged.
       changeEdit.side = Number(b.dataset.side);
-      shelfSays = '';
       shelfUI();
       return;
     }

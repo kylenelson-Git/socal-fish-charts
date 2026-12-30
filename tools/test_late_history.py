@@ -199,11 +199,21 @@ def compare_maps(browser, width, height, night):
         days.append(dict(day=day, file=name, bytes=len(raw)))
         files[name] = raw
 
+    delayed = {"2026-12-23", "2026-12-18"}
+
+    def intercepted():
+        for _ in range(100):
+            if held:
+                return held.pop(0)
+            page.wait_for_timeout(40)
+        raise AssertionError("Daily file was not requested")
+
     def answer(route):
         name = urlsplit(route.request.url).path.split("/")[-1]
         if name == "index.json":
             return route.fulfill(json=dict(v=1, region="main", days=days, missing=[]))
-        if name.startswith("2026-12-18"):
+        if name[:10] in delayed:
+            delayed.remove(name[:10])
             held.append(route)
             return
         route.fulfill(body=files[name], content_type="application/json")
@@ -222,6 +232,9 @@ def compare_maps(browser, width, height, night):
     assert start.count() == 0
     page.evaluate("historyTrial.compare()")
     start.tap()
+    initial = intercepted()
+    page.locator('[data-side="0"]').tap()
+    initial.fulfill(body=files[days[-2]["file"]])
     page.wait_for_selector(".changeKey")
     assert 'Dec 23 → Dec 24' in page.locator('.changeKey').inner_text()
     assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"  # 64.68 to 64.84
@@ -260,8 +273,9 @@ def compare_maps(browser, width, height, night):
     page.locator('[data-side="0"]').tap()
     select(18)
     page.locator("#wbShelf [role=status]").filter(has_text="Reading").wait_for()
+    pending = intercepted()
     page.evaluate("historyTrial.panel(true)")
-    held[0].fulfill(body=files[days[0]['file']])
+    pending.fulfill(body=files[days[0]['file']])
     page.wait_for_timeout(200)
     assert page.evaluate("historyTrial.sample().day") is None and page.locator('.changeKey').count() == 0
     assert not errors, errors
