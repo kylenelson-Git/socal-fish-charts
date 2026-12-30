@@ -12293,8 +12293,13 @@ function mexNote() {
   toast(baseView() === 'sat' ? 'The aerial photos stop at the border: down here the Satellite view has the seafloor relief only.' : 'NOAA’s charts stop at the border: down here you see the seafloor relief, not a nautical chart. Navigate with your plotter’s Mexican charts.', 7000, 'under');
 }
 let tbBaja = false;
-map.on('moveend', () => { syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
-  syncLoopRegion();
+map.on('moveend', () => {
+  // The pass switch cancels the old selection. Remember only a pending
+  // chart day or an archived pass, never the live pass of the previous area.
+  const pending = loadingDay?.selection === dayPick ? loadingDay.day :
+    dayIdx === PASS_K && PASS?.archived ? PASS.day : null;
+  syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+  syncLoopRegion(pending);
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
@@ -13215,9 +13220,9 @@ const dayAsks = new Set();   // when each past days' file on its way was asked f
 function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
 const loopRegion = () => bajaView() ? 'baja' : 'main';
 let loopArea = 'main', loadingDay = null;
-function syncLoopRegion() {
+function syncLoopRegion(pending) {
   if (!CFG.twentyDays || loopArea === loopRegion()) return;
-  const crossedDay = loadingDay?.selection === dayPick ? loadingDay.day : dayOn()?.day;
+  const crossedDay = pending || (loadingDay?.selection === dayPick ? loadingDay.day : dayOn()?.day);
   stopDayLoop();
   dayPick++;
   changeEdit = null;
