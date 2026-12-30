@@ -124,7 +124,7 @@ def exercise(browser):
 
     def whole(n, stopped=False):
         p.evaluate("""([n,stopped])=>{
-          localStorage.setItem('sfc.wholeMap',JSON.stringify({at:Date.now(),n,of:100,mb:9,stopped}));
+          localStorage.setItem('sfc.wholeMap',JSON.stringify({at:Date.now(),n,of:100,mb:9,stopped,dedicated:true}));
           sfcT.tides.boat();
         }""", [n, stopped])
         p.wait_for_timeout(200)
@@ -159,7 +159,12 @@ def exercise(browser):
     p.select_option("#planRange", "10", force=True)
     msg, head, body = save()
     yield "smaller save restores two outside", TWO in msg and TWO in body
+    p.evaluate("localStorage.setItem('sfc.wholeMap',JSON.stringify({at:Date.now(),n:3,of:3,mb:9,stopped:false}));sfcT.tides.boat()")
+    yield "older combined count stays unverified", ("verify" in text("#boatBox") and
+        p.locator("#wholeGo").is_visible() and "Whole map saved" not in text("#boatBox"))
     whole(99)
+    yield "even one missing tile keeps the count and retry", ("99 of 100" in text("#boatBox") and
+        p.locator("#wholeGo").is_visible())
     yield "almost complete whole map is not complete", TWO in text("#boatBox")
     whole(100)
     yield "whole map suppresses coverage prompt", ("outside" not in text("[data-card=offline]") and
@@ -170,6 +175,10 @@ def exercise(browser):
     whole(50, True)
     yield "stopped download does not suppress count", TWO in text("#boatBox")
     add(mark(5, -122))
+    yield "partial retry even beyond whole map", (p.locator("#wholeGo").is_visible() and
+        "50 of 100" in text("#boatBox") and "doesn’t cover all" in text("#boatBox") and
+        not p.locator("#wholeOffer").is_visible())
+    p.evaluate("localStorage.removeItem('sfc.wholeMap'); sfcT.tides.boat()")
     yield "beyond whole map, no false offer", "3 of your saved spots" in text("#boatBox") and not p.locator("#wholeGo").is_visible()
     click("#hideBtn")
     yield "hide clears count, close-ups and spot hints", "spot" not in text("[data-card=offline]").lower()
@@ -193,14 +202,135 @@ def exercise(browser):
     ctx.close()
 
 
+def whole_overlap(browser):
+    """One harbor tile cannot complete an independent three-tile whole map."""
+    import re
+
+    # Substitute only the list of jobs in the response to this disposable page.
+    script, count = re.subn(r'\bfunction\s+wholeJobs\s*\(\s*\)\s*\{',
+                            r'\g<0> return window.testTiles.map(u => [u, "relief"]); ',
+                            (WEB / "app.js").read_text(encoding="utf-8"))
+    if count != 1:
+        raise RuntimeError("Expected one wholeJobs declaration in the test shell")
+
+    def respond(route):
+        if urlsplit(route.request.url)._replace(query="", fragment="").geturl() == ORIGIN + "app.js":
+            return route.fulfill(body=script, content_type="text/javascript")
+        return serve(route)
+
+    ctx = browser.new_context(offline=True, service_workers="block", viewport=dict(width=390, height=844),
+                              is_mobile=True, has_touch=True, reduced_motion="reduce", timezone_id="America/Los_Angeles")
+    try:
+        ctx.route("**/*", respond)
+        ctx.route_web_socket("**/*", lambda w: w.close())
+        seed = dict(test=1, portSet=1, tipsSeen=1, ver="9.9.9", marks=[mark(5, -122)],
+                    wholeMap=dict(at=int(NOW.timestamp()*1000), n=3, of=3, mb=1, stopped=False),
+                    state=dict(port=0, planRange=10, screen="day", speed=20),
+                    boat=dict(at=int(NOW.timestamp()*1000), port=PORT["n"], nm=10, n=1, failed=0, mb=1))
+        ctx.add_init_script(f"({INIT})({json.dumps(seed)});")
+        tiles = [ORIGIN + f"tile-{n}" for n in range(3)]
+        mock = """urls => {
+          window.testTiles = urls;
+          Object.defineProperty(navigator, 'storage', {value: {
+            estimate: async () => ({usage: 0, quota: 100000000}), persist: async () => false
+          }});
+          const tile = () => new Response(new Uint8Array([1]));
+          const stores = new Map([['sfc-keep', new Map([[urls[2], tile()]])],
+            ['sfc-tiles2', new Map()],
+            ['sfc-keep-all', new Map(urls.slice(0,2).map(u => [u, tile()]))]]);
+          const open = caches.open.bind(caches), has = caches.has.bind(caches);
+          const seen = [], refused = [];
+          caches.has = async k => stores.has(k) || has(k);
+          caches.open = async k => {
+            const m = stores.get(k);
+            if (!m) return open(k);
+            return {
+              keys: async () => [...m.keys()].map(url => new Request(url)),
+              match: async u => m.get(u)?.clone(), delete: async u => m.delete(u),
+              put: async (u,r) => {
+                if (k === 'sfc-keep-all' && u === urls[2] && !refused.length) {
+                  refused.push(u); throw new DOMException('Full', 'QuotaExceededError');
+                }
+                m.set(u, r.clone());
+              }
+            };
+          };
+          const original = window.fetch;
+          window.fetch = async (u,o) => {
+            if (!o?.sfcPin) return original(u,o);
+            seen.push(u); return tile();
+          };
+          window.inspectTiles = () => ({
+            whole: [...stores.get('sfc-keep-all').keys()].sort(),
+            harbor: [...stores.get('sfc-keep').keys()], seen, refused,
+            receipt: JSON.parse(localStorage.getItem('sfc.wholeMap'))
+          });
+        }"""
+
+
+        ctx.add_init_script(f"({mock})({json.dumps(tiles)});")
+        p = ctx.new_page()
+        p.set_default_timeout(9000)
+        p.clock.set_fixed_time(NOW)
+        errors = []
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.goto(ORIGIN + "index.html#plan", wait_until="domcontentloaded")
+        p.locator("body[data-ready='1'] #hch-offline").tap()
+        go = p.locator("#wholeGo")
+
+        p.wait_for_function("() => document.querySelector('#boatBox').innerText.includes('2 of 3')")
+        body = p.locator("#boatBox").inner_text()
+        state = p.evaluate('inspectTiles()')
+        yield "upgrade recounts prior 3/3 without writing or fetching", (state["whole"] == tiles[:2] and
+            state["harbor"] == tiles[2:] and not state["seen"] and state["receipt"] == seed["wholeMap"])
+        yield "upgrade offers a retry without promising all spots", (go.is_visible() and go.is_enabled() and
+            "doesn’t cover all" in body and "Whole map saved" not in body + p.locator("#hch-offline").inner_text()
+            and not p.locator("#wholeOffer").is_visible())
+        def save_whole(attempt):
+            go.tap()
+            p.wait_for_function("() => document.querySelector('#wholeGo').dataset.armed === '1'")
+            go.tap()
+            p.wait_for_function("""n => inspectTiles().seen.length >= n && document.querySelector(
+                '#wholeGo').textContent.trim() === 'Save the whole map' && !!inspectTiles().receipt""", arg=3*attempt)
+            state = p.evaluate("inspectTiles()")
+            if (state["seen"] != tiles * attempt or state["refused"] != tiles[2:] or
+                    state["harbor"] != tiles[2:] or state["whole"] != tiles[:attempt+1]):
+                raise RuntimeError(f"Unexpected synthetic tile delivery or retention: {state}")
+            if attempt == 2:
+                p.wait_for_function("() => document.querySelector('#hch-offline').innerText.includes('Whole map saved')")
+            msg = p.locator("#toast")
+            head = " ".join(p.locator("#hch-offline").inner_text().split())
+            body = " ".join(p.locator("#boatBox").inner_text().split())
+            toast = msg.inner_text() if msg.is_visible() else ""
+            print("Whole map", state["receipt"], toast, head, body, flush=True)
+            return state["receipt"], toast, head, body
+
+        rec, toast, head, body = save_whole(1)
+        yield "harbor-only tile excluded from whole count", (rec.get("n"), rec.get("of"), rec.get("stopped")) == (2, 3, True)
+        yield "partial whole save names the shortfall", "2 of 3 map tiles are saved" in toast and "tap again to finish" in toast
+        yield "partial label keeps harbor and outside notice", ("2 of 3" in body and
+            "Whole map saved" not in head + body and TITLE in head and ONE in body)
+        retry = go.is_visible() and go.is_enabled() and go.inner_text().strip() == "Save the whole map"
+        yield "whole map retry visible and enabled", retry
+        if retry:
+            rec, toast, head, body = save_whole(2)
+            yield "retry saves all three independently", (rec.get("n"), rec.get("of"), rec.get("stopped")) == (3, 3, False)
+            yield "complete label only after retry", ("The whole map is saved" in toast and "Whole map saved" in head
+                and "Whole map saved" in body and ONE not in body and not go.is_visible())
+        yield "no overlap page errors", not errors
+    finally:
+        ctx.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
         results = []
         try:
-            for label, ok in exercise(browser):
-                print("PASS" if ok else "FAIL", label, flush=True)
-                results.append(ok)
+            for run in (exercise, whole_overlap):
+                for label, ok in run(browser):
+                    print("PASS" if ok else "FAIL", label, flush=True)
+                    results.append(ok)
         finally:
             browser.close()
         print(f"{sum(results)} passed, {results.count(False)} failed")

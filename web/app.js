@@ -3961,10 +3961,10 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
   }
 }
 // O3: how many of these map tiles really are in the copies nothing trims, whatever the downloads said. null: this phone can't tell
-async function tilesKept(urls) {
+async function tilesKept(urls, wholeOnly = false) {
   try {
     if (NATIVE) { await new Promise(r => setTimeout(r, 1500)); return await window.SFCN.kept(urls); }   // (each tile is stored just after it is handed over)
-    const have = new Set(); for (const k of [KEEP, KEEP_ALL]) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
+    const have = new Set(); for (const k of (wholeOnly ? [KEEP_ALL] : [KEEP, KEEP_ALL])) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
     return urls.filter(u => have.has(new URL(u, location.href).href)).length;
   } catch (e) { return null; }
 }
@@ -4037,14 +4037,14 @@ $('#wholeGo').onclick = async () => {
     const { done, failed } = await saveTiles(jobs, (d, n) => { if (!wholeStop.now) btn.textContent = `Stop (${Math.round(d / n * 100)}% saved)`; }, wholeStop);
     const stopped = wholeStop.now; btn.textContent = 'Finishing…';
     await keepWhole(jobs.slice(0, done).map(j => j[0]), (i, n) => { btn.textContent = `Finishing… ${Math.round(i / n * 100)}%`; }).catch(() => {});
-    const n = await tilesKept(jobs.map(j => j[0]));
+    const n = await tilesKept(jobs.map(j => j[0]), true);
     if (n == null) {
       store.set('wholeMap', { unverified: true });
       toast('Couldn’t verify the whole map on this phone. Try again on Wi-Fi.', 6000);
       return;
     }
     const lost = done - failed - n;   // came through, but the phone didn't keep it
-    store.set('wholeMap', { at: Date.now(), n, of: jobs.length, mb, stopped: stopped || done < jobs.length || n < jobs.length * .9 });
+    store.set('wholeMap', { dedicated: true, at: Date.now(), n, of: jobs.length, mb, stopped: stopped || done < jobs.length || n < jobs.length * .9 });
     toast(stopped ? `Stopped. ${fmtN(n)} of ${fmtN(jobs.length)} tiles are saved; tap Save the whole map again to finish.`
       : lost > jobs.length * .02 ? `This phone is full: only ${fmtN(n)} of ${fmtN(jobs.length)} map tiles are saved. Free up some space, then tap again to finish.`
       : n < jobs.length * .9 ? `Only ${fmtN(n)} of ${fmtN(jobs.length)} map tiles are saved. Tap again with a better signal to finish.`
@@ -4059,9 +4059,30 @@ $('#wholeDel').onclick = async () => {
   store.set('wholeMap', null); refreshBoatCoverage(); toast('The saved whole map is removed.', 4000);
 };
 const sayNo = f => ({ signin: 'sign in to see it', plan: 'not included', signal: 'connect to check your pass' })[seaNo[f]] || 'not loaded';
+// Older web receipts also counted harbor tiles. Check them once without a download or a write.
+let oldWholeCheck = null;
+function wholeReceipt() {
+  const saved = store.get('wholeMap', null);
+  if (!saved || NATIVE || saved.dedicated || saved.unverified) return saved;
+  const key = JSON.stringify(saved);
+  if (oldWholeCheck?.key === key) return oldWholeCheck.result;
+  const check = oldWholeCheck = { key, result: { unverified: true } };
+  setTimeout(async () => {
+    try {
+      const jobs = wholeJobs();
+      if (!jobs.length || jobs.length !== saved.of) return;
+      const n = await tilesKept(jobs.map(j => j[0]), true);
+      if (n == null || check !== oldWholeCheck || wholeStop) return;
+      check.result = { ...saved, n };
+      refreshBoatCoverage();
+    } catch (e) { /* leave the count unverified and Save available */ }
+  }, 0);
+  return check.result;
+}
 // Use the footprint actually saved, even after Run up to changes. Older records have only the harbor name.
 function boatStatus(port = SP.ports[S.port], rec = store.get('boat', null)) {
-  const wm = store.get('wholeMap', null), whole = !!(wm && !wm.stopped && wm.of > 0 && wm.n === wm.of);
+  const wm = wholeReceipt();
+  const whole = !!(wm && !wm.unverified && !wm.stopped && wm.of > 0 && wm.n === wm.of);
   const samePort = rec && port && rec.port === port.n;
   const unknown = samePort && rec.unverified, mapOk = !!(samePort && !unknown && rec.nm > 0 && rec.n > 0);
   const area = mapOk && boatArea(rec.center || port, rec.nm), bounds = L.latLngBounds(CFG.home);
@@ -4093,7 +4114,8 @@ function renderBoat() {
   if (!suggest && row.parentElement === note) $('#wholeInfo').before(row);
   offer.hidden = !suggest;
   offer.textContent = suggest ? `The whole map includes ${outside === 1 ? 'this spot' : 'these spots'}. It’s a big download (a couple hundred MB). Use Wi-Fi.` : '';
-  $('#wholeGo').hidden = !wholeStop && (whole || beyond > 0);
+  const retry = wm && (wm.unverified || wm.stopped || wm.n < wm.of);
+  $('#wholeGo').hidden = !wholeStop && (whole || (beyond > 0 && !retry));
   $('#wholeInfo').hidden = suggest || $('#wholeGo').hidden;
   $('#boatRange').hidden = !changed;
   $('#boatRange').textContent = changed ? `The next save will cover ${boatRange()} nm around ${port.n}.` : '';
@@ -4107,7 +4129,7 @@ function renderBoat() {
   ];
   if (wm) items.splice(1, 0, [whole || 'old', wm.unverified ? 'Couldn’t verify the whole map on this phone.'
     : whole ? `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB)`
-    : `Whole map: ${Math.floor(wm.n / wm.of * 100)}% saved${beyond ? '' : ' (tap Save the whole map to finish)'}`]);
+    : `Whole map: ${fmtN(wm.n)} of ${fmtN(wm.of)} tiles saved (tap Save the whole map to finish)`]);
   $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
   if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
