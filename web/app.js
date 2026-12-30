@@ -8105,7 +8105,11 @@ async function checkAlerts(retry) {
     // omission cannot clear a saved hazard. Still reconcile explicit revisions.
     // Even an empty dated list has a timestamp to protect across a restart.
     // An undated reply cannot renew that all-clear after an outage.
-    const listComplete = onConnection && (current || (checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length)) ? complete : false;
+    // A first bulletin can warn us without a list timestamp. An empty reply cannot
+    // establish an all-clear without one, even if the sender marks it complete.
+    const firstBulletins = checkedSignal === signal && !alertSeen && !partialAlerts && !ALERTS.length &&
+      Array.isArray(j?.features) && j.features.length > 0;
+    const listComplete = onConnection && (current || firstBulletins) ? complete : false;
     const result = Safety.reconcile(j?.features, onConnection ? ALERTS : [], now, z=>Object.hasOwn(MZ,z),
       {history:alertHistory, complete:listComplete, started, current:onConnection && current});
     alertApplied = Math.max(alertApplied, request);
@@ -8222,8 +8226,14 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
 }
 function areaBanners(now = Date.now()) {
   const [inner, outer, south] = warningZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
-  // Keep separate timelines: a gale in one outer zone cannot end an advisory in the other.
-  return [areaBanner('Offshore', inZone(outer), now), areaBanner('Offshore south', inZone(south), now),
+  // Compare the actual intervals, not the rounded text. Different starts can both
+  // read "until 6 PM". Keep any difference in certainty or freshness visible too.
+  const offshore = inZone(outer), southern = inZone(south);
+  const timeline = rows => rows.map(a => JSON.stringify([a.event, a.onset, a.ends, a.rank, a.severity,
+    a.certainty, a.limitedArea, warningOld(a, now), endUnverified(a, now)])).sort().join('\n');
+  const same = southern.length && southern.length === offshore.length &&
+    southern.every(a => Number.isFinite(a.onset) && Number.isFinite(a.ends)) && timeline(offshore) === timeline(southern);
+  return [areaBanner('Offshore', offshore, now), !same && areaBanner('Offshore south', southern, now),
     areaBanner('Inshore', inZone(inner), now), areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
     .filter(Boolean).sort((a, b) => b.force - a.force);
 }
