@@ -51,7 +51,7 @@ async def main():
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.set_fixed_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"features": []}, headers={"Access-Control-Allow-Origin": "*"}))   # no warnings, so the map's label is about the temperatures alone
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"type": "FeatureCollection", "updated": FIX.isoformat(), "features": []}, headers={"Access-Control-Allow-Origin": "*"}))   # no warnings, so the map's label is about the temperatures alone
             async def served(route):
                 resp = await route.fetch(); body = json.loads(await resp.text()); change(body); await route.fulfill(response=resp, body=json.dumps(body))
             await pg.route("**/data/app.json", served)

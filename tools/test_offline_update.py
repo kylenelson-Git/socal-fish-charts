@@ -3,7 +3,7 @@ all of it is here, and one visit is enough to open with no signal. The real serv
 of the app and a signal that drops, stalls, crawls or answers with a login page.
     python3 tools/run_gate.py --only test_offline_update.py   (or: python3 tools/test_offline_update.py [web dir])"""
 import asyncio, http.server, json, mimetypes, os, re, sys, threading, time, urllib.parse
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as PlaywrightError, async_playwright
 WEB = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('http') else 'web'
 ONLY = sys.argv[2:]   # (parts to run, while working on it)
 fails, passes = [], 0
@@ -116,8 +116,17 @@ async def main():
             s, ctx = await phone(); pg = await open_(s, ctx); assert await until(pg, CTRL, 40), 'the worker never took over'
             await pg.wait_for_timeout(1200); await pg.close(); pg = await open_(s, ctx); await pg.wait_for_timeout(1500); await pg.close(); return s, ctx
         down = lambda p: 'down'
+        async def told(pg, js, *args):
+            # boot.js can reload once to recover a lost file. Retry only an interrupted evaluation.
+            try:
+                return await pg.evaluate(js, *args)
+            except PlaywrightError as e:
+                if 'context was destroyed' not in str(e) or not await until(pg, READY, 20): raise
+                print("NOTE the page reopened during evaluation", flush=True)
+                return await pg.evaluate(js, *args)
+
         async def offline(s, ctx):   # opens with no signal: is the app up, and which release is each file from
-            s.rule = down; pg = await open_(s, ctx, 12); m = await pg.evaluate(MARKS, CODE); r = [pg.up, sorted({str(v) for v in m.values()}), {f: v for f, v in m.items() if v != m['app.js']}, pg.errs[:2]]
+            s.rule = down; pg = await open_(s, ctx, 12); m = await told(pg, MARKS, CODE); r = [pg.up, sorted({str(v) for v in m.values()}), {f: v for f, v in m.items() if v != m['app.js']}, pg.errs[:2]]
             await pg.close(); return r
         one = lambda r, n: r[0] and r[1] == [str(n)]
         async def end(s, ctx): s.stop = True; await ctx.close(); s.srv.shutdown()
@@ -158,7 +167,7 @@ async def main():
             s.rule = lambda p: None; pg = await open_(s, ctx); await pg.evaluate(AGE); await pg.close(); s.log.clear(); pg = await open_(s, ctx); await pg.wait_for_timeout(4500); await pg.close(); n1 = len([x for x in s.log if x in CODE])
             s.log.clear(); pg = await open_(s, ctx); await pg.wait_for_timeout(3500); c = await pg.evaluate(CACHES); await pg.close(); again = [x for x in s.log if x in CODE]
             check("o7_a_set_that_matches_is_compared_once_and_then_never_asked_for_again", n1 >= len(CODE) and not again and len(c) == 1, [n1, again, c])
-            await (pg := await open_(s, ctx)).evaluate("(async () => { for (const k of await caches.keys()) await caches.delete(k); })()"); await pg.close(); pg = await open_(s, ctx); up = pg.up; await pg.wait_for_timeout(5500); await pg.close(); r = await offline(s, ctx)
+            pg = await open_(s, ctx); await told(pg, "(async () => { for (const k of await caches.keys()) await caches.delete(k); })()"); await pg.close(); pg = await open_(s, ctx); up = pg.up; await pg.wait_for_timeout(5500); await pg.close(); r = await offline(s, ctx)
             check("o1_files_cleared_by_the_phone_come_back_as_a_whole_set", up and one(r, 900), [up, r]); await end(s, ctx)
         parts['repair'] = repair
 

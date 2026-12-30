@@ -48,7 +48,7 @@ async def open_home(b, alerts=(), storms=None, look="day", width=390, height=844
         elif alerts is None:
             await route.abort()
         else:
-            await route.fulfill(json={"features": list(alerts)}, headers={"Access-Control-Allow-Origin": "*"})
+            await route.fulfill(json={"type": "FeatureCollection", "updated": NOW.isoformat(), "features": list(alerts)}, headers={"Access-Control-Allow-Origin": "*"})
     await pg.route("https://api.weather.gov/alerts/active*", nws)
     await pg.route("**/data/storms.json*", lambda r: r.fulfill(json=storm() if storms is None else storms))
     state = {"port": 3, **LOOKS[look]}

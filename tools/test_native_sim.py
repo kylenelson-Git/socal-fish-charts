@@ -8,7 +8,7 @@ from what it kept, and after iOS "clears website storage" the spots and log come
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_native_sim.py http://127.0.0.1:8796/
 """
-import asyncio, base64, io, json, sys, tempfile
+import asyncio, base64, io, json, re, sys, tempfile
 from pathlib import Path
 from playwright.async_api import async_playwright
 import patient   # waits count the page's own time
@@ -150,10 +150,10 @@ async def run():
         before = await pg.evaluate("SFCN.tileCount()")
         await pg.evaluate("document.querySelector('#boatGo').click()"); await pg.wait_for_timeout(500)
         if "Tap again" in (await pg.evaluate("document.querySelector('#toast').textContent") or ""): await pg.evaluate("document.querySelector('#boatGo').click()")
-        t = await toast_until("Ready for the boat", 240000)
+        t = await toast_until("Offline: 10 nm around", 240000)   # (0.37.4: the card and its notice say Offline)
         await pg.wait_for_timeout(1500); after = await pg.evaluate("SFCN.tileCount()")
         out["save_offline_toast"] = t; out["tiles_after_save"] = after
-        check("save_offline", "Ready for the boat" in (t or "") and after >= before, f"{t} {before}->{after}")
+        check("save_offline", bool(re.fullmatch(r"Offline: 10 nm around [^.]+ saved\..*", t or "")) and after >= before, f"{t} {before}->{after}")
         await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(600)
         pinned = await pg.evaluate("""() => new Promise(r => { const q = indexedDB.open('sfc-native'); q.onsuccess = () => { const g = q.result.transaction('tiles').objectStore('tiles').getAll(); g.onsuccess = () => r(g.result.filter(x => x.p).length); }; q.onerror = () => r(-1); })""")
         out["pinned_tiles"] = pinned

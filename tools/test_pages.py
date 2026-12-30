@@ -17,7 +17,8 @@ T0 = FIX.timestamp(); MS = int(T0 * 1000)
 def iso(t): return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(t))
 GALE = {"features": [{"properties": {"event": "Gale Warning", "onset": iso(T0 - 3600), "ends": iso(T0 + 86400), "headline": "test",
     "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ745"]}}}]}
-NONE = {"features": []}
+STAMPED = {"type": "FeatureCollection", "updated": FIX.isoformat()}   # the Weather Service dates every list, an empty one too
+NONE = {**STAMPED, "features": []}
 TIDES = {"predictions": [{"t": "2026-12-11 07:44", "v": "2.1", "type": "L"}, {"t": "2026-12-11 14:05", "v": "3.1", "type": "H"}, {"t": "2026-12-11 20:40", "v": "0.4", "type": "L"},
     {"t": "2026-12-12 03:02", "v": "4.2", "type": "H"}, {"t": "2026-12-12 08:31", "v": "2.0", "type": "L"}, {"t": "2026-12-12 14:50", "v": "3.4", "type": "H"}]}
 def b64u(n): return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
@@ -521,7 +522,7 @@ async def main():
         await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_failed_refresh: a_failed_refresh_never_says_none", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked", w["sum"]) is not None, w)
         await ctx.close()
-        LATER = {"features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
+        LATER = {**STAMPED, "features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
         ctx, pg, errs = await page(state={"port": 3}, alerts=LATER)
         await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_later: an_advisory_starting_tomorrow_is_named_never_none", w["shown"] and "No marine warnings" not in w["sum"] and w["lab"].startswith("Small Craft Advisory from") and "Scheduled to end" in w["sum"] and "PT" in w["sum"], w)

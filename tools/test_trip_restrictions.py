@@ -46,7 +46,8 @@ async def open_app(b, now, alerts=None, only=None, marks=(), no_mpa=False):
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
     await pg.route("**/sw.js", lambda r: r.abort())
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
-        json=alerts or {"features": []}, headers={"Access-Control-Allow-Origin": "*"}))
+        json={"type": "FeatureCollection", "updated": now.isoformat(), **(alerts or {"features": []})},   # the Weather Service dates every list, an empty one too
+        headers={"Access-Control-Allow-Origin": "*"}))
     if no_mpa:
         await pg.route("**/data/mpa.json*", lambda r: r.abort())
     if only:
