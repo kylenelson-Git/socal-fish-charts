@@ -239,9 +239,15 @@ async def main():
             ctx, pg = await page(wind=w); d = await read(pg); check("5_the_wind_map_missing_hours_never_fills_them", cells(d, "out")[1] == "No forecast" and cells(d, "out")[2] == want[2], [cells(d, "out"), want]); await ctx.close()
 
         async def s_loading():   # not tried yet is "Loading…"; tried and failed is "No forecast"
-            ev = asyncio.Event(); ctx, pg = await page(grid=ev); d = await read(pg); check("6_near_port_loading", cells(d, "near") == ["Loading…"] and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Wind map, 11:37 AM", d)
+            # Keep one reply held. Read both rows once the other row leaves Loading, even if it failed.
+            async def other_row(pg, key):
+                return await until(pg, lambda d: cells(d, key) and cells(d, key) != ["Loading…"], 20000)
+
+            ev = asyncio.Event(); ctx, pg = await page(grid=ev); d = await other_row(pg, "out")
+            check("6_near_port_loading", cells(d, "near") == ["Loading…"] and cells(d, "out") == out_words(OUT["Long Beach"], FIX) and d["made"] == "Wind map, 11:37 AM", d)
             ev.set(); d = await until(pg, lambda d: "kn" in str(cells(d, "near"))); check("6_then_its_numbers", cells(d, "near") == near_words(FIX, T0, F1(near_lat("Long Beach"))), d); await ctx.close()
-            ev = asyncio.Event(); ctx, pg = await page(wind=ev); d = await read(pg); check("6_20_nm_out_loading", cells(d, "out") == ["Loading…"] and "kn" in str(cells(d, "near")), d)
+            ev = asyncio.Event(); ctx, pg = await page(wind=ev); d = await other_row(pg, "near")
+            check("6_20_nm_out_loading", cells(d, "out") == ["Loading…"] and "kn" in str(cells(d, "near")), d)
             ev.set(); d = await until(pg, lambda d: "kn" in str(cells(d, "out")), 1500); check("6_the_wind_draws_home_when_it_comes", cells(d, "out") == out_words(OUT["Long Beach"], FIX), d); await ctx.close()
             ctx, pg = await page(grid="down", wind="down"); d = await read(pg); check("6_no_signal_and_nothing_saved", set(cells(d, "near")) == {"No forecast"} == set(cells(d, "out")) and "Forecast," not in d["made"], d); await ctx.close()
             ctx, pg = await page("Ensenada", wind="down"); d = await read(pg); check("6_a_mexican_harbor_without_the_wind_map", set(cells(d, "near")) == {"No forecast"} and d["out"] is None, d); await ctx.close()
