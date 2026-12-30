@@ -21,7 +21,7 @@ def sample(day):
         a = j / 23
         for i in range(GRID['nx']):
             b = i / 21
-            v = -.48 + .47 * math.tanh((a + b*.7 + math.sin(a*.91)*1.4 + math.sin(b*1.6)*.8 - 17)*.6)
+            v = -.75 + .47 * math.tanh((a + b*.7 + math.sin(a*.91)*1.4 + math.sin(b*1.6)*.8 - 17)*.6)
             v += .14*math.sin(a*1.1+b+.3*day) + .09*math.cos(a*1.4-b*.82)
             cells.append(round((2+v)*60))
     return dict(now='c8:' + base64.b64encode(cells).decode(), range=[-1.2, .45],
@@ -46,7 +46,7 @@ def check(browser, files, width, height, enabled=True):
     ctx = browser.new_context(viewport=dict(width=width, height=height), device_scale_factor=2,
                               is_mobile=True, has_touch=True, reduced_motion='reduce',
                               timezone_id='America/Los_Angeles', service_workers='block')
-    ctx.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+    ctx.add_init_script("""if (!localStorage.getItem('sfc.state')) for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
       state:{port:2,buoys:false,mode:'temps',under:'gray',speed:20,screen:'SCREEN',cur:'off',ov:'chl'}}))
       localStorage.setItem('sfc.'+k,JSON.stringify(v))""".replace('SCREEN', 'day' if width == 390 else 'night'))
     page = ctx.new_page()
@@ -60,6 +60,9 @@ def check(browser, files, width, height, enabled=True):
         js, n = re.subn(r'colorDays:\s*(?:false|!1)', 'colorDays:true', r.fetch().text(), count=1)
         if n != 1:
             errors.append('missing default-off colorDays')
+        js, n = re.subn(r'colorRange:\s*(?:false|!1)', 'colorRange:true', js, count=1)
+        if n != 1:
+            errors.append('missing default-off colorRange')
         r.fulfill(body=js, content_type='application/javascript')
     def serve(r):
         name = r.request.url.split('/')[-1]
@@ -131,6 +134,46 @@ def check(browser, files, width, height, enabled=True):
     assert len(calls) == before
     shelf.locator('[data-color-back]').click()
     assert page.locator('#btnFc').inner_text() == latest
+    if width == 390:
+        page.evaluate("sfcT.layers.S.tempColors=[64,70]")
+    assert page.evaluate('sfcT.layers.S.ov') == 'chl'
+    def reading():
+        return page.evaluate("sfcT.colorReading(33.07,-118.32)")
+    before_color = reading()
+    assert before_color is not None
+    page.locator('#legend').click()
+    panel = page.locator('#chlScale')
+    panel.wait_for()
+    panel.locator('[data-chl-custom]').click()
+    assert panel.locator('output').all_text_contents() == ['0.05','0.5']
+    assert panel.evaluate('n=>n.scrollWidth<=n.clientWidth+1')
+    assert panel.locator('button').evaluate_all("bs=>bs.every(b=>b.offsetWidth>=44 && b.offsetHeight>=44)")
+    shot('custom')
+    for _ in range(4):
+        panel.locator('[data-chl-step="1,1"]').click()
+    for _ in range(4):
+        panel.locator('[data-chl-step="0,1"]').click()
+    assert panel.locator('output').all_text_contents() == ['1','10']
+    assert reading() == before_color
+    panel.locator('[data-chl-close]').click()
+    warn = page.locator('#chlWarning')
+    warn.wait_for()
+    shot('warning')
+    assert 'Most water is outside your range.' in warn.inner_text()
+    assert page.evaluate("JSON.parse(localStorage['sfc.state']).chlRange") == [1,10]
+    if width == 390:
+        assert page.evaluate("JSON.parse(localStorage['sfc.state']).tempColors") == [64,70]
+    page.reload(wait_until='domcontentloaded')
+    page.wait_for_selector('body[data-ready="1"]', timeout=45000)
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate('void sfcT.map.setView([33.07,-118.32],8,{animate:false})')
+    warn.wait_for()
+    assert 'Custom' in page.locator('#legend .keystrip').inner_text()
+    warn.locator('button').click()
+    assert warn.is_hidden() and reading() == before_color
+    assert 'Custom' not in page.locator('#legend .keystrip').inner_text()
+    if width == 390:
+        assert page.evaluate("JSON.parse(localStorage['sfc.state']).tempColors") == [64,70]
     assert not errors, errors
     print('PASS water color days', width, flush=True)
     ctx.close()

@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.2';
 const CFG = {
+  colorRange: false,             // log-scale water color controls
   colorDays: false,              // archived water color, only loaded from the day picker
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
@@ -1149,7 +1150,7 @@ function waterLook(t, c, shore, quick) {   // what to paint in a tile: its numbe
       }
     }
   }
-  const [lo, hi] = chl ? colorData().range : range; return { v: t[k], cloud: t.cloud, lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35, match: mqOn() ? mqMask(t, c, t[k], shore, quick) : null };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
+  const [lo, hi] = chl ? chlBounds() : range; return { v: t[k], cloud: t.cloud, lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null, dim: S.cvd ? 14 : 35, match: mqOn() ? mqMask(t, c, t[k], shore, quick) : null };   // dim: how dark or bright a slope may get, less in the color-blind safe colors, which tell warm from cool by lightness; band: highlight a temperature range, dim the rest
 }
 function putWater(t, c, px, W, shore) {
   t.shore = shore; t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
@@ -2613,10 +2614,114 @@ function fitRange(vals) {
   return [lo, hi];
 }
 const bandCss = () => `linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})`;
+// The chlorophyll samples and palette use log10(mg/m³). Store limits in
+// the user's units so rounding a label never shifts an endpoint.
+const chlSteps = [.01,.02,.05,.1,.2,.5,1,2,5,10,20,50,100];
+const validChlRange = pair => Array.isArray(pair) && pair.length === 2 &&
+  chlSteps.includes(pair[0]) && chlSteps.indexOf(pair[1]) - chlSteps.indexOf(pair[0]) >= 2;
+const manualChl = () => CFG.colorRange && validChlRange(S.chlRange);
+const chlBounds = () => manualChl() ? S.chlRange.map(Math.log10) : colorData().range;
+const chlEnabled = () => CFG.colorRange && D && colorData() && tempsOn() && S.ov === 'chl';
+let chlOpen = false, lastChlCheck = null;
+function outsideChl() {
+  const field = colorField(), size = map.getSize(), key = [map.getBounds().toBBoxString(), ...S.chlRange].join('/');
+  if (lastChlCheck?.field === field && lastChlCheck.key === key) return lastChlCheck.out;
+  const [lo, hi] = chlBounds();
+  let inside = 0, total = 0;
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 32; x++) {
+    const {lat,lng} = map.containerPointToLatLng([(x+.5)*size.x/32,(y+.5)*size.y/40]);
+    const value = field(lat,lng);
+    if (!Number.isFinite(value) || onLand(lat,lng)) continue;
+    total++;
+    if (value >= lo && value <= hi) inside++;
+  }
+  const out = total > 0 && inside * 10 < total;
+  lastChlCheck = {field,key,out};
+  return out;
+}
+function chlControls() {
+  if (!CFG.colorRange) return;
+  const panel = $('#chlScale'), bar = $('#legend'), warning = $('#chlWarning');
+  const shown = chlEnabled(), custom = manualChl();
+  if (!shown || !S.legMini) chlOpen = false;
+  if (!shown || !custom) lastChlCheck = null;
+  warning.hidden = !(shown && custom && !chlOpen && outsideChl());
+  panel.hidden = !chlOpen;
+  if (shown && S.legMini) {
+    bar.setAttribute('aria-haspopup','dialog');
+    bar.setAttribute('aria-expanded',String(chlOpen));
+  } else if (bar.dataset.chlScale) bar.removeAttribute('aria-haspopup');
+  bar.dataset.chlScale = shown && S.legMini ? '1' : '';
+  if (!chlOpen) return;
+  const values = custom ? S.chlRange : [.05,.5];
+  const item = (text,i) => {
+    const button = d => {
+      const candidate = values.slice();
+      candidate[i] = chlSteps[chlSteps.indexOf(values[i])+d];
+      return '<button data-chl-step="'+i+','+d+'" aria-label="'+(d<0?'Lower ':'Raise ')+text.toLowerCase()+'"'+
+        (custom && validChlRange(candidate) ? '' : ' disabled')+'>'+(d<0?'−':'+')+'</button>';
+    };
+    return '<div><b>'+text+'</b><div class="colorStep">'+button(-1)+'<output>'+values[i]+'</output>'+button(1)+'</div></div>';
+  };
+  const limits = panel.querySelector('.colorLimits'), focus = document.activeElement?.dataset.chlStep;
+  const html = item('Clearer end',0)+item('Greener end',1);
+  if (html !== limits.dataset.html) {
+    limits.innerHTML = html; limits.dataset.html = html;
+    if (focus) {
+      const button = limits.querySelector('[data-chl-step="'+focus+'"]');
+      (button.disabled ? panel.querySelector('[data-chl-custom]') : button).focus({preventScroll:true});
+    }
+  }
+  panel.querySelector('[data-chl-auto]').setAttribute('aria-pressed',String(!custom));
+  panel.querySelector('[data-chl-custom]').setAttribute('aria-pressed',String(custom));
+  const top = $('#views').getBoundingClientRect().bottom+6;
+  panel.style.top = top+'px';
+  panel.style.maxHeight = Math.max(96,innerHeight-top-10)+'px';
+}
+function setChlRange(pair) {
+  if (pair !== null && !validChlRange(pair)) return;
+  S.chlRange = pair; save(); water.redraw(); legend();
+}
+function closeChl(focus) {
+  chlOpen = false; chlControls();
+  if (focus) $('#legend').focus({preventScroll:true});
+}
+function toggleChl(e) {
+  if (!chlEnabled() || !S.legMini || e.target.closest('button,a,input')) return;
+  if (e.type === 'keydown' && !['Enter',' '].includes(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (chlOpen) closeChl(true);
+  else { chlOpen = true; chlControls(); $('#chlScale [data-chl-close]').focus({preventScroll:true}); }
+}
+$('#legend').addEventListener('click',toggleChl,true);
+$('#legend').addEventListener('keydown',toggleChl,true);
+$('#chlWarning button').onclick = () => { setChlRange(null); closeChl(true); };
+$('#chlScale').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  if (b.hasAttribute('data-chl-close')) closeChl(true);
+  else if (b.hasAttribute('data-chl-auto')) setChlRange(null);
+  else if (b.hasAttribute('data-chl-custom')) setChlRange(manualChl() ? S.chlRange : [.05,.5]);
+  else if (b.hasAttribute('data-chl-key')) { S.legMini = false; save(); legend(); closeChl(true); }
+  else if (b.dataset.chlStep && manualChl()) {
+    const [i, d] = b.dataset.chlStep.split(',').map(Number), pair = S.chlRange.slice();
+    pair[i] = chlSteps[chlSteps.indexOf(pair[i])+d]; setChlRange(pair);
+  }
+};
+document.addEventListener('pointerdown',e=>{
+  if (chlOpen && !e.target.closest('#chlScale,#legend')) closeChl(false);
+},true);
+document.addEventListener('keydown',e=>{
+  if (chlOpen && e.key === 'Escape') { e.stopPropagation(); closeChl(true); }
+},true);
+map.on('moveend',chlControls);
+addEventListener('resize',chlControls);
+
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
-  if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = colorData().range; strip = { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
+  if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = chlBounds();
+    strip = manualChl() ? { name:'Custom', say:'Water color, mg/m³', lo:S.chlRange[0]+' or less', hi:S.chlRange[1]+' or more', css:cssRamp(CHL) } : { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
   else if (D && tempsOn() && S.ov === 'temp') { strip = { name: dayIdx === PASS_K ? dayTag(PASS) : 'Water temp', say: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayOn() ? ` · <b class="nb">${dayTag(dayOn())}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && dayIdx === PASS_K) parts.push('<div class="lg cld"><i></i>Cloud, not seen</div>');   // (stays when the key is folded)
   if (D && tempsOn() && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
@@ -2684,7 +2789,7 @@ function legend() {
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
   el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.say && strip.say !== strip.name ? `${strip.say}, ` : ''}${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, dayIdx === PASS_K && tempsOn() && S.ov === 'temp' ? 'Striped gray is cloud, not seen' : '', lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
-  creditsUI();
+  creditsUI(); chlControls();
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
@@ -14234,6 +14339,7 @@ if (window.sfcT) window.sfcT.labels = { fit: fitLabels, time: () => { fitLabels(
 if (window.sfcT) window.sfcT.drift = { get D() { return DRIFT && DRIFT.state(); }, api: () => DRIFT, set: o => { if (o.cur !== undefined) fakeCur = o.cur; if (o.wind !== undefined) fakeWind = o.wind; }, off: () => { DRIFT = null; }, walls: () => DANA_WALLS, zoom: () => map.getZoom(), px: p => map.latLngToContainerPoint([p.lat, p.lon]), depth: (la, lo) => fetchDepth(L.latLng(la, lo)) };   // tools/test_drift_planner.py
 if (window.sfcT) window.sfcT.bottomRock = rockShares;
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
+if (window.sfcT) window.sfcT.colorReading = (a,o) => colorField()?.(a,o);
 if (window.sfcT) window.sfcT.layers = { apply, refresh: refreshData, today: (a, o) => todayTemp()(a, o), fixed: () => fm, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
   lastHour: () => Math.max(...FC.G.map(g => (g.t0h + Math.min(FC.hours, g.hours ?? FC.hours)) * 36e5)), fix: (a, o) => { lastFix = { ll: L.latLng(a, o), t: Date.now() }; hud(); }, esri: () => { CFG.esriKey = 'k'; creditsUI(); },
