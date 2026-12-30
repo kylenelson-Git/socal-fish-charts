@@ -9,24 +9,27 @@ from test_open_fast import CHART, HOLD, SAY, SWAP, WEB, built, chart, check, don
 from test_open_swap import warmer
 from plan_steps import plan_form
 
+LOOP = 'data/temp-loop/main/index.json'   # the saved days' list
+
 
 async def main():
     async with phones() as (http_, tls, ctx_, phone):
         old, new = now(3), now(0.2); LOOK = 'sfcT.chart()'; OUT = "(document.querySelector('#planOut') || {}).textContent || ''"; NEWER = 'Newer water maps came in'
         nochl = json.loads(chart(old)); nochl.pop('chl'); d1 = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8, days=4)).strftime('%Y-%m-%d'); lab = lambda d: dt.date.fromisoformat(d).strftime('%b ') + str(int(d[-2:]))
         # 12. a past day of the currents, and a day tapped while its file is on the way
-        TAP = "document.querySelector('%s').click()"; histf = json.load(open(os.path.join(WEB, 'data/history.json')))
+        TAP = "document.querySelector('%s').click()"; histf = json.load(open(os.path.join(WEB, LOOP)))
         c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer()); HOLD['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8)
         await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await until(pg, 'sfcT.layers.ready()', 8); await pg.evaluate("(() => { if (sfcT.layers.S.mode === 'temps') document.querySelector('#btnTemps').click(); if (sfcT.layers.S.cur === 'off') document.querySelector('#btnCur').click(); })()"); await pg.evaluate("async () => { const h = await fetch('data/pastcur.json').then(r => r.json()); const d = new Date(h.grids[0].h[0] * 36e5 + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); await sfcT.chart.past(); await sfcT.chart.pick('cur', d); return d; }")
         a = (await pg.evaluate(LOOK)).get('cur'); HOLD.clear(); await until(pg, "performance.getEntriesByType('resource').some(e => /data.app.json/.test(e.name) && e.responseEnd > 0)", 10); await asyncio.sleep(2.5); k = await pg.evaluate(LOOK); s = await pg.evaluate(SAY)
         check('12a a past day picked for the currents alone stays', a == 'past' and k.get('cur') == 'past' and s['built'] == old, [a, k, s['built']]); await pg.evaluate("sfcT.chart.pick('cur', null)"); check('12b and back at now the site’s chart takes its place', await until(pg, built(new), 5)); await c.close()
-        c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer()); HOLD.update({'data/app.json': 3, 'data/history.json': 6}); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
-        await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await pg.evaluate(TAP % '#dayPlay'); await asyncio.sleep(4.5); mid = (await pg.evaluate(SAY))['built']; up = await until(pg, "sfcT.chart().day != null", 6); check('12c Play tapped while the days are on their way still opens them when the chart comes first', mid == old and up, [mid, up, (await pg.evaluate(SAY))['day'], await pg.evaluate(LOOK), old])
-        check('12d and the new chart comes when it has played', (await pg.evaluate("(document.querySelector('#dayPlay').click(), sfcT.layers.day(null))") or True) and await until(pg, built(new), 5)); await c.close()
+        c, pg = await phone(http_, chart(old)); SWAP['data/app.json'] = chart(new, 2, **warmer()); HOLD.update({'data/app.json': 3, LOOP: 6}); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
+        await pg.evaluate("sfcT.home.go('map')"); await until(pg, "document.querySelector('#home').hidden", 5); await pg.evaluate(TAP % '#tempsDay'); await asyncio.sleep(4.5); mid = (await pg.evaluate(SAY))['built']; days = await until(pg, "!!document.querySelector('#wbShelf .dayPlay')", 8)
+        up = days and await pg.evaluate(TAP % '#wbShelf .dayPlay') is None and await until(pg, "sfcT.chart().day != null", 6); check('12c the days opened while their list is on the way hold the newer chart back, and Play then plays them', mid == old and up, [mid, days, up, (await pg.evaluate(SAY))['day'], await pg.evaluate(LOOK), old])
+        check('12d and the new chart comes when it has played', (await pg.evaluate("(document.querySelector('#wbShelf .dayPlay').click(), sfcT.layers.day(null))") or True) and await until(pg, built(new), 5)); await c.close()
 
         # 13. two answers for the past days that cross: the one asked for with the chart before is not used
-        c, pg = await phone(http_, chart(old)); await c.add_init_script("{ const f = window.fetch; let n = 0; window.fetch = function (u, ...a) { const r = f.call(this, u, ...a); return String(u).includes('data/history.json') && !n++ ? r.then(x => new Promise(ok => { window.__late = () => ok(x); })) : r; }; }")
-        SWAP['data/app.json'] = chart(old); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await pg.evaluate("void sfcT.layers.day(1)"); await until(pg, '!!window.__late', 5); SWAP['data/app.json'] = chart(new); later = json.loads(json.dumps(histf)); later['days'] = later['days'][1:]; SWAP['data/history.json'] = json.dumps(later).encode()
+        c, pg = await phone(http_, chart(old)); await c.add_init_script("{ const f = window.fetch; let n = 0; window.fetch = function (u, ...a) { const r = f.call(this, u, ...a); return String(u).includes('temp-loop/main/index.json') && !n++ ? r.then(x => new Promise(ok => { window.__late = () => ok(x); })) : r; }; }")
+        SWAP['data/app.json'] = chart(old); await pg.goto(http_, wait_until='commit'); await until(pg, ready, 8); await pg.evaluate("void sfcT.layers.day(1)"); await until(pg, '!!window.__late', 5); SWAP['data/app.json'] = chart(new); later = json.loads(json.dumps(histf)); later['days'] = later['days'][1:]; SWAP[LOOP] = json.dumps(later).encode()
         await pg.evaluate(TAP % '[data-refresh]'); await until(pg, built(new), 15); await pg.evaluate("void sfcT.layers.day(1)"); await until(pg, '!!sfcT.chart().hist', 5); await pg.evaluate('__late()'); await asyncio.sleep(.7); k = await pg.evaluate(LOOK)
         check('13a the days shown are the newer chart’s', k.get('hist') == [d['day'] for d in later['days']], k.get('hist')); await c.close()
 

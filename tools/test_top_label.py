@@ -83,6 +83,10 @@ async def main():
             return ctx, pg, errs
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
         async def press(pg, sel, ms=350): await pg.click(sel); return await st(pg, ms)
+        async def open_key(pg, ms=350):   # a tap on the water's scale opens its colors, and the whole key is one tap further (approved Dec 2026)
+            await pg.click("#legend")
+            if await pg.evaluate("!document.querySelector('#tempColors').hidden"): await pg.click("#tempColors [data-key]")
+            return await st(pg, ms)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
 
@@ -103,7 +107,7 @@ async def main():
                 if not side: check(f"{k}_{m}_share", s["share"] >= (70 if small else 75 if mid else 80) - (8 if m == "wind" else 0), s["share"])   # (Wind adds its hours along the bottom)
                 if m == "wind": await shot(pg, f"{k}-wind")
             await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()")
-            s = await press(pg, "#legend"); await shot(pg, f"{k}-key-open"); check(f"{k}_open_key_neat", s["legend"][3] - s["legend"][1] > 30 and not [c for c in clashes(s) if not (isinstance(c, tuple) and "water" in c)] and s["legend"][3] <= (s["water"] or s["low"])[1], [s["legend"], s["water"], why(s)]); await press(pg, "#legend")
+            s = await open_key(pg); await shot(pg, f"{k}-key-open"); check(f"{k}_open_key_neat", s["legend"][3] - s["legend"][1] > 30 and not [c for c in clashes(s) if not (isinstance(c, tuple) and "water" in c)] and s["legend"][3] <= (s["water"] or s["low"])[1], [s["legend"], s["water"], why(s)]); await press(pg, "#legend")
             s = await press(pg, "#btnLayers", 500); await shot(pg, f"{k}-layers"); check(f"{k}_layers_neat", neat(s), why(s))
             if not side:
                 least = 35 if small else 48 if mid else 60; row = await pg.evaluate("!!document.querySelector('#mqOpen')") and 100 * 52 / vp[1]   # "Water that matches" has one row of its own there (spec: Better maps than the rivals), and may cost no more than that
@@ -193,7 +197,8 @@ async def main():
 
         async def key():
             ctx, pg, errs = await page(); s = await st(pg)
-            s = await press(pg, "#legend"); o = await pg.evaluate("sfcT.layers.S.legMini"); check("a_tap_opens_the_key", not s["strip"] and "Water temp, °F" in s["key"] and o is False, [s["key"], o])
+            await press(pg, "#legend"); check("a_tap_on_the_waters_scale_opens_its_colors", await pg.evaluate("!document.querySelector('#tempColors').hidden && sfcT.layers.S.legMini")); await press(pg, "#tempColors [data-close]")
+            s = await open_key(pg); o = await pg.evaluate("sfcT.layers.S.legMini"); check("a_tap_opens_the_key", not s["strip"] and "Water temp, °F" in s["key"] and o is False, [s["key"], o])
             s = await press(pg, "#legend"); check("a_tap_folds_it", s["strip"] and "Water temp, °F" not in s["key"], s["key"])
             s = await press(pg, "#btnTemps", 700); await shot(pg, "key-chart"); check("temps_off_the_key_belongs_to_the_view", "Water temp" not in s["stripText"], s["stripText"])
             s = await press(pg, "#modes [data-mode=gray]", 900); await shot(pg, "key-depth"); check("bottom_key_is_depth", s["stripText"].startswith("Depth 30 ") and " ft" in s["stripText"], s["stripText"])
@@ -248,7 +253,7 @@ async def main():
         async def review():   # what the first fresh review found
             fold = "sfcT.layers.S.legMini = false; sfcT.layers.apply()"
             for k in ("320", "390", "side", "side_small", "wide"):
-                ctx, pg, errs = await page(SIZES[k], alerts=[GALE], state={"cur": "now"}); s = await st(pg); s = await press(pg, "#legend", 600); await shot(pg, f"{k}-rev-key"); check(f"{k}_open_key_leaves_the_buttons", neat(s), why(s))
+                ctx, pg, errs = await page(SIZES[k], alerts=[GALE], state={"cur": "now"}); s = await st(pg); s = await open_key(pg, 600); await shot(pg, f"{k}-rev-key"); check(f"{k}_open_key_leaves_the_buttons", neat(s), why(s))
                 await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg, 700); check(f"{k}_open_key_leaves_the_stop_button", neat(s) and await pg.evaluate(REACH, "#recPill") >= 90, why(s))
                 await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg, 700); await shot(pg, f"{k}-rev-key-route"); check(f"{k}_and_with_a_route", s["route"] and neat(s) and await pg.evaluate(REACH, "#recPill") >= 90, why(s)); await pg.evaluate("document.querySelector('#rbClose').click()"); await st(pg)
                 await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); await st(pg, 600); await pg.evaluate("document.querySelector('#rdMore').click()"); s = await st(pg, 600); await shot(pg, f"{k}-rev-full-spot"); check(f"{k}_a_full_spot_leaves_the_stop_button", s["read"] and await pg.evaluate(REACH, "#recPill") >= 90 and await pg.evaluate(REACH, "#stamp") >= 90, [s["read"], s["rec"], s["views"]]); await close(ctx, f"{k}_review", errs)
@@ -265,13 +270,17 @@ async def main():
                 if not big: check(f"{n}_steering_note_clear_of_label_and_stop", s["toastBox"] and not hit(s["toastBox"], s["stamp"]) and not hit(s["toastBox"], s["rec"]) and s["toastBox"][3] <= s["H"], [s["toastBox"], s["stamp"], s["rec"]])
                 check(f"{n}_steering_stop_on_the_screen", s["rec"][3] <= s["H"] - 10 and await pg.evaluate(REACH, "#recPill") >= 90, [s["rec"], s["nav"]]); await close(ctx, f"{n}_steer", errs)
             # a tip gives way to an open key and an open day shelf
-            ctx, pg, errs = await page(SIZES["320"], init=FIRST, state={"cur": "now"}); await st(pg, 1500); s = await press(pg, "#legend", 400); check("no_tip_under_an_open_key", not s["tip"] and neat(s), [s["tip"], why(s)]); s = await press(pg, "#legend", 400); check("the_tip_is_back_once_folded", bool(s["tip"]) and neat(s), why(s))
+            ctx, pg, errs = await page(SIZES["320"], init=FIRST, state={"cur": "now"}); await st(pg, 1500); s = await open_key(pg, 400); check("no_tip_under_an_open_key", not s["tip"] and neat(s), [s["tip"], why(s)]); s = await press(pg, "#legend", 400); check("the_tip_is_back_once_folded", bool(s["tip"]) and neat(s), why(s))
             await press(pg, "#btnFc"); s = await press(pg, "#curDay", 700); check("no_tip_with_the_day_shelf", s["shelf"] and not s["tip"] and neat(s), [s["tip"], why(s)]); await close(ctx, "tip_gives_way", errs)
             # a warning that starts while the app is open stops saying "from"
             ctx, pg, errs = await page(alerts=[alert("Gale Warning", .02, 15.75)]); s = await st(pg); a = s["stampText"]; await pg.clock.run_for(110000); s = await st(pg, 500); check("a_warning_that_has_started_doesnt_say_from", "from 12:16 PM" in a and "Gale warning to Sat 4 AM" in s["stampText"], [a, s["stampText"]])
             # the key opens from a keyboard, and says what it is
-            await pg.focus("#legend"); await pg.keyboard.press("Enter"); s = await st(pg); o = await pg.evaluate("[document.activeElement.id, document.querySelector('#legend').getAttribute('aria-expanded')]"); await pg.keyboard.press("Enter"); f = await pg.evaluate("[document.querySelector('#legend').getAttribute('aria-expanded'), document.querySelector('#legend').getAttribute('aria-label')]")
-            check("the_key_works_from_a_keyboard", not s["strip"] and o == ["legend", "true"] and f[0] == "false" and "Water temp" in f[1], [o, f]); await close(ctx, "small_ones", errs)
+            await pg.focus("#legend"); await pg.keyboard.press("Enter"); await st(pg); inside = await pg.evaluate("!!document.activeElement.closest('#tempColors')")
+            for _ in range(6):   # (on to its Map key button)
+                if await pg.evaluate("document.activeElement.hasAttribute('data-key')"): break
+                await pg.keyboard.press("Tab")
+            await pg.keyboard.press("Enter"); s = await st(pg); o = await pg.evaluate("[document.activeElement.id, document.querySelector('#legend').getAttribute('aria-expanded')]"); await pg.keyboard.press("Enter"); f = await pg.evaluate("[document.querySelector('#legend').getAttribute('aria-expanded'), document.querySelector('#legend').getAttribute('aria-label')]")
+            check("the_key_works_from_a_keyboard", inside and not s["strip"] and o == ["legend", "true"] and f[0] == "false" and "Water temp" in f[1], [o, f]); await close(ctx, "small_ones", errs)
 
         async def storm(k):   # a tropical storm beside the harbor's warning: the warning, the storm and the data's age each keep a line, and nothing is cut or covered
             def near(d, n=1):

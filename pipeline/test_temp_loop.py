@@ -81,6 +81,23 @@ class TemperatureLoopTest(unittest.TestCase):
         finally:
             os.umask(old)
 
+    def test_seen_mask_survives_archive_beside_legacy_dates(self):
+        self.main_maps([frame(18), frame(19, seen="0A=="), frame(20, seen="AA==")])
+        self.run_writer()
+        self.main_maps([])
+        self.run_writer()
+        old, observed, empty = [json.loads(self.day_file(row).read_bytes()) for row in self.index()["days"]]
+        self.assertNotIn("seen", old)
+        self.assertEqual(observed["seen"], "0A==")  # cells 0,1,3, most significant bit first
+        self.assertEqual(empty["seen"], "AA==")
+
+    def test_unusable_evidence_cannot_claim_a_missing_temperature(self):
+        for bad in ("IA==", "AQ==", "====", "AAAA", "", None, 1):
+            self.main_maps([frame(20, seen=bad)])
+            self.run_writer()
+            row, = self.index()["days"]
+            self.assertNotIn("seen", json.loads(self.day_file(row).read_bytes()))
+
     def test_disabled_cli_never_creates_files(self):
         self.main_maps([frame(20)])
         subprocess.run([sys.executable, temp_loop.__file__, "--data", str(self.data),
@@ -316,6 +333,58 @@ class TemperatureLoopTest(unittest.TestCase):
             temp_loop.write(self.data, self.carry, TODAY, previous=[bad, bad])
         self.assertEqual(self.dates(), [frame(20)["day"]])
         self.assertIn("seeding", warnings.getvalue())
+
+    def test_pass_corrections_survive_damage_and_an_omitted_feed(self):
+        def sample(hour, seen):
+            return dict(sat='NOAA-20', seen=seen, day=str(TODAY), t=f'{TODAY}T{hour}:00Z',
+                        grid=GRID, t16=packed('t16'), credit='Invented')
+        self.main_maps([frame(20)])
+        old, broken, good = [self.data.parent / (n+'.zip') for n in ('old','broken','good')]
+        for hour, dest in [(20,old),(21,good)]:
+            self.save('daypass.json', dict(v=1,built=f'{TODAY}T{hour}:00Z',
+                                            passes=[sample(18,hour),sample(19,50)]))
+            temp_loop.write(self.data,self.carry,TODAY,passes=True)
+            shutil.copy(self.out/'carry.zip', dest)
+        rows = self.index()['passes']
+        with ZipFile(good) as source, ZipFile(broken,'w') as target:
+            for name in source.namelist():
+                target.writestr(name,b'bad' if name.endswith(rows[1]['file']) else source.read(name))
+        for n, copies in enumerate(([old,broken],[broken,old])):
+            carry = self.data.parent/str(n)
+            temp_loop.write(self.data,carry,TODAY,previous=copies,passes=self.data/'absent')
+            self.assertEqual(self.index()['passes'], rows[:1])
+            self.assertEqual(self.index()['passRepair'], rows[1:])
+            temp_loop.write(self.data,carry,TODAY,previous=[old,self.out/'carry.zip'])
+            self.assertEqual(self.index()['passes'], rows[:1])
+            temp_loop.write(self.data,carry,TODAY,previous=[good])
+            temp_loop.write(self.data,carry,TODAY)
+            self.assertEqual(self.index()['passes'], rows)
+            with ZipFile(self.out/'carry.zip') as archive:
+                for row in rows:
+                    self.assertEqual(archive.read('main/'+row['file']), self.day_file(row).read_bytes())
+
+    def test_pass_retention_reuses_writers_and_does_not_invent_pass_days(self):
+        def sample(hour, seen):
+            return dict(sat='NOAA-20', seen=seen, day='2026-12-21', t=f'2026-12-21T{hour}:00Z',
+                        grid=GRID, t16=packed('t16'), credit='Invented', buoys=dict(n=3, mid=0))
+        self.main_maps([frame(18),frame(20)])
+        self.save('daypass.json', dict(v=1, built=BUILD, **{'pass':sample(17,60)}))
+        self.run_writer()
+        self.assertNotIn("passes", self.index())
+        self.save('daypass.json', dict(v=1, built="2026-12-21T22:00Z", passes=[
+            sample(18,20),sample(19,19),sample(20,52),sample(21,63)], **{'pass':sample(21,63)}))
+        temp_loop.write(self.data,self.carry,TODAY,passes=True)
+        rows=self.index()['passes']
+        self.assertEqual([r['seen'] for r in rows],[63,52,20])
+        self.assertEqual(self.index()['passDays'],[str(TODAY)])
+        for row in rows:
+            self.assertEqual(json.loads(self.day_file(row).read_bytes())['pass']['t'],row['t'])
+        self.save('daypass.json', dict(v=1, built="2026-12-22T20:00Z", passes=[], **{'pass':None}))
+        temp_loop.write(self.data,self.carry,TODAY+timedelta(days=1),passes=True,previous=[self.out/'carry.zip'])
+        self.assertEqual(self.index()['passes'],rows)
+        self.assertEqual(self.index()['passDays'],['2026-12-21','2026-12-22'])
+        temp_loop.write(self.data,self.carry,TODAY+timedelta(days=21),passes=True)
+        self.assertFalse(self.index()['passes'])
 
     def test_pacific_midnight_and_future_readings(self):
         self.assertEqual(temp_loop.pacific_day(datetime.fromisoformat("2026-12-21T07:59:59+00:00")),

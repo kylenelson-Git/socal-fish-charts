@@ -81,6 +81,19 @@ def valid_breaks(lines):
         for line in lines)
 
 
+def valid_seen(value, cells):
+    """One bit per map cell, south row first, high bit first, zero padding."""
+    size = (len(cells) + 7) // 8
+    if not isinstance(value, str) or len(value) != 4 * ((size + 2) // 3):
+        return False
+    try:
+        mask = base64.b64decode(value, validate=True)
+    except ValueError:
+        return False
+    return (len(mask) == size and not mask[-1] & ((1 << (-len(cells) % 8)) - 1)
+            and all(c != 255 or not mask[i // 8] & (128 >> (i % 8)) for i, c in enumerate(cells)))
+
+
 def valid_frame(frame, region):
     if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
         return False
@@ -98,6 +111,8 @@ def valid_frame(frame, region):
     if len(cells) != count or cells.count(255) == count or not valid_breaks(frame.get("brk")):
         return False
     if region == "main":
+        if "seen" in frame and not valid_seen(frame["seen"], cells):
+            return False
         return bool(frame.get("note")) and isinstance(frame["note"], str)
     limits = frame.get("range")
     return (bool(frame.get("source")) and isinstance(frame["source"], str)
@@ -163,10 +178,13 @@ def read_main(data):
     grid = {key: grid[key] for key in GRID_FIELDS}
     for day in days:
         if isinstance(day, dict):
-            yield history.get("built"), {
+            frame = {
                 "day": day.get("day"), "grid": grid, "temp": day.get("t16") or day.get("t"),
                 "clear": day.get("clear"), "brk": day.get("brk"), "note": history.get("note"),
             }
+            if "seen" in day:
+                frame["seen"] = day["seen"]
+            yield history.get("built"), frame
 
 
 def read_baja(data):
@@ -244,7 +262,87 @@ def export(folder, shards, index):
             path.unlink(missing_ok=True)
 
 
-def write_region(data, carry, today, region, previous):
+def pass_files(data, carry, previous, today, index, shards, passes):
+    """Keep the checked crossings separately so opening the shelf reads only metadata."""
+    window = {str(today - timedelta(days=n)) for n in range(20)}
+    recorded, latest, identities = set(), {}, {}
+
+    def accept(t, built, row):
+        # Remember the newest identity even when its file is damaged. Never
+        # undo a correction just because an older archive still has a file.
+        if t not in identities or built > identities[t][0]:
+            identities[t] = built, row
+            latest.pop(t, None)
+        return identities[t] == (built, row)
+
+    def keep(one, built, expected=None):
+        if not isinstance(one, dict) or not built or one.get('sat') != 'NOAA-20':
+            return
+        day, t = one.get('day'), timestamp(one.get('t'))
+        if (not t or not isinstance(day, str) or day not in window or str(pacific_day(t)) != day
+                or t > built or not number_in(one.get('seen'), 20, 100)
+                or not isinstance(one.get("credit"), str) or not one['credit']
+                or not valid_frame(dict(v=1, region="main", grid=one.get('grid'), clear=None, brk=[],
+                                        note='pass', temp=one.get('t16')), "main")
+                or not one['t16'].startswith('t16:')):
+            return
+        try:
+            raw = json_bytes({'v': 1, 'pass': one})
+        except (ValueError, TypeError):
+            return
+        obj = MapFile(raw, built)
+        row = dict(obj.row(day), t=one['t'], seen=one['seen'])
+        if expected is not None and row != expected:
+            return
+        if accept(t, built, row):
+            latest[t] = built, row, raw
+        recorded.add(day)
+
+    for archive in previous if previous is not None else [None]:
+        def read(name):
+            return read_bytes(carry / name) if archive is None else archive_read(archive, 'main', name)
+        old = read_object(read('index.json'))
+        if old.get('v') != 1 or old.get('region') != 'main':
+            continue
+        if isinstance(old.get('passDays'), list):
+            recorded.update(d for d in old['passDays'] if isinstance(d, str) and d in window)
+        for key in ('passes', 'passRepair'):
+            if not isinstance(old.get(key), list):
+                continue
+            for row in old[key]:
+                if not isinstance(row, dict):
+                    continue
+                t, built = timestamp(row.get('t')), timestamp(row.get('sourceBuilt'))
+                name, day = row.get('file'), row.get('day')
+                if (not t or not built or t > built or not isinstance(day, str) or day not in window
+                        or str(pacific_day(t)) != day or not number_in(row.get('seen'), 20, 100)
+                        or not isinstance(name, str) or not SHARD.fullmatch(name)
+                        or not name.startswith(day+'.') or type(row.get('bytes')) is not int):
+                    continue
+                if accept(t, built, row):
+                    keep(read_object(read(name)).get('pass'), built, row)
+
+    if not passes and not identities and not recorded:
+        return
+    feed = read_object(read_bytes(data / 'daypass.json' if passes is True else passes)) if passes else {}
+    built = timestamp(feed.get('built'))
+    if feed.get('v') == 1 and built and str(pacific_day(built)) in window:
+        keep(feed.get('pass'), built)
+        if isinstance(feed.get('passes'), list):
+            recorded.add(str(pacific_day(built)))
+            for one in feed['passes']:
+                keep(one, built)
+    repair = [identities[t][1] for t in sorted(identities, reverse=True) if t not in latest]
+    if repair:
+        index["passRepair"] = repair
+    index.update(passDays=sorted(recorded), passes=[])
+    for t in sorted(latest, reverse=True):
+        _, row, raw = latest[t]
+        index['passes'].append(row)
+        shards[row['file']] = raw
+
+
+def write_region(data, carry, today, region, previous, passes=False):
     # Include the current day if a chart exists. A region one day behind can
     # still fill all 20 slots. No chart can be more than 20 calendar days old.
     window = {today - timedelta(days=age) for age in range(KEEP_DAYS + 1)}
@@ -274,7 +372,12 @@ def write_region(data, carry, today, region, previous):
         known.add(day)
         frame.update(v=VERSION, region=region)
         if not valid_frame(frame, region):
-            continue
+            # Keep the normal day if only its optional evidence is bad.
+            if "seen" not in frame:
+                continue
+            del frame["seen"]
+            if not valid_frame(frame, region):
+                continue
         candidate = MapFile(json_bytes(frame), built)
         if day in newest:
             stamp, row = newest[day]
@@ -294,13 +397,15 @@ def write_region(data, carry, today, region, previous):
     if repair:
         index["repair"] = repair
     shards = {held[day].name(day): held[day].raw for day in days}
+    if region == "main":
+        pass_files(data, carry, previous, today, index, shards, passes)
     index = json_bytes(index)
     for folder in (carry, data / "temp-loop" / region):
         export(folder, shards, index)
     return {**shards, "index.json": index}
 
 
-def write(data, carry, today, regions=tuple(READERS), previous=None):
+def write(data, carry, today, regions=tuple(READERS), previous=None, passes=False):
     failed, buffer = [], BytesIO()
     with ExitStack() as stack:
         archives = None
@@ -319,7 +424,7 @@ def write(data, carry, today, regions=tuple(READERS), previous=None):
         with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
             for region in regions:
                 try:
-                    files = write_region(data, carry / region, today, region, archives)
+                    files = write_region(data, carry / region, today, region, archives, passes)
                 except (OSError, ValueError) as error:
                     print(f"Temperature history ({region}): {error}", file=sys.stderr)
                     failed.append(region)
@@ -336,13 +441,14 @@ def main():
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--carry", type=Path, required=True)
     parser.add_argument("--previous", type=Path, action="append", help="repeat for published carry.zip then cached carry.zip")
+    parser.add_argument("--passes", type=Path, help="local checked crossing feed, pipeline/in/daypass/row.json")
     parser.add_argument("--region", action="append", choices=READERS)
     parser.add_argument("--enable", action="store_true")
     args = parser.parse_args()
     if not args.enable:
         return 0
     return int(bool(write(args.data, args.carry, pacific_day(datetime.now(timezone.utc)),
-                          args.region or READERS, previous=args.previous)))
+                          args.region or READERS, previous=args.previous, passes=args.passes)))
 
 
 if __name__ == "__main__":

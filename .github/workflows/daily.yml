@@ -322,6 +322,7 @@ jobs:
         working-directory: pipeline
         env:
           SFC_DAY_PASS: ${{ vars.SFC_DAY_PASS || '0' }}
+          SFC_PASS_ROW: "1"
           EARTHDATA_USERNAME: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_USERNAME || '' }}
           EARTHDATA_PASSWORD: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_PASSWORD || '' }}
         run: timeout 180 python3 day_pass.py || echo "::warning::No same-day pass this run"
@@ -383,7 +384,7 @@ jobs:
         run: |
           site="$RUNNER_TEMP/site-loop.zip"; kept=pipeline/in/temp-loop.zip; mkdir -p pipeline/in
           curl -fsSL --retry 2 --retry-all-errors --max-time 60 --remove-on-error https://kylenelson-git.github.io/socal-fish-charts/data/temp-loop/carry.zip -o "$site" || echo "::warning::The 20-day maps come from our kept copy this run"
-          if python3 pipeline/temp_loop.py --data web/data --carry "$RUNNER_TEMP/loop" --previous "$site" --previous "$kept" --enable; then cp web/data/temp-loop/carry.zip "$kept"
+          if python3 pipeline/temp_loop.py --data web/data --carry "$RUNNER_TEMP/loop" --previous "$site" --previous "$kept" --passes pipeline/in/daypass/row.json --enable; then cp web/data/temp-loop/carry.zip "$kept"
           else echo "::warning::No 20-day maps this run"; fi
       # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted
       # with the app but kept out of the repository: fetched here at exact versions and checked against pinned hashes
