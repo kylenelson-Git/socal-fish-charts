@@ -4745,6 +4745,21 @@ function fitLabels() {
   for (const e of map.getPane('marks').querySelectorAll('.mk, .ck, .wxm, .boat, .stormtag, .livem, .cwm, .placepin, .anicon, .stk, .hs, .leg, .rpt')) { const r = e.getBoundingClientRect(); if (r.width && r.right > -200 && r.left < innerWidth + 200 && r.bottom > -200 && r.top < innerHeight + 200) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   if (tipWait.size) tipsPlace(); for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
+  // A turn belongs at the eddy center. Leave only its lines if the label would
+  // cross a control, and let place names and the border use the remaining room.
+  if (CFG.seaHeight && !$('#seaNote').hidden) {
+    for (const e of [$('#seaNote'), $('#wxBar'), ...$$('.seaTurn')]) {
+      const r = e.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const x = r.left - box0.left, y = r.top - box0.top;
+      if (e.classList.contains('seaTurn')) {
+        const visible = free(x, y, r.width, r.height);
+        e.style.visibility = visible ? '' : 'hidden';
+        if (!visible) continue;
+      }
+      take(x, y, r.width, r.height);
+    }
+  }
   const stays = taken.length;
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
   let ring = null; part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); ring = taken[taken.length - 1]; } });   // where Go To is headed
@@ -14924,6 +14939,7 @@ function initSeaHeight() {
   }
   function draw() {
     layer.clearLayers();
+    labelsSoon();
     // The Go To panel can replace the entire key. Keep the date with the contours.
     note.hidden = !enabled || !$('#views').getClientRects().length;
     if (note.hidden) return;

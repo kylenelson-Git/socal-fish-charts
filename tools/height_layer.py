@@ -203,11 +203,30 @@ def combined(browser, w, h):
     print('Sea height to first frame', w, elapsed, 'ms', flush=True)
     note = page.locator('#seaNote')
 
+    collisions = []
+
     def inspect(stage):
         page.wait_for_timeout(400)
         assert note.is_visible() and 'Dec 11' in note.inner_text(), stage
         assert page.locator('.seaContour').count(), stage
         assert page.locator('#legend .keystrip:visible').count() <= 1, stage
+        overlaps = page.evaluate("""() => {
+            const controls = document.querySelectorAll(
+                '#views, #seaNote, #stamp, #wbShelf, #wxBar, #scaleNm, .borderlbl, #tools button');
+            const hits = [];
+            for (const el of document.querySelectorAll('.seaTurn')) {
+                if (!el.offsetWidth || getComputedStyle(el).visibility === 'hidden') continue;
+                const a = el.getBoundingClientRect();
+                for (const other of controls) {
+                    const b = other.getBoundingClientRect();
+                    if (b.width && b.height && b.top < a.bottom && b.left < a.right &&
+                        b.bottom > a.top && b.right > a.left) hits.push([el.innerText, other.id || other.className]);
+                }
+            }
+            return hits;
+        }""")
+        if overlaps:
+            collisions.append((stage, w, overlaps))
         if os.getenv('HEIGHT_SHOTS'):
             page.screenshot(path=os.path.join(os.environ['HEIGHT_SHOTS'], f"{stage}-{w}.png"))
 
@@ -232,13 +251,16 @@ def combined(browser, w, h):
     page.evaluate("layersTrial.stopNav()")
     inspect('return')
     assert not errors, errors
+    print('Label overlaps', collisions, flush=True)
     print('Combined layers passed', w, h, flush=True)
     page.close()
+    return collisions
 
 
 if __name__=='__main__':
     with sync_playwright() as p:
         b=p.chromium.launch()
         for size in ((390,844),(320,568)):check(b,*size)
-        for size in ((390,844),(320,568)): combined(b,*size)
+        overlaps = [hit for size in ((390,844),(320,568)) for hit in combined(b,*size)]
+        assert not overlaps, overlaps
         b.close()
