@@ -1,4 +1,4 @@
-"""Optional daily Copernicus sea height subset. Run with a persistent state directory.
+"""Optional daily Copernicus sea height subset. Use --previous on fresh runners.
 
 The main chart and Baja share one subset request. Keep its dated grid unchanged
 on a bad update. The display must mask coasts and hide grids over seven days old.
@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import numpy as np
 
@@ -162,14 +162,52 @@ def update(out, state, today, region, enabled, env, fetch=provider):
     publish(out, state, today, region, candidate)
 
 
+def from_previous(out, previous, today, region, enabled, env, fetch=provider):
+    """A fresh runner needs the last published attempt, even after a failure.
+
+    A deliberate first publication is {"v":1,"region":"both","day":null,"attempt":null}.
+    Missing or invalid published state is never permission to make a request.
+    """
+    if not enabled or not all(env.get('COPERNICUSMARINE_SERVICE_' + key, '').strip()
+                              for key in ('USERNAME', 'PASSWORD')):
+        return
+    try:
+        old = json.loads(previous.read_bytes())
+        if old['v'] != 1 or old['region'] != region:
+            raise ValueError
+        attempt = old['attempt']
+        if attempt is not None and not (date.fromisoformat(attempt).isoformat() == attempt <= str(today)):
+            raise ValueError
+        if old['day'] is not None and (not attempt or not cached(previous, region, today) or old['day'] > attempt):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError):
+        print("Published sea height state unreadable. No Copernicus request.")
+        return
+    if attempt == str(today):
+        save(out, old)
+        return
+    # Work in a new directory even when an old build left a file in the site.
+    with TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        result = root / 'grid.json'
+        if old['day'] is not None:
+            save(result, old)
+        update(result, root / 'state', today, region, True, env, fetch)
+        data = cached(result, region, today) or dict(v=1, region=region, day=None)
+        save(out, {**data, 'attempt': str(today)})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--enable', action='store_true')
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--state', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--state', type=Path)
+    source.add_argument('--previous', type=Path)
     parser.add_argument('--region', choices=BOX, default='both')
     args = parser.parse_args()
-    update(args.out, args.state, datetime.now(timezone.utc).date(), args.region, args.enable, os.environ)
+    runner = from_previous if args.previous else update
+    runner(args.out, args.previous or args.state, datetime.now(timezone.utc).date(), args.region, args.enable, os.environ)
 
 
 if __name__ == "__main__":

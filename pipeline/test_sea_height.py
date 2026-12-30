@@ -170,5 +170,42 @@ class HeightTest(unittest.TestCase):
             self.assertEqual(self.out.read_bytes(), good)
 
 
+    def test_published_attempt_is_the_budget_on_a_fresh_machine(self):
+        prev = self.root / "previous.json"
+        prev.write_text(json.dumps(dict(v=1, region="both", day=None, attempt=None)))
+        call = Mock(side_effect=[invented(), OSError("unavailable")])
+        for n, day in enumerate((TODAY, TODAY, TODAY+timedelta(days=1), TODAY+timedelta(days=1))):
+            out = self.root / str(n) / "sea-height.json"
+            sea.from_previous(out, prev, day, 'both', True, LOGIN, call)
+            result = json.loads(out.read_bytes())
+            self.assertEqual(result['attempt'], str(day))
+            self.assertEqual(result['day'], str(TODAY))
+            self.assertEqual(call.call_count, n//2+1)
+            prev = out
+
+    def test_unreadable_previous_cannot_trigger_a_call(self):
+        call = Mock(return_value=invented())
+        prev = self.root / "missing"
+        for bad in (None, b'broken', b'{}', b'{"v":1,"region":"both","day":null,"attempt":"2099-01-01"}'):
+            if bad: prev.write_bytes(bad)
+            sea.from_previous(self.out, prev, TODAY, 'both', True, LOGIN, call)
+        call.assert_not_called()
+        self.assertFalse(self.out.exists())
+
+    def test_empty_day_also_remembers_failure_and_no_login_does_nothing(self):
+        prev = self.root / 'seed'
+        prev.write_text(json.dumps(dict(v=1, region="both", day=None, attempt=None)))
+        call = Mock(side_effect=OSError("down"))
+        for enabled, env in ((False, LOGIN), (True, {})):
+            sea.from_previous(self.out, prev, TODAY, 'both', enabled, env, call)
+        self.assertFalse(self.out.exists())
+        sea.from_previous(self.out, prev, TODAY, 'both', True, LOGIN, call)
+        other = self.root / 'fresh' / 'grid.json'
+        sea.from_previous(other, self.out, TODAY, 'both', True, LOGIN, call)
+        self.assertIsNone(json.loads(other.read_bytes())['day'])
+        self.assertEqual(json.loads(other.read_bytes())['attempt'], str(TODAY))
+        call.assert_called_once()
+
+
 if __name__ == '__main__':
     unittest.main()
