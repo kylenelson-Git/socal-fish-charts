@@ -38,6 +38,27 @@ HOOK = """;window.testBearing = {
     shown.routes.add('example');
     drawSaved();routeLinesDraw();navShow();navHud();
   },
+  checkCatch:(year)=>{
+    const p=homePort(), origin=L.latLng(p.lat,p.lon);
+    $('#lfTime').value=year+'-04-12T11:00';
+    const when=formWhen({});
+    for (let i=0;i<150;i++) {
+      $('#lfLL').value='33.2000, '+(-118.5+i*.002).toFixed(4);
+      const ll=readTyped(), course=bearing(origin,ll), brg=Math.round(course);
+      const expected=displayBearing(course,origin,when);
+      if (year>2024 && expected===displayBearing(brg,origin,when)) continue;
+      const c={port:{n:p.n,nm:1,brg}};
+      const detail=condRows(c,when,ll).find(row=>row[0]==='From')[1];
+      return [expected,$('#lfLLRead').textContent,detail,c.port.brg===brg];
+    }
+  },
+  age:()=>{
+    navFix.t=Date.UTC(2024,0,1);
+    navHud();
+    const before=$('#navSub').textContent;
+    navAge();
+    return [before,$('#navSub').textContent,$('#navNums').textContent];
+  },
   snapshot:()=>{
     S.navDash=true;navHud();
     const tiles=[...document.querySelectorAll('#navDash .nd')].map(e=>e.innerText);
@@ -114,6 +135,15 @@ def check(browser, width, height, enabled):
     for bad in ['null,Date.now()', '{lat:33,lng:-118},null','{lat:33,lng:-118},Date.UTC(2030,0,1)']:
         text=page.evaluate("()=>testBearing.format(359.7,"+bad+")")
         assert text.startswith("000°T") and len(text)>8, text
+    results=[page.evaluate('year=>testBearing.checkCatch(year)',y) for y in (2024,2026)]
+    age=page.evaluate('testBearing.age()')
+    failures=[]
+    for expected,typed,saved,unchanged in results:
+        if expected not in typed or expected not in saved or not unchanged:
+            failures.append((expected,typed,saved,unchanged))
+    if 'outside WMM2025 dates' not in age[0] or age[0]!=age[1] or '—' not in age[2]:
+        failures.append(age)
+    assert not failures,failures
     assert not errors,errors
     print("PASS bearings",width,len(VECTORS),"NOAA checks, unchanged course geometry, turn and ETA")
     page.close()
