@@ -398,7 +398,8 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hcard { grid-column: 1 / -1; display: flex; flex-direction: column; --c: 12px; padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%); }
 .hcard[hidden] { display: none; }
 .hcard.half:not(.open) { grid-column: auto; }
-.hcard > .hcbtn { display: block; flex: 1 0 auto; width: 100%; padding: 0; margin: 0; border: 0; background: var(--pg-panel); color: var(--pg-ink); text-align: left; font: inherit; cursor: pointer; min-height: 44px;
+.hcard > .hcbtn { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch;
+  flex: 1 0 auto; width: 100%; padding: 0; margin: 0; border: 0; background: var(--pg-panel); color: var(--pg-ink); text-align: left; font: inherit; cursor: pointer; min-height: 44px;
   clip-path: inherit; }
 .hcard.open > .hcbtn { clip-path: none; }
 .hcard > .hcbtn:disabled { cursor: default; }
