@@ -158,6 +158,7 @@ async def printable(b):
     await pg.context.close()
     pg = await open_plan(b, APR, only=["coronados"], port="Point Loma",
                          marks=[dict(id="m", name="Private cove", type="pin", lat=32.40, lon=-117.24)])
+    await pg.evaluate("sfcT.plan.enablePrint()")
     await pg.evaluate(choose("Yellowtail"))
     await pg.wait_for_selector("#planShare", state="attached")
     await pg.wait_for_timeout(600)
@@ -169,7 +170,11 @@ async def printable(b):
     await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:true, configurable:true})")
     sheet = await pg.evaluate(snapshot)
     check("private paper never claims checked coverage", "not checked" in sheet['warning']
-          and not any("warnings checked" in n for n in sheet['notes']), sheet['warning'])
+          and not any("warnings checked" in n or "Checked forecast zones" in n for n in sheet['notes']), sheet['notes'])
+    await pg.evaluate("document.querySelector('#planPrint').click()")
+    info = await pg.locator('#tripPaper canvas').get_attribute('aria-label',timeout=5000)
+    check("private canvas keeps NWS advice without a zone claim", "Checked forecast zones" not in info
+          and "Check NWS before leaving" in ' '.join(info.split()), info[:450])
     await pg.context.close()
 
 
@@ -198,6 +203,9 @@ async def paper_coverage(b):
         check(f"paper single status with zones={zones}, advisory={bool(alerts)}",
               text.count('Marine warnings checked') == int(zones)
               and text.count('Marine warnings not checked') == int(not zones), text[:500])
+        if not zones:
+            check("missing zones never claim a check and retain NWS advice",
+                  "Checked forecast zones" not in text and "Check NWS before leaving" in text, text[-800:])
         if alerts:
             check('paper retains active warning without zones', 'Gale Warning' in text, text[:500])
         await pg.context.close()

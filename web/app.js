@@ -7077,7 +7077,7 @@ function planPaper() {
   // No runs, start times, matched zones, map pins or conditions derived from
   // a private location. Use the same all-warnings view as Share.
   const lead = advisories.length===1 && advisories[0].covers && !advisories[0].possible ? advisories[0] : null;
-  const headline = !checked ? 'Marine warnings not checked' : lead ? ['Last known '+lead.event,lead.timing].filter(Boolean).join(' · ') : warning;
+  const headline = !checked ? warning : lead ? ['Last known '+lead.event,lead.timing].filter(Boolean).join(' · ') : warning;
   const bulletin = lead ? [
     [checked?'':'Last known '+lead.event+' · '+(lead.timing||''),lead.when+'.', lead.what].filter(Boolean).join(' '),
     [alertsAt>0 && alertsAt<=now ? 'Last complete check '+fmtStamp.format(alertsAt)+' PT.' : 'Check NWS before leaving.',
@@ -7085,11 +7085,17 @@ function planPaper() {
     [lead.severity ? severityText(lead) : '',
       Number.isFinite(lead.issued)?'Issued '+fmtStamp.format(lead.issued)+' PT.':''].filter(Boolean).join(' · ')
   ] : warnings;
+  // A fresh feed alone cannot confirm coverage. Keep the adjacent caution
+  // on both the public page and the redacted version.
+  const paperNotes = notes => notes.map(t => {
+    const note = t.replace(/Marine warnings checked [^.]*? PT\./gi, '');
+    return (checked ? note : note.replace(/Checked forecast zones, not an exact route\./gi, '')).trim();
+  }).filter(Boolean);
   const paper = { hidden, warning, warnings, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
     weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
     sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
   if (hidden) {
-    paper.notes = planNotice({ ...P, advs: advisories }, now, true).filter(t=>!t.startsWith('Marine warnings checked'));
+    paper.notes = paperNotes(planNotice({ ...P, advs: advisories }, now, true));
     paper.notes.push('Saved spots and trip details are hidden. Check all area rules.');
     if (P.season) paper.rules.push(P.season.txt);
     return paper;
@@ -7104,11 +7110,7 @@ function planPaper() {
   paper.tides = lines('[data-row=tides] .planrowin');
   paper.sources = lines('[data-row=about] h3 + p');
   paper.rules = lines('.planrule');
-  paper.notes = lines('.planchk, .plantide, .plannodep');
-  // Feed freshness alone is insufficient when we couldn't check the zones.
-  // Leave adjacent advice intact, even if it shares the same paragraph.
-  paper.notes = paper.notes.map(t =>
-    t.replace(/Marine warnings checked [^.]*? PT\./gi, '').trim()).filter(Boolean);
+  paper.notes = paperNotes(lines('.planchk, .plantide, .plannodep'));
   paper.stops = places.map((li, i) => ({
     name: lines('[data-plan-spot]', li)[0], run: lines('.planplace .fine', li)[0],
     notes: lines('.plannote', li), forecast: lines('.planthere', li),
