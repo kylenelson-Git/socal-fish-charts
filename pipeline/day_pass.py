@@ -181,8 +181,16 @@ def crossings(names):
     return out
 
 
-def choose(folder, st, now, rows, last_full):
-    """The newest kept pass that passes every check, as the app reads it, or None. A pass checked against the buoys once stays checked."""
+def choose(folder, st, now, rows, last_full, archive=None):
+    candidates = checked_crossings(folder, st, now, rows, last_full if archive is None else "")
+    if archive is None:
+        return next(candidates, None)
+    archive.extend(candidates)
+    return next((p for p in archive if p["day"] > last_full), None)
+
+
+def checked_crossings(folder, st, now, rows, last_full):
+    """Verified passes, newest first. A pass checked against the buoys once stays checked."""
     for names in crossings(k for k, x in st.items() if x.get("kept")):
         parts = {}
         for name in names:
@@ -206,7 +214,7 @@ def choose(folder, st, now, rows, last_full):
         mid = round(statistics.median(off.values()), 2)
         if abs(mid) > MAX_OFF_F: continue
         q = np.where(np.isnan(v), 255, np.clip(np.rint((v - 45) / 0.16), 0, 254)).astype("u1")[::-1]   # big_export.py's T16, south row first
-        return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": len(off), "mid": mid}, "credit": CREDIT,
+        yield {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": len(off), "mid": mid}, "credit": CREDIT,
                 "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
     return None
 
@@ -223,7 +231,12 @@ def run(now=None, env=None, http=None, budget=BUDGET_S):
             for k in [k for k in st if not now - dt.timedelta(hours=MAX_AGE_H, minutes=JOIN_MIN) < pass_time(k) <= now]: del st[k]   # (a crossing's first half stays as long as its second)
             for f in os.listdir(folder):
                 if f.endswith(".npz") and not st.get(f[:-4], {}).get("kept"): os.remove(os.path.join(folder, f))
-            got = choose(folder, st, now, buoy_rows(os.path.join(HERE, "in")) if any(x.get("kept") for x in st.values()) else [], full_day(DATA))
+            archive = [] if env.get("SFC_PASS_ROW") == "1" else None
+            got = choose(folder, st, now, buoy_rows(os.path.join(HERE, "in")) if any(x.get("kept") for x in st.values()) else [], full_day(DATA), archive)
+            if archive is not None:
+                # Local handoff only. The small public same-day file stays unchanged.
+                with open(os.path.join(folder, "row.json"), "w") as f:
+                    json.dump({"v": 1, "built": stamp(now), "passes": archive}, f, separators=(",", ":"))
             json.dump(st, open(os.path.join(folder, "status.json"), "w"), indent=1)
             print(f"daypass: {got['t']}, {got['seen']}% of the water, {got['buoys']['mid']:+.1f} F from {got['buoys']['n']} buoys" if got else "daypass: no pass to show this build")
     except Exception as e:  # noqa: BLE001 - one extra choice on the map never costs the build

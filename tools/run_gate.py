@@ -102,7 +102,8 @@ def check_fixture(s):
                 json.loads(raw)
             except ValueError:
                 errs.append(f'fixture: {n} is not valid JSON')
-    stray = sorted(set(os.listdir(d)) - set(man.get('files', {})) - FIXTURE_EXTRAS)
+    here = {os.path.relpath(os.path.join(b, n), d).replace(os.sep, '/') for b, _, names in os.walk(d) for n in names}   # folders too (temp-loop/)
+    stray = sorted(here - set(man.get('files', {})) - FIXTURE_EXTRAS)
     if stray:
         errs.append(f'fixture: {", ".join(stray)} in {s["fixture"]} but not in its MANIFEST.json')
     try:

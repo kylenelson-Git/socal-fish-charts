@@ -46,7 +46,7 @@ async def main():
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, **(state or {})})) + ");")
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.set_fixed_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"features": []}, headers={"Access-Control-Allow-Origin": "*"}))   # no warnings: the label at the top is about the temperatures alone
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"type": "FeatureCollection", "updated": FIX.isoformat(), "features": []}, headers={"Access-Control-Allow-Origin": "*"}))   # no warnings: the label at the top is about the temperatures alone
             async def app(route):
                 body = json.loads(await (await route.fetch()).text()); change(body)
                 await route.fulfill(status=200, content_type='application/json', headers={'X-SFC-Saved': '1'} if saved else {}, body=json.dumps(body))   # the header the offline copy carries (sw.js)

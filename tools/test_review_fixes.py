@@ -54,7 +54,7 @@ async def main():
             # A calm wind forecast alone does not establish that alerts were checked.
             if not store:
                 await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
-                    json={'features': []}, headers={'Access-Control-Allow-Origin': '*'}))
+                    json={'type': 'FeatureCollection', 'updated': now.isoformat(), 'features': []}, headers={'Access-Control-Allow-Origin': '*'}))
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
             await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())

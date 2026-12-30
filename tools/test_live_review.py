@@ -4,7 +4,7 @@
   2. a bait report from an earlier day says its day: "yesterday 7:30 PM", "Sun 7:05 AM" within a week, "Dec 2" past that, plain "8:16 AM" today
      (Plan's Today list, the trip plan's words and the Plan page card all use baitWhen; the bait card says "As of yesterday 7:30 PM");
   9. at 320x640 on the Map with Temps on and a NOAA outage notice: the notice is one tappable line that opens in full, the map keeps at least half
-     the screen above the bar, and the "Temperature" / "Water color" labels neither overlap nor overflow their buttons;
+     the screen above the bar without Sea height (43.5% with its row, losing at most 58 px), and the "Temperature" / "Water color" labels neither overlap nor overflow their buttons;
  12. offline, when the Chart layer's tiles fail, a line says the chart isn't saved on this phone;
  13. a spot inside a bay (Mission Bay's Fiesta Bay, South San Diego Bay) says "Bay: tide sets the flow" instead of the ocean radar's current,
      in the spot list and when its water is tapped; an ocean spot keeps its current;
@@ -111,7 +111,7 @@ async def main():
             async def route_all(r):
                 u = r.request.url
                 if re.match(r'https://api\.weather\.gov/zones/coastal/[^/]+/forecast', u): await nws(r)
-                elif u.startswith('https://api.weather.gov/alerts/active'): await r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({'type': 'FeatureCollection', 'features': []}))
+                elif u.startswith('https://api.weather.gov/alerts/active'): await r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({'type': 'FeatureCollection', 'updated': FIX.isoformat(), 'features': []}))
                 elif u.startswith(BASE): await r.continue_()
                 else: await r.abort()
             await pg.route('**/*', route_all)
@@ -158,8 +158,8 @@ async def main():
         check("13_tapped_ocean_water_keeps_the_radar_current", cur2 and 'Bay:' not in cur2 and re.search(r'kn|no radar', cur2), cur2)
         sl = await pg.evaluate("[...document.querySelectorAll('#spotList li')].map(li => li.innerText.replace(/\\s+/g, ' ').trim())")
         fiesta = next((x for x in sl if 'Fiesta Bay' in x), ''); south = next((x for x in sl if 'South Bay flats' in x), ''); ljc = next((x for x in sl if 'La Jolla Canyon' in x), '')
-        check("13_spot_list_bay_spots_say_the_tide_sets_the_flow", 'Bay: tide sets the flow' in fiesta and 'Bay: tide sets the flow' in south and 'current ' not in fiesta and 'current ' not in south, [fiesta, south])
-        check("13_spot_list_ocean_spot_keeps_its_current", 'current ' in ljc and 'Bay:' not in ljc, ljc)
+        check("13_spot_list_bay_spots_say_the_tide_sets_the_flow", 'Bay: tide sets the flow' in fiesta and 'Bay: tide sets the flow' in south and 'current ' not in fiesta.lower() and 'current ' not in south.lower(), [fiesta, south])
+        check("13_spot_list_ocean_spot_keeps_its_current", 'Current ' in ljc and 'Bay:' not in ljc, ljc)   # (its own line, with a capital, since the list became a page: Dec 23)
 
         # ---- 2. bait times
         hook = await pg.evaluate("""(() => { const L = sfcT.lr; if (!L) return null; const w = iso => L.baitWhen({ asofIso: iso }), a = iso => L.baitAsof({ asofIso: iso });
@@ -216,7 +216,35 @@ async def main():
         s = await pg.evaluate(ROWS); await pg.screenshot(path=f"{OUT}/lr-temps-320.png")
         check("9_the_outage_notice_shows", s['note']['warn'], s['note'])
         check("9_the_notice_is_one_line_until_tapped", s['note']['h'] <= s['note']['lh'] * 1.6 + 12 and not s['note']['open'], s['note'])
-        check("9_the_map_keeps_at_least_half_the_screen", s['barTop'] - s['topBottom'] >= s['vh'] * .5, {k: s[k] for k in ('barTop', 'topBottom', 'vh', 'barH')})
+        # Keep the original half-screen check, isolating the optional row's cost.
+        sea = await pg.evaluate("""() => {
+          const row = document.querySelector('#seaOpt:not([hidden])');
+          if (!row) return null;
+          const box = document.querySelector('#optPanel').getBoundingClientRect();
+          const fits = e => {
+            if (!e) return false;
+            const r = e.getBoundingClientRect(), range = document.createRange();
+            range.selectNodeContents(e);
+            const t = range.getBoundingClientRect();
+            return !!e.innerText.trim() && r.width > 0 && r.height > 0 && getComputedStyle(e).visibility === 'visible' &&
+              r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right &&
+              t.left >= r.left - 1 && t.right <= r.right + 1 && t.top >= r.top - 1 && t.bottom <= r.bottom + 1;
+          };
+          return {button: fits(row.querySelector('button')), note: fits(row.querySelector('div'))};
+        }""")
+        baseline = s
+        if sea:
+            try:
+                await pg.evaluate("document.querySelector('#seaOpt').hidden = true")
+                baseline = await pg.evaluate(ROWS)
+            finally:
+                await pg.evaluate("document.querySelector('#seaOpt').hidden = false")
+            visible = s['barTop'] - s['topBottom']
+            lost = baseline['barTop'] - baseline['topBottom'] - visible
+            check("9_sea_height_button_and_note_fit", sea['button'] and sea['note'], sea)
+            check("9_sea_height_costs_at_most_58_px", 0 < lost <= 58, lost)
+            check("9_map_with_sea_height_keeps_43_5_percent", visible >= s['vh'] * .435, visible)
+        check("9_the_map_keeps_at_least_half_the_screen", baseline['barTop'] - baseline['topBottom'] >= baseline['vh'] * .5, {k: baseline[k] for k in ('barTop', 'topBottom', 'vh', 'barH')})
         ov = s['ov']
         check("9_temperature_and_water_color_labels_do_not_overlap", len(ov) == 2 and ov[0]['r'] <= ov[1]['l'] + .5, ov)
         check("9_labels_fit_inside_their_buttons", all(x['sw'] <= x['cw'] for x in ov + s['src']), ov + s['src'])

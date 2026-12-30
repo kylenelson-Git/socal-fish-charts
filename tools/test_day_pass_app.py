@@ -1,5 +1,5 @@
 """One satellite crossing as a choice in the temperature day list (spec: "Same-day temperature passes", approved by Kyle Dec 22, 2026).
-data/daypass.json (pipeline/day_pass.py, tested in test_day_pass.py) becomes "Today 1:40 PM" beside Latest: striped where the satellite saw cloud, never
+data/daypass.json (pipeline/day_pass.py, tested in test_day_pass.py) becomes "1:40 PM" beside Best guess, under its day in the row of days (0.37.3): striped where the satellite saw cloud, never
 filled in, no break lines, its own time wherever a temperature is read. Latest stays the map that opens first. The number in a name is the requirement's.
     python3 tools/run_gate.py --only test_day_pass_app.py"""
 import asyncio, base64, datetime, json, os, sys
@@ -36,8 +36,8 @@ GPS = """(() => { let ok = null, last = null; const g = { watchPosition(a) { ok 
 NONE = {"v": 1, "built": "2026-12-11T23:05Z", "pass": None}
 STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', q = s => [...document.querySelectorAll(s)].filter(vis), box = e => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
   const txt = s => q(s).map(e => e.innerText.replace(/\\s+/g, ' ').trim()).join(' | '), one = s => q(s).map(box)[0], wordsWide = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
-  const cut = q('#waterBtns *, #wbShelf *, #legend .lt, #legend .lg, #credits *, #optPanel button, #hud *, #rdNums *, .dnote').filter(e => wordsWide(e) > e.getBoundingClientRect().width + 1 && getComputedStyle(e).display !== 'inline' && !e.closest('.scrolls')).map(e => (e.id || e.className) + ':' + e.innerText);
-  return { W: innerWidth, H: innerHeight, day: txt('#tempsDay'), dayBox: one('#tempsDay'), cur: txt('#curDay'), days: q('#wbShelf .days button').map(e => ({ t: e.innerText.replace(/\\s+/g, ' ').trim(), k: e.dataset.day, on: e.classList.contains('on'), b: box(e) })), shelf: one('#wbShelf'), shelfText: txt('#wbShelf'), dif: txt('#difDays'), difBox: one('#difDays'),
+  const cut = q('#waterBtns *, #wbShelf *, #legend .lt, #legend .lg, #credits *, #optPanel button, #hud *, #rdNums *, .dnote').filter(e => wordsWide(e) > e.getBoundingClientRect().width + 1 && getComputedStyle(e).display !== 'inline' && !e.closest('.scrolls, .dayRow, .dayChoices')).map(e => (e.id || e.className) + ':' + e.innerText);
+  return { W: innerWidth, H: innerHeight, day: txt('#tempsDay'), dayBox: one('#tempsDay'), cur: txt('#curDay'), days: q('#wbShelf :is(.days, .dayRow) button, #wbShelf .dayChoices [data-pass]').map(e => ({ t: e.innerText.replace(/\\s+/g, ' ').trim(), k: e.dataset.pass ? 'pass' : e.dataset.day, on: e.classList.contains('on'), b: box(e) })), shelf: one('#wbShelf'), shelfText: txt('#wbShelf'), dif: txt('#difDays'), difBox: one('#difDays'),
     key: txt('#legend'), notes: txt('.dnote'), stamp: txt('#stamp'), stampBox: one('#stamp'), stampFits: (e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#stamp')), tags: q('.buoytag').length, hud: txt('#hud'), hudBox: one('#hud'), note: (document.querySelector('#tbNote') || {}).textContent, slider: vis(document.querySelector('#tbDays')), src: q('#srcPick button').filter(e => e.classList.contains('on')).length,
     read: txt('#rdNums'), readAll: vis(document.querySelector('#readout')) ? document.querySelector('#readout').textContent.replace(/\\s+/g, ' ') : '', toast: txt('#toast'), credits: sfcT.layers.credits().join(' | '), breaks: sfcT.layers.breaks(), over: document.documentElement.scrollWidth > innerWidth, cut,
     boxes: Object.fromEntries(['#wbT', '#wbC', '#wbShelf', '#difDays', '#credits', '#scaleNm', '#hud', '#top', '#modes', '#legend', '#optPanel'].map(s => [s, one(s)]).filter(x => x[1])), tools: q('#tools button').map(e => [e.id, box(e)]) }; })()"""
@@ -94,17 +94,24 @@ async def main():
             await forecast(pg)
             if not await pg.evaluate("s => { const e = document.querySelector('#wbShelf'); return !e.hidden && e.dataset.of === s; }", which): await pg.click('#tempsDay' if which == 'temps' else '#curDay')
             await until(pg, "!document.querySelector('#wbShelf').hidden && !/Loading/.test(document.querySelector('#wbShelf').innerText)"); return await st(pg, 100)
-        async def day(pg, which, name): await shelf(pg, which); await pg.click(f"#wbShelf .days button:has-text('{name}')"); return await st(pg, 700)
+        async def day(pg, which, name):   # 'Latest' is the row's Today with its Best guess. A pass stands beside Best guess, under its own day or, when that day has no map of its own, under Today
+            await shelf(pg, which); one = f"#wbShelf .dayChoices [data-pass]:has-text('{name}')"
+            if which == 'cur': await pg.click(f"#wbShelf .days button:has-text('{name}')")
+            elif not name.endswith(('AM', 'PM')): await pg.click("#wbShelf .dayRow [data-day='']" if name == 'Latest' else f"#wbShelf .dayRow button:has-text('{name}')")
+            else:
+                if not await pg.locator(one).count(): await pg.click("#wbShelf .dayRow [data-day='']"); await pg.wait_for_timeout(300)
+                await pg.click(one, timeout=5000)
+            return await st(pg, 700)
         async def onpass(pg): return await day(pg, 'temps', '1:40 PM')
         async def refresh(pg, ms=1200): await pg.evaluate("sfcT.layers.refresh()"); return await st(pg, ms)
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
-        read = "([a, o]) => sfcT.layers.reading(a, o)"; has = lambda s: any("1:40 PM" in x["t"] for x in s["days"])
+        KEPT = ["Fri Dec 4", "Sat Dec 5", "Sun Dec 6", "Mon Dec 7", "Tue Dec 8", "Wed Dec 9"]; read = "([a, o]) => sfcT.layers.reading(a, o)"; has = lambda s: any("1:40 PM" in x["t"] for x in s["days"])
 
         async def choice():
             ctx, pg, errs = await page(day=made()); await forecast(pg); s = await st(pg); live = await pg.evaluate(read, CLEAR); b0 = s["breaks"]; t0 = s["tags"]
-            check("0_latest_still_opens_first", s["day"].startswith("Latest Dec 9") and "1:40" not in s["stamp"] + s["key"], [s["day"], s["stamp"], s["key"]])
+            check("0_latest_still_opens_first", s["day"].startswith("Best guess Dec 9") and "1:40" not in s["stamp"] + s["key"], [s["day"], s["stamp"], s["key"]])
             check("0_latest_keeps_its_own_words_and_credit", "PO.DAAC" not in s["credits"] and "Cloud" not in s["key"], [s["credits"], s["key"]])
-            s = await shelf(pg); check("1_one_more_choice_named_by_its_time", [x["t"] for x in s["days"]] == ["Mon Dec 7", "Tue Dec 8", "Latest Dec 9", "Today 1:40 PM"] and [x["t"] for x in s["days"] if x["on"]] == ["Latest Dec 9"], s["days"])
+            s = await shelf(pg); check("1_one_more_choice_named_by_its_time", [x["t"] for x in s["days"]] == KEPT + ["Today Dec 11", "1:40 PM 47% seen"] and [x["t"] for x in s["days"] if x["on"]] == ["Today Dec 11"], s["days"])
             s = await onpass(pg); r = await pg.evaluate(read, CLEAR); want = 58 + (CLEAR[0] - 32) * 3
             check("1_the_map_shows_the_pass", abs(r["t"] - want) < .15 and r["t"] != live["t"] and r["day"] == "2026-12-11", [r, want])
             check("2_the_day_button_and_the_label_say_when", "Today" in s["day"] and "1:40 PM" in s["day"] and "Temps today 1:40 PM" in s["stamp"], [s["day"], s["stamp"]])
@@ -115,12 +122,12 @@ async def main():
             check("5_no_break_lines_on_a_pass", s["breaks"].startswith("0") and not b0.startswith("0"), [b0, s["breaks"]])
             check("todays_buoy_tags_stay_as_pictured", s["tags"] == t0 and t0 > 0, [t0, s["tags"]])
             check("the_credits_name_the_source", "NOAA/STAR, NASA PO.DAAC" in s["credits"], s["credits"])
-            s = await shelf(pg); check("1_the_choice_is_marked", [x["t"] for x in s["days"] if x["on"]] == ["Today 1:40 PM"] and len(s["days"]) == 4, s["days"])
+            s = await shelf(pg); check("1_the_choice_is_marked", [x["t"] for x in s["days"] if x["on"]] == ["Today Dec 11", "1:40 PM 47% seen"] and len(s["days"]) == 8, s["days"])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); await pg.click("#btnLayers"); s = await st(pg, 400)
             check("5_the_explanation_says_it_all", all(x in s["note"] for x in ("NOAA-20", "Today 1:40 PM", "47%", "loud", "Break lines are off", "Surface, afternoon", "warmer")) and not s["slider"] and s["src"] == 0, [s["note"], s["slider"], s["src"]])
-            await pg.click("#srcPick [data-src=best]"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#optClose').click()"); s = await st(pg); r = await pg.evaluate(read, CLEAR); check("best_guess_goes_back", s["day"].startswith("Latest") and r["t"] == live["t"] and s["breaks"] == b0 and "PO.DAAC" not in s["credits"], [s["day"], r, live, s["breaks"], s["credits"]])
-            await onpass(pg); await press(pg, "#btnTemps"); s = await press(pg, "#btnTemps", 600); check("off_and_on_starts_at_latest", s["day"].startswith("Latest"), s["day"])
-            await onpass(pg); s = await day(pg, 'temps', 'Mon'); r = await pg.evaluate(read, CLOUD); w = await pg.evaluate(WATER, CLOUD); check("a_past_day_after_a_pass_is_whole", s["day"].startswith("Mon Dec 7") and r["t"] is not None and w["gray"] == 0 and "Cloud" not in s["key"], [s["day"], r, w, s["key"]])
+            await pg.evaluate("document.querySelector('#optClose').click()"); await shelf(pg); await pg.click("#wbShelf .dayChoices button:has-text('Best guess')"); s = await st(pg, 700); r = await pg.evaluate(read, CLEAR); check("best_guess_goes_back", s["day"].startswith("Best guess Dec 9") and r["t"] == live["t"] and s["breaks"] == b0 and "PO.DAAC" not in s["credits"], [s["day"], r, live, s["breaks"], s["credits"]])
+            await onpass(pg); await press(pg, "#btnTemps"); s = await press(pg, "#btnTemps", 600); check("off_and_on_starts_at_latest", s["day"].startswith("Best guess Dec 9"), s["day"])
+            await onpass(pg); s = await day(pg, 'temps', 'Mon'); r = await pg.evaluate(read, CLOUD); w = await pg.evaluate(WATER, CLOUD); check("a_past_day_after_a_pass_is_whole", s["day"].startswith("Best guess Dec 7") and r["t"] is not None and w["gray"] == 0 and "Cloud" not in s["key"], [s["day"], r, w, s["key"]])
             # Monday now has a cached sampler (d.f). Only the separate pass has a crossing time.
             monday = r
             check("history_first_label", monday["day"] == "2026-12-07" and "Satellite map, Mon Dec 7" in s["stamp"],
@@ -131,10 +138,10 @@ async def main():
                   [p["day"], p["stamp"], crossing])
             back = await day(pg, 'temps', 'Mon'); again = await pg.evaluate(read, CLOUD)
             check("cached_history_keeps_its_own_label", again["day"] == "2026-12-07" and again["t"] is not None
-                  and again["t"] == monday["t"] and back["day"].startswith("Mon Dec 7")
+                  and again["t"] == monday["t"] and back["day"].startswith("Best guess Dec 7")
                   and "Satellite map, Mon Dec 7" in back["stamp"] and "1:40" not in back["day"] + back["stamp"] + back["key"],
                   [back["day"], back["stamp"], back["key"], monday, again])
-            await onpass(pg); await pg.evaluate("document.querySelector('#optPanel').hidden && document.querySelector('#btnLayers').click()"); await pg.click("#srcPick [data-src=sat]"); s = await st(pg, 700); up = s["slider"]; await pg.evaluate("document.querySelector('#optClose').click()"); s = await st(pg); check("satellite_goes_to_its_newest_whole_day", s["day"].startswith("Wed Dec 9") and up, [s["day"], up])
+            await onpass(pg); s = await day(pg, 'temps', 'Wed'); check("the_newest_whole_day_is_one_tap_away", s["day"].startswith("Best guess Dec 9") and "Satellite map, Wed Dec 9" in s["stamp"] and "Cloud" not in s["key"], [s["day"], s["stamp"], s["key"]])
             await close(ctx, "choice", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); await pg.evaluate("sfcT.layers.S.ov = 'chl'; sfcT.layers.apply()"); s = await st(pg, 700); check("water_color_leaves_the_pass", "1:40" not in s["day"] + s["stamp"], [s["day"], s["stamp"]]); await close(ctx, "color", errs)
             ctx, pg, errs = await page(day=made(cloud=lambda la, lo: False)); s = await onpass(pg); check("3_a_pass_that_saw_it_all_has_no_stripes", (await pg.evaluate(WATER, CLOUD))["gray"] == 0, None); await close(ctx, "clear", errs)
@@ -172,7 +179,7 @@ async def main():
             try:
                 await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLOUD)
                 await forecast(pg)
-                await until(pg, "document.querySelector('#hud').innerText.includes('°F')")
+                await until(pg, "(t => t.includes('°F') && t.includes('32°36.000'))(document.querySelector('#hud').innerText)")   # (at that place, not the one before it)
                 latest = await pg.evaluate(read, CLOUD)
                 degree = await pg.locator("#hud .d > span").filter(has_text="°F").inner_text(timeout=3000)
                 check("midnightpass_latest_control", latest["day"] == "2026-12-09" and latest["t"] is not None
@@ -192,10 +199,10 @@ async def main():
                                          ("at_midnight", midnight, "Fri"),
                                          ("just_under_24h", expires - step, "Fri")):
                     s, r, selected = await at(when)
-                    tag = word + " 1:40 PM"
+                    tag = word + " 1:40 PM"; chosen = ["Today Dec 11", "1:40 PM 47% seen"] if word == "Today" else ["Fri 1:40 PM 47% seen"]   # (after midnight its day has no map of its own: it stands under Today with its day before the time)
                     labels = [s[k] for k in ("day", "stamp", "key", "hud", "shelfText")]
                     check("midnightpass_" + name, r["day"] == "2026-12-11" and r["t"] is None
-                          and selected == [tag] and s["day"].startswith(tag) and tag in s["key"]
+                          and selected == chosen and s["day"].startswith(tag) and tag in s["key"]
                           and "Temps " + tag.replace("Today", "today") in s["stamp"]
                           and "Cloud, not seen " + tag in s["hud"] and "°F" not in s["hud"]
                           and (word == "Today" or "today 1:40" not in " ".join(labels).lower()),
@@ -204,33 +211,33 @@ async def main():
                 s, r, selected = await at(expires)
                 labels = [s[k] for k in ("day", "stamp", "key", "hud", "shelfText")]
                 stale = " ".join(labels).lower()
-                check("midnightpass_exact_24h_latest", selected == ["Latest Dec 9"] and s["day"].startswith("Latest Dec 9")
+                check("midnightpass_exact_24h_latest", selected == ["Today Dec 12"] and s["day"].startswith("Best guess Dec 9")
                       and all(x["k"] != "pass" for x in s["days"]) and "Temps Dec 9" in s["stamp"]
                       and r["day"] == latest["day"] and r["t"] == latest["t"] and degree in s["hud"]
                       and "Water temp" in s["key"] and "24 hours" in s["toast"]
                       and "1:40" not in s["day"] + s["hud"] + s["key"] + s["shelfText"]
                       and not any(w in stale for w in ("today 1:40", "fri 1:40", "cloud", "stripes")),
-                      [labels, selected, r, s["toast"]])
+                      [labels, selected, r, s["toast"], latest, degree])
             finally:
                 await close(ctx, "midnightpass", errs)
 
         async def leaves():
             ctx, pg, errs = await page(day=made(), fix=FIX.replace(day=12, hour=19), app=lambda j: {**j, "built": "2026-12-12T18:35Z"}); s = await shelf(pg)
-            check("2_yesterdays_pass_is_named_by_its_day", [x["t"] for x in s["days"]][-1] == "Fri 1:40 PM", s["days"]); s = await onpass(pg)
+            check("2_yesterdays_pass_is_named_by_its_day", [x["t"] for x in s["days"]][-1] == "Fri 1:40 PM 47% seen", s["days"]); s = await onpass(pg)
             check("2_and_so_is_the_label", "Temps Fri 1:40 PM" in s["stamp"] and "Fri" in s["day"] and s["tags"] == 0, [s["stamp"], s["day"], s["tags"]])
             await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 12, 21, 39, tzinfo=UTC)); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg); check("8_still_there_just_under_a_day", "1:40 PM" in s["day"], s["day"])
             await shelf(pg); await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 12, 21, 41, tzinfo=UTC)); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg, 500)
-            check("8_gone_at_24_hours_and_latest_is_back", s["day"].startswith("Latest") and not has(s) and len(s["days"]) >= 3 and "1:40" not in s["stamp"] and "24 hours" in s["toast"], [s["day"], s["days"], s["stamp"], s["toast"]]); await close(ctx, "old", errs)
+            check("8_gone_at_24_hours_and_latest_is_back", s["day"].startswith("Best guess Dec 9") and not has(s) and len(s["days"]) >= 3 and "1:40" not in s["stamp"] and "24 hours" in s["toast"], [s["day"], s["days"], s["stamp"], s["toast"]]); await close(ctx, "old", errs)
             full = lambda j: {**j, "built": "2026-12-11T23:30Z", "sdays": j["sdays"][1:] + ["2026-12-11"]}
             ctx, pg, errs = await page(day=made(), app=full); s = await shelf(pg); check("8_gone_when_that_days_full_map_is_here", not has(s), s["days"]); await close(ctx, "full", errs)
-            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Latest") and not has(s2) and "newest look" in s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "arrives", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Best guess Dec 9") and not has(s2) and "newest look" in s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "arrives", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = lambda j: {**j, "built": "2026-12-11T23:30Z"}; s = await refresh(pg); r = await pg.evaluate(read, CLEAR); check("2_a_new_build_with_the_same_days_keeps_the_pass_on", "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and abs(r["t"] - 61) < .15 and s["breaks"].startswith("0"), [s["day"], s["stamp"], r, s["breaks"]])
-            s = await day(pg, 'temps', 'Latest'); r = await pg.evaluate(read, CLEAR); check("and_latest_is_the_new_builds_own", s["day"].startswith("Latest") and abs(r["t"] - 61) > 1 and not s["breaks"].startswith("0"), [s["day"], r]); await close(ctx, "rebuilt", errs)
+            s = await day(pg, 'temps', 'Latest'); r = await pg.evaluate(read, CLEAR); check("and_latest_is_the_new_builds_own", s["day"].startswith("Best guess Dec 9") and abs(r["t"] - 61) > 1 and not s["breaks"].startswith("0"), [s["day"], r]); await close(ctx, "rebuilt", errs)
             ctx, pg, errs = await page(day=made(cloud=lambda la, lo: la < 33.4)); await onpass(pg); a = (await pg.evaluate(read, CLEAR))["t"]; pg.file = made(); s = await refresh(pg); r = await pg.evaluate(read, CLEAR); w = await pg.evaluate(WATER, CLEAR); check("the_same_pass_sent_again_with_more_water_is_drawn", a is None and r["t"] is not None and w["gray"] == 0, [a, r, w]); await close(ctx, "resent", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; await pg.evaluate("document.querySelector('[data-refresh]').click()"); await until(pg, "/update/.test(document.querySelector('#toast').innerText)", 20000); s = await st(pg); check("8_a_refresh_by_hand_still_says_why_the_pass_went", "newest look" in s["toast"] and "update" in s["toast"], s["toast"]); await close(ctx, "byhand", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.file = NONE; await pg.route("**/data/app.json", lambda r: r.abort()); await pg.evaluate("document.querySelector('[data-refresh]').click()"); await until(pg, "/reach the server/.test(document.querySelector('#toast').innerText)", 20000); s = await st(pg); check("8_and_when_the_chart_could_not_be_reached", "no longer offered" in s["toast"], s["toast"]); await close(ctx, "half", errs)
-            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.file = NONE; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_build_takes_it_out", s["day"].startswith("Latest") and not has(s2) and s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "taken", errs)
-            ctx, pg, errs = await page(day=NONE); s = await shelf(pg); check("no_pass_yet", not has(s)); pg.file = made(); await refresh(pg); s = await st(pg); check("1_a_new_pass_joins_an_open_list", has(s) and s["day"].startswith("Latest"), [s["days"], s["day"]]); await close(ctx, "joins", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.file = NONE; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_build_takes_it_out", s["day"].startswith("Best guess Dec 9") and not has(s2) and s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "taken", errs)
+            ctx, pg, errs = await page(day=NONE); s = await shelf(pg); check("no_pass_yet", not has(s)); pg.file = made(); await refresh(pg); s = await st(pg); check("1_a_new_pass_joins_an_open_list", has(s) and s["day"].startswith("Best guess Dec 9"), [s["days"], s["day"]]); await close(ctx, "joins", errs)
             ctx, pg, errs = await page(day=made("2026-12-11T20:00Z")); await day(pg, 'temps', '12:00 PM'); pg.file = made(add=3); s = await refresh(pg); r = await pg.evaluate(read, CLEAR)
             check("1_a_newer_pass_replaces_the_one_on_the_map_with_its_own_time", "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and "1:40 PM" in s["key"] and abs(r["t"] - 64) < .15, [s["day"], s["stamp"], s["key"], r]); await close(ctx, "newer", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 12, 8, 1, tzinfo=UTC)); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg, 500)
@@ -247,13 +254,13 @@ async def main():
             g = made(); short = made(); short["pass"]["t16"] = short["pass"]["t16"][:-8]; far = made(); far["pass"]["grid"]["lat0"] = 20.29; coarse = made(); coarse["pass"]["grid"]["res"] = 0
             cases = {"no_file": None, "none": NONE, "not_json": "<html>", "short": short, "elsewhere": far, "no_step": coarse, "other_version": {**g, "v": 2}, "no_time": made("yesterday"), "tomorrow": made("2026-12-12T21:40Z"), "too_old": made("2026-12-10T21:40Z"), "another_satellite": made(sat="Metop-B"), "numbers_not_text": made(t16=[1, 2]), "not_base64": made(t16="t16:%%%"), "other_code": made(t16=g["pass"]["t16"].replace("t16:", "u8:")), "list": [], "null": "null"}
             for name, f in cases.items():
-                ctx, pg, errs = await page(day=f); s = await shelf(pg); check(f"8_{name}_leaves_the_choice_out", [x["t"] for x in s["days"]] == ["Mon Dec 7", "Tue Dec 8", "Latest Dec 9"] and s["day"].startswith("Latest"), s["days"]); await close(ctx, f"bad_{name}", errs)
+                ctx, pg, errs = await page(day=f); s = await shelf(pg); check(f"8_{name}_leaves_the_choice_out", [x["t"] for x in s["days"]] == KEPT + ["Today Dec 11"] and s["day"].startswith("Best guess Dec 9"), s["days"]); await close(ctx, f"bad_{name}", errs)
 
         async def together():
             ctx, pg, errs = await page(day=made(), state={"cur": "now"}); s = await onpass(pg); check("todays_pass_goes_with_the_currents_now", s["cur"].startswith("Now") and not s["dif"], [s["cur"], s["dif"]])
             s = await day(pg, 'cur', 'Now'); check("now_keeps_todays_pass", "1:40 PM" in s["day"], s["day"])
             s = await day(pg, 'cur', 'Thu'); check("a_current_day_temperature_lacks_leaves_the_pass_and_says_different", "1:40 PM" in s["day"] and "Different days" in s["dif"], [s["day"], s["cur"], s["dif"]])
-            s = await day(pg, 'cur', 'Wed'); check("a_current_day_with_its_own_map_takes_its_place", s["day"].startswith("Latest Dec 9") and not s["dif"], [s["day"], s["cur"]]); await close(ctx, "together", errs)
+            s = await day(pg, 'cur', 'Wed'); check("a_current_day_with_its_own_map_takes_its_place", s["day"].startswith("Best guess Dec 9") and not s["dif"], [s["day"], s["cur"]]); await close(ctx, "together", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); s = await press(pg, "#btnCur", 1200); check("turning_currents_on_keeps_the_pass", "1:40 PM" in s["day"] and s["cur"].startswith("Now"), [s["day"], s["cur"]]); await close(ctx, "join", errs)
             ctx, pg, errs = await page(day=made("2026-12-10T23:40Z"), state={"cur": "now"}); s = await day(pg, 'temps', '3:40 PM'); check("yesterdays_pass_moves_the_currents_to_its_hour", s["cur"].startswith("Thu 4 PM") and not s["dif"], [s["cur"], s["dif"]])
             s = await day(pg, 'cur', 'Thu'); check("the_same_day_keeps_the_pass", "3:40 PM" in s["day"], s["day"]); c = s["cur"]
@@ -306,7 +313,7 @@ async def main():
 
         async def sizes(k):
             vp = SIZES[k]; ctx, pg, errs = await page(vp, day=made("2026-12-11T20:40Z"), state={"cur": "now", "cross": True}); s = await shelf(pg); await pg.screenshot(path=f"{OUT}/{k}-shelf.png")
-            check(f"9_{k}_the_list_fits", len(s["days"]) == 4 and all(x["b"][2] - x["b"][0] >= 48 and x["b"][3] - x["b"][1] >= 48 for x in s["days"]) and not clashes(s) and not s["cut"], [s["days"], clashes(s), s["cut"]])
+            check(f"9_{k}_the_list_fits", len(s["days"]) == 8 and all(x["b"][2] - x["b"][0] >= 48 and x["b"][3] - x["b"][1] >= 48 for x in s["days"]) and not clashes(s) and not s["cut"], [s["days"], clashes(s), s["cut"]])
             s = await day(pg, 'temps', '12:40 PM'); await pg.screenshot(path=f"{OUT}/{k}-pass.png"); check(f"9_{k}_the_map_fits", "12:40 PM" in s["day"] and "12:40 PM" in s["stamp"] and ("buoys" in s["stamp"] or vp[0] < 500) and "Cloud" in s["key"] and s["stampFits"] and not clashes(s) and not s["cut"] and not s["over"], [s["day"], s["key"], s["stampFits"], s["stamp"], clashes(s), s["cut"]])
             # folded, the Forecast button carries the pass's time, and Now beside it (the way back to the full-day map) is never under the buttons on the right
             await pg.evaluate("document.querySelector('#btnFc').click()"); await pg.wait_for_timeout(400); await pg.screenshot(path=f"{OUT}/{k}-folded.png")
@@ -324,24 +331,24 @@ async def main():
             ctx, pg, errs = await page(day=made(), state={**LOOKS[k], "cross": True}); await onpass(pg); await shelf(pg); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_words_readable", not low, low)
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLOUD); await pg.wait_for_timeout(500); low = await pg.evaluate(CONTRAST); check(f"{k}_spot_words_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
-        async def goto(k, warned=()):   # Go To hides the key: the label then names the stripes, and the big dash says whose number its water is
+        async def goto(k, warned=()):   # Go To's panel always steers on the newest whole map (0.37.3); a pass is there in its Full map, where the key names the stripes
             ctx, pg, errs = await page(SIZES[k], day=made("2026-12-11T20:40Z", cloud=lambda la, lo: la < 33.43), alerts=warned, state={"navDash": False}, gps=True); n = f"goto_{k}{'_gale' if warned else ''}"
             if warned: await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)")
             await day(pg, 'temps', '12:40 PM'); s = await st(pg); check(f"{n}_stripes_are_named_in_the_key_before_it", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]])
-            await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", BOAT); s = await st(pg, 500); await pg.screenshot(path=f"{OUT}/{n}.png")
-            check(f"3_{n}_the_label_names_the_stripes_and_the_time", not s["key"] and "tripes: cloud" in s["stamp"] and "12:40 PM" in s["stamp"] and s["stampFits"] and s["stampBox"][2] <= s["W"] and s["stamp"].startswith("Gale") == bool(warned), [s["key"], s["stamp"], s["stampFits"], s["stampBox"]])
+            await pg.evaluate("document.querySelector('#wbShelf').hidden || document.querySelector('#tempsDay').click()"); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("a => { document.querySelector('#toast').hidden = true; window.__fix(...a); }", BOAT); s = await st(pg, 500); await pg.screenshot(path=f"{OUT}/{n}.png")
+            check(f"3_{n}_the_newest_whole_map_is_back_and_the_label_says_its_day", not s["key"] and "tripes" not in s["stamp"] and "12:40" not in s["stamp"] and "Temps Dec 9" in s["stamp"] and s["stampFits"] and s["stampBox"][2] <= s["W"] and s["stamp"].startswith("Gale") == bool(warned), [s["key"], s["stamp"], s["stampFits"], s["stampBox"]])
             lines = await pg.evaluate("[...document.querySelectorAll('#stamp .sl > *')].map(e => [e.innerText, e.classList.contains('wrap')])"); check(f"{n}_and_each_line_fits_whole", not any(w for _, w in lines), lines)
-            await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"6_{n}_the_dash_says_its_water_is_the_latest_map", "Latest map " in more and "°F" in more and "Water" not in more, more); await pg.click('#navDashBtn')
-            await day(pg, 'temps', 'Latest'); s = await st(pg); await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"{n}_latest_reads_as_before", "tripes" not in s["stamp"] and "Water " in more and "Latest map" not in more, [s["stamp"], more]); await pg.click('#navDashBtn')
-            await day(pg, 'temps', '12:40 PM'); await pg.click('#navFull'); s = await st(pg); check(f"{n}_full_map_has_the_key_again", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]]); await close(ctx, n, errs)
+            await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"6_{n}_the_dash_reads_that_map", "Water " in more and "°F" in more and "Latest map" not in more, more); await pg.click('#navDashBtn')
+            await pg.click('#navFull'); await pg.wait_for_timeout(500); await day(pg, 'temps', '12:40 PM'); s = await st(pg); check(f"{n}_full_map_has_the_pass_and_the_key_again", "Cloud, not seen" in s["key"] and "12:40 PM" in s["stamp"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]])
+            await pg.click('#navBack'); s = await st(pg, 600); check(f"{n}_and_the_panel_brings_the_whole_map_back", "12:40" not in s["stamp"] and "Temps Dec 9" in s["stamp"], s["stamp"]); await close(ctx, n, errs)
 
         async def goto_old():   # yesterday's pass always keeps its day, however little room the label has
             ctx, pg, errs = await page(SIZES["320"], day=made("2026-12-11T20:40Z", cloud=lambda la, lo: la < 33.43), fix=FIX.replace(day=12, hour=19), app=lambda j: {**j, "built": "2026-12-12T18:35Z"}, state={"navDash": False}, gps=True)
-            await day(pg, 'temps', '12:40 PM'); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); s = await st(pg, 600)
-            check("2_goto_yesterdays_pass_says_its_day", "Fri 12:40 PM · stripes: cloud" in s["stamp"], s["stamp"]); await pg.evaluate("document.querySelector('#stamp').style.maxWidth = '150px'"); s = await st(pg, 500); check("2_goto_and_still_with_no_room", "Fri 12:40 PM" in s["stamp"] and s["stampFits"], [s["stamp"], s["stampFits"]]); await close(ctx, "goto_old", errs)
+            await day(pg, 'temps', '12:40 PM'); await pg.evaluate("document.querySelector('#wbShelf').hidden || document.querySelector('#tempsDay').click()"); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); await pg.wait_for_timeout(600); await pg.click('#navFull'); await pg.wait_for_timeout(500); s = await day(pg, 'temps', '12:40 PM')
+            check("2_goto_yesterdays_pass_says_its_day", "Fri 12:40 PM" in s["stamp"], s["stamp"]); await pg.evaluate("document.querySelector('#stamp').style.maxWidth = '150px'"); s = await st(pg, 500); check("2_goto_and_still_with_no_room", "Fri 12:40 PM" in s["stamp"] and s["stampFits"], [s["stamp"], s["stampFits"]]); await close(ctx, "goto_old", errs)
 
         async def keys():
-            ctx, pg, errs = await page((1280, 800), day=made()); await forecast(pg); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-day=pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)
+            ctx, pg, errs = await page((1280, 800), day=made()); await forecast(pg); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)
             check("keyboard_picks_the_pass", "1:40 PM" in s["day"], s["day"]); lab = await pg.get_attribute("#tempsDay", "aria-label"); check("the_button_is_named_for_a_screen_reader", "Today" in lab and "1:40 PM" in lab, lab); lab = await pg.get_attribute("#stamp", "aria-label"); check("so_is_the_label", "1:40 PM" in lab, lab); await close(ctx, "keys", errs)
 
         async def passstall():
@@ -406,7 +413,7 @@ async def main():
             await day(pg, "temps", "12:00 PM")
             old = await shelf(pg)
             check("open_shelf_starts_with_noon_selected",
-                  old["shelf"] and [x["t"] for x in old["days"] if x["on"]] == ["Today 12:00 PM"], old["days"])
+                  old["shelf"] and [x["t"] for x in old["days"] if x["on"]] == ["Today Dec 11", "12:00 PM 47% seen"], old["days"])
             pg.file = made(add=3)
             s = await refresh(pg, 0)
             r = await pg.evaluate(read, CLEAR)
@@ -414,7 +421,7 @@ async def main():
                   "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and r["t"] is not None and abs(r["t"] - 64) < .15,
                   [s["day"], s["stamp"], r])
             check("1_open_shelf_tracks_the_replacement_without_reopening",
-                  s["shelf"] and [x["t"] for x in s["days"] if x["on"]] == ["Today 1:40 PM"]
+                  s["shelf"] and [x["t"] for x in s["days"] if x["on"]] == ["Today Dec 11", "1:40 PM 47% seen"]
                   and "12:00 PM" not in s["shelfText"], [s["day"], s["shelfText"], s["days"]])
             await close(ctx, "replaced_open", errs)
 
@@ -461,7 +468,7 @@ async def main():
                 await until(pg, ordinary, 20000)
                 start = await st(pg)
                 before = await pg.evaluate("sfcT.maps.count()")
-                check("passbreak_latest_has_pick", start["day"].startswith("Latest Dec 9") and
+                check("passbreak_latest_has_pick", start["day"].startswith("Best guess Dec 9") and
                       await card.is_visible() and "of a break" in await card.inner_text() and
                       before["yes"] < before["n"], [start["day"], before])
 

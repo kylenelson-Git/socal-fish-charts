@@ -120,6 +120,42 @@
   "zones.json": {
    "bytes": 12895,
    "sha256": "6b4122247d9fc5ef20f2f783e5a7e9023bbf8a9add76679ed4e4e9172d652b1f"
+  },
+  "temp-loop/main/2026-12-04.eaf12364a053b81c.json": {
+   "bytes": 402938,
+   "sha256": "eaf12364a053b81c8508c780ef2f08652391c74b42ac4dd80ac837dbb81f5b99"
+  },
+  "temp-loop/main/2026-12-05.5f0e528f48166d78.json": {
+   "bytes": 397119,
+   "sha256": "5f0e528f48166d78a78934e58e2af524d11521ee0b4091f018d407ce004373f9"
+  },
+  "temp-loop/main/2026-12-06.0994318b28702e94.json": {
+   "bytes": 408510,
+   "sha256": "0994318b28702e9466fedeaacda4a825d42109074ee5825570f0a9f911fb116f"
+  },
+  "temp-loop/main/2026-12-07.9b3afc08b6d2eaa0.json": {
+   "bytes": 401933,
+   "sha256": "9b3afc08b6d2eaa069769b1de8e450cd149f84dc8615d2c80ad1c0bf41e394d6"
+  },
+  "temp-loop/main/2026-12-08.ebbf1279221d915b.json": {
+   "bytes": 412963,
+   "sha256": "ebbf1279221d915bedc32a86bc1e366cc1d933fa669f5ac70e0a4b5bdebe3928"
+  },
+  "temp-loop/main/2026-12-09.71a72b663a283681.json": {
+   "bytes": 411218,
+   "sha256": "71a72b663a283681a1afbaad023de1c858ce3a0783ab8eb457c2acea42995ffc"
+  },
+  "temp-loop/main/index.json": {
+   "bytes": 765,
+   "sha256": "0eeb9d70f765b731673748bbba5d89580a274f3e7bd97d0f14ea82adf2d01f14"
+  },
+  "temp-loop/baja/2026-12-10.4be20af413e26afa.json": {
+   "bytes": 179752,
+   "sha256": "4be20af413e26afae2315b2b183ed8c951efad9d4d68db504d0506946a7b1639"
+  },
+  "temp-loop/baja/index.json": {
+   "bytes": 165,
+   "sha256": "30606a10ab84460a0a0e7b0e11e2b9abf7c90568ba4be3708e2bb0351bafab50"
   }
  }
 }

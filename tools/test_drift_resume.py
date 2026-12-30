@@ -51,7 +51,7 @@ class Map(DriftPage):
         except PlaywrightTimeout:   # the test's own browser lost the opening (GitHub, Dec 29): once more, and only once
             print("NOTE an opening was lost, opened once more", flush=True)
             await self.page.reload(wait_until="domcontentloaded")
-        await self.page.locator("body[data-ready='1']").wait_for(state="attached")
+        await self.page.locator("body[data-ready='1']").wait_for(state="attached", timeout=30000)
         assert await self.page.evaluate("!!sfcT.drift.api()")
         if card:
             await self.press("#driftBack")
@@ -199,7 +199,7 @@ async def second_tab(a):
     await p.route("**/*", b.route)
     await p.add_init_script(GPS)
     await p.goto(a.base + "index.html#map", wait_until="domcontentloaded")
-    await p.locator("body[data-ready='1']").wait_for(state="attached")
+    await p.locator("body[data-ready='1']").wait_for(state="attached", timeout=30000)
     return b
 
 

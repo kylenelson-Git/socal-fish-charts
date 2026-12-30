@@ -398,10 +398,23 @@ async def undo_outlives_an_update(app):
     await app.press("#toast .undo")
     state = await app.state()
     check(state["mode"] == "live" and state["fixes"] == before["fixes"], state)
-    # Then the notice comes, and the running drift isn't reloaded.
+    # The running drift isn't reloaded either (0.37.4: the update waits for Undo, then for the drift, without a notice).
     await app.tick(2)
-    check("App updated" in await app.words("#toast") and len(app.documents) == documents,
-          await app.words("#toast"))
+    await app.tick(8)
+    state = await app.state()
+    check(state["mode"] == "live" and state["watches"] == 1 and len(app.documents) == documents,
+          f"Reloaded in the middle of a drift ({documents} -> {len(app.documents)} requests): {state}")
+    # Once the drift is over and nothing can be undone, the new version loads.
+    await app.press("[data-dp=end]")
+    if await app.words("#toast .undo") == "Undo":
+        await app.tick(1)
+        check(len(app.documents) == documents, "Reloaded while the ended drift could be brought back")
+    for _ in range(40):
+        if len(app.documents) > documents:
+            break
+        await app.tick(1)
+        await app.page.wait_for_timeout(50)
+    check(len(app.documents) == documents + 1, f"The update never loaded ({documents} -> {len(app.documents)} requests)")
 
 
 async def lost_gps(app, point, knots, prior_warning):

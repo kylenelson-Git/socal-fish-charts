@@ -120,6 +120,9 @@ out["stats"] = {"buoyEnd": rep["best"]["buoyEnd"], "fromSharp": rep["best"]["fro
 order = ["bbox", "res", "nx", "ny", "range", "edge", "coolest", "warmest", "bands", "weekChange", "stats", "days", "sdays", "buoys", "land", "rings", "sea",
          "temp", "std", "fused", "fused15", "grad", "cnt", "cntS", "depth", "contFm", "contM", "iso", "isoFused", "brk", "steady", "steadyS",
          "cube", "isoDays", "brkDays", "scube", "isoSharp", "brkSharp", "cube16", "scube16"]
+if "seen" in dd:
+    order.append("seen")
+    out["seen"] = dd["seen"]
 if os.path.exists("b_chl.pkl"):
     ch = pickle.load(open("b_chl.pkl", "rb"))
     ch["ccube"] = [C8(np.where(~sea, np.nan, M)) for M in ch["ccube"]]

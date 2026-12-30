@@ -1,5 +1,7 @@
 # Saltwater Dashboard (beta)
 
+**Copyright (c) 2026 Kyle Nelson. All rights reserved.** The code and design belong to Kyle Nelson, and nobody may copy or reuse them without written permission. Libraries, fonts and data by others keep their own licenses: see [LICENSE](LICENSE) and [web/licenses.html](web/licenses.html).
+
 *Formerly SCB · SoCal Bight (renamed in v0.27.0, Dec 11, 2026) and before that SoCal Fish Charts (renamed in v0.9.7). The repo, the links, and the storage and backup IDs inside the app keep the old name, so nothing anyone saved is lost. Phones show the short mark SD in the top bar. saltwaterdashboard.com is for the new build (the `scb` repo); this app stays at its current address.*
 
 A phone-first fishing chart for Southern California and Baja: the buoy-tuned chart runs from Point Conception and the Santa Barbara Channel (v0.18: Santa Monica Bay, the northern Channel Islands and out past San Miguel and San Nicolas) south past the Coronado Islands and Ensenada to Isla San Martín, out to Tanner and Cortes Banks; from there to Cabo and the Sea of Cortez, see Baja below.

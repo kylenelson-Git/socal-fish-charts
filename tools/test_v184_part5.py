@@ -84,7 +84,7 @@ async def main():
             if alerts_ok:
                 async def clear_alerts(route):
                     await route.fulfill(status=200, content_type='application/geo+json',
-                                        headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({'features': []}))
+                                        headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({'type': 'FeatureCollection', 'updated': T0.isoformat(), 'features': []}))
                 routes.append(("https://api.weather.gov/alerts/active*", clear_alerts))
             pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000), hours)}, routes=routes)
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)

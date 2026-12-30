@@ -193,7 +193,12 @@ async def browser():
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []
             pg.on("pageerror", lambda e: pg.errs.append(str(e)))
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-            if block: await pg.route("**/data/pipes.json*", lambda r: r.fulfill(status=404, body=''))
+            if block:
+                # The Bottom layer can ask at startup, before the page signals ready.
+                async def missing_pipes(r):
+                    await patient.hear(pg)
+                    await r.fulfill(status=404, body='')
+                await pg.route("**/data/pipes.json*", missing_pipes)
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
             return pg
@@ -237,8 +242,9 @@ async def browser():
         check("Point Loma: named, and drawn once (no repeated pieces)", "Point Loma sewer pipe" in nb and len(nb) == len(set(range(len(nb)))) and await pg.evaluate("new Set(sfcT.pipeDrawn.map(d => d.i)).size === sfcT.pipeDrawn.length"), nb)
         check("no script errors", pg.errs == [], pg.errs)
         pg2 = await page(block=True)
-        await go(pg2, "gray", 33.447, -117.689, 14); await pg2.wait_for_timeout(800)
-        t2 = await pg2.evaluate("(() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.textContent; })()")
+        await go(pg2, "gray", 33.447, -117.689, 14)
+        # Count only a notice that stayed visible long enough to read, even if it has since expired.
+        t2 = await patient.heard(pg2, "pipe", own=20000)
         check("a pipe file that won't load, on the Bottom view: no lines and a notice", await pg2.evaluate("sfcT.pipeDrawn.length") == 0 and "pipe" in t2, t2)
         await pg2.evaluate("document.querySelector('#lStruct').click()"); await pg2.wait_for_timeout(1500)
         check("and the wrecks and rocks still load", await pg2.evaluate("!!(sfcT.STRUCT && sfcT.STRUCT.items.length)"))

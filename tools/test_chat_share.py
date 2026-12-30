@@ -344,8 +344,14 @@ async def part_e(b):
     check("e_a_friends_check_screen", "To Deckhand" in t and "Just the two of you" in t and "Send 1 spot to Deckhand" in t and "joins this group" not in t, t); await a.click("#shSend"); await gone_out(a)
     await chat(c); await got(c); r = (await c.evaluate(CARDS))[-1]; check("e_the_friend_gets_it", posts(g) == 1 and r["p"] == "Shared 1 spot" and len(r["rows"]) == 1, r)
     # the friendship ends while one counts down
-    await picker(a); await tick(a, "Test spot 2"); await to_check(a); await a.click("#shSend"); await a.wait_for_timeout(300)
-    await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200); await c.click("#frRemove"); await c.wait_for_timeout(1200); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
+    # The 10 seconds run on the real clock too: everything slow comes before them, and the server has the end before they're over.
+    over = lambda: any(m == "DELETE" and u == f"/v1/crews/{g}/members/me" for m, u in DEV.calls)
+    await picker(a); await tick(a, "Test spot 2"); await to_check(a); await c.click("#chBack"); await c.click("#frRemove"); await c.wait_for_timeout(200)
+    await a.click("#shSend"); await a.wait_for_timeout(300); await c.click("#frRemove")
+    for _ in range(80):
+        if over(): break
+        await c.wait_for_timeout(100)
+    check("e_the_server_has_the_end", over()); await c.wait_for_timeout(300); await ff(a, 13000); await a.wait_for_timeout(1200); await chat(a)
     t = await text(a, "#chShare"); check("e_and_its_said", "Not sent: your 1 spot." in t, t)
     check("e_once_its_over_nothing_goes_and_there_is_no_plus", posts(g) == 1 and not await a.evaluate("!!document.querySelector('#chPlus')"), [posts(g), await text(a)])
     check("e_no_errors", not a.errs and not c.errs, [a.errs, c.errs]); await bye(a); await bye(c)
@@ -389,7 +395,7 @@ async def part_f(b):
     check("f_no_reserve_map_is_said_and_the_rest_wait_for_a_tap", "aren’t checked against the no-fishing areas" in r["fine"] and len(r["rows"]) == 6 and mo == "Show 5 more", [r, mo])
     await z.click("#chList li:last-child [data-shmore]"); await z.wait_for_timeout(200); await got(z); r = (await z.evaluate(CARDS))[-1]; check("f_opened_it_stays_open", len(r["rows"]) == 11 and "Mexican waters" in r["rows"][9], r)
     await z.click("#chList li:last-child [data-shmap]"); await z.wait_for_timeout(600); m1 = await z.evaluate("[document.querySelector('#siTitle').textContent, document.querySelector('#siAdd').hidden, document.querySelector('#siList').textContent]"); hold["on"] = False
-    check("f_someone_called_you_isnt_you", m1[0] == "11 places from you" and not m1[1], m1); check("f_the_map_card_says_it_isnt_checked", "aren’t checked against the no-fishing areas" in m1[2] and "…and 3 more (1 in a protected area or Mexican waters)" in m1[2], m1)
+    check("f_someone_called_you_isnt_you", m1[0] == "11 places from you" and not m1[1], m1); check("f_the_map_card_says_it_isnt_checked", "these spots aren’t checked against the reserves" in m1[2] and "…and 3 more (1 in a protected area or Mexican waters)" in m1[2], m1)
     await z.evaluate("document.querySelector('#siNo').click()"); await chat(z); await z.click("#chList li:last-child [data-shmap]"); await patient.until(z, "/inside Laguna/.test(document.querySelector('#siList').textContent)"); m2 = await z.evaluate("document.querySelector('#siList').textContent"); check("f_and_is_drawn_again_once_it_is", "aren’t checked" not in m2 and "…and 3 more (2 in a protected area or Mexican waters)" in m2, m2)
     check("f_no_errors_there", not you.errs and not z.errs, [you.errs, z.errs]); await bye(you); await bye(z)
     # two groups with one name; and the module broken: the chat as before

@@ -1,0 +1,19 @@
+Saltwater Dashboard
+Copyright (c) 2026 Kyle Nelson. All rights reserved.
+
+The code and design in this repository belong to Kyle Nelson. The code can be
+read here, but that gives nobody permission to use it. Nobody may copy, change,
+publish, distribute, sell or reuse any part of it without Kyle Nelson's written
+permission.
+
+What isn't Kyle Nelson's
+------------------------
+This notice does not cover work by others that is included or used here. Each
+keeps its own license or terms:
+
+- Software libraries and icons, with their license texts in web/vendor/
+- Fonts, with their license texts in web/fonts/
+- Ocean, weather, chart, survey and other data, from the sources credited in
+  web/licenses.html and README.md
+
+web/licenses.html lists the licenses and credits.

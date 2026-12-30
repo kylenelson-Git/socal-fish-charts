@@ -170,6 +170,14 @@ body.tray-open #legend:not(.mini) { padding: 1px 9px 4px; overflow: hidden; } bo
 #readout .rdsub span { white-space: nowrap; } #readout .rdsub span + span:not(:empty)::before { content: " · "; white-space: normal; }
 #readout.brief .pos { flex-wrap: wrap; gap: 0 9px; padding-right: 40px; }
 #readout.brief .pos .x { position: absolute; right: -8px; top: 0; }
+#rdHere, #rdEntries button { display: flex; align-items: center; width: 100%; min-height: 44px; gap: 8px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); padding: 0; text-align: left; font: inherit; font-size: 16px; cursor: pointer; }
+#rdHere { border-top: 1px solid var(--line); font-weight: 700; margin: 6px 0 9px; }
+#rdHere .ic { width: 22px; height: 22px; }
+#rdHere::after { content: ""; margin: 0 6px 0 auto; border: solid currentColor; border-width: 0 2px 2px 0; width: 8px; height: 8px; transform: rotate(-45deg); }
+#rdHere[aria-expanded=true]::after { transform: rotate(45deg); }
+#rdEntries { margin: -9px 0 9px; max-height: 176px; overflow-y: auto; }
+#rdEntries button { flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 6px 0; overflow-wrap: anywhere; }
+#rdEntries small { color: var(--sub); }
 #rdNums .nm { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin-top: 5px; font-size: 13px; color: var(--sub); line-height: 1.25; }
 #rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; } #rdNums .nm b.cloud { font-size: 16px; line-height: 25px; } #rdNums .nm i { font-style: normal; }
 #rdWhen { font-size: 12.5px; color: var(--sub); line-height: 1.3; margin: 2px 0 8px; }
@@ -370,6 +378,8 @@ body.navigating #topLeft { z-index: 965; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .alertbox .al .fine { color: #ffd6dc; } } :where(html.night) .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .alertbox .al .fine { color: #ffd6dc; }
 #tools button.catchbtn { background: #ff7a1a; color: #fff; }
 #tools button.catchbtn svg { fill: #fff; stroke: none; }
+.catchBadge { display: grid; place-items: center; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 4px #0005; background: #ff8b34; color: #151515; }
+.catchBadge .ic { width: 17px; height: 17px; }
 .ck { width: 28px; height: 28px; border-radius: 14px; background: #fff; border: 2px solid #ff7a1a; display: grid; place-items: center; font-size: 15px; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
 .lbl2 { font-size: 13px; font-weight: 600; color: var(--sub); margin: 12px 0 6px; }
 .txt { width: 100%; min-height: 42px; font: inherit; font-size: 16px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); }
@@ -487,6 +497,11 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .cvd .w2, .cvd .wxm .w2, .cvd #legend .lg.cur b.w2 { color: #b52d7d; } .cvd .w3, .cvd .wxm .w3, .cvd #legend .lg.cur b.w3 { color: #5b1fa6; }
 @media (prefers-color-scheme: dark) { .cvd:where(:not(.day):not(.sun)) .w0 { color: #f4d03f; } .cvd:where(:not(.day):not(.sun)) .w1 { color: #fca636; } .cvd:where(:not(.day):not(.sun)) .w2 { color: #f27bb5; } .cvd:where(:not(.day):not(.sun)) .w3 { color: #b48cff; } } .cvd:where(.night) .w0 { color: #f4d03f; } .cvd:where(.night) .w1 { color: #fca636; } .cvd:where(.night) .w2 { color: #f27bb5; } .cvd:where(.night) .w3 { color: #b48cff; }
 .cvd #hud .w0 { color: #f4d03f; } .cvd #hud .w1 { color: #fca636; } .cvd #hud .w2 { color: #f27bb5; } .cvd #hud .w3 { color: #b48cff; }
+/* a wind marker's inks on the looks' own boxes (home.css): a step darker on cream, the crosshair's light ones on Night's dark box */
+html[data-sd="day"] .wxm .w2 { color: #b0480c; } html[data-sd="day"].cvd .wxm .w1 { color: #b04a00; } html[data-sd="day"].cvd .wxm .w2 { color: #b52d7d; }
+html[data-sd="night"] .wxm .w0 { color: #3fd39a; } html[data-sd="night"] .wxm .w1 { color: #f2c94c; } html[data-sd="night"] .wxm .w2 { color: #ff9a4d; } html[data-sd="night"] .wxm .w3 { color: #ff6b81; }
+html[data-sd="night"].cvd .wxm .w0 { color: #f4d03f; } html[data-sd="night"].cvd .wxm .w1 { color: #fca636; } html[data-sd="night"].cvd .wxm .w2 { color: #f27bb5; } html[data-sd="night"].cvd .wxm .w3 { color: #b48cff; }
+html[data-sd="night"] .wxm i { color: #7db5ff; }
 
 /* v0.4 spots */
 #tools button.spotbtn { background: #1d6fe0; color: #fff; }
@@ -725,7 +740,19 @@ body.navigating.routing :is(#optPanel, #mqP) { --bar: calc(var(--rbh, 130px) + 1
 #planBoat > summary { font-size: 16px; } #planBoatNow span { white-space: nowrap; }
 #planForm div.planpick > label:first-child { flex: 1 1 9em; min-width: 0; }
 .planskip li { margin: 8px 0; } .planskip b { font-weight: 700; }
-#spotList .spot-off .t { opacity: .75; } #spotList .spot-off small b { font-weight: 700; }
+/* Plan's Spots (Dec 23): the row is one big button that shows the spot on the map, Go to stands beside it */
+#spotList li { align-items: stretch; padding: 0; }
+#spotList .sprow { flex: 1 1 0; min-width: 0; min-height: 64px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 0 10px; padding: 11px 2px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+#spotList .spa { min-width: 0; } #spotList .spa > *, #spotList .spnote { display: block; overflow-wrap: break-word; }
+#spotList .spn { font-weight: 700; font-size: 20px; line-height: 1.15; margin-bottom: 2px; }
+#spotList .spl { font-size: 15px; line-height: 1.35; }
+#spotList .spnote { grid-column: 1 / -1; margin-top: 3px; color: var(--sub); }
+#spotList .v { font-size: 24px; font-weight: 700; }
+#spotList .spgo { flex: none; align-self: center; width: 64px; min-height: 60px; padding: 0; display: grid; place-items: center; align-content: center; gap: 2px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--navy); color: #fff; cursor: pointer; }
+#spotList .spgo .ic { font-size: 22px; } #spotList .spgo span { font-size: 13.5px; font-weight: 700; line-height: 1.1; }
+#spotList .sprow::after, #spotList .spgo::after { content: none; }
+#spotList .spot-off .spn, #spotList .spot-off .v { color: var(--sub); font-weight: 600; } #spotList .spot-off .sprow { border-left: 3px dashed var(--line); padding-left: 10px; } #spotList .spot-off .v { margin-right: 74px; }
+@media (max-width: 340px) { #spotList .spn { font-size: 18px; } #spotList .v { font-size: 20px; } #spotList .spgo { width: 58px; } #spotList .spot-off .v { margin-right: 68px; } #spotList .sprow { gap: 0 6px; } }
 .area-off { font-size: 16px; }
 .mk-off { filter: grayscale(1); opacity: .7; }
 .drift-why { margin: 5px 0; line-height: 1.4; }
@@ -906,6 +933,14 @@ a { color: #1d6fe0; }
 #plotBox .btn small { font-size: 11.5px; font-weight: 500; opacity: .85; } #plotBox .btn:disabled { opacity: .45; }
 /* Ready for the boat */
 .boathead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#hcb-offline #boatBox .boathead h2 { display: none; }
+#hch-offline[aria-expanded="true"] .boat-outside { display: none; }
+#boatGo { margin-left: auto; }
+#boatOutside { margin: 6px 0 9px; padding: 14px 10px 14px 12px; border-left: 3px solid var(--orange, #ac4c23); border-radius: 0 8px 8px 0; background: var(--chip); color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.3; }
+html[data-sd="day"] #boatOutside { background: #fae8d5; color: #6d2c10; border-color: #ac4c23; }
+#boatOutside .wholerow { margin: 12px 0 0; }
+#boatBox .wholerow { flex-wrap: wrap; }
+#wholeGo { min-height: 44px; max-width: 100%; white-space: normal; }
 .boathead h2 { margin: 0; } .boathead .btn { flex: none; min-height: 40px; padding: 0 14px; }
 .boatlist { list-style: none; margin: 8px 0 4px; padding: 0; font-size: 14px; line-height: 1.35; }
 .boatlist li { padding: 2px 0; } .boatlist li.no { color: var(--sub); }
@@ -1035,7 +1070,7 @@ a { color: #1d6fe0; }
    surroundings wash out subtle light colors; plotters do the same with a darker "bright sun" palette). Night: dark panels and
    the map dimmed; "Red at night" turns the whole screen red, the color that spoils night vision least. */
 :root.sun { --ink: #000; --sub: #17222e; --line: #8396aa; --panel: #fff; --chip: #dfe7f0; }
-.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; } .sun #navbar small { color: #dce6f2; }   /* the Go To panel is dark in every look */
+.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; } .sun :is(#navbar, #hud) small { color: #dce6f2; }   /* the Go To panel and the crosshair's reading are dark in every look */
 /* (Kyle, 10:04 PM Dec 13, "1. Yes": Bright sun and Night keep the map's real colors, like Night vision; v0.35.0's Bright sun filter, contrast(1.14) saturate(1.3), is gone) */
 .sun #legend, .sun #readout, .sun #wxBar { box-shadow: 0 0 0 1.5px #000, 0 2px 10px rgba(0,0,0,.35); }
 #nightDim { position: absolute; inset: 0; z-index: 1000; pointer-events: none; background: #000; opacity: 0; transition: opacity .5s; }
@@ -1486,3 +1521,77 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* ... and five, with 3-D between them where it has room (b3dFit) */
 #readout.brief .row.snug:has(#goIt) { gap: 5px; flex-wrap: wrap; } #readout.brief .row.snug:has(#goIt) .btn { flex: 1 1 auto; padding: 0 5px; } #readout.brief .row.snug:has(#goIt) #goIt .ic { display: none; }   /* larger text */
 #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) { gap: 6px; } #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) .btn { flex: 1 1 auto; padding: 0 5px; } @media (max-width: 419px) { #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) #goIt .ic { display: none; } }
+
+#wbShelf.withDays { grid-template-columns: minmax(0, 1fr); max-height: 34vh; max-height: 34dvh; overflow-y: auto; }
+#wbShelf .dayHeading, #wbShelf .dayChoices, #wbShelf .dayRow { display: flex; align-items: center; gap: 6px; }
+#wbShelf .dayHeading { flex-wrap: wrap; justify-content: space-between; font-size: 12px; }
+#wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
+#wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
+#wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
+@media (max-width: 359px) {   /* Back to today and Play share the line */
+  #wbShelf .dayHeading.withBack > :is(h6,span) { display: none; }
+}
+@media (max-width: 359px) and (min-height: 540px) { #wbShelf.withDays:has(.backToday) { gap: 3px; max-height: 39vh; max-height: 39dvh; } }   /* (a day's or a pass's own buttons whole) */
+@media (max-height: 360px) { #wbShelf.withDays .dayRow { order: -1; } #lowLeft:has(#wbShelf.withDays:not([hidden])) :is(#difDays, #scaleNm) { display: none; } }   /* the shortest screens: the days first, the rest a scroll away */
+#wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
+#wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }
+#wbShelf .dayChoices { flex-wrap: wrap; }
+#wbShelf .dayChoices button { padding-inline: 10px; }
+#wbShelf.withDays h6 { grid-row: auto; }
+#wbShelf.withDays :is(h6, button, small) { line-height: 1.4; }
+#wbShelf.withDays button { row-gap: .08em; }
+#wbShelf .dayChoices { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+#wbShelf .dayChoices p { flex: 1; min-width: 86px; }
+
+/* The optional temperature scale opens below the key, clear of the top warning. */
+#tempColors:not([hidden]), #tempWarning:not([hidden]) { display: grid; gap: 6px; padding: 8px; box-sizing: border-box; font-size: 14px; line-height: 1.25; color: var(--ink); background: var(--panel); }
+#tempColors { position: fixed; z-index: 970; border-radius: 10px; border: 1.5px solid var(--ink); overflow: auto; }
+#tempColors :is(.colorsHead,.colorsMode,.colorLimits,.colorStep), #tempWarning:not([hidden]) { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+#tempColors button, #tempWarning button { min-width: 44px; min-height: 44px; flex: none; padding: 0 4px; border: 1.5px solid var(--ink); border-radius: 8px; font: inherit; font-weight: 700; color: var(--ink); background: var(--panel); }
+#tempColors button[aria-pressed=true] { background: #d89a35; color: #0b1218; }
+#tempColors button:disabled { opacity: .55; }
+#tempColors .colorsMode button, #tempColors .colorLimits > div { flex: 1; }
+#tempColors .colorStep { gap: 2px; margin-top: 4px; font-size: 13px; }
+#tempColors output { font-weight: 700; font-variant-numeric: tabular-nums; }
+#tempWarning:not([hidden]) { position: relative; z-index: 2; pointer-events: auto; border-top: 1px solid var(--ink); font-size: 13px; border-radius: 0 0 9px 9px; }
+#views #legend:has(+ #tempWarning:not([hidden])).mini::after { height: 100%; }
+@media (max-width: 359px) {
+  #legend.customScale .keystrip u { display: none; }
+  #tempColors .colorStep { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #tempColors output { grid-column: 1/-1; grid-row: 1; text-align: center; }
+}
+
+#planOut .planshare.withPaper { display:grid; grid-template-columns:.85fr 1.5fr; gap:8px }
+#planOut .withPaper .btn { display:flex; align-items:center;justify-content:center; gap:5px; min-height:50px; width:100%;padding:3px 2px;font-size:16px;white-space:normal }
+#tripPaper { inset:0; width:100%; max-width:none; height:100%; max-height:none; margin:0; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background:#e9e6df; color:#141414; border:0; text-align:center; font:16px Arial,sans-serif; overflow:auto; overscroll-behavior:contain }
+#tripPaper header {display:grid;grid-template-columns:60px 1fr minmax(60px,max-content);align-items:center;min-height:64px;font-weight:700;background:#faf7ef;border-bottom:1px solid #aaa}
+#tripPaper header span {white-space:nowrap;padding-inline:4px}
+#tripPaper button {font:700 17px Arial;color:#141414}
+#tripPaper #paperClose {border:0;background:none;font-size:28px;min-height:50px}
+#tripPaper main {margin:22px auto 12px;width:min(95%,620px);box-shadow:0 3px 16px #0003}
+#tripPaper canvas {display:block;width:100%;height:auto}
+#tripPaper p {margin:16px 8px;font-size:14px}
+#tripPaper p+p {margin-top:27px}
+#tripPaper > button {display:block;margin:12px auto;width:min(90%,480px);min-height:50px;border:2px solid #14212b;border-radius:28px;background:#faf7ef}
+#tripPaper #paperShare {background:#14212b;color:white}
+@media print {
+  @page {size:letter portrait;margin:0}
+  body:has(#tripPaper[open]) > :not(#tripPaper), #tripPaper > :not(main), #tripPaper::backdrop {display:none!important}
+  body:has(#tripPaper[open]), #tripPaper[open], #tripPaper main, #tripPaper canvas {position:static!important;display:block!important;width:8.5in!important;height:11in!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;box-shadow:none!important;overflow:visible!important}
+}
+
+
+    #seaOpt:not([hidden]) {display:flex; gap:10px; align-items:center; margin:6px 0; color:var(--ink); font-size:13px;line-height:1.28}
+    #seaOpt button {flex:none;display:grid;place-content:center;padding:4px 8px;min-height:48px;font:inherit;font-weight:700;background:var(--panel);color:var(--ink);border:1.5px solid var(--ink);border-radius:8px}
+    #seaOpt button.on{color:#0b1218;background:#d89a35}
+    #seaOpt a { color: var(--sd-link, inherit); }
+    #seaNote:not([hidden]) {display:grid;position:fixed;z-index:450;pointer-events:none;left:8px;right:8px; background:var(--panel); color:var(--ink); border:1.5px solid var(--ink);border-radius:8px; padding:5px 7px; font-size:13px; line-height:1.25}
+    #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
+    @media (max-width: 359px) and (max-height: 600px) {
+      /* Keep enlarged source text clear of the eddy center on small phones. */
+      #seaNote:not([hidden]) { padding-block: 3px; line-height: 1.15; }
+    }
+
+.seaTurn { display:flex; gap:3px; align-items:center; justify-content:center; background:var(--panel);color:var(--ink);border:2px solid var(--ink);border-radius:9px;font-size:14px; }
+.seaTurn::before { content:"↻"; font-size:21px; font-weight:bold; }
+.seaTurn.low::before { content:"↺"; }

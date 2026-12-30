@@ -109,7 +109,7 @@ COMMITTED = sorted(f for f in os.listdir(os.path.join(ROOT, 'web', 'data')) if f
 live_site(GEN + ['now.json'])
 for n in COMMITTED:
     if n != 'app.json': shutil.copy2(os.path.join(ROOT, 'web', 'data', n), os.path.join(SITE, 'data', n))
-build = os.path.join(TMP, 'quick-build'); shutil.copytree(os.path.join(ROOT, 'web', 'data'), build)   # what a fresh checkout has
+build = os.path.join(TMP, 'quick-build'); shutil.copytree(os.path.join(ROOT, 'web', 'data'), build, ignore=shutil.ignore_patterns('temp-loop'))   # what a fresh checkout has (the saved days are never committed: their own step makes them in every build)
 code, log = run_carry('quick', build)
 fresh_now = json.load(open(os.path.join(FIX, 'now.json'))); fresh_now['built'] = '2026-12-11T20:20Z'
 json.dump(fresh_now, open(os.path.join(build, 'now.json'), 'w'), separators=(',', ':'))   # what now.py writes

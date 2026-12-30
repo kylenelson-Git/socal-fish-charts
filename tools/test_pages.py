@@ -17,7 +17,8 @@ T0 = FIX.timestamp(); MS = int(T0 * 1000)
 def iso(t): return time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(t))
 GALE = {"features": [{"properties": {"event": "Gale Warning", "onset": iso(T0 - 3600), "ends": iso(T0 + 86400), "headline": "test",
     "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ745"]}}}]}
-NONE = {"features": []}
+STAMPED = {"type": "FeatureCollection", "updated": FIX.isoformat()}   # the Weather Service dates every list, an empty one too
+NONE = {**STAMPED, "features": []}
 TIDES = {"predictions": [{"t": "2026-12-11 07:44", "v": "2.1", "type": "L"}, {"t": "2026-12-11 14:05", "v": "3.1", "type": "H"}, {"t": "2026-12-11 20:40", "v": "0.4", "type": "L"},
     {"t": "2026-12-12 03:02", "v": "4.2", "type": "H"}, {"t": "2026-12-12 08:31", "v": "2.0", "type": "L"}, {"t": "2026-12-12 14:50", "v": "3.4", "type": "H"}]}
 def b64u(n): return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
@@ -196,15 +197,15 @@ async def main():
         check("log_book_in_the_bar_opens_its_own_page_v034", s["sec"] == "log" and s["sheet"] == "closed" and not s["page"] and lg and s["bar"] and s["mark"] == ["log"], {"s": s, "hlog": lg})   # (tools/test_logbook.py tests the page)
         await tap(pg, '#hbar [data-bar=groups]', 600); s = await st(pg)
         check("groups_in_the_bar_opens_the_groups_page", s["sec"] == "groups" and await grp() and s["sheet"] == "closed" and s["bar"] and s["mark"] == ["groups"], s)
-        # the stamp opens Plan's page on Today; Spots is v0.29.1's panel, and closing it is the map
+        # the stamp opens Plan's page on Today; Spots is a page too (Kyle, Dec 23; tools/test_spots_page.py has the list itself, and the panel with its switch off)
         await tap(pg, '#hbar [data-bar=home]', 400); await tap(pg, '#mapTile', 400); await tap(pg, '#stamp', 700); s = await st(pg)
         check("the_stamp_opens_plans_page_on_today", s["page"] and s["tabs"] == ["today"] and s["hash"] == "#plan", s)
         await tap(pg, '#hpage [data-pt=spots]', 600); s = await st(pg)
-        check("spots_is_todays_panel_over_the_map", not s["page"] and s["panel"] == ["p-spots"] and s["sheet"] == "full" and s["sheetShown"] and s["sec"] == "plan" and not s["bar"], s)
-        await tap(pg, '.tabs [data-tab=today]', 600); s = await st(pg)
-        check("the_old_tabs_today_shows_the_page_again", s["page"] and s["sheet"] == "closed" and s["tabs"] == ["today"], s)
-        await tap(pg, '#hpage [data-pt=spots]', 500); await tap(pg, '#sheetClose', 600); s = await st(pg)
-        check("closing_spots_leaves_the_map_as_before", s["sec"] == "map" and not s["page"] and s["sheet"] == "closed", s)
+        check("spots_is_a_page_with_the_bar", s["page"] and s["panel"] == ["p-spots"] and s["tabs"] == ["spots"] and s["sheet"] == "closed" and not s["sheetShown"] and s["sec"] == "plan" and s["bar"] and s["mark"] == ["plan"], s)
+        await tap(pg, '#hpage [data-pt=today]', 600); s = await st(pg)
+        check("the_today_tab_shows_today_again", s["page"] and s["sheet"] == "closed" and s["tabs"] == ["today"], s)
+        await tap(pg, '#hpage [data-pt=spots]', 500); await tap(pg, '#hbar [data-bar=map]', 600); s = await st(pg)
+        check("the_bar_leaves_spots_for_the_map", s["sec"] == "map" and not s["page"] and s["sheet"] == "closed", s)
         # a share link while a page is up lands on the map, where its card shows
         await tap(pg, '#stamp', 600)
         link = "#spots=" + base64.urlsafe_b64encode(json.dumps({"s": [["Test reef", 32.70123, -117.30123, "pin", ""]]}).encode()).decode().rstrip("=")
@@ -355,6 +356,17 @@ async def main():
         await ctx.close()
 
         # ---- 8. the switches (the own-piece rule): each piece off is v0.29.1
+        ctx, pg, errs = await page(patch=[(r"(pages:\s*\{[^}]*?\bspots:\s*)" + ON, r"\1false")])
+        await tap(pg, '#tiles [data-go=plan]', 700)
+        await tap(pg, '#hpage [data-pt=spots]', 600); s = await st(pg)
+        check("spots_is_todays_panel_over_the_map", not s["page"] and s["panel"] == ["p-spots"] and s["sheet"] == "full" and s["sheetShown"] and s["sec"] == "plan" and not s["bar"], s)
+        await tap(pg, '.tabs [data-tab=today]', 600); s = await st(pg)
+        check("the_old_tabs_today_shows_the_page_again", s["page"] and s["sheet"] == "closed" and s["tabs"] == ["today"], s)
+        await tap(pg, '#hpage [data-pt=spots]', 500); await tap(pg, '#sheetClose', 600); s = await st(pg)
+        check("closing_spots_leaves_the_map_as_before", s["sec"] == "map" and not s["page"] and s["sheet"] == "closed", s)
+        check("no_page_errors_spots_off", not errs, errs)
+        await ctx.close()
+
         ctx, pg, errs = await page(patch=[FRAME_OFF])
         s = await st(pg); br = await pg.evaluate("[document.querySelector('#brandHome').getAttribute('aria-label'), !!document.querySelector('#hchat'), !!document.querySelector('#hbar')]")
         await tap(pg, '#tiles [data-go=plan]', 700); s2 = await st(pg)
@@ -521,7 +533,7 @@ async def main():
         await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_failed_refresh: a_failed_refresh_never_says_none", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked", w["sum"]) is not None, w)
         await ctx.close()
-        LATER = {"features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
+        LATER = {**STAMPED, "features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
         ctx, pg, errs = await page(state={"port": 3}, alerts=LATER)
         await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_later: an_advisory_starting_tomorrow_is_named_never_none", w["shown"] and "No marine warnings" not in w["sum"] and w["lab"].startswith("Small Craft Advisory from") and "Scheduled to end" in w["sum"] and "PT" in w["sum"], w)
