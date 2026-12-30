@@ -94,7 +94,7 @@ async def spot_updates(app, spots, rows):
     await pg.evaluate("document.querySelector('[data-refresh]').click()")
     fresh = await patient.until(pg, f"sfcT.D.built === '{chart['built']}'", 9000)
     await pg.wait_for_timeout(300)
-    check("11_a_newer_chart_gives_an_unchecked_spot_no_directions", "open13" in (await pg.locator("#rdName").inner_text()) and not await pg.locator("#readout #goIt,#readout #routeIt").count(), fresh)
+    check("11_a_newer_chart_gives_an_unchecked_spot_no_directions", fresh and "open13" in (await pg.locator("#rdName").inner_text()) and not await pg.locator("#readout #goIt,#readout #routeIt").count(), fresh)
     await pg.go_back()
     await pg.locator("#spotList").wait_for(state="visible")
     row = pg.locator("#spotList [data-spot=open13]")
@@ -111,7 +111,6 @@ async def spot_updates(app, spots, rows):
     await pg.locator("#spotList").wait_for(state="visible")
     now, now_top = await row.evaluate(AT), (await pg.evaluate(ST))["top"]
     check("11_back_keeps_the_picked_row_in_place_when_rows_above_change", abs(now + now_top - was - page_top) > 20 and abs(now - was) < 3 and await row.evaluate("e => e === document.activeElement"), [was, now, page_top, now_top])
-    await row.focus()
     R = await rows(pg)
     check("11_focus_stays_on_the_row_when_rules_arrive", await row.evaluate("e => e === document.activeElement"))
     check("11_rules_enable_only_the_open_spot", R["open13"]["go"] and not R["double"]["go"] and not R["shelf"]["go"], R["double"])
@@ -152,7 +151,103 @@ async def spot_updates(app, spots, rows):
     check("13_each_chart_says_its_own_day", "Dec 9" in (await pg.evaluate(ST))["note"] and "Dec 10" in after["south"]["text"] and "Dec 10" not in after["open13"]["text"], after["south"])
     check("13_blended_water_names_both_days", after["blend"]["temp"] == "70.0°" and all(d in after["blend"]["text"] for d in ("Dec 9", "Dec 10")), after["blend"])
     check("13_no_page_errors", not pg.errs, pg.errs)
+    baja_browser = pg.context.browser
     await pg.context.close()
+
+    # Without the northern chart, body[data-ready] never arrives. Wait for
+    # the southern row and its reserve check instead. No manual redraw.
+    async def baja_without_north(browser):
+        south = next(s for s in places if s["id"] == "south")
+        catalog = {"ports": ports, "spots": [south], "boundary": [[32, -117], [32, -120]]}
+        requested, release = asyncio.Event(), asyncio.Event()
+        errors, failed = [], set()
+
+        async def serve(route):
+            req = route.request
+            if req.method != "GET" or not req.url.startswith(BASE):
+                return await route.abort()
+            key = req.url[len(BASE):].split("?", 1)[0]
+            if key in ("data/app.json", "data/chart.json", "data/currents.json"):
+                failed.add(key)
+                return await route.fulfill(status=503, body="")
+            if key == "data/spots.json":
+                return await route.fulfill(json=catalog)
+            if key == "data/mpa.json":
+                return await route.fulfill(json={"areas": area})
+            if key == "data/baja.json":
+                requested.set()
+                await release.wait()
+                return await route.fulfill(json=baja)
+            if key == "index.html" or (key != "sw.js" and not key.startswith("data/")
+                                       and key.endswith((".js", ".css", ".woff2"))):
+                return await route.continue_()
+            await route.abort()
+
+        ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
+                                        has_touch=True, timezone_id="America/Los_Angeles", service_workers="block")
+        try:
+            await ctx.route("**/*", serve)
+            await ctx.add_init_script("""
+                localStorage.setItem('sfc.test', '1');
+                localStorage.setItem('sfc.state', JSON.stringify({port:0, screen:'day'}));
+                localStorage.setItem('sfc.ver', JSON.stringify('9.9.9'));
+                localStorage.setItem('sfc.tipsSeen', '1');
+                localStorage.setItem('sfc.portSet', '1');
+                sessionStorage.setItem('sfc.view', '[29.43,-118.34,9]');
+            """)
+            page = await ctx.new_page()
+            patient.limit(page, 4000)
+            page.on("pageerror", lambda e: errors.append(str(e)[:300]))
+            await page.clock.set_system_time(FIX)
+            await page.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=9000)
+            await page.locator("#spotList [data-nav=south]").wait_for(state="attached")
+            await page.tap("#tiles [data-go=plan]")
+            tab = page.locator("#hpage [data-pt=spots]")
+            row = page.locator("#hpage #p-spots #spotList [data-spot=south]")
+            await tab.tap()
+
+            async def snapshot():
+                await row.wait_for(state="visible")
+                return await row.evaluate("""el => {
+                    const c = sfcT.curAt(29.43, -118.34);
+                    const lines = [...el.querySelectorAll('.spl')].filter(n => n.checkVisibility())
+                        .map(n => n.innerText.trim()).filter(s => s.startsWith('Current '));
+                    return {north: !!sfcT.D || !!sfcT.C, grid: !!sfcT.BC, model: !!c?.baja && !!c.model,
+                            kn: c && (Math.hypot(c.u, c.v) * 1.94384).toFixed(1), lines};
+                }""")
+
+            try:
+                await asyncio.wait_for(requested.wait(), 3)
+            except asyncio.TimeoutError:
+                check("20_baja_requested_for_southern_view", False, [sorted(failed), errors])
+                return
+            before = await snapshot()
+            check("20_south_waits_without_northern_chart",
+                  "data/app.json" in failed and not before["north"]
+                  and not before["grid"] and not before["lines"], [before, sorted(failed)])
+            release.set()
+            arrived = await patient.until(page, "!!sfcT.BC", 3000)
+            opened = await snapshot()
+            check("20_baja_model_decoded_without_northern_chart",
+                  arrived and not opened["north"] and opened["model"] and opened["kn"] == "1.0", opened)
+            def shows_current(sample):
+                lines = sample["lines"]
+                return len(lines) == 1 and lines[0].endswith(" 1.0 kn (model)")
+
+            check("20_late_baja_current_on_open_row", shows_current(opened), opened)
+            await page.tap("#hpage [data-pt=today]")
+            await row.wait_for(state="hidden")
+            await tab.tap()
+            reopened = await snapshot()
+            check("20_baja_current_survives_reopening",
+                  reopened == opened and shows_current(reopened),
+                  [opened, reopened])
+            check("20_no_page_errors", not errors, errors)
+        finally:
+            release.set()
+            await ctx.close()
+
+    await baja_without_north(baja_browser)
 
     pg = await app(port=next(iter(PI)), down=("mpa.json",), routes={"spots": fixtures["spots"], "app": fixtures["app"]})
     s = await spots(pg)
@@ -171,7 +266,7 @@ async def spot_updates(app, spots, rows):
     late.set(); await p2.evaluate("document.querySelector('[data-refresh]').click()")
     came = await patient.until(p2, "!!sfcT.D", 15000)
     await p2.wait_for_timeout(500)
-    check("11_a_chart_that_comes_late_gives_an_unchecked_spot_no_directions", no_chart and "open13" in (await p2.locator("#rdName").inner_text()) and not await p2.locator("#readout #goIt,#readout #routeIt").count(), [no_chart, came, await p2.locator("#readout").inner_text()])
+    check("11_a_chart_that_comes_late_gives_an_unchecked_spot_no_directions", no_chart and came and "open13" in (await p2.locator("#rdName").inner_text()) and not await p2.locator("#readout #goIt,#readout #routeIt").count(), [no_chart, came, await p2.locator("#readout").inner_text()])
     await p2.context.close()
 
     # The map pin and list must agree before a reserve check is possible.
@@ -335,7 +430,13 @@ async def main():
         pg = await app(); s = await spots(pg)
         check("1_spots_opens_as_a_page_with_the_bar", s["page"] and s["bar"] and s["list"] and s["inPage"] and s["on"] == ["spots"] and s["sheet"] == "closed" and s["sec"] == "plan", s)
         await patient.until(pg, "document.querySelectorAll('#spotList .spnote').length > 5", 9000)   # the protected areas are in
-        R = await rows(pg); home = SP["ports"][PI["Long Beach"]]; far = {x["n"]: nm((home["lat"], home["lon"]), (x["lat"], x["lon"])) for x in SPOTS}
+        raw_rows = await pg.evaluate(ROWS)
+        row_ids = [r["id"] for r in raw_rows]
+        check("1_every_public_spot_id_once",
+              len(row_ids) == len(SPOTS) == len(set(row_ids)) and
+              set(row_ids) == {spot["id"] for spot in SPOTS}, row_ids)
+        R = {r["name"]: r for r in raw_rows}
+        home = SP["ports"][PI["Long Beach"]]; far = {x["n"]: nm((home["lat"], home["lon"]), (x["lat"], x["lon"])) for x in SPOTS}
         check("1_every_spot_once_nearest_first", list(R) == sorted(far, key=far.get), list(R)[:8])
         bad = [(n, r["text"]) for n, r in R.items() if f"{far[n]:.1f} nm" not in r["text"] or run(far[n], 20) not in r["text"]]
         check("2_distance_and_run_time_at_20_knots", R and not bad, bad[:4])
@@ -375,8 +476,17 @@ async def main():
         check("5_and_so_does_spots_opened_fresh", s["on"] == ["spots"] and s["top"] == 0, s)
 
         # ---- 6. Go to
-        await pg.tap("#spotList [data-nav]"); await pg.wait_for_timeout(900); s = await pg.evaluate(ST); to = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.navTo') || 'null')"); first = next(x for x in SPOTS if x["n"] == next(iter(R)))
-        check("6_go_to_starts_on_the_map", s["sec"] == "map" and not s["page"] and to and abs(to["lat"] - first["lat"]) < 1e-4 and await pg.evaluate("document.body.classList.contains('navigating')"), [s, to])
+        button = await pg.wait_for_selector("#spotList button[data-nav]", state="visible")
+        nav_id = await button.get_attribute("data-nav")
+        target = next((spot for spot in SPOTS if spot["id"] == nav_id), None)
+        await button.tap()
+        await pg.wait_for_timeout(900)
+        s = await pg.evaluate(ST)
+        to = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.navTo') || 'null')")
+        check("6_go_to_starts_on_the_map", s["sec"] == "map" and not s["page"] and to and
+              target is not None and abs(to["lat"] - target["lat"]) < 1e-4 and
+              abs(to["lon"] - target["lon"]) < 1e-4 and
+              await pg.evaluate("document.body.classList.contains('navigating')"), [s, to, nav_id, target])
         await pg.go_back(); await pg.wait_for_timeout(600); s = await pg.evaluate(ST); check("6_and_back_is_the_list", s["page"] and s["on"] == ["spots"], s)
 
         # ---- 7. the boat's speed and the harbor

@@ -11028,7 +11028,8 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     if (shelfOf === 'temps') shelfAgain();
     wbUI();
   } else syncLoopRegion();
-  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); renderSpots(); }
+  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
+  if (D || BC) renderSpots();   // Baja currents can arrive without a northern chart.
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
 }
@@ -11703,9 +11704,9 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   navTo = { lat, lon, name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}),
     ...(navFromOk(prior?.from) ? { from: prior.from, ...(prior.soft ? { soft: true } : {}) } : {}), ...(prior?.again || (open && !navFromOk(open.from)) ? { again: true } : {}) };
   store.set('navTo', navTo); navArrived = false;
-  const undo = again && !back && $('#navAsk').classList.contains('undo') ? askDo : null;
+  const keepUndo = again && !back && !!$('#navAsk.undo:not([hidden])');
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false);   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
-  navShow();
+  navShow(keepUndo);
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
@@ -11716,7 +11717,11 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
-  if (undo) navAsk(`Changed to ${navSay()}`, 'Undo', undo, 'OK', true);   // the same new place picked again: Undo still brings back the course before it
+  // Choosing the same place again must not restart Undo's guard or expiry.
+  if (keepUndo) {
+    $('#navAskQ').textContent = S.hide ? 'Destination changed' : 'Changed to ' + navSay();
+    $('#navAskNo').focus({ preventScroll: true });
+  }
   else if (was && !back && !again) navAsk(`Changed to ${navSay()}`, 'Undo', () => {   // a course under way was replaced: one tap has it back, with its own start line
     startNav([was.lat, was.lon], was.name, !!was.hid, true); if (was.from && !(was.soft && navTo.from)) { navTo.from = was.from; if (was.soft) navTo.soft = true; } if (was.again) navTo.again = true; if (was.from || was.again) { store.set('navTo', navTo); navHud(); } }, 'OK', true);
 }
@@ -11739,8 +11744,8 @@ function stopNav() {
 // Full map (Kyle, Dec 23: "totally hide that so I can see the whole map and use the map as normal"): the panel goes, the course line, the target and the boat stay.
 // The hidden panel belongs to this trip (navTo.hid), so it outlives closing the app, and End or a new Go to starts with the panel showing.
 const navHid = () => !!(navTo && navTo.hid);
-function navShow() {   // what shows: the panel, the one button that brings it back, or neither
-  const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
+function navShow(keepUndo = false) {   // what shows: the panel, the one button that brings it back, or neither
+  const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; if (!keepUndo) navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
   if (CFG.twentyDays && navTo && !hid) {
     stopDayLoop();
     dayPick++;
