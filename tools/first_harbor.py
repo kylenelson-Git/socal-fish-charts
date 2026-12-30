@@ -47,7 +47,7 @@ async def plan_first(ctx):
     sim.check("fresh empty feed gives no all-clear before a choice",
               "No marine warnings" not in text and not await p.evaluate("sfcT.home.portSet()"), text)
     await p.evaluate("net.partial=true; sfcT.wx.loadAlerts()")
-    await sim.until(p, "document.querySelector('#hpage [data-card=warn]').innerText.includes('couldn’t be checked')")
+    await sim.until(p, "document.querySelector('#hpage [data-card=warn]').innerText.includes('Warnings not checked')")
     text = await warn.inner_text()
     sim.check("incomplete regional list gives no all-clear",
               "Last complete check" in text and "No marine warnings" not in text, text)
@@ -150,7 +150,7 @@ async def old_check(ctx):
     await sim.until(p, "document.querySelector('#hpage [data-card=warn]')?.innerText.includes('Last complete check')")
     text = await p.locator(WARN).inner_text()
     sim.check("a 31-minute-old empty list is unverified before a harbor is chosen",
-              "couldn’t be checked" in text and "No marine warnings" not in text, text)
+              "Warnings not checked" in text and "No marine warnings" not in text, text)
 
 
 async def regional(ctx):

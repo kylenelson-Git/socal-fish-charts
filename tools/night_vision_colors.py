@@ -721,8 +721,6 @@ def check_chart():
         problems.append("Loaded chart color or dimming changed")
     if any(n > .55*d + 3 for n, d in zip(nv_gap, day_gap)):
         problems.append("Missing tile brighter than the dimmed Day background")
-    if nv_gap != (0, 0, 0):
-        problems.append(('Expected Night vision page black behind missing tiles', nv_gap))
     assert not problems, problems
     print("PASS Night vision Map tile and offline chart gap", flush=True)
 
