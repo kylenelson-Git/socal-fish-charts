@@ -182,6 +182,103 @@ def two_asks(browser):   # the page with two asks for the first chart out, and e
     return page, held, days
 
 
+def first_crossing(browser, width, height):
+    """A new archive can already have a crossing today and an older full chart."""
+    page = browser.new_page(viewport=dict(width=width, height=height), service_workers='block',
+                            timezone_id='America/Los_Angeles', is_mobile=True, has_touch=True)
+    page.set_default_timeout(6500)
+    page.clock.set_fixed_time(DAY)
+    page.emulate_media(reduced_motion="reduce")
+    page.route("**/*", serve)
+    app = chart()
+    app["days"] = ["2026-12-24"]
+    app["stats"]["blendDay"] = "2026-12-24"
+    page.route("**/data/app.json*", lambda r: r.fulfill(json=app))
+    page.add_init_script("""
+        Object.defineProperty(navigator, "onLine", {get: () => true});
+        for (const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:"9.9.9",
+          state:{mode:'temps',ov:'temp',cur:'off',port:0,screen:'SCREEN'}})) localStorage.setItem('sfc.'+k,JSON.stringify(v));
+    """.replace("SCREEN", "night" if width == 320 else "day"))
+    errors, files, requests = [], {}, []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    def put(day, obj):
+        raw = json.dumps(obj).encode()
+        name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+        files[name] = raw
+        return dict(day=day, file=name, bytes=len(raw))
+
+    today = "2026-12-25"
+    one = dict(day=today, t=today+'T19:00Z', grid=app['grid'], sat='NOAA-20', seen=42,
+               credit="Example", t16=packed("t16", 125))
+    crossing = dict(put(today, {"v":1, "pass":one}), t=one["t"], seen=42)
+    index = dict(v=1, region="main", passDays=[today], passes=[crossing])
+
+    def answer(route):
+        name = urlsplit(route.request.url).path.split('/')[-1]
+        requests.append(name)
+        if name == "index.json":
+            return route.fulfill(json=index)
+        route.fulfill(body=files[name], content_type="application/json")
+
+    page.route("**/data/temp-loop/**", answer)
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("colorsTrial.enable(); colorsTrial.set([62,68])")
+    assert not requests
+    card = page.locator('#wbShelf')
+    row = card.locator('.dayRow')
+    play = card.locator('.dayPlay')
+    for numbers in ([], [24], [23,24], [20,21,22,23,24], [20,21,23,24]):
+        missing = ["2026-12-22"] if len(numbers) == 4 else []
+        index.update(days=[], missing=missing)
+        for number in numbers:
+            day = f"2026-12-{number}"
+            frame = dict(v=1, region="main", day=day, grid=app['grid'], clear=number+40,
+                         temp=packed('t8', 70+number), brk=[], note='Example')
+            index["days"].append(put(day, frame))
+        requests.clear()
+        page.evaluate("historyTrial.reopen()")
+        assert requests == ['index.json'], requests
+        assert row.locator("button").count() == len(numbers) + 1
+        assert f"{len(numbers)} of 20 days kept" in card.inner_text()
+        assert play.count() == (len(numbers) >= 2)   # (nothing to play: no button)
+        assert "latest map from Dec 24" in card.inner_text(), card.inner_text()
+        assert card.evaluate("s => s.scrollWidth <= s.clientWidth + 1")
+        card.locator('[data-pass]').tap()
+        page.wait_for_function("() => historyTrial.readingDay().includes('11:00 AM')")
+        assert card.evaluate("""s => s.querySelector('.dayChoices').getBoundingClientRect().bottom
+            <= s.getBoundingClientRect().bottom"""), (width, numbers, card.inner_text())
+        title = card.locator(':scope > h6').inner_text()
+        assert title == "Today", title   # (the time stands on its own gold button, and on the label)
+        assert "11:00 AM" in page.locator("#tempsDay").inner_text()
+        card.locator('.backToday').tap()
+        assert page.evaluate("historyTrial.sample().day") is None
+        if missing:
+            assert 'Missing: Dec 22' in card.inner_text()
+            assert not row.locator('[data-day="2026-12-22"]').count()
+        if not numbers:
+            continue
+        row.locator('[data-day="2026-12-24"]').tap()
+        card.get_by_text("64% clear", exact=False).wait_for()
+        assert "Passes weren’t kept" in card.inner_text()
+        assert page.evaluate("colorsTrial.read().display") == [62,68]
+        card.locator('.backToday').tap()
+        if len(numbers) >= 2:
+            play.tap()
+            for number in numbers + [numbers[0]]:
+                page.wait_for_function("d => historyTrial.sample().day === d", arg=f"2026-12-{number}")
+                assert f"Dec {number}" in page.locator('#stamp').get_attribute("aria-label")
+                assert page.evaluate("colorsTrial.read().display") == [62,68]
+            play.tap()
+            card.locator('.backToday').tap()
+        assert page.evaluate("historyTrial.sample().temperature") == 65
+    assert not errors, errors
+    print('First crossing passed', width, height, flush=True)
+    page.close()
+
+
 def day_row(browser, width, height, night):
     """Open the optional row with an invented directory, then pick a map and come back."""
     page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
@@ -822,7 +919,7 @@ def partial_archive(browser, width, height):
     page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
     page.locator('body[data-ready="1"]').wait_for()
     page.evaluate("document.querySelector('#mapTile').click()")
-    page.evaluate("historyTrial.enableRow();historyTrial.shelf('temps')")
+    page.evaluate("historyTrial.shelf('temps')")
     card = page.locator("#wbShelf")
     row = card.locator(".dayRow")
     play = card.locator(".dayPlay")
@@ -869,6 +966,8 @@ def main():
         temperature_colors(browser, 390, 844)
         temperature_colors(browser, 320, 568)
         failures += first_days(browser, 390, 844) + first_days(browser, 320, 568)
+        first_crossing(browser, 390, 844)
+        first_crossing(browser, 320, 568)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
         partial_archive(browser, 390, 844)

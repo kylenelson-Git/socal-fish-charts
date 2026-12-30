@@ -1493,7 +1493,10 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
 #wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
 #wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
-@media (max-width: 359px) { #wbShelf .dayHeading.withBack h6 { display: none; } }   /* Back to today and Play share the line */
+@media (max-width: 359px) {   /* Back to today and Play share the line */
+  #wbShelf .dayHeading.withBack > :is(h6,span) { display: none; }
+}
+@media (max-width: 359px) and (min-height: 540px) { #wbShelf.withDays:has(.backToday) { gap: 3px; max-height: 39vh; max-height: 39dvh; } }   /* (a day's or a pass's own buttons whole) */
 @media (max-height: 360px) { #wbShelf.withDays .dayRow { order: -1; } #lowLeft:has(#wbShelf.withDays:not([hidden])) :is(#difDays, #scaleNm) { display: none; } }   /* the shortest screens: the days first, the rest a scroll away */
 #wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
 #wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }
