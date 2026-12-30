@@ -1600,6 +1600,9 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     #seaOpt a { color: var(--sd-link, inherit); }
     @media (max-width: 359px) { #seaOpt:not([hidden]) { gap:8px; font-size:12.5px } #seaOpt button { padding-inline:6px } }
     #seaNote:not([hidden]) {display:grid;position:fixed;z-index:450;pointer-events:none;left:8px;right:8px; background:var(--panel); color:var(--ink); border:1.5px solid var(--ink);border-radius:8px; padding:5px 7px; font-size:13px; line-height:1.25}
+    @media (max-width: 660px) and (min-height: 481px) {
+      body:has(#navBack:not([hidden])) #seaNote:not([hidden]) { right: calc(76px + var(--safe-r)); }
+    }
     #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
     @media (max-width: 359px) and (max-height: 600px) {
       /* Keep enlarged source text clear of the eddy center on small phones. */
