@@ -431,7 +431,7 @@ function chartTemp(a) {
 let BJ = null, BT = null, BC = null, bjP = null;
 // today's temperature anywhere: the chart's own map wherever it reaches, else the Baja map (south of it, and the Sea of Cortez to
 // its east), the two blended across a strip along the chart's south edge (30.30-30.45° N) so the colors run on with no seam.
-// History days stay the chart's own (Baja has today only).
+// Each history day stays on its own region’s grid.
 const SEAM = .15;
 function withBaja(f) {
   const both = (lat, lon) => {
@@ -2392,6 +2392,10 @@ const visibleSpots = () => SP.spots.filter(s => CFG.showPrivateSpots || !s.priva
 function computeRange() {
   if (!D) return;
   if (dayLoop) { range = dayLoop.range; return; }
+  if (dayIdx != null && HIST?.region === 'baja') {
+    range = HIST.days[dayIdx].range.slice();
+    return;
+  }
   const b = map.getBounds(), gE = G.lon0 + G.res * (G.nx - 1), bj = !!BT && dayIdx == null && (b.getSouth() < G.lat0 || b.getEast() > gE) && b.getSouth() < BT.top && b.getNorth() > BT.lat0 && b.getWest() < BT.east && b.getEast() > BT.lon0;   // Baja on screen
   const lo0 = bj ? Math.min(D.range[0], BT.range[0]) : D.range[0], hi0 = bj ? Math.max(D.range[1], BT.range[1]) : D.range[1];
   if (!S.stretch) { range = [Math.floor(lo0), Math.ceil(hi0)]; return; }
@@ -2932,7 +2936,7 @@ function rdOldNote(ll, t) {   // old data says so without a tap, and under More 
 }
 function rdWaterOf(ll, t) {   // the water's line under More: the number, its day and where it comes from
   if (rdSure) return t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
-  return `<span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span>${t != null ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
+  return `<span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span>${t != null ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx != null && HIST ? (HIST.region === 'baja' ? 'Baja satellite blend, no buoys here to check it' : `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)`) : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
 }
 function rdColorOf(ll) {   // the water color's line under More, with the day it was seen
   if (rdSure) return '<span class="mut">on land</span>'; const [c, near] = paintedAt(chlNow, 'chl', ll), age = c != null && chlAge ? chlAgeAt(ll) : -1; if (c == null) return 'cloud or no reading';
@@ -4670,7 +4674,7 @@ function curPickDay(iso) {   // iso: a day, or null for now; keeps the hour that
   curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
 }
 function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
-const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayIdx != null && HIST) return HIST.days[dayIdx].day; const t = tempsLook(); return t ? t.day : null; };
+const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayIdx != null && HIST) return HIST.days[dayIdx].day; if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : null; };
 const tagsOn = () => S.buoys && S.mode !== 'wind' && dayIdx == null;   // the buoys' tags are live readings: not on a past day
 function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => d.day < t.day).slice(-2) : []; }
 function curBack() {   // two days back; a day the temperatures moved the currents to takes the oldest one's place
@@ -4803,6 +4807,10 @@ function dayPicker(index, selected, latest, button) {
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
     latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
   const notes = [];
+  if (index?.region === 'baja') {
+    const age = daysSince(selected?.day || latest);
+    notes.push('Baja · ' + (age === 1 ? 'a day behind' : daysOld(age)) + '. No buoys here to check it.');
+  }
   if (selected && selected.clear != null) notes.push(selected.clear + '% clear, clouds filled with that day’s blend.');
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
@@ -4850,7 +4858,7 @@ function shelfUI() {
     }
   }
 }
-const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); const t = tempsLook(); return t ? t.day : laDay(new Date()); };
+const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : laDay(new Date()); };
 $('#wbShelf').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return; const of = shelfOf;
   if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
@@ -7979,7 +7987,7 @@ function paintStamp() {
   stSouth = southSaid(south);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (past ? `${HIST.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
   const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
@@ -10429,6 +10437,7 @@ function loadBaja(force = false) {
   return bjP;
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
+  syncLoopRegion();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
@@ -10443,6 +10452,7 @@ function mexNote() {
 }
 let tbBaja = false;
 map.on('moveend', () => { if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+  syncLoopRegion();
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
@@ -11282,32 +11292,44 @@ $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); opt
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
 const dayAsks = new Set();   // when each past days' file on its way was asked for
 function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
+const loopRegion = () => bajaView() ? 'baja' : 'main';
+let loopArea = 'main';
+function syncLoopRegion() {
+  if (!CFG.twentyDays || loopArea === loopRegion()) return;
+  stopDayLoop();
+  dayPick++;
+  loopArea = loopRegion();
+  if (dayIdx != null) setDay(null);
+  HIST = histP = null;
+  if (shelfOf === 'temps') shelfAgain();
+  wbUI();
+}
 const loopPath = region => 'data/temp-loop/' + region + '/';
 const loopDate = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) &&
   Number.isFinite(Date.parse(value)) && dayFrom(value, 0) === value;
 
-async function historyIndex() {
-  const response = await sea('history', { cache: 'no-cache' }, loopPath('main') + 'index.json');
+async function historyIndex(region) {
+  const response = await sea('history', { cache: 'no-cache' }, loopPath(region) + 'index.json');
   if (!response.ok) throw new Error('history index');
   const index = await response.json();
-  if (index.v !== 1 || index.region !== 'main' || !Array.isArray(index.days) || index.days.length > 20 ||
+  if (index.v !== 1 || index.region !== region || !Array.isArray(index.days) || index.days.length > 20 ||
       !Array.isArray(index.missing) || !index.missing.every(loopDate)) throw new Error('history index');
   const days = index.days.map((row, i) => {
     if (!loopDate(row.day) || (i && row.day <= index.days[i - 1].day) ||
         typeof row.file !== 'string' || !row.file.startsWith(row.day + '.') ||
         !/^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(row.file) ||
         !Number.isSafeInteger(row.bytes) || row.bytes < 1) throw new Error('history day');
-    return { day: row.day, file: row.file, bytes: row.bytes };
+    return { region, day: row.day, file: row.file, bytes: row.bytes };
   });
   // Look up immutable day names without reading any grids into memory.
   if (window.caches) await Promise.all(days.map(async row => {
-    try { row.saved = !!(await caches.match(loopPath('main') + row.file)); } catch { row.saved = false; }
+    try { row.saved = !!(await caches.match(loopPath(region) + row.file)); } catch { row.saved = false; }
   }));
-  return { days, missing: index.missing };
+  return { region, days, missing: index.missing };
 }
 
 async function historyFrame(row) {
-  const path = loopPath('main') + row.file;
+  const path = loopPath(row.region) + row.file;
   const response = await sea('history', {}, path, async () => {
     const cached = window.caches && await caches.match(path).catch(() => null);
     if (cached) return cached;
@@ -11321,20 +11343,26 @@ async function historyFrame(row) {
   const id = Array.from(new Uint8Array(sum, 0, 8), n => n.toString(16).padStart(2, '0')).join('');
   if (row.file !== row.day + '.' + id + '.json') throw new Error('daily map content');
   const frame = JSON.parse(new TextDecoder().decode(raw));
-  if (frame.v !== 1 || frame.region !== 'main' || frame.day !== row.day ||
-      !['lat0', 'lon0', 'res', 'nx', 'ny'].every(key => frame.grid?.[key] === G[key]) ||
-      !/^t(8|16):/.test(frame.temp) || !Array.isArray(frame.brk) ||
+  const south = row.region === 'baja', grid = south ? BT : G;
+  if (south && (!Array.isArray(frame.range) || frame.range.length !== 2 ||
+      !frame.range.every(Number.isFinite) || frame.range[0] > frame.range[1] ||
+      typeof frame.source !== 'string' || !frame.source)) throw new Error('Baja source');
+  if (frame.v !== 1 || frame.region !== row.region || frame.day !== row.day ||
+      !['lat0', 'lon0', 'res', 'nx', 'ny'].every(key => frame.grid?.[key] === grid[key]) ||
+      !(south ? /^t15:/ : /^t(8|16):/).test(frame.temp) || !Array.isArray(frame.brk) ||
       !(frame.clear === null || (Number.isFinite(frame.clear) && frame.clear >= 0 && frame.clear <= 100))) throw new Error('daily map grid');
   const values = unpack(frame.temp);
-  if (values.length !== G.nx * G.ny) throw new Error('daily map cells');
+  if (values.length !== grid.nx * grid.ny) throw new Error('daily map cells');
   if (window.caches) row.saved = !!(await caches.match(path).catch(() => null));
-  return { f: sampler(values, 100), brk: frame.brk, clear: frame.clear };
+  return { f: sampler(values, 100, -9000, south ? frame.grid : null), brk: frame.brk,
+    clear: frame.clear, range: frame.range, source: frame.source };
 }
 
 function loadHist() {   // (an answer that a newer chart has already replaced isn't used: whoever waits gets the newer one)
   if (histP) return histP;
   if (CFG.twentyDays) {
-    const pending = histP = dayFile(historyIndex().then(index => {
+    loopArea = loopRegion();
+    const pending = histP = dayFile(historyIndex(loopArea).then(index => {
       if (histP !== pending) return histP;
       HIST = index;
       return index;
@@ -11358,7 +11386,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
     if (build !== buildNo) return;
     if (CFG.twentyDays) {
       const row = h?.days[k];
-      const late = () => build !== buildNo || selection !== dayPick || (navTo && !navHid()) || !tempsOn() || S.ov !== 'temp';
+      const late = () => build !== buildNo || selection !== dayPick || h !== HIST || h?.region !== loopRegion() || (navTo && !navHid()) || !tempsOn() || S.ov !== 'temp';
       if (late() || !row) return false;
       if (!row.f) {
         try {
@@ -11404,7 +11432,10 @@ function dayUI() {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
-    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
+    if (HIST.region === 'baja') {
+      const age = daysSince(d.day);
+      $('#tbNote').textContent = `Baja · ${d.source} for ${lab(d.day)}, ${age === 1 ? 'a day behind' : daysOld(age)}. No buoys here to check it.`;
+    } else $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
     const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)

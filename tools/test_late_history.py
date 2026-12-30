@@ -59,6 +59,9 @@ def serve(route):
           arrive: j => chartNew({j, saved: false}),
           holding: () => dayOpen(),
           readingDay: () => tapDay({lat:33, lng:-118}),
+          south: b => { setBaja(b); map.setView([27,-114],9,{animate:false}); },
+          north: () => { map.setView([33,-118],9,{animate:false}); },
+          baja: () => [temp(27,-114),tapDay({lat:27,lng:-114}),D.brk.length],
           reopen: () => { shelf(null); daysDrop(); return shelf('temps'); },
           loadHist, loadPast, refreshData, pickDay, curPickDay, setDay, dayUI, shelf,
           sample: () => ({
@@ -338,6 +341,56 @@ def day_row(browser, width, height, night):
     page.evaluate("historyTrial.reopen()")
     assert "0 of 20" not in page.locator("#wbShelf").inner_text()
     assert "aren’t available" in page.locator("#wbShelf").inner_text()
+    if not night:
+        page.clock.set_fixed_time(DAY)
+        # The southern grid is different. Neither switching regions nor a fresh
+        # visit should ask for the other region's files in the background.
+        page.evaluate("historyTrial.shelf(null)")
+        index.update(region="main", days=days, missing=["2026-12-21"])
+        grid = dict(lat0=26, lon0=-115, res=.5, nx=5, ny=5)
+        today = dict(**grid, temp=packed('t15', 120), day='2026-12-24', brk=[], range=[60,78], src='MUR')
+        southern = []
+        for n in (22, 23, 24):
+            day = f"2026-12-{n}"
+            raw = json.dumps(dict(v=1, region='baja', grid=grid, day=day, temp=packed('t15', n*5),
+                                  clear=None, brk=[[[-114.2,27],[-114,27.1]]],
+                                  range=[61,77], source="MUR")).encode()
+            name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+            southern.append(dict(day=day, file=name, bytes=len(raw)))
+            files[name] = raw
+        asked = []
+
+        def baja(route):
+            name = urlsplit(route.request.url).path.split('/')[-1]
+            asked.append(name)
+            if name == 'index.json':
+                return route.fulfill(json=dict(v=1, region='baja', days=southern, missing=[]))
+            return route.fulfill(body=files[name], content_type='application/json')
+
+        page.route("**/temp-loop/baja/**", baja)
+        page.evaluate("b => historyTrial.south(b)", dict(v=1, t=today))
+        assert not asked
+        page.evaluate("historyTrial.shelf('temps')")
+        assert asked == ['index.json'], asked
+        assert 'a day behind' in page.locator('#wbShelf').inner_text()
+        assert 'Dec 24' in page.locator('#tempsDay').inner_text()
+        page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
+        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23', 1]
+        assert 'Baja' in page.locator('#stamp').inner_text()
+        assert 'buoys' in page.locator('#wbShelf').inner_text()
+        assert page.evaluate('historyTrial.scale()') == [61,77]
+        page.locator('.backToday').click()
+        play.click()
+        for day in ('2026-12-22','2026-12-23'):
+            page.wait_for_function("d=>historyTrial.sample().day === d",arg=day,timeout=5000)
+            assert 'Baja' in page.locator('#stamp').inner_text()
+        before = len(asked)
+        page.evaluate("historyTrial.north()")
+        page.locator('.dayRow [data-day="2026-12-05"]').wait_for(timeout=4000)
+        assert page.evaluate("historyTrial.sample().day") is None
+        assert page.evaluate("historyTrial.sample().temperature") == 66
+        assert len(asked) == before
+        assert "Play" in play.inner_text()
     print("Day row passed", width, height, "night" if night else "day")
     page.close()
 
