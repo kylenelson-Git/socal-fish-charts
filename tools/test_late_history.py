@@ -408,6 +408,8 @@ def temperature_colors(browser, width, height):
     page.evaluate("colorsTrial.set([62,64.5])")
     draws = page.evaluate("colorsTrial.dropPreset()")
     assert original == kept == [64.25,66.25] and draws > 0, (original, kept, draws)
+    page.evaluate("colorsTrial.set(colorsTrial.read().auto.slice())")
+    assert page.evaluate("colorsTrial.dropPreset()") > 0, 'preset exit with equal Auto limits must repaint'
     panel.get_by_role('button', name='Auto').click()
     reference = page.evaluate("colorsTrial.read()")
     assert reference["auto"] == reference["display"]
