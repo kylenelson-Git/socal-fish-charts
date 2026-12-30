@@ -689,11 +689,21 @@ async def main():
         check("the_whole_credits_line_opens_the_full_list", line[0] >= 44 and line[2] and line[3], line)   # a thin line on purpose (Dec 22): its words, all of it, and the strip above "All credits" answer a tap
         await pg.click("#btnLayers"); await pg.wait_for_timeout(400); small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(1200)
-        for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#sheetClose"])):
+        for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#hbar [data-bar=map]"])):
             t = await pg.query_selector(f"#hpage [data-pt={tb}]")
             if t: await t.click(); await pg.wait_for_timeout(800)
             if tb == "trip": await plan_form(pg)
             small[tb] = await pg.evaluate(HIT, sels)
+        await ctx.close()
+        # When Spots is in the older sheet, its own Close still needs a full tap area.
+        ctx, pg, errs = await page(state={"port": 2, "screen": "day"}, patch=[
+            (r"(pages:\s*\{[^}]*?\bspots:\s*)(?:true|!0)", r"\1false")])
+        await pg.evaluate("location.hash = '#plan'")
+        await pg.click("#hpage [data-pt=spots]")
+        await pg.wait_for_selector("#sheetClose", state="visible")
+        await pg.wait_for_timeout(500)
+        check("no_page_errors_spots_sheet", not errs, errs)
+        small["spots sheet"] = await pg.evaluate(HIT, ["#spotList button", "#sheetClose"])
         check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
         await ctx.close()
         # Dec 12 small bug ("place names covered"): a town's name never sits under or over a buoy's temperature chip; the name moves above

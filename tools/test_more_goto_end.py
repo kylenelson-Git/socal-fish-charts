@@ -23,7 +23,7 @@ REEF = 'Example Reef'
 SHELL = '''
 index.html boot.js app.js app.css home.js home.css fish.js fish.css
 logpage.js logpage.css friends.js friends.css pages.js native.js
-vendor/leaflet.js vendor/leaflet.css depth.js depthwork.js relief.js woodcut.css
+vendor/leaflet.js vendor/leaflet.css depth.js depthwork.js relief.js drift.js woodcut.css
 '''.split()
 CONTENT_TYPES = {
     '.css': 'text/css', '.html': 'text/html',
@@ -166,12 +166,16 @@ async def click(page, selector):
     await page.locator(selector).evaluate('(element) => element.click()')
 
 
+async def open_catalog(page, destination, name):
+    await page.evaluate(
+        'spot => window.sfcT.short.open(spot)',
+        dict(lat=destination[0], lon=destination[1], s=name, n=name, id='example-reef'),
+    )
+
+
 async def go_to(page, destination, name=None):
     if name:
-        await page.evaluate(
-            'spot => window.sfcT.short.open(spot)',
-            dict(lat=destination[0], lon=destination[1], s=name, n=name, id='example-reef'),
-        )
+        await open_catalog(page, destination, name)
     else:
         await page.evaluate(
             'point => void sfcT.map.fire("click", { latlng: L.latLng(point) })',
@@ -302,6 +306,73 @@ async def change_from_full_map(page, check):
           await page.locator('#navbar').is_visible() and await page.locator('#navBack').is_hidden())
 
 
+CLEAR_MAP = dict(areas=[dict(
+    name="Invented Outer Reserve", type="Reserve", noTake=True, rule="No fishing.",
+    rings=[[[31.49, -118.76], [31.49, -118.74], [31.51, -118.74],
+            [31.51, -118.76], [31.49, -118.76]]],
+)])
+CLOSED_MAP = dict(areas=[dict(
+    name="Invented Reef Reserve", type="Reserve", noTake=True, rule="No fishing.",
+    rings=[[[33.40, -117.70], [33.40, -117.68], [33.42, -117.68],
+            [33.42, -117.70], [33.40, -117.70]]],
+)])
+MISSING_NOTE = "The reserve map hasn’t loaded, so this spot isn’t checked against the reserves."
+
+
+def with_reserve(assets, data):
+    return {**assets, 'data/mpa.json': json.dumps(data).encode('utf8')}
+
+
+async def wait_for_reserve(page, data):
+    # Advance the paused clock until the app has consumed the intended polygon.
+    for _ in range(40):
+        if await page.evaluate('sfcT.labels.areas()') == [data['areas'][0]['rings']]:
+            return
+        await advance(page, 100)
+    raise RuntimeError("The expected synthetic reserve did not load")
+
+
+async def blocked_catalog(page, check, reason):
+    await open_catalog(page, DESTINATION, REEF)
+    await advance(page, 700)
+    card = page.locator('#readout')
+    check(reason + '_catalog_card', await card.is_visible() and
+          await card.locator('#rdName b').text_content() == REEF)
+    check(reason + '_catalog_no_directions',
+          await card.locator('#goIt, #routeIt').count() == 0)
+    notes = await card.locator('.mparow:visible').all_inner_texts()
+    message = ' '.join(' '.join(notes).split())
+    expected = 'Inside Invented Reef Reserve: No fishing.' if reason == 'closed' else MISSING_NOTE
+    check(reason + '_catalog_explains_block', expected in message)
+
+
+async def own_mark_without_map(page, check):
+    # Same position as the blocked catalog card. Use the saved mark representation.
+    mark = dict(id='mtest140', type='pin', name='Invented Buoy',
+                lat=DESTINATION[0], lon=DESTINATION[1], t=NOW.isoformat())
+    await page.evaluate('m => sfcT.as.mark(m)', mark)
+    await page.evaluate("""id => {
+        const m = sfcT.marks.find(item => item.id === id);
+        sfcT.short.tap(m.lat, m.lon, sfcT.short.mark(m));
+    }""", mark['id'])
+    await advance(page, 700)
+    card = page.locator('#readout')
+    notes = await card.locator('.mparow:visible').all_inner_texts()
+    check('own_mark_still_warns_without_map', MISSING_NOTE in ' '.join(' '.join(notes).split()))
+    go = card.locator('#goIt')
+    ready = (await card.locator('#rdName b').text_content() == mark['name']
+             and await go.is_visible() and await go.is_enabled())
+    check('own_mark_can_go_without_map', ready)
+    if not ready:
+        return
+    await click(page, '#readout #goIt')
+    await advance(page, 300)
+    course = await page.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))")
+    check('own_mark_started_named_course_without_map',
+          await page.locator('#navName').text_content() == mark['name'] and
+          course and (course['lat'], course['lon']) == DESTINATION)
+
+
 async def main():
     assets = offline_assets(Path(__file__).resolve().parents[1] / 'web')
     results, page_errors = [], []
@@ -313,10 +384,26 @@ async def main():
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(args=BROWSER_ARGS)
         try:
+            # Only the two named-reef Undo scenarios need a checked, clear map.
+            clear = with_reserve(assets, CLEAR_MAP)
             for scenario in (confirm_end, end_cleanup, undo_change, change_from_full_map,
                              change_latitude, touch_undo):
-                async with chart_page(browser, assets, page_errors) as page:
+                named = scenario in (undo_change, touch_undo)
+                async with chart_page(browser, clear if named else assets, page_errors) as page:
+                    if named:
+                        await wait_for_reserve(page, CLEAR_MAP)
                     await scenario(page, check)
+
+            # Missing requests are aborted by serve. An empty response is a separate case.
+            missing = {k: v for k, v in assets.items() if k != 'data/mpa.json'}
+            closed = with_reserve(assets, CLOSED_MAP)
+            for reason, files in (('missing', missing), ('empty', assets), ('closed', closed)):
+                async with chart_page(browser, files, page_errors) as page:
+                    if reason == 'closed':
+                        await wait_for_reserve(page, CLOSED_MAP)
+                    await blocked_catalog(page, check, reason)
+            async with chart_page(browser, missing, page_errors) as page:
+                await own_mark_without_map(page, check)
         finally:
             await browser.close()
     check('no_page_errors', not page_errors)

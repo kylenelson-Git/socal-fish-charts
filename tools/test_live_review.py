@@ -158,8 +158,8 @@ async def main():
         check("13_tapped_ocean_water_keeps_the_radar_current", cur2 and 'Bay:' not in cur2 and re.search(r'kn|no radar', cur2), cur2)
         sl = await pg.evaluate("[...document.querySelectorAll('#spotList li')].map(li => li.innerText.replace(/\\s+/g, ' ').trim())")
         fiesta = next((x for x in sl if 'Fiesta Bay' in x), ''); south = next((x for x in sl if 'South Bay flats' in x), ''); ljc = next((x for x in sl if 'La Jolla Canyon' in x), '')
-        check("13_spot_list_bay_spots_say_the_tide_sets_the_flow", 'Bay: tide sets the flow' in fiesta and 'Bay: tide sets the flow' in south and 'current ' not in fiesta and 'current ' not in south, [fiesta, south])
-        check("13_spot_list_ocean_spot_keeps_its_current", 'current ' in ljc and 'Bay:' not in ljc, ljc)
+        check("13_spot_list_bay_spots_say_the_tide_sets_the_flow", 'Bay: tide sets the flow' in fiesta and 'Bay: tide sets the flow' in south and 'current ' not in fiesta.lower() and 'current ' not in south.lower(), [fiesta, south])
+        check("13_spot_list_ocean_spot_keeps_its_current", 'Current ' in ljc and 'Bay:' not in ljc, ljc)   # (its own line, with a capital, since the list became a page: Dec 23)
 
         # ---- 2. bait times
         hook = await pg.evaluate("""(() => { const L = sfcT.lr; if (!L) return null; const w = iso => L.baitWhen({ asofIso: iso }), a = iso => L.baitAsof({ asofIso: iso });
