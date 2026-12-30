@@ -4098,7 +4098,7 @@ function trackTell(r, gap) {
   if (!gap) { r.said = ''; return; } if (r.said || r.wait) return; r.said = gap;
   toast(gap === 'no GPS' ? '⚠️ No GPS position for over a minute, so this track isn’t growing. It goes on by itself when the GPS is back.' : `⚠️ The GPS is rough (±${Math.round(r.rough.acc)} m), so this track isn’t growing: it takes only positions good to 60 m. It goes on by itself when the GPS is better.`, 9000);
 }
-const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track not saved. Record again until GPS captures two points.')
+const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track not saved, it was too short. Record a little longer.')
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
@@ -15612,7 +15612,7 @@ function crewChatOpen(id) {
       if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : crewWho(c, m), x: m.x, ...(m.a ? { a: m.a, ...(crewMine(m.id) || (m.m && m.m === c.mid) ? { me: 1 } : {}) } : {}), at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
       if (m && e.target.closest('[data-cdel]')) { const b = e.target.closest('[data-cdel]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for everyone'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 5000); return; }
-        try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Deletion unconfirmed. Reopen chat and retry if the message remains.'); } return; }
+        try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast("Couldn't confirm the delete. Reopen the chat and delete again if it's still there."); } return; }
       if (m && shareCall('tap', c, m, crewWho(c, m), crewMine(m.id) || (!!m.m && m.m === c.mid), e)) return;
       const k = e.target.closest('li[data-k]');
       if (k) { const kk = crewKept(id).find(x => x.id === k.dataset.k); if (kk && shareCall('tap', c, kk, kk.by, !!kk.me, e)) return; }
