@@ -134,7 +134,12 @@ async def main():
             for _ in range(60):
                 if await pg.evaluate("([ms, n]) => new Promise(ok => setTimeout(() => ok(!n || document.querySelector('#portBtn .hpn').textContent === n), ms))", [ms, name]): return
                 ms = 100
-        async def clock(pg, t): await pg.clock.set_system_time(t); await pg.evaluate("window.sfcHome('draw')"); await drawn(pg, 250); return await read(pg)
+        async def clock(pg, t, *, fixed=False):
+            # A slow redraw can take 05:59:59 past 6 AM. Hold the requested instant for
+            # the boundary checks while letting the page's timers and redraws run.
+            if fixed: await pg.clock.set_fixed_time(t)
+            else: await pg.clock.set_system_time(t)
+            await pg.evaluate("window.sfcHome('draw')"); await drawn(pg, 250); return await read(pg)
         async def harbor(pg, n, ms=450): await pg.evaluate("i => { const s = document.querySelector('#port'); s.value = i; s.dispatchEvent(new Event('change', { bubbles: true })); }", str(PI[n])); await drawn(pg, ms, n); return await until(pg, lambda d: 'Loading' not in str(d))   # (Home draws the harbor's name and its numbers together: until the name is there, a slow machine still shows the last harbor)
         near_lat = lambda n: round(PORTS[PI[n]]["lat"] + 3 / 60 * math.cos(math.radians(PORTS[PI[n]].get("out", 240))), 4)
         cells = lambda d, k: d[k]["cells"] if d.get(k) else None
@@ -189,7 +194,7 @@ async def main():
         async def s_times():   # which half-days, at each kind of moment
             ctx, pg = await page(); D = (2026, 12, 12)
             for name, t in (("before_6_am", la(*D, 5, 59, 59)), ("just_after_6_am", la(*D, 6, 0, 1)), ("just_before_noon", la(*D, 11, 59, 50)), ("exactly_noon", la(*D, 12)), ("before_midnight", la(*D, 23, 59, 50)), ("after_midnight", la(2026, 12, 13, 0, 0, 5)), ("evening", la(*D, 18, 30))):
-                d = await clock(pg, t); want = [s[2] for s in slots(t + datetime.timedelta(seconds=.3))]
+                d = await clock(pg, t, fixed=True); want = [s[2] for s in slots(t + datetime.timedelta(seconds=.3))]
                 check(f"3_{name}", d.get("cols", [])[-3:] == want and cells(d, "near") == near_words(t + datetime.timedelta(seconds=.3), T0, F1(near_lat("Long Beach"))) and cells(d, "out") == out_words(OUT["Long Beach"], t + datetime.timedelta(seconds=.3)), [d, want])
             await pg.clock.set_system_time(la(2026, 12, 12, 5)); await pg.evaluate("window.sfcHome('draw')"); await pg.wait_for_timeout(250); await pg.clock.set_system_time(la(*D, 13)); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(300); d = await read(pg)
             check("3_coming_back_to_the_app_later_shows_the_next_ones", d.get("cols", [])[-3:] == ["Sun 6 AM–noon", "Sun Noon–6", "Mon 6 AM–noon"], d.get("cols")); await ctx.close()
