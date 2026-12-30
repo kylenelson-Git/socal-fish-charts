@@ -5861,9 +5861,18 @@ function renderNow() {
   const port = SP.ports[S.port], hp = harborPoint(); if (!port || !hp) return;
   const rows = []; let tooOld = 0;
   if (NOW) {
-    const young = (o, k) => { if (o && obsAgeH(o[k]) > 12) { tooOld++; return null; } return o; };
-    let wv = nearestObs(hp, 'waveFt', 25), wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && !obsAhead(s.windT) && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && nmBetween(hp, L.latLng(s.lat, s.lon)) <= 70).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
-    wv = young(wv, 'waveT'); wd = young(wd, 'windT'); off = young(off, 'windT'); wt = young(wt, 'waterT');
+    const distance = s => nmBetween(hp, L.latLng(s.lat, s.lon));
+    const stale = t => { const age = obsAgeH(t); return Number.isFinite(age) && age > 12; };
+    const recent = key => {
+      const tkey = OBS_T[key], o = nearestObs(hp, key, 25, tkey);
+      const firstAtDistance = o && NOW.stations.find(s => s[key] != null && distance(s) === o.nm && Number.isFinite(obsAgeH(s[tkey])));
+      if (stale(firstAtDistance?.[tkey]) || NOW.stations.some(s => s[key] != null && stale(s[tkey]) && (o ? distance(s) < o.nm : distance(s) <= 25))) tooOld++;
+      return o;
+    };
+    const wv = recent('waveFt'), wd = recent('windKn'), wt = recent('waterF');
+    const offshore = NOW.stations.filter(s => s.windKn != null && !obsAhead(s.windT) && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && distance(s) <= 70).sort((a, b) => distance(a) - distance(b));
+    const off = offshore.find(s => obsAgeH(s.windT) <= 12);
+    if (stale(offshore.find(s => Number.isFinite(obsAgeH(s.windT)))?.windT)) tooOld++;
     if (wv) rows.push(['Waves', `${wv.waveFt.toFixed(1)} ft${wv.waveS ? ` @ ${wv.waveS} s` : ''}${wv.waveDir != null ? ` from ${fromDir(wv.waveDir)}` : ''}`, `${wv.name} buoy, ${wv.nm.toFixed(0)} nm · ${obsTime(wv.waveT)}`]);
     if (wd) rows.push(['Wind', `${Math.round(wd.windKn)} kn${wd.windDir != null ? ` from ${fromDir(wd.windDir)}` : ''}${wd.gustKn != null ? `, gusts ${Math.round(wd.gustKn)}` : ''}`, `${wd.name}, ${wd.nm.toFixed(0)} nm · ${obsTime(wd.windT)}`]);
     if (off) rows.push(['Offshore wind', `${Math.round(off.windKn)} kn${off.windDir != null ? ` from ${fromDir(off.windDir)}` : ''}${off.gustKn != null ? `, gusts ${Math.round(off.gustKn)}` : ''}`, `${off.name} buoy · ${obsTime(off.windT)}`]);
@@ -5875,8 +5884,9 @@ function renderNow() {
     <td>${esc(o.name)}<br><span class="fine">${o.nm.toFixed(0)} nm away · ${esc(ageTxt(o.t))}</span></td>
     <td class="n"><b class="${o.kn < 1 ? 'w0' : wcls(o.kn)}">${o.kn < 1 ? 'Calm' : `${windArrow(o.dir)}${Math.round(o.kn)}<small> kn</small>`}</b><br><span class="fine">${o.kn < 1 ? '&nbsp;' : esc(`${o.dir != null ? `from ${fromDir(o.dir)}` : 'variable'}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`)}</span></td></tr>`).join('')}</tbody></table>
     <p class="fine">Arrows point where the wind blows. Island and airport readings are hourly; pier readings every 6 minutes.${live.some(o => o.visMi != null && o.visMi < 3) ? ' <strong>Fog or haze:</strong> ' + esc(live.filter(o => o.visMi != null && o.visMi < 3).map(o => `${o.name} ${o.visMi < 1 ? 'under 1' : o.visMi.toFixed(0)} mi`).join(', ')) + ' visibility.' : ''}</p>` : '';
-  setIc($('#qcNote'), (tooOld ? `⚠️ The buoy readings saved on this phone are over 12 hours old${NOW && NOW.built ? ` (from ${fmtStamp.format(Date.parse(NOW.built))})` : ''}, so they aren’t shown as the sea right now. ` : '') + qcLine());
-  $('#nowBox').hidden = !rows.length && !live.length;
+  const built = tooOld ? obsMillis(NOW.built) : NaN;
+  setIc($('#qcNote'), (tooOld ? `⚠️ Some nearby buoy readings are over 12 hours old and aren’t shown. ${Number.isFinite(built) ? `File updated ${fmtStamp.format(built)}. ` : ''}` : '') + qcLine());
+  $('#nowBox').hidden = !rows.length && !live.length && !tooOld;
   homeHook('draw');
 }
 function qcLine() {   // what the automatic checks threw out in this update
@@ -10132,7 +10142,7 @@ function filledText(c, k, when) {   // the small line under a filled-in reading:
   if (!k || !c || !c[k]) return ''; const m = c.filled && c.filled[k]; if (!m) return '';
   if (!pastFilled(c, k)) return 'Worked out from the time and place';
   if (k === 'sst') return `Filled in later · NASA’s satellite map${validReportDay(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)}` : ''}`;
-  if (k === 'cur') return `Filled in later · shore radar${Number.isFinite(obsMillis(m.a)) && Number.isFinite(obsMillis(m.b)) ? `, ${hourText(m.a, m.b)}` : ''}`;
+  if (k === 'cur') return `Filled in later · shore radar${obsMillis(m.a) <= obsMillis(m.b) ? `, ${hourText(m.a, m.b)}` : ''}`;
   const at = obsMillis(m.t);
   return `Filled in later · ${nmTxt(c[k].nm)}${Number.isFinite(at) ? `, ${fmtClock.format(at)}` : ''}`;
 }
