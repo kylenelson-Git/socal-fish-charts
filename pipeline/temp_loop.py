@@ -247,7 +247,15 @@ def export(folder, shards, index):
 def pass_files(data, carry, previous, today, index, shards, passes):
     """Keep the checked crossings separately so opening the shelf reads only metadata."""
     window = {str(today - timedelta(days=n)) for n in range(20)}
-    recorded, latest = set(), {}
+    recorded, latest, identities = set(), {}, {}
+
+    def accept(t, built, row):
+        # Remember the newest identity even when its file is damaged. Never
+        # undo a correction just because an older archive still has a file.
+        if t not in identities or built > identities[t][0]:
+            identities[t] = built, row
+            latest.pop(t, None)
+        return identities[t] == (built, row)
 
     def keep(one, built, expected=None):
         if not isinstance(one, dict) or not built or one.get('sat') != 'NOAA-20':
@@ -268,7 +276,7 @@ def pass_files(data, carry, previous, today, index, shards, passes):
         row = dict(obj.row(day), t=one['t'], seen=one['seen'])
         if expected is not None and row != expected:
             return
-        if t not in latest or built > latest[t][0]:
+        if accept(t, built, row):
             latest[t] = built, row, raw
         recorded.add(day)
 
@@ -280,12 +288,25 @@ def pass_files(data, carry, previous, today, index, shards, passes):
             continue
         if isinstance(old.get('passDays'), list):
             recorded.update(d for d in old['passDays'] if isinstance(d, str) and d in window)
-        if isinstance(old.get('passes'), list):
-            for row in old['passes']:
-                if isinstance(row, dict) and isinstance(row.get('file'), str) and SHARD.fullmatch(row['file']):
-                    keep(read_object(read(row['file'])).get('pass'), timestamp(row.get('sourceBuilt')), row)
+        for key in ('passes', 'passRepair'):
+            if not isinstance(old.get(key), list):
+                continue
+            for row in old[key]:
+                if not isinstance(row, dict):
+                    continue
+                t, built = timestamp(row.get('t')), timestamp(row.get('sourceBuilt'))
+                name, day = row.get('file'), row.get('day')
+                if (not t or not built or t > built or not isinstance(day, str) or day not in window
+                        or str(pacific_day(t)) != day or not number_in(row.get('seen'), 20, 100)
+                        or not isinstance(name, str) or not SHARD.fullmatch(name)
+                        or not name.startswith(day+'.') or type(row.get('bytes')) is not int):
+                    continue
+                if accept(t, built, row):
+                    keep(read_object(read(name)).get('pass'), built, row)
 
-    feed = read_object(read_bytes(data / 'daypass.json' if passes is True else passes))
+    if not passes and not identities and not recorded:
+        return
+    feed = read_object(read_bytes(data / 'daypass.json' if passes is True else passes)) if passes else {}
     built = timestamp(feed.get('built'))
     if feed.get('v') == 1 and built and str(pacific_day(built)) in window:
         keep(feed.get('pass'), built)
@@ -293,6 +314,9 @@ def pass_files(data, carry, previous, today, index, shards, passes):
             recorded.add(str(pacific_day(built)))
             for one in feed['passes']:
                 keep(one, built)
+    repair = [identities[t][1] for t in sorted(identities, reverse=True) if t not in latest]
+    if repair:
+        index["passRepair"] = repair
     index.update(passDays=sorted(recorded), passes=[])
     for t in sorted(latest, reverse=True):
         _, row, raw = latest[t]
@@ -350,7 +374,7 @@ def write_region(data, carry, today, region, previous, passes=False):
     if repair:
         index["repair"] = repair
     shards = {held[day].name(day): held[day].raw for day in days}
-    if passes and region == "main":
+    if region == "main":
         pass_files(data, carry, previous, today, index, shards, passes)
     index = json_bytes(index)
     for folder in (carry, data / "temp-loop" / region):

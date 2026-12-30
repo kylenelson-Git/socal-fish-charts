@@ -317,6 +317,35 @@ class TemperatureLoopTest(unittest.TestCase):
         self.assertEqual(self.dates(), [frame(20)["day"]])
         self.assertIn("seeding", warnings.getvalue())
 
+    def test_pass_corrections_survive_damage_and_an_omitted_feed(self):
+        def sample(hour, seen):
+            return dict(sat='NOAA-20', seen=seen, day=str(TODAY), t=f'{TODAY}T{hour}:00Z',
+                        grid=GRID, t16=packed('t16'), credit='Invented')
+        self.main_maps([frame(20)])
+        old, broken, good = [self.data.parent / (n+'.zip') for n in ('old','broken','good')]
+        for hour, dest in [(20,old),(21,good)]:
+            self.save('daypass.json', dict(v=1,built=f'{TODAY}T{hour}:00Z',
+                                            passes=[sample(18,hour),sample(19,50)]))
+            temp_loop.write(self.data,self.carry,TODAY,passes=True)
+            shutil.copy(self.out/'carry.zip', dest)
+        rows = self.index()['passes']
+        with ZipFile(good) as source, ZipFile(broken,'w') as target:
+            for name in source.namelist():
+                target.writestr(name,b'bad' if name.endswith(rows[1]['file']) else source.read(name))
+        for n, copies in enumerate(([old,broken],[broken,old])):
+            carry = self.data.parent/str(n)
+            temp_loop.write(self.data,carry,TODAY,previous=copies,passes=self.data/'absent')
+            self.assertEqual(self.index()['passes'], rows[:1])
+            self.assertEqual(self.index()['passRepair'], rows[1:])
+            temp_loop.write(self.data,carry,TODAY,previous=[old,self.out/'carry.zip'])
+            self.assertEqual(self.index()['passes'], rows[:1])
+            temp_loop.write(self.data,carry,TODAY,previous=[good])
+            temp_loop.write(self.data,carry,TODAY)
+            self.assertEqual(self.index()['passes'], rows)
+            with ZipFile(self.out/'carry.zip') as archive:
+                for row in rows:
+                    self.assertEqual(archive.read('main/'+row['file']), self.day_file(row).read_bytes())
+
     def test_pass_retention_reuses_writers_and_does_not_invent_pass_days(self):
         def sample(hour, seen):
             return dict(sat='NOAA-20', seen=seen, day='2026-12-21', t=f'2026-12-21T{hour}:00Z',
