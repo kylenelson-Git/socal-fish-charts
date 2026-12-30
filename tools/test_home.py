@@ -16,7 +16,7 @@ FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # 
 T0 = FIX.timestamp(); MS = int(T0 * 1000)
 GALE = {"features": [{"properties": {"event": "Gale Warning", "onset": iso(T0 - 3600), "ends": iso(T0 + 86400), "headline": "test",
     "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ745"]}}}]}
-NONE = {"features": []}
+NONE = {"type": "FeatureCollection", "updated": FIX.isoformat(), "features": []}   # the Weather Service dates every list, an empty one too
 # NOAA's tide predictions, a stand-in: the next one after 12:15 PM is the 2:05 PM high
 TIDES = {"predictions": [{"t": "2026-12-10 20:10", "v": "0.2", "type": "L"}, {"t": "2026-12-11 02:30", "v": "3.9", "type": "H"}, {"t": "2026-12-11 07:44", "v": "2.1", "type": "L"},
     {"t": "2026-12-11 14:05", "v": "3.1", "type": "H"}, {"t": "2026-12-11 20:40", "v": "0.4", "type": "L"}, {"t": "2026-12-12 03:02", "v": "4.2", "type": "H"}, {"t": "2026-12-12 08:31", "v": "2.0", "type": "L"}]}

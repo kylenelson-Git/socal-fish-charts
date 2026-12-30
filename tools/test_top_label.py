@@ -76,7 +76,7 @@ async def main():
                     if f is None: await route.fulfill(status=404, body=''); return
                     await route.fulfill(status=200, content_type='application/json', body=json.dumps(f(json.loads(await (await route.fetch()).text()))))
                 await pg.route(f"**/data/{name}.json", serve)
-            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"features": list(alerts)})))
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"type": "FeatureCollection", "updated": fix.isoformat(), "features": list(alerts)})))
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await until(pg, "sfcT.wind ? !!sfcT.wind() : true", timeout=20000); await until(pg, "sfcT.layers.ready()", timeout=20000); await pg.wait_for_timeout(600)
             if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
