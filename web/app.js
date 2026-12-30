@@ -12483,6 +12483,8 @@ async function historyIndex(region) {
     }
     return [{ region, day: row.day, file: row.file, bytes: row.bytes }];
   });
+  // An empty archive is valid. A nonempty list with no real date is unavailable.
+  if (index.days.length && !previous) throw new Error('history day');
   // Look up immutable day names without reading any grids into memory.
   if (window.caches) await Promise.all(days.map(async row => {
     try { row.saved = !!(await caches.match(loopPath(region) + row.file)); } catch { row.saved = false; }
