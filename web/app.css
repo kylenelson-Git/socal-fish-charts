@@ -1498,6 +1498,8 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf .dayChoices { flex-wrap: wrap; }
 #wbShelf .dayChoices button { padding-inline: 10px; }
 #wbShelf.withDays h6 { grid-row: auto; }
+#wbShelf.withDays :is(h6, button, small) { line-height: 1.4; }
+#wbShelf.withDays button { row-gap: .08em; }
 #wbShelf .dayChoices { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
 #wbShelf .dayChoices p { flex: 1; min-width: 86px; }
 
@@ -1522,7 +1524,8 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #planOut .planshare.withPaper { display:grid; grid-template-columns:.85fr 1.5fr; gap:8px }
 #planOut .withPaper .btn { display:flex; align-items:center;justify-content:center; gap:5px; min-height:50px; width:100%;padding:3px 2px;font-size:16px;white-space:normal }
 #tripPaper { inset:0; width:100%; max-width:none; height:100%; max-height:none; margin:0; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background:#e9e6df; color:#141414; border:0; text-align:center; font:16px Arial,sans-serif; overflow:auto; overscroll-behavior:contain }
-#tripPaper header {display:grid;grid-template-columns:60px 1fr 60px;align-items:center;min-height:64px;font-weight:700;background:#faf7ef;border-bottom:1px solid #aaa}
+#tripPaper header {display:grid;grid-template-columns:60px 1fr minmax(60px,max-content);align-items:center;min-height:64px;font-weight:700;background:#faf7ef;border-bottom:1px solid #aaa}
+#tripPaper header span {white-space:nowrap;padding-inline:4px}
 #tripPaper button {font:700 17px Arial;color:#141414}
 #tripPaper #paperClose {border:0;background:none;font-size:28px;min-height:50px}
 #tripPaper main {margin:22px auto 12px;width:min(95%,620px);box-shadow:0 3px 16px #0003}

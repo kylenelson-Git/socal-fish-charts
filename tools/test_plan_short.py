@@ -140,6 +140,15 @@ async def printable(b):
         canvas = pg.locator('#tripPaper canvas')
         await canvas.wait_for(timeout=6000)
         check("Letter preview stays local", await canvas.evaluate("c=>c.width*11===c.height*8.5 && !calls.length"))
+        await pg.set_viewport_size({"width":320,"height":568})
+        doubled = await pg.add_style_tag(content="#tripPaper header {font-size:32px}")
+        check("paper page count stays together at twice the text size",
+              await pg.locator('#tripPaper header span').evaluate("""e=>{
+                const r=document.createRange(); r.selectNodeContents(e);
+                return r.getClientRects().length===1 && e.getBoundingClientRect().right<=innerWidth;
+              }"""))
+        await doubled.evaluate("tag=>tag.remove()")
+        await pg.set_viewport_size({"width":390,"height":844})
         info = await canvas.get_attribute('aria-label')
         check("paper canvas never contradicts its warning", "Marine warnings checked" not in " ".join(info.split()))
         check("paper includes uncertainty and navigation limit",
