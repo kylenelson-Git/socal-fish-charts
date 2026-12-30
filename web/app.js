@@ -4121,6 +4121,7 @@ function onFix(p) {
   const t = fixTime(p), behind = boatReject(t, c.accuracy);
   if (behind && c.accuracy > 60) return;
   if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
+  else if (!navTo && c.accuracy > 300) wayPaint(false);   // too rough to move the marker or keep projecting its course
   if (navTo && c.accuracy > 100) {
     // Track can retire steering, but cannot restart a lost or refused Go To watch.
     if (c.accuracy > 300) navSignalLost(false, true, t);   // too rough even to place on the map
@@ -4353,12 +4354,32 @@ function boatCourse(fix, speed, course) {
     if (kn < .8 || kn > 60) return null;
     speed ??= kn; course ??= bearing(prev.ll, fix.ll);
   }
-  return speed >= .8 && speed <= 60 && course >= 0 && course < 360 ? Math.round(course) % 360 : null;
+  if (!(speed >= .8 && speed <= 60 && course >= 0 && course < 360)) return null;
+  fix.kn = speed; return Math.round(course) % 360;
+}
+// The line ahead of the boat (Kyle, Dec 29: like Navionics' own). Under way in Go To or while a track records, a thin red line runs from the arrow to the edge of the map, the way the
+// boat is moving. It shows from 2 knots and goes below 1.5, so it doesn't blink at trolling speed or swing about on a drift. A phone that gives no direction for a moment, or none at
+// all, keeps the last one measured for 10 seconds. Nothing new from the GPS for as long, or a position the arrow or Go To's steering doubts (navDoubt), and the line goes: it only ever says how the boat moves now.
+const WAY_HOLD = 10000;
+let wayAt = null, wayOn = false, wayL = null;   // wayAt: { cog, t } the last direction measured; wayOn: fast enough for the line; wayL: its white edge and the line itself
+function wayLearn(fix, speed) {   // each new position; speed: what the GPS itself gave, or null
+  if (fix.course != null) { wayAt = { cog: fix.course, t: fix.t }; wayOn = fix.kn >= (wayOn ? 1.5 : 2); }
+  else if (speed != null && (speed < 1.5 || speed > 60)) wayOn = false;
+}
+function wayPaint(sure) {   // sure: Go To or a track is on, and the arrow isn't in doubt. With Go To on, its steering must trust the GPS too
+  const now = Date.now(); if (!sure || wayOn && (now - boatAt.t > WAY_HOLD || now - wayAt.t > WAY_HOLD)) wayOn = false;
+  if (!wayOn || navTo && navDoubt()) { if (wayL) for (const l of wayL) map.removeLayer(l); wayL = null; return; }
+  const from = map.project(boatAt.ll, 12), a = wayAt.cog * Math.PI / 180, ends = [boatAt.ll, map.unproject(from.add([Math.sin(a) * 2e5, -Math.cos(a) * 2e5]), 12)];   // (past the edge of any screen, even zoomed all the way out)
+  if (wayL) { if (!wayL[1].getLatLngs().every((p, i) => p.equals(ends[i], 1e-9))) for (const l of wayL) l.setLatLngs(ends); return; }
+  wayL = [['#fff', 5, .85], ['#e8112d', 2.5, 1]].map(([color, weight, opacity]) => L.polyline(ends, { pane: 'trk', color, weight, opacity, interactive: false }).addTo(map));
+  wayL[1].bringToBack(); wayL[0].bringToBack();   // under the pink course, so on course both can be seen
 }
 function boatPaint() {
   const e = boatM && boatM.getElement(); if (!e || !boatAt) return;
-  const guiding = !!(navTo || rec), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
+  const guiding = !!(navTo || rec || boatUsers.has('drift')), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
   const cog = guiding ? (unsure ? null : boatAt.course) : boatAt.normal;
+  // Drift shares the arrow, but only Go To or recording draws a line.
+  wayPaint(!!(navTo || rec) && !unsure);
   if (!guiding) boatWay = 0;
   else if (cog != null) boatWay = cog;
   e.classList.toggle('guiding', guiding); e.classList.toggle('uncertain', unsure);
@@ -4376,7 +4397,7 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.
   if ((navTo || rec) && boatReject(t, acc)) return;
   if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
-  if (!same) boatAt.course = boatCourse(boatAt, sog, cog);
+  if (!same) { boatAt.course = boatCourse(boatAt, sog, cog); wayLearn(boatAt, sog); }
   if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
   if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
@@ -4402,7 +4423,7 @@ function boatKeep(ll) {
   map.panBy([p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)], { animate: true });
 }
 function boatDone(who) {
-  boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null;
+  boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null; wayPaint(false);
   for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null;
 }
 function boatTrouble(bad) {   // the GPS answered with an error: the position on the map and on the card is no longer where the boat is now, until a new one comes
@@ -4500,7 +4521,7 @@ function meHere() {   // what a tap there opens without the boat on top: the spo
   if (boatM && map.distance(boatM.getLatLng(), ll) < 30) { const b = boatM.getElement().getBoundingClientRect(), u = boatUnder(b.left + b.width / 2, b.top + b.height / 2); if (u) { u.tap(); return; } }
   showReadout(ll);
 }
-setInterval(() => { clockCheck(); if (rec || navTo) boatPaint(); if (meOpen()) meDraw(); }, 1000);
+setInterval(() => { clockCheck(); if (rec || navTo || boatUsers.has('drift')) boatPaint(); if (meOpen()) meDraw(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); boatPaint(); if (meOpen()) meDraw(); });
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
@@ -11113,7 +11134,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   const last = S.hide && !entry ? { unit: store.get('logLast', {}).unit } : store.get('logLast', {});   // Hide my stuff: a new form says nothing about the last catch
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
-    count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
+    count: entry && !entry.obs ? entry.count : 1, kept: entry && !entry.obs ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
   // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
   const recent = []; for (const e of ownLog()) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
@@ -11328,7 +11349,15 @@ function formUI() {
   $('#lfAskOld').textContent = form.ask === 'date' ? 'Save it anyway' : form.ask === 'gone' ? 'Leave it deleted' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'date' ? 'Change the date' : form.ask === 'gone' ? 'Save it again' : 'Log it as a new catch';
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
-  $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
+  const one = !form.obs && form.count === 1;
+  if (one && form.kept === 'both') {
+    form.kept = NO_KEEP[form.species] ? 'released' : 'kept';
+    form.keptPicked = false;   // the user chose a mix, not this single-fish default
+  }
+  $$('#lfKept button').forEach(b => {
+    b.disabled = one && b.dataset.k === 'both';
+    b.classList.toggle('on', b.dataset.k === form.kept);
+  });
   const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
   nkEl.hidden = !nk; if (nk) { setIc(nkEl, (form.kept === 'released' ? '🚫 ' : '⚠️ ') + nk); nkEl.classList.toggle('warn', form.kept !== 'released'); }
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
@@ -11345,6 +11374,7 @@ const renderCond = (c, when, noPosition) => { $('#lfCond').innerHTML = condRows(
 $('#lfSpecies').onclick = e => {
   if (!form) return;
   if (form.fast) { const b = e.target.closest('button'); if (!b) return; if (b.dataset.s) { fastSave(b.dataset.s, NO_KEEP[b.dataset.s] ? 'released' : 'kept'); return; } details(); }   // Other… and No fish: the whole form
+  if (!e.target.closest('button[data-s], button[data-other], button[data-obs]')) return;
   if (e.target.closest('button[data-obs]')) { form.obs = !form.obs; if (form.obs) { form.other = false; $('#lfOther').hidden = true; } formUI(); return; }
   form.obs = false;
   if (e.target.closest('button[data-other]')) {   // "Other…": type any fish; it gets its own button next time
@@ -11358,7 +11388,7 @@ $('#lfMore').onclick = () => { details(); $('#lfTitle').focus({ preventScroll: t
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
-$('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; form.kept = b.dataset.k; formUI(); };
+$('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b || b.disabled) return; form.keptPicked = true; form.kept = b.dataset.k; formUI(); };
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => {
@@ -11398,7 +11428,7 @@ const FORM_TEXT = ['#lfSize', '#lfBait', '#lfMethod', '#lfNotes', '#lfSeenF', '#
 const formNow = f => ({ fish: fishOf(f), count: f.count, kept: f.kept, unit: f.unit, cur: f.seen.cur, str: f.seen.str, color: f.seen.color, ...Object.fromEntries(FORM_TEXT.map(id => [id, $(id).value])) });
 function newInstead() {   // from the Edit form to a new catch, now and here. What was changed in the form comes along, with the fish it shows; nothing else of the saved one does, and that one stays as it was
   const f = form; if (!f || !f.entry || f.writing) return;
-  const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll && !longAgo(f), other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
+  const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k] || (k === 'kept' && f.keptPicked))), moved = f.src !== 'edit' && !!f.ll && !longAgo(f), other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
   logHere(); const n = form; hush(n);
   if (any) {
     details();   // (what comes along has to show)
@@ -11478,6 +11508,19 @@ async function saveOver(f, e) {
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
     if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
+    // Reducing a mixed catch to one picks a default. Preserve the other
+    // window's choice unless this edit selected a species that defaults to Released.
+    if (!y.obs && !x.obs && !f.keptPicked && f.entry.kept === 'both' && f.entry.count > 1 &&
+        e.count === 1 && !(put.has('species') && NO_KEEP[e.species]) &&
+        (x.kept === 'released' || x.kept === 'kept')) y.kept = x.kept;
+    // A legacy mixed single can be corrected explicitly. Merely opening
+    // it, or editing notes, never changes its saved disposition.
+    if (!y.obs && f.entry.count===1 && f.entry.kept==='both' &&
+        x.count===1 && x.kept==='both' && y.kept==='both' &&
+        (f.keptPicked || put.has('count') || put.has('species'))) y.kept = e.kept;
+    // Another window may have changed the count or disposition separately.
+    if (!y.obs && y.count===1 && y.kept==='both' && (put.has('count') || put.has('kept')))
+      y.kept = e.count===1 ? e.kept : x.kept;
     if (put.has('seen')) { const s0 = b.seen || {}, s1 = e.seen || {}, s = sanitizeSeen({ ...x.seen, ...Object.fromEntries(Object.keys({ ...s0, ...s1 }).filter(k => s0[k] !== s1[k]).map(k => [k, s1[k]])) }); if (s) y.seen = s; else delete y.seen; }
     if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? (readingsIn() ? e.cond : { ...e.cond, pend: true }) : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own, and the tap adds what isn't in yet; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
@@ -12930,7 +12973,7 @@ map.on('moveend', () => { if (S.blocks && BLOCKS) drawBlocks(); });
 $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.blocks) loadBlocks().then(drawBlocks); };
 
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
-let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
+let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
 let navLostAt = 0;
 function navSignalLost(off, track = false, rejected = 0) {
   // Freeze the newest real measurement at loss. Track may get the next fix first.
@@ -12989,7 +13032,7 @@ addEventListener('keydown', e => { const a = $('#navAsk'); if (e.key !== 'Escape
 function stopNav() {
   navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
-  for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
+  for (const l of [navLine, navTarget, navMe]) if (l) map.removeLayer(l); navLine = navTarget = navMe = null; boatDone('nav');
   navShow(); wakeOff();
 }
 // Full map (Kyle, Dec 23: "totally hide that so I can see the whole map and use the map as normal"): the panel goes, the course line, the target and the boat stay.
@@ -13035,13 +13078,12 @@ function navBackSay() {   // the button's words: the distance left, or in yellow
   if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
 function navQuiet() {
-  if (navHead) { map.removeLayer(navHead); navHead = null; }
   // Dismiss only this arrival, never a later warning or Undo.
   if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
 }
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
   if (!navTo) return;
-  const d = navDoubt(); if (d) navQuiet();
+  const d = navDoubt(); if (d) { navQuiet(); if (wayL) wayPaint(false); }
   if (navHid()) { navBackSay(); return; }
   if (!d || !d.line || !navFix) return;
   // Expiry can happen without a GPS callback. Retire the estimate without replaying the fix.
@@ -13133,9 +13175,6 @@ function navHud(msg) {
   if (shown.length > 5) $('#navSub').append(' · True'+shown.slice(5));
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
   boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
-  if (!doubt && moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
-    if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
-  else if (navHead) { map.removeLayer(navHead); navHead = null; }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
   if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
@@ -13202,10 +13241,10 @@ function navDash(msg) {
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? (navTo.again ? 'new start' : 'from your start') : Math.abs(xte) < .01 ? (navTo.again ? 'nm · new start' : 'nm · on it') : `nm ${xte > 0 ? 'right' : 'left'}`],
     Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']];
-  // Keep bearing, distance, offset and depth. No live motion or arrival on a doubtful fix.
-  if (msg) for (const i of [0, 2, 4, 5, 6]) readings[i] = ['—', ''];
+  // Keep bearing and distance. Offset and depth describe the old position.
+  if (msg) for (const i of [0, 2, 4, 5, 6, 7, 8]) readings[i] = ['—', ''];
   tiles(readings);
-  set(E.more, [wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
+  set(E.more, [!msg && wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${wt.toFixed(1)}°F` : '', !msg && cd ? `Current ${curShort(cd)}` : '', msg ? '' : `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
