@@ -241,7 +241,7 @@ class DriftPage:
             """
         )
         await p.goto(self.base + "index.html#map", wait_until="domcontentloaded", timeout=60000)   # opening alone gets a minute: a crowded machine took over 7 seconds (2 of 45 tries under load, Dec 29, 2026)
-        await p.locator("body[data-ready='1']").wait_for(state="attached")
+        await p.locator("body[data-ready='1']").wait_for(state="attached", timeout=60000)   # part of the opening: over 7 seconds once on GitHub, Dec 30, 2026
         require(await p.evaluate("!!window.sfcT?.drift?.api()"), "Drift module did not load")
         await p.evaluate("""sfcT.drift.set({
             cur: {u: .25, v: 0, from: 'synthetic current'}, wind: {kt: 0, dir: 270}
