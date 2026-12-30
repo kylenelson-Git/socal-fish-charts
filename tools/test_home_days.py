@@ -99,7 +99,8 @@ async def main():
             await pg.clock.set_system_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort())
             pg.grid = grid or (lambda lat, lon: nws(T0, T0, F1(lat))); pg.wind = wind
-            async def alerts(r): await r.fulfill(json={"features": []}, headers=CORS)
+            async def alerts(r):
+                await r.fulfill(json={"type": "FeatureCollection", "updated": now.isoformat(), "features": []}, headers=CORS)
             async def points(r):
                 if pg.grid == "down": return await r.abort()
                 await r.fulfill(json={"properties": {"forecastGridData": "https://api.weather.gov/gridpoints/T/" + r.request.url.split("/points/")[1]}}, headers=CORS)

@@ -78,7 +78,7 @@ async def main():
             return {'P': P, 'out': out, 'share': shared, 'top': (P or {}).get('verdict') or {}}
         # ---- the planner's controls: every label and help text in the Plan for box, before any plan is made
         # A calm forecast alone can't establish a complete alert check.
-        pg = await page(alerts={'features': []})
+        pg = await page(alerts={"type": "FeatureCollection", "updated": FIX.isoformat(), "features": []})
         await plan_form(pg); ctl = await pg.evaluate("""(() => { const b = document.querySelector('#planBox'); const all = [...b.querySelectorAll('*')].flatMap(e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('placeholder')]).filter(Boolean);
           return { text: b.innerText, attrs: all, small: document.querySelector('.plansmall:has(#planSmall)').innerText, smallAria: document.querySelector('#planSmall').getAttribute('aria-label') }; })()""")
         check("the_planners_controls_use_none_of_the_banned_words", not banned(ctl['text'] + '\n' + '\n'.join(ctl['attrs'])), banned(ctl['text'] + '\n'.join(ctl['attrs'])))
