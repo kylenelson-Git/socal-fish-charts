@@ -3155,7 +3155,7 @@ function rdColorOf(ll) {   // the water color's line under More, with the day it
   return `<strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(chlDay(age))}` : ''}</span>`;
 }
 function rdNums(ll, t) {   // three numbers, each under its name; the water's date, and that wind and seas are a forecast, stay with them
-  const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayOn(), k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), cloud = t == null && !rdLand && cloudAt(ll), day = hist ? dayTag(hist) : baja ? lab(BT.day) : k ? lab(k.day) : '';
+  const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayOn(), k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), cloud = t == null && !rdLand && cloudAt(ll), day = hist ? dayTag(hist) : baja ? lab(BT.day) : k?.day ? lab(k.day) : k?.words || '';
   const seas = p && p.seas != null && !rdSure ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
   const age = baja ? daysSince(BT.day) : k ? k.days : 0, at = W ? W.T[wxFrame()] : 0, made = W ? Date.parse(W.built) : NaN, b = rdArgs && rdArgs[2], bt = b && b.t ? Date.parse(b.t) : NaN, also = p ? [gust ? `gusts ${gust} kn` : '', !rdSure && p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
   const when = [b && b.f != null ? `Buoy read ${b.f.toFixed(1)}°F${Number.isFinite(bt) ? ` ${fmtStamp.format(bt)}` : ''}` : '', t != null && passPM() ? 'Surface, afternoon' : '', t != null && !hist && age > 0 && !(baja ? age >= 3 : k && k.late) ? `Water ${daysOld(age)}` : '', p ? `<span class="ws">Wind and seas: </span><span class="wn">wind </span>forecast ${[`for ${Math.abs(at - Date.now()) > 6 * 864e5 ? fmtStamp.format(at) : wxWhen(at)}`, Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '', ...also].filter(Boolean).join(', ')}` : W ? 'No wind forecast here' : noSea() || noSea('wind') || 'No wind forecast on this phone yet'].filter(Boolean);
@@ -5068,7 +5068,7 @@ function curPickDay(iso, passTime = null) {   // iso: a day, or null for now; ke
 function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
 const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayOn()) return dayOn().day; if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : null; };
 const tagsOn = () => S.buoys && S.mode !== 'wind' && (dayIdx == null || (dayIdx === PASS_K && dayOn().day === laDay(new Date())));   // the buoys' tags are live readings: not on a past day
-function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => d.day < t.day).slice(-2) : []; }
+function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => !t.day || d.day < t.day).slice(-2) : []; }
 function curBack() {   // two days back; a day the temperatures moved the currents to takes the oldest one's place
   const today = laDay(new Date()), out = [dayFrom(today, -2), dayFrom(today, -1)].filter(d => curHours(d).length), on = curSel && curSel.k === 'past' ? curDayNow() : null;
   if (on && !out.includes(on)) { if (out.length > 1) out.shift(); out.unshift(on); } return out;
@@ -5237,12 +5237,12 @@ function dayPicker(index, selected, latest, button) {
   const missing = index?.missing.filter(inWindow) || [];
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
-  chips.push(button('', 'Today', !selected && !alone, lab(today)));
+  chips.push(button('', latest ? 'Today' : 'Latest', !selected && !alone, latest ? lab(today) : 'an unknown day'));
   const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
-    single || latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
+    single || latest === today ? 'Today' : latest ? 'Today · latest map from ' + lab(latest) : 'an unknown day';
   const notes = [];
-  if (index?.region === 'baja') {
+  if (index?.region === 'baja' && (selected?.day || latest)) {
     const age = daysSince(selected?.day || latest);
     notes.push('Baja · ' + (age === 1 ? 'a day behind' : daysOld(age)) + '. No buoys here to check it.');
   }
@@ -5251,7 +5251,7 @@ function dayPicker(index, selected, latest, button) {
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
   if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
-  const back = selected || single ? '<button type="button" data-day="" class="backToday">Back to today ›</button>' : '';
+  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest ? 'Back to today' : 'Latest'} ›</button>` : '';
   return '<div class="dayHeading' + (back ? ' withBack' : '') + '"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + '</div>' +
     '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
     '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single, selected ? 'that day' : 'newest data') +
@@ -5262,7 +5262,7 @@ function dayPicker(index, selected, latest, button) {
 function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
   el.dataset.of = of; el.setAttribute('aria-label', of === 'temps' ? 'Pick the day for water temperature' : 'Pick the day and hour for currents');
-  const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || lab(iso || tempsDayLatest()))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
+  const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || (iso || tempsDayLatest() ? lab(iso || tempsDayLatest()) : 'an unknown day'))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
   let html;
   const withDays = CFG.twentyDays && of === 'temps' && S.ov === 'temp';
   el.classList.toggle('withDays', withDays);
@@ -5770,7 +5770,7 @@ const southLook = () => {
 };
 let stSouth = '';   // what paintStamp last wrote for Baja
 const southSaid = t => t ? `${t.label}|${t.late}` : '';
-const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
+const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${t.day ? lab(t.day) : t.words}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
 let NOW = null, nowPending = 0, nowTried = false, nowSaved = false;
@@ -7761,7 +7761,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   gaps.unshift(...coverageLines(P));
   for (const n of P.advs?.beyond || []) gaps.push(`${n} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.`);
   const same = P.waterAt.n === waterN, was = P.waterAt.look, blend = same ? tempsBlend() : P.waterAt.blend;   // newer water since: what's said here stays about the water it was ranked on, its age as of now; whether the phone can check is about the newer one
-  const look = same || !was ? same ? tempsLook() : null : { ...was, why: '', late: was.late || daysSince(was.day) >= 3, words: `${lab(was.day)}, ${daysOld(Math.max(0, daysSince(was.day)))}` };
+  const look = same || !was ? same ? tempsLook() : null : !was.day ? was : { ...was, why: '', late: was.late || daysSince(was.day) >= 3, words: `${lab(was.day)}, ${daysOld(Math.max(0, daysSince(was.day)))}` };
   if (blend) gaps.push('No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.');
   if (look && look.late) gaps.push(`Water temperatures are from ${look.words}, so the spots are ranked on old water. ${look.why}`.trim());
   const again = (planFcOld(P) || P.news || !same) && P.dayStr >= laDay(new Date()) ? '<p class="planwx"><button type="button" class="linkbtn" id="planAgain">Rebuild this plan</button></p>' : '';   // an old forecast, a newer rougher one, or newer water: the plan can be made again as it is
@@ -7833,7 +7833,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     return line;
   });
   // Old, stale or missing data is said here as well as under About this plan. A row's label isn't enough.
-  const biteNone = !P.bite && P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote) ? (BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo) + (P.lead ? '' : ' This pick is from today’s water, not from counts.') : '';
+  const biteNone = !P.bite && P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote) ? (BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo) + (P.lead || !look?.day ? '' : ' This pick is from today’s water, not from counts.') : '';
   const noRecent = P.biteWhy === 'old' || P.biteWhy === 'none' ? (biteNone && P.biteNo?.paused ? 'Fish counts are paused. ' : '') + biteNone : '';
   const noCounts = P.fleetNote && !P.bayOnly && !/^(Counts loaded|Fish counts are paused\. Showing)/.test(P.fleetNote);
   const dataNotes = [old && !look.late ? water + tempScope : '', staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : '', noRecent,
@@ -8461,8 +8461,12 @@ const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`
 const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
 function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old (never called today's), stale (marked old: by age only, Dec 23), unchecked (the phone can't tell if there's a newer one), late, words: "Dec 19, 3 days old", why } or null with no chart
   if (!D) return null;
-  const built = Date.parse(D.built), day = tempsDay() || (Number.isFinite(built) ? laDay(new Date(built)) : null); if (!day) return null;
-  const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
+  // A build time says when the chart was assembled, never when the water was seen.
+  const built = Date.parse(D.built), day = tempsDay(), newest = chartNewest();
+  const unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
+  if (!validReportDay(day)) return { day:null, days:null, late:false, aged:false, old:true,
+    stale:true, unchecked, words:'an unknown day', why:'' };
+  const days = Math.max(0, daysSince(day));
   // NOAA is only behind when our own builds are running and got what NOAA has: a build that failed has its own line, one that never ran is said, and so is a download that failed
   const late = days >= 3 || unchecked, heads = Array.isArray(D.heads) ? D.heads.map(String) : [], failed = /couldn’t be built/.test(heads[0] || ''), missed = heads.some(x => /^The sharp satellite.*didn’t download/.test(x));
   const why = !late || (!newest && chartAsking) ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
@@ -10555,6 +10559,7 @@ function spotTally(g) {   // per bucket: [fish, no-fish logs, fish counted for t
   }
   return t;
 }
+const spotWaterDated = () => validReportDay(tempsDay());
 async function spotNow(g) {   // right now at the spot: the radar's current (or the model's), the tide, today's water
   const n = {}, cd = C ? curDesc(curAt(g.lat, g.lon, 'now')) : null;
   if (cd) { n.dir = curSimple(cd.word); n.str = cd.word === 'Slack' ? 'light' : strBucket(cd.kn); n.cd = cd; }
@@ -10581,7 +10586,7 @@ function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a sco
   }
   if (n.f != null && t.ff.length >= 2) {
     const lo = Math.min(...t.ff), hi = Math.max(...t.ff), ok = n.f >= lo - .5 && n.f <= hi + .5 ? true : t.ff.length >= 3 && (n.f < lo - 1.5 || n.f > hi + 1.5) ? false : null;   // two readings aren't enough to rule a temperature out
-    why.push({ ok, txt: `${n.f.toFixed(1)}°F now · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
+    why.push({ ok, txt: `${n.f.toFixed(1)}°F ${spotWaterDated() ? 'now' : 'from an unknown day'} · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
     if (ok === true) score += 1; else if (ok === false) score -= 1;
   }
   const blind = !n.dir && why.length && why[0].ok === null && /^No current reading/.test(why[0].txt);   // can't see the thing that matters most
@@ -10601,7 +10606,7 @@ async function renderSpotMatch() {
   const sp = logFilter === 'All' ? null : logFilter, es = catches.filter(e => e.obs || !sp || e.species === sp);
   const groups = spotGroups(es).map(g => ({ g, t: spotTally(g) })).filter(x => x.t.trips >= 1 && x.g.es.length >= 2);
   if (!groups.length) {
-    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: <i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions) and this ranks your spots against the current, tide and water right now. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
+    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: <i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions) and this ranks your spots against the current, tide and water${spotWaterDated() ? ' right now' : ''}. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
     return;
   }
   const my = ++smSeq;
@@ -10609,13 +10614,13 @@ async function renderSpotMatch() {
   if (my !== smSeq || S.hide || !$('#logSpots')) return;   // a newer render won, or they were hidden while the tides were on their way
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
-  box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
+  box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''}${spotWaterDated() ? ' · your spots against right now' : ''}</div>
     <ol class="smlist">${rows.slice(0, 8).map((r, i) => `<li class="sm sm-${r.verdict}"><details${i < 3 ? ' open' : ''}><summary><span class="smv">${emo(SM_V[r.verdict][0])} ${SM_V[r.verdict][1]}</span> <b>${esc(r.g.n)}</b>
       <small>${r.t.fish} fish${r.t.none ? ` · ${r.t.none} no-bite` : ''}</small></summary>
       <ul class="smwhy">${r.why.map(w => `<li class="${w.ok === true ? 'ok' : w.ok === false ? 'no' : 'na'}">${esc(w.txt)}</li>`).join('') || '<li class="na">No current, tide or water reading here right now.</li>'}</ul>
       <div class="smhist">${smHistory(r.t)}</div>
       <div class="row"><button type="button" class="btn ghost" data-smshow="${i}">Show on chart</button><button type="button" class="btn ghost" data-smnone="${i}"><i class="ic ic-nobite" aria-hidden="true"></i> No bite here now</button></div></details></li>`).join('')}</ol>
-    <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and today’s water. The current reading you log yourself wins over the app’s.</p></div>`;
+    <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and ${spotWaterDated() ? 'today’s water' : 'water from an unknown day'}. The current reading you log yourself wins over the app’s.</p></div>`;
   box._rows = rows;
 }
 async function spotMatchRows(sp) {   // the Log book page's My spots (logpage.js, v0.36.0): the panel's Spot match ranking, as plain words
@@ -10624,7 +10629,7 @@ async function spotMatchRows(sp) {   // the Log book page's My spots (logpage.js
   const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
-  return { when: curWhen(), rows: rows.slice(0, 8).map(r => ({ n: r.g.n, lat: r.g.lat, lon: r.g.lon, verdict: r.verdict, word: SM_V[r.verdict][1], why: r.why.map(w => ({ ok: w.ok, txt: w.txt })), fish: r.t.fish, none: r.t.none })) };
+  return { when: curWhen(), waterDated: spotWaterDated(), rows: rows.slice(0, 8).map(r => ({ n: r.g.n, lat: r.g.lat, lon: r.g.lon, verdict: r.verdict, word: SM_V[r.verdict][1], why: r.why.map(w => ({ ok: w.ok, txt: w.txt })), fish: r.t.fish, none: r.t.none })) };
 }
 $('#logSpots').onclick = e => {
   const b = e.target.closest('button'); if (!b) return; const rows = $('#logSpots')._rows || [], r = rows[+(b.dataset.smshow ?? b.dataset.smnone)]; if (!r) return;
