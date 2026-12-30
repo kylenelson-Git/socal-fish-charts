@@ -12,6 +12,7 @@ Waits are plain polls on page.evaluate: frame-based waits stall under a pinned c
     python3 tools/run_gate.py --only test_home_aging.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_home_aging.py)"""
 import asyncio, datetime, json, re, sys, time
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment (12:15 PM in San Diego)
 PORT = 3   # Point Loma
@@ -52,6 +53,11 @@ async def main():
         await pg.goto(BASE + "index.html")
         for _ in range(600):   # a plain poll
             if await pg.evaluate("document.body.dataset.ready === '1' && document.querySelectorAll('#line .hcell').length >= 4 && !document.querySelector('#ageChip').hidden"): break
+            await asyncio.sleep(0.1)
+        # the buoys (data/now.json) and the tide come after the page is up, on a slow machine seconds after: until their cells are filled, 20 s at most. The checks decide
+        # (20 s is under the line's minute, so an app that doesn't redraw when they come still fails)
+        for _ in range(200):
+            if await pg.evaluate("(v => ['Wind', 'Waves', 'Tide'].every(k => v[k] && v[k] !== '—'))(Object.fromEntries([...document.querySelectorAll('#line .hcell')].map(c => [c.querySelector('.hlab').textContent, c.querySelector('.hval').textContent])))"): break
             await asyncio.sleep(0.1)
         await asyncio.sleep(1)
         st = {0: await pg.evaluate(READ)}
@@ -96,7 +102,7 @@ async def main():
         check("the_clock_moved_as_asked", all(abs(st[h]['now'] - (FIX.timestamp() * 1000 + h * 3600000)) < 120000 for h in st), {h: st[h]['now'] for h in st})
         # Delay the first harbor until after the second has saved a real zero.
         # Use the normal harbor selector. Nothing leaves the offline fixture.
-        await pg.evaluate("""() => {
+        await pg.evaluate("""async () => {
           const normal = window.fetch;
           window.tideWait = {};
           window.fetch = (url, ...args) => {
@@ -113,6 +119,7 @@ async def main():
             const sel=document.querySelector('#port'); sel.value=p; sel.dispatchEvent(new Event('change',{bubbles:true}));
           };
           changeHarbor(2);
+          await new Promise(ok => setTimeout(ok, 300));   // its request is on the way (one passed over before that is never made)
           changeHarbor(3);
         }""")
         await asyncio.sleep(.2)

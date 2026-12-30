@@ -7,6 +7,7 @@ CFG.styles = false (and ON = false in boot.js) is the app as in v0.31.0. The dep
 import asyncio, datetime, json, os, re, sys, urllib.request
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('STYLES_SHOTS', '/tmp/styles-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc
@@ -55,7 +56,7 @@ CONTRAST = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
     const a = lum(cs.color), b = lum(bg(el)), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05), px = parseFloat(cs.fontSize), w = +cs.fontWeight;
     out.push({ el: (el.id ? '#' + el.id : '') + '.' + String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className).split(' ')[0], text: el.textContent.trim().slice(0, 24), r: +r.toFixed(2),
-      large: px >= 24 || (px >= 18.66 && w >= 700), num: !!el.closest('.hval, .hnum, .hccv'), fg: cs.color, bg: bg(el) }); } return out; })"""
+      large: px >= 24 || (px >= 18.66 && w >= 700), num: !!el.closest('.hval, .hccv'), fg: cs.color, bg: bg(el) }); } return out; })"""
 # icons: an svg's stroke (or fill) against the background behind it
 ICONS = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
   const lum = c => { const [r, g, b] = ch(c).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
@@ -171,6 +172,13 @@ LSPOTS = [("Pelican Shelf", 32.861, -117.402), ("Kelp Line North", 32.792, -117.
 CATCHES = [catch(0, "Yellowtail", 9, 7, LSPOTS[0], photo=True), catch(1, "Calico bass", 9, 9, LSPOTS[0], bait="Plastic"), catch(2, "Bonito", 3, 8, LSPOTS[1], sst=66.1, bait="Feather"),
            catch(3, "Calico bass", 3, 10, LSPOTS[1], sst=65.2), catch(4, "Sculpin", 1, 8, LSPOTS[1], sst=63.4),
            catch(5, "Bonito", 8, 8, LSPOTS[2], sst=64.9, bait="Live squid \U0001F991\U0001F7E2")]   # emoji in what the user typed: drawn in color on a phone
+
+async def still(pg, path):   # where the map and its frame are, and the picture they belong to: a legend still being drawn moves the edge between the two
+    for _ in range(20):
+        z = await pg.evaluate(ZONES); shot = await pg.screenshot(path=path)
+        if await pg.evaluate(ZONES) == z: break
+        await pg.wait_for_timeout(250)
+    return z, shot
 
 async def main():
     async with async_playwright() as p:
@@ -437,12 +445,12 @@ async def main():
               and all("url" in f for f in mp[4][:3] + mp[4][4:]), mp)
         cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#lowLeft'))")
         check("nv: the_temps_and_currents_buttons_floating_on_the_map_are_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)
-        z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-temps.png")), z])
+        z, shot = await still(pg, f"{OUT}/nvpix-map-temps.png"); px = await pg.evaluate(NVPIXMAP, [b64(shot), z])
         check("nv: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         for vw, js in (("water_color", "sfcT.S.mode = 'temps'; sfcT.S.ov = 'chl'"), ("bottom", "sfcT.S.mode = 'gray'")):   # and the other two views, their legends too
             await pg.evaluate(js + "; sfcT.home.go('map')"); md = await pg.evaluate("sfcT.S.mode")
             await pg.evaluate(f"document.querySelector('{'#btnTemps[aria-pressed=false]' if md == 'temps' else f'#modes [data-mode={md}]'}')?.click()"); await pg.wait_for_timeout(1500)
-            z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-{vw}.png")), z])
+            z, shot = await still(pg, f"{OUT}/nvpix-map-{vw}.png"); px = await pg.evaluate(NVPIXMAP, [b64(shot), z])
             check(f"nv: {vw}: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         check("no_page_errors_nv", not errs, errs); await ctx.close()
 
@@ -639,7 +647,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v175" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v202" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
@@ -675,7 +683,8 @@ async def main():
           const w = reach(-1, 0) + reach(1, 0) + 1, h = reach(0, -1) + reach(0, 1) + 1; if (w < 44 || h < 44) out[q] = [w, h]; } return out; })"""
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
         await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
-        small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur"])}
+        await pg.click("#btnFc"); await pg.wait_for_timeout(200)   # the day pickers are folded behind the Forecast button
+        small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur", "#btnFc"])}; await pg.click("#btnFc"); await pg.wait_for_timeout(200)
         line = await pg.evaluate("(() => { const r = document.querySelector('#credits').getBoundingClientRect(), a = document.querySelector('#crAll').getBoundingClientRect(); return [a.width, r.height, [...Array(9)].every((_, i) => { const e = document.elementFromPoint(r.left + 8 + i * (r.width - 16) / 8, r.top + r.height / 2); return e && e.closest('#credits'); }), !!document.elementFromPoint(a.left + a.width / 2, r.top - 8).closest('#crAll')]; })()")
         check("the_whole_credits_line_opens_the_full_list", line[0] >= 44 and line[2] and line[3], line)   # a thin line on purpose (Dec 22): its words, all of it, and the strip above "All credits" answer a tap
         await pg.click("#btnLayers"); await pg.wait_for_timeout(400); small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)

@@ -186,6 +186,7 @@ check("no survey tile (Mexico): no depth from them", SL.survey_depth(31.0, -116.
 BASE = sys.argv[1] if len(sys.argv) > 1 else ""
 async def browser():
     from playwright.async_api import async_playwright
+    import patient   # waits count the page's own time
     async with async_playwright() as p:
         b = await p.chromium.launch()
         async def page(block=False):

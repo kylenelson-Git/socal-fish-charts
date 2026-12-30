@@ -1,7 +1,7 @@
 """The outside data timer (Dec 13, 2026; requirement /home/claude/plans/data-timer/requirement.md, data-timer/README.md).
 
-  A. the Worker's own tests (node --test data-timer/test/): W1 to W11, every request faked
-  B. the Worker asks NOAA exactly what pipeline/polite.py would (datasets, hosts, address form, user agent)
+  A. the Worker's own tests (node --test data-timer/test/): W1 to W11 (W8, a NOAA listing down, went with the listings), every request faked
+  B. the Worker asks our own site and GitHub, never NOAA (Dec 25, 2026), with the pipeline's user agent
   C. B1: the lane: quick or hourly only when the timer asks; anything else is full
   D. B2: carry: the files a lane doesn't rebuild come from the live site byte for byte; a missing one stays out; a broken one stops it
   E. B2: a quick build changes only now.json and stamps.json (a fake live site made of the pinned data)
@@ -25,38 +25,28 @@ TMP = tempfile.mkdtemp(prefix='saltwater-dashboard-timer-')
 FIX = os.path.join(ROOT, 'tools', 'fixtures', 'data-2026-12-11')
 T = lambda s: dt.datetime.fromisoformat(s.replace('Z', '+00:00'))
 
-# ---- A. the Worker's tests
+# ---- A. the Worker's tests (22: the ones about NOAA's listings went with the listings, Dec 25, 2026)
 p = subprocess.run(['node', '--test', '--test-reporter=spec'] + sorted(os.path.join(ROOT, 'data-timer', 'test', f) for f in os.listdir(os.path.join(ROOT, 'data-timer', 'test')) if f.endswith('.test.js')),
                    capture_output=True, text=True, timeout=120, cwd=os.path.join(ROOT, 'data-timer'))
 out = p.stdout + p.stderr
 n_pass = re.search(r'ℹ pass (\d+)', out); n_fail = re.search(r'ℹ fail (\d+)', out)
 print('\n'.join(l for l in out.splitlines() if l.startswith(('✔', '✖', 'ℹ tests', 'ℹ pass', 'ℹ fail'))))
 check(f'A. the Worker\'s tests pass under node --test ({n_pass.group(1) if n_pass else "?"} passed)',
-      p.returncode == 0 and n_pass and int(n_pass.group(1)) >= 24 and n_fail and n_fail.group(1) == '0', out[-1500:])
+      p.returncode == 0 and n_pass and int(n_pass.group(1)) >= 22 and n_fail and n_fail.group(1) == '0', out[-1500:])
 
-# ---- B. the Worker's NOAA requests are the pipeline's
-js = ("import {LISTINGS, UA, listingUrl} from './src/decide.js';"
-      "console.log(JSON.stringify({L: LISTINGS, UA, urls: Object.fromEntries(Object.keys(LISTINGS).map(h => [h, listingUrl(h, LISTINGS[h])]))}))")
-p = subprocess.run(['node', '--input-type=module', '-e', js], capture_output=True, text=True, timeout=60, cwd=os.path.join(ROOT, 'data-timer'))
-try: W = json.loads(p.stdout)
-except ValueError: W = {'L': {}, 'UA': '', 'urls': {}}
-want = {}
-for ds, host, _ in polite.HOLD_REFRESH_MIN.values(): want.setdefault(host, set()).add(ds)
-check('B. the Worker lists exactly the once-a-day maps of polite.HOLD_REFRESH_MIN, on the same hosts', {h: set(v) for h, v in W['L'].items()} == want, (W['L'], want))
-asked = []
-polite.newest(polite.CW, sorted(want[polite.CW]), getter=lambda url, timeout: asked.append(url) or b'')
-polite.newest(polite.PFEG, sorted(want[polite.PFEG]), getter=lambda url, timeout: asked.append(url) or b'')
-check('B. ... at the very addresses polite.newest() asks (one listing request per host)', sorted(W['urls'].values()) == sorted(asked), (W['urls'], asked))
-check('B. ... with the pipeline\'s user agent', W['UA'] == polite.UA, W['UA'])
-src = ''.join(open(os.path.join(ROOT, 'data-timer', 'src', f)).read() for f in os.listdir(os.path.join(ROOT, 'data-timer', 'src')))
-check('B. the Worker asks no NOAA host but the two listings (no data download)', set(re.findall(r'https://([a-z.]*noaa\.gov)', src)) <= set() and set(W['L']) == {polite.CW, polite.PFEG}, re.findall(r'https://[^\s\'"`]+', src))
+# ---- B. the Worker asks NOAA for nothing (until Dec 25, 2026 it asked two dataset listings every half hour)
+src = ''.join(open(os.path.join(ROOT, 'data-timer', 'src', f)).read() for f in sorted(os.listdir(os.path.join(ROOT, 'data-timer', 'src'))))
+p = subprocess.run(['node', '--input-type=module', '-e', "import {UA} from './src/decide.js'; console.log(UA)"], capture_output=True, text=True, timeout=60, cwd=os.path.join(ROOT, 'data-timer'))
+check('B. the only hosts in the Worker\'s code are our own site and GitHub\'s', set(re.findall(r'https?://([A-Za-z0-9.-]+)', src)) == {'kylenelson-git.github.io', 'api.github.com'}, re.findall(r'https?://[^\s\'"`]+', src))
+check('B. ... no NOAA or NASA host is named and no ERDDAP address is built, in any form', not re.search(r'noaa\.gov|nasa\.gov|coastwatch|erddap|allDatasets|pfeg|upwell', src, re.I), re.findall(r'.*(?:noaa\.gov|nasa\.gov|coastwatch|erddap).*', src))
+check('B. ... with the pipeline\'s user agent', p.stdout.strip() == polite.UA, p.stdout + p.stderr[-300:])
 
 # ---- C. the lane
 for env, want_lane in (({}, 'full'), ({'SFC_LANE': 'full'}, 'full'), ({'SFC_LANE': 'hourly'}, 'hourly'), ({'SFC_LANE': 'quick'}, 'quick'),
                        ({'SFC_LANE': 'Quick'}, 'full'), ({'SFC_LANE': 'quick '}, 'full'), ({'SFC_LANE': 'everything'}, 'full')):
     check(f'C. SFC_LANE={env.get("SFC_LANE")!r} means {want_lane}', lanes.lane(env) == want_lane, lanes.lane(env))
 check('C. what each lane takes from the live site: quick everything but now.json, hourly the chart and Baja, full nothing',
-      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'daypass.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json'}
+      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'daypass.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json', 'tides.json'}
       and set(lanes.CARRY['hourly']) == {'app.json', 'history.json', 'status.json', 'baja.json'} and lanes.CARRY['full'] == [] and lanes.REQUIRED == {'app.json'})
 
 # ---- D. carry, against a local live site
@@ -75,7 +65,9 @@ BASE = f'http://127.0.0.1:{srv.server_address[1]}/'
 quick_get = lambda u: lanes.get(u, tries=1, timeout=10)
 def live_site(names):
     shutil.rmtree(os.path.join(SITE, 'data')); os.makedirs(os.path.join(SITE, 'data'))
-    for n in names: shutil.copy2(os.path.join(FIX, n), os.path.join(SITE, 'data', n))
+    for n in names:
+        if n == 'tides.json': open(os.path.join(SITE, 'data', n), 'w').write('{"v":1,"st":{}}'); continue   # (not in the pinned data, on purpose: its README)
+        shutil.copy2(os.path.join(FIX, n), os.path.join(SITE, 'data', n))
 def run_carry(lane_, data):
     log = io.StringIO()
     with contextlib.redirect_stdout(log): code = lanes.carry(lane_, BASE, data, getter=quick_get)
@@ -87,7 +79,7 @@ for lane_ in ('quick', 'hourly'):
     code, log = run_carry(lane_, d)
     got = sorted(os.listdir(d))
     check(f'D. {lane_}: every file it doesn\'t rebuild, byte for byte from the live site, and nothing else', code == 0 and got == sorted(lanes.CARRY[lane_])
-          and all(open(os.path.join(d, n), 'rb').read() == open(os.path.join(FIX, n), 'rb').read() for n in got), (code, got, log))
+          and all(open(os.path.join(d, n), 'rb').read() == open(os.path.join(SITE, 'data', n), 'rb').read() for n in got), (code, got, log))
 d = os.path.join(TMP, 'carry-full'); os.makedirs(d)
 check('D. full takes nothing from the live site', run_carry('full', d)[0] == 0 and os.listdir(d) == [])
 live_site([n for n in GEN if n != 'storms.json'])
@@ -215,7 +207,9 @@ check('H. B1: the dispatch takes a lane (full, hourly or quick; full by default)
 check('H. B1: the build\'s lane is quick or hourly only for a dispatch asking for one; full for everything else',
       "SFC_LANE: ${{ github.event_name == 'workflow_dispatch' && (inputs.lane == 'quick' || inputs.lane == 'hourly') && inputs.lane || 'full' }}" in wf
       and "SFC_ASKED: ${{ github.event_name == 'workflow_dispatch' && inputs.asked || '' }}" in wf, '')
-want_if = {'Last good copies of the NOAA feeds': "if: env.SFC_LANE != 'quick'",
+# (two steps read the feeds' copies since the gate runs beside the build: one saves them again, one doesn't. tools/test_gated_commit.py says which when)
+want_if = {'Last good copies of the NOAA feeds': "if: env.SFC_LANE != 'quick' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip'",
+           'Last good copies of the NOAA feeds (a run with the gate reads them and saves none)': "if: env.SFC_LANE != 'quick' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')",
            'NASA PACE water color (only when SFC_PACE is 1)': "if: env.SFC_PACE == '1' && env.SFC_LANE == 'full'",
            "What this lane doesn't rebuild, from the live site": "if: env.SFC_LANE != 'full'",
            'Build the water data': "if: env.SFC_LANE == 'full'",
@@ -229,7 +223,7 @@ for name in ('Publish gate (sanity checks; keeps the last good data if anything 
     check(f'H. B3: "{name[:48]}" runs in every lane', step(name) and not ifline(step(name)), step(name)[:300])
 big = step("Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes")
 check('H. Baja runs with the chart only (full); the hourly lane runs the rest of that step as before',
-      'if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py' in big and 'python3 past_currents.py' in big and big.count('timeout ') == 11, big)
+      'if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py' in big and 'python3 past_currents.py' in big and big.count('timeout ') == 11 + ('timeout 240 python3 tides.py' in big), big)   # (the weekly tide file is the twelfth, once its line is in)
 q = step("Buoy readings only (the outside data timer's quick lane)")
 check('H. the quick lane runs now.py with its usual limit, and the NOAA request count', 'timeout 420 python3 now.py' in q and 'python3 polite.py --end' in q, q)
 carry_s = step("What this lane doesn't rebuild, from the live site")

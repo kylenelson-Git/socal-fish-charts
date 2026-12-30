@@ -66,7 +66,7 @@ async def run():
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)
         st3 = await pg.evaluate("({ bar: !document.querySelector('#navbar').hidden, dash: !document.querySelector('#navDash').hidden, name: document.querySelector('#navName').textContent })")
         check("remembered_after_reload", st3["bar"] and not st3["dash"], st3)
-        await pg.click("#navDashBtn"); await pg.wait_for_timeout(300); await pg.click("#navEnd"); await pg.wait_for_timeout(300)
+        await pg.click("#navDashBtn"); await pg.wait_for_timeout(300); await pg.click("#navEnd"); await pg.wait_for_timeout(600); await pg.click("#navAskDo"); await pg.wait_for_timeout(300)
         st4 = await pg.evaluate("({ bar: !document.querySelector('#navbar').hidden, cls: document.body.className })")
         check("end_clears_it", not st4["bar"] and "navdash" not in st4["cls"] and "navigating" not in st4["cls"], st4)
         await pg.screenshot(path="/tmp/nav_end.png")

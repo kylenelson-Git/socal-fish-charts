@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 out, fails = {}, []
@@ -49,6 +50,7 @@ async def new_page(p, routes=None):
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
     pg.on("request", lambda r: reqs.append(r.url))
+    await enable_targets(pg)
     await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
     return b, pg, errs, reqs
 
@@ -98,11 +100,11 @@ async def run():
         reqs.clear(); await pg.evaluate(VIEW % (32.62, -117.42, 15)); await pg.wait_for_timeout(4000)
         far = await pg.evaluate("""() => { let n = 0, own = 0; for (const k in sfcT.depthL._tiles) { const c = sfcT.depthL._tiles[k].coords; n++; if (SFCDepth.usgsOf(c.z, c.x, c.y)) own++; } return { n, own }; }""")
         check("deep_water_uses_noaa", far["n"] > 0 and any("pixelType=S16" in u for u in reqs), (far, len(reqs)))
-        # ----- bait boat (Dec 14: Kyle's printmaker bait boat, the ic-bait icon, in place of the drawn svg) -----
+        # ----- bait boat (Dec 28: Kyle's color bait boat drawing, img.baitboat) -----
         await pg.evaluate(VIEW % (32.715, -117.23, 13)); await pg.wait_for_timeout(2500)
-        bait = await pg.evaluate("""() => ({ markers: document.querySelectorAll('.baiticon .bm .ic-bait').length, squid: [...document.querySelectorAll('.baiticon .bm')].some(e => e.textContent.includes('🦑')),
-          label: !!document.querySelector('#lBait').parentElement.querySelector('.ic-bait'), labelSquid: document.querySelector('#lBait').parentElement.textContent.includes('🦑'),
-          box: document.querySelector('#baitBox h2') ? !!document.querySelector('#baitBox h2 .ic-bait') : null })""")
+        bait = await pg.evaluate("""() => ({ markers: document.querySelectorAll('.baiticon .bm img.baitboat').length, squid: [...document.querySelectorAll('.baiticon .bm')].some(e => e.textContent.includes('🦑')),
+          label: !!document.querySelector('#lBait').parentElement.querySelector('img.baitboat'), labelSquid: document.querySelector('#lBait').parentElement.textContent.includes('🦑'),
+          box: document.querySelector('#baitBox h2') ? !!document.querySelector('#baitBox h2 img.baitboat') : null })""")
         check("bait_boat_icon", bait["markers"] >= 1 and not bait["squid"] and bait["label"] and not bait["labelSquid"] and bait["box"] in (True, None), bait)
         await pg.screenshot(path="/tmp/v095_bait.png")
         # ----- currents below the surface -----
@@ -170,7 +172,7 @@ async def run():
             t = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
             if "Black sea bass" in t and "WHERE" in t.upper(): break
             await pg.wait_for_timeout(200)
-        out["plan_bsb"] = t[:200]; check("plan_says_bsb_release_only", "⛔" in t and "catch and release only" in t, t[:400])
+        out["plan_bsb"] = t[:200]; check("plan_says_bsb_release_only", "⛔" in t and "sea bass isn’t allowed in California" in t, t[:400])
         # bay fish from Point Loma: the plan finds the South Bay flats (a public bay mark), with the bass rule
         await pg.select_option("#planFish", "Spotted bay bass")
         for _ in range(100):
@@ -189,7 +191,7 @@ async def run():
         await pg.click("#lfSpecies [data-s='Halibut']"); await pg.wait_for_timeout(200)
         gone_note = await pg.evaluate("document.querySelector('#lfNoKeep').hidden")
         out["log_bsb"] = {**lg, "warn": warn, "gone": gone_note}
-        check("log_bsb_released_with_note", lg["kept"] == "released" and "catch and release only" in lg["note"] and warn and gone_note, out["log_bsb"])
+        check("log_bsb_released_with_note", lg["kept"] == "released" and "sea bass isn’t allowed in California" in lg["note"] and warn and gone_note, out["log_bsb"])
         await pg.click("#lfClose"); await pg.wait_for_timeout(300)
         # ----- the crosshair reaches the top of the map's area, zoomed out -----
         await pg.evaluate(VIEW % (34.0, -118.6, 10)); await pg.wait_for_timeout(800); await pg.evaluate(VIEW % (34.09, -118.6, 10)); await pg.wait_for_timeout(1500)   # zoom out, then pan up

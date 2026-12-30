@@ -1,11 +1,12 @@
-"""Buoy readings straight from NOAA NDBC, used when NOAA's ERDDAP servers refuse the GitHub runner
-(they block some shared cloud IP addresses). Station positions and names come from NDBC's activestations.xml;
+"""(As the only source, ndbc_all.py's files with every buoy at once come first, and the station files below stand in for them.)
+Buoy readings straight from NOAA NDBC: the only source with SFC_NDBC_ONLY=1 (daily.yml's default, Dec 24, 2026; polite.py says
+why), else used when NOAA's ERDDAP servers refuse the GitHub runner (they block some shared cloud IP addresses). Station positions and names come from NDBC's activestations.xml;
 readings from each station's realtime2 file (last 45 days) or 5day2 file (last 5 days).
 
 Returns CSV text in the same layout as ERDDAP's cwwcNDBCMet table (header row, units row, then data), so the
 callers read it exactly as they read ERDDAP.
 """
-import datetime as dt, io, math, threading, time, urllib.request, xml.etree.ElementTree as ET
+import datetime as dt, io, math, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 from concurrent.futures import ThreadPoolExecutor
 
@@ -20,8 +21,32 @@ def _get(url, timeout=90):
         return r.read().decode("latin-1")
 
 
-def stations(lon0, lon1, lat0, lat1, timeout=90):
-    root = ET.fromstring(_get("https://www.ndbc.noaa.gov/activestations.xml", timeout))
+RETRY_S, AGAIN_S = 3, 30   # the only source gets one more try after RETRY_S, of at most AGAIN_S; not for a file that isn't there
+def by(end, fn):
+    """fn(), or an error at `end` (monotonic). A socket's timeout is for each wait, so a server sending a byte at a time could hold a
+    download for minutes: the thread it runs in is left behind then, as in _within."""
+    out = []
+    def work():
+        try: out.append((fn(), None))
+        except Exception as e: out.append((None, e))  # noqa: BLE001
+    t = threading.Thread(target=work, daemon=True); t.start()
+    while t.is_alive() and time.monotonic() < end: time.sleep(0.02)
+    if not out: raise TimeoutError("out of time")
+    if out[0][1]: raise out[0][1]
+    return out[0][0]
+
+
+def _get_again(url, timeout, end=None):   # end: the time (monotonic) both tries must be done by
+    try: return _get(url, timeout)
+    except Exception as e:  # noqa: BLE001
+        if not polite.ndbc_only() or (isinstance(e, urllib.error.HTTPError) and e.code == 404): raise
+        left = AGAIN_S if end is None else min(AGAIN_S, end - time.monotonic() - RETRY_S)
+        if left < 1: raise
+        time.sleep(RETRY_S); return _get(url, min(timeout, left))
+
+
+def stations(lon0, lon1, lat0, lat1, timeout=90, end=None):
+    root = ET.fromstring(_get_again("https://www.ndbc.noaa.gov/activestations.xml", timeout, end))
     out = []
     for s in root.iter("station"):
         try: la, lo = float(s.get("lat")), float(s.get("lon"))
@@ -31,11 +56,21 @@ def stations(lon0, lon1, lat0, lat1, timeout=90):
     return out
 
 
+class NoFile(list): pass   # a station with no standard met file (404)
+class Gap(list):
+    """No rows because the request failed (unlike a station with no file, a 404): why."""
+    def __init__(s, why): super().__init__(); s.why = why
+
+
+class Outage(RuntimeError): pass
+MISS_MAX = 1 / 3   # as the only source, a table with more of the box's stations that have a file failed than this is an outage, not a table: the caller keeps its last good copy
+
+
 def _series(sid, days, timeout=90):
     url = f"https://www.ndbc.noaa.gov/data/{'5day2/' + sid + '_5day' if days <= 4 else 'realtime2/' + sid}.txt"
-    try: lines = _get(url, timeout).splitlines()
-    except Exception:  # noqa: BLE001  (no standard met file for this station)
-        return []
+    try: lines = _get_again(url, timeout).splitlines()
+    except Exception as e:  # noqa: BLE001
+        return NoFile() if isinstance(e, urllib.error.HTTPError) and e.code == 404 else Gap(e)
     if len(lines) < 3: return []
     hdr = lines[0].lstrip("#").split()
     cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
@@ -73,7 +108,16 @@ def _within(st, days, deadline):
     while any(t.is_alive() for t in threads) and time.monotonic() < deadline: time.sleep(0.05)
     late = sum(1 for x in out if x is None)
     if late: print(f"NDBC direct: {late} of {len(st)} stations not read within the time limit")
-    return [x or [] for x in out]
+    return [Gap("not read in time") if x is None else x for x in out]
+
+
+def series(st, days, deadline):
+    """Each station's own file, by the deadline. As the only source, too many failures raise (MISS_MAX)."""
+    out = _within(st, days, deadline)
+    gaps = [(s[0], x.why) for s, x in zip(st, out) if isinstance(x, Gap)]; have = sum(not isinstance(x, NoFile) for x in out)
+    if gaps: print(f"NDBC direct: {len(gaps)} of {len(st)} stations failed ({gaps[0][0]}: {gaps[0][1]}): {', '.join(g[0] for g in gaps)}")
+    if polite.ndbc_only() and len(gaps) > MISS_MAX * have: raise Outage(f"{len(gaps)} of {have} stations failed ({gaps[0][0]}: {gaps[0][1]})")
+    return out
 
 
 def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
@@ -83,13 +127,26 @@ def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
     if limit is None:
         st = stations(lon0, lon1, lat0, lat1)
         with ThreadPoolExecutor(6) as ex:
-            series = list(ex.map(lambda s: _series(s[0], days), st))
+            series_ = list(ex.map(lambda s: _series(s[0], days), st))
     else:
-        deadline = time.monotonic() + limit
-        st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit)))
-        series = _within(st, days, deadline)
+        deadline = time.monotonic() + limit; done = None
+        if polite.ndbc_only():   # every buoy at once, 3 files or so (ndbc_all.py); failing that, a file a station
+            import ndbc_all
+            try: done = ndbc_all.table_rows(lon0, lon1, lat0, lat1, days, time.monotonic() + limit * (.45 if days <= 1 else .75))
+            except Outage: raise   # the station files were read already
+            except Exception as e:  # noqa: BLE001
+                print(f"NDBC: the files with every buoy failed ({e}); reading the station files")
+        if done: st, series_ = done
+        else:
+            left = deadline - time.monotonic()
+            known = ndbc_all.load()["list"] if polite.ndbc_only() else None
+            if known and 0 <= time.time() - known["at"] < ndbc_all.LIST_MAX_S:   # (it has just tried for a newer one)
+                st = [tuple(x) for x in known["st"] if lat0 <= x[2] <= lat1 and lon0 <= x[3] <= lon1]
+            elif not polite.ndbc_only(): st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, left)), deadline)
+            else: st = by(deadline, lambda: stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, max(left - RETRY_S - AGAIN_S, left / 2))), deadline))
+            series_ = series(st, days, deadline)
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
-    for (sid, name, la, lo), rows in zip(st, series):
+    for (sid, name, la, lo), rows in zip(st, series_):
         for t, r in sorted(rows, key=lambda x: x[0]):
             v = {"station": sid, "station_name": '"' + name.replace('"', "'") + '"', "longitude": f"{lo:.3f}", "latitude": f"{la:.3f}",
                  "time": t.strftime("%Y-%m-%dT%H:%M:%SZ")}

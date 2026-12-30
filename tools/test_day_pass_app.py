@@ -71,7 +71,7 @@ async def main():
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", **(state or {})})) + ");")
             if gps: await ctx.add_init_script(GPS)
             pg = await ctx.new_page(); errs = []; pg.file = day; pg.app = app; pg.asked = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); pg.on("request", lambda r: pg.asked.append(r.url)); await pg.clock.install(time=fix)
-            
+
             if not sw: await pg.route("**/sw.js", lambda r: r.abort())
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             async def serve(route):
@@ -87,8 +87,11 @@ async def main():
             await until(pg, "sfcT.wind ? !!sfcT.wind() : true", 20000); await until(pg, "sfcT.layers ? sfcT.layers.ready() : true", 20000); await pg.wait_for_timeout(700)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.evaluate("void sfcT.map.setView([32.8, -117.9], 9, { animate: false })"); await pg.wait_for_timeout(600); return ctx, pg, errs
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
-        async def press(pg, sel, ms=350): await pg.click(sel); return await st(pg, ms)
+        async def forecast(pg):
+            if await pg.get_attribute("#btnFc", "aria-expanded") == "false": await pg.click("#btnFc")
+        async def press(pg, sel, ms=350): await forecast(pg); await pg.click(sel); return await st(pg, ms)
         async def shelf(pg, which='temps'):
+            await forecast(pg)
             if not await pg.evaluate("s => { const e = document.querySelector('#wbShelf'); return !e.hidden && e.dataset.of === s; }", which): await pg.click('#tempsDay' if which == 'temps' else '#curDay')
             await until(pg, "!document.querySelector('#wbShelf').hidden && !/Loading/.test(document.querySelector('#wbShelf').innerText)"); return await st(pg, 100)
         async def day(pg, which, name): await shelf(pg, which); await pg.click(f"#wbShelf .days button:has-text('{name}')"); return await st(pg, 700)
@@ -98,7 +101,7 @@ async def main():
         read = "([a, o]) => sfcT.layers.reading(a, o)"; has = lambda s: any("1:40 PM" in x["t"] for x in s["days"])
 
         async def choice():
-            ctx, pg, errs = await page(day=made()); s = await st(pg); live = await pg.evaluate(read, CLEAR); b0 = s["breaks"]; t0 = s["tags"]
+            ctx, pg, errs = await page(day=made()); await forecast(pg); s = await st(pg); live = await pg.evaluate(read, CLEAR); b0 = s["breaks"]; t0 = s["tags"]
             check("0_latest_still_opens_first", s["day"].startswith("Latest Dec 9") and "1:40" not in s["stamp"] + s["key"], [s["day"], s["stamp"], s["key"]])
             check("0_latest_keeps_its_own_words_and_credit", "PO.DAAC" not in s["credits"] and "Cloud" not in s["key"], [s["credits"], s["key"]])
             s = await shelf(pg); check("1_one_more_choice_named_by_its_time", [x["t"] for x in s["days"]] == ["Mon Dec 7", "Tue Dec 8", "Latest Dec 9", "Today 1:40 PM"] and [x["t"] for x in s["days"] if x["on"]] == ["Latest Dec 9"], s["days"])
@@ -118,6 +121,19 @@ async def main():
             await pg.click("#srcPick [data-src=best]"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#optClose').click()"); s = await st(pg); r = await pg.evaluate(read, CLEAR); check("best_guess_goes_back", s["day"].startswith("Latest") and r["t"] == live["t"] and s["breaks"] == b0 and "PO.DAAC" not in s["credits"], [s["day"], r, live, s["breaks"], s["credits"]])
             await onpass(pg); await press(pg, "#btnTemps"); s = await press(pg, "#btnTemps", 600); check("off_and_on_starts_at_latest", s["day"].startswith("Latest"), s["day"])
             await onpass(pg); s = await day(pg, 'temps', 'Mon'); r = await pg.evaluate(read, CLOUD); w = await pg.evaluate(WATER, CLOUD); check("a_past_day_after_a_pass_is_whole", s["day"].startswith("Mon Dec 7") and r["t"] is not None and w["gray"] == 0 and "Cloud" not in s["key"], [s["day"], r, w, s["key"]])
+            # Monday now has a cached sampler (d.f). Only the separate pass has a crossing time.
+            monday = r
+            check("history_first_label", monday["day"] == "2026-12-07" and "Satellite map, Mon Dec 7" in s["stamp"],
+                  [s["day"], s["stamp"], monday])
+            p = await onpass(pg); crossing = await pg.evaluate(read, CLOUD)
+            check("pass_between_history_visits", crossing["day"] == "2026-12-11" and crossing["t"] is None
+                  and "Today 1:40 PM" in p["day"] and "Temps today 1:40 PM" in p["stamp"],
+                  [p["day"], p["stamp"], crossing])
+            back = await day(pg, 'temps', 'Mon'); again = await pg.evaluate(read, CLOUD)
+            check("cached_history_keeps_its_own_label", again["day"] == "2026-12-07" and again["t"] is not None
+                  and again["t"] == monday["t"] and back["day"].startswith("Mon Dec 7")
+                  and "Satellite map, Mon Dec 7" in back["stamp"] and "1:40" not in back["day"] + back["stamp"] + back["key"],
+                  [back["day"], back["stamp"], back["key"], monday, again])
             await onpass(pg); await pg.evaluate("document.querySelector('#optPanel').hidden && document.querySelector('#btnLayers').click()"); await pg.click("#srcPick [data-src=sat]"); s = await st(pg, 700); up = s["slider"]; await pg.evaluate("document.querySelector('#optClose').click()"); s = await st(pg); check("satellite_goes_to_its_newest_whole_day", s["day"].startswith("Wed Dec 9") and up, [s["day"], up])
             await close(ctx, "choice", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); await pg.evaluate("sfcT.layers.S.ov = 'chl'; sfcT.layers.apply()"); s = await st(pg, 700); check("water_color_leaves_the_pass", "1:40" not in s["day"] + s["stamp"], [s["day"], s["stamp"]]); await close(ctx, "color", errs)
@@ -145,6 +161,58 @@ async def main():
             await close(ctx, "readings", errs)
             ctx, pg, errs = await page(day=made("2026-12-11T10:20Z")); s = await day(pg, 'temps', '2:20 AM'); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLEAR); s = await st(pg, 600)
             check("7_a_night_pass_does_not_say_afternoon", "Today 2:20 AM" in s["read"] and "afternoon" not in s["readAll"] and "afternoon" not in s["note"], [s["read"], s["note"]]); await close(ctx, "night_pass", errs)
+
+        async def midnightpass():
+            # Dec 11, 1:40 PM Pacific. Keep the picker and crosshair still across both boundaries.
+            taken = datetime.datetime(2026, 12, 11, 21, 40, tzinfo=UTC)
+            midnight = datetime.datetime(2026, 12, 12, 8, tzinfo=UTC)
+            expires = taken + 24 * H
+            step = datetime.timedelta(milliseconds=1)
+            ctx, pg, errs = await page(day=made(taken.strftime("%Y-%m-%dT%H:%MZ")), state={"cross": True})
+            try:
+                await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLOUD)
+                await forecast(pg)
+                await until(pg, "document.querySelector('#hud').innerText.includes('°F')")
+                latest = await pg.evaluate(read, CLOUD)
+                degree = await pg.locator("#hud .d > span").filter(has_text="°F").inner_text(timeout=3000)
+                check("midnightpass_latest_control", latest["day"] == "2026-12-09" and latest["t"] is not None
+                      and degree.endswith("°F"), [latest, degree])
+                await onpass(pg)
+                await shelf(pg)
+
+                async def at(when):
+                    await pg.clock.set_fixed_time(when)
+                    clock = await pg.evaluate("() => { sfcT.layers.tick(); return Date.now(); }")
+                    if clock != round(when.timestamp() * 1000):
+                        raise RuntimeError(f"Clock mismatch at {when}: {clock}")
+                    s = await st(pg)
+                    return s, await pg.evaluate(read, CLOUD), [x["t"] for x in s["days"] if x["on"]]
+
+                for name, when, word in (("before_midnight", midnight - step, "Today"),
+                                         ("at_midnight", midnight, "Fri"),
+                                         ("just_under_24h", expires - step, "Fri")):
+                    s, r, selected = await at(when)
+                    tag = word + " 1:40 PM"
+                    labels = [s[k] for k in ("day", "stamp", "key", "hud", "shelfText")]
+                    check("midnightpass_" + name, r["day"] == "2026-12-11" and r["t"] is None
+                          and selected == [tag] and s["day"].startswith(tag) and tag in s["key"]
+                          and "Temps " + tag.replace("Today", "today") in s["stamp"]
+                          and "Cloud, not seen " + tag in s["hud"] and "°F" not in s["hud"]
+                          and (word == "Today" or "today 1:40" not in " ".join(labels).lower()),
+                          [labels, selected, r])
+
+                s, r, selected = await at(expires)
+                labels = [s[k] for k in ("day", "stamp", "key", "hud", "shelfText")]
+                stale = " ".join(labels).lower()
+                check("midnightpass_exact_24h_latest", selected == ["Latest Dec 9"] and s["day"].startswith("Latest Dec 9")
+                      and all(x["k"] != "pass" for x in s["days"]) and "Temps Dec 9" in s["stamp"]
+                      and r["day"] == latest["day"] and r["t"] == latest["t"] and degree in s["hud"]
+                      and "Water temp" in s["key"] and "24 hours" in s["toast"]
+                      and "1:40" not in s["day"] + s["hud"] + s["key"] + s["shelfText"]
+                      and not any(w in stale for w in ("today 1:40", "fri 1:40", "cloud", "stripes")),
+                      [labels, selected, r, s["toast"]])
+            finally:
+                await close(ctx, "midnightpass", errs)
 
         async def leaves():
             ctx, pg, errs = await page(day=made(), fix=FIX.replace(day=12, hour=19), app=lambda j: {**j, "built": "2026-12-12T18:35Z"}); s = await shelf(pg)
@@ -195,6 +263,47 @@ async def main():
             ctx, pg, errs = await page(day=made()); await onpass(pg); live = await pg.evaluate("([a, o]) => sfcT.layers.today(a, o)", CLEAR); log = await pg.evaluate("([a, o]) => sfcT.lr.capture({ lat: a, lng: o }, Date.now())", CLEAR); shown = (await pg.evaluate(read, CLEAR))["t"]
             check("a_catch_logged_on_a_pass_saves_todays_map_and_its_day", log and abs(log["sst"]["f"] - live) < .06 and abs(log["sst"]["f"] - shown) > 1 and log["sst"]["day"] == "2026-12-09", [log and log.get("sst"), live, shown]); await close(ctx, "log", errs)
 
+        async def latetime():
+            # At FIX (Fri 15:15 PST), Thu 23:40 PST is eligible. Its UTC date is already Friday.
+            payload = made("2026-12-11T07:40Z", day="2026-12-10")
+            # Wed 22, Thu 01/04/07/10/13/16/19/22, Fri 01 PST. Only Thursday is eligible.
+            first = datetime.datetime(2026, 12, 10, 6, tzinfo=UTC)
+            hours = [int((first + i * 3 * H).timestamp() // 3600) for i in range(10)]
+            expected = int(datetime.datetime(2026, 12, 11, 6, tzinfo=UTC).timestamp() * 1000)
+            def field(value):
+                return "i8:" + base64.b64encode(bytes([value]) * 9).decode()
+            radar = {"v": 1, "step": 3, "grids": [{
+                "name": "2 km", "lat0": CLEAR[0] - .02, "lon0": CLEAR[1] - .02,
+                "dlat": .02, "dlon": .02, "nx": 3, "ny": 3, "h": hours,
+                "u": [field(10 + i) for i in range(len(hours))], "v": [field(2)] * len(hours),
+            }]}
+            ctx, pg, errs = await page(day=payload, state={"cur": "now", "curDepth": 0})
+            try:
+                await pg.route("**/data/pastcur.json", lambda route: route.fulfill(json=radar))
+                start = await shelf(pg)
+                check("latetime_currents_visible_before_pick", start["cur"].startswith("Now") and
+                      any(d["k"] == "pass" and "11:40 PM" in d["t"] for d in start["days"]), start)
+                async with pg.expect_response("**/data/pastcur.json") as reply:
+                    await day(pg, "temps", "11:40 PM")
+                check("latetime_synthetic_hours_delivered", await (await reply.value).json() == radar)
+                # Wait for either hour, including a wrong first-hour selection, before comparing.
+                await until(pg, f"sfcT.layers.reading({CLEAR[0]}, {CLEAR[1]}).cur?.kind === 'past'")
+                s = await st(pg)
+                r = await pg.evaluate(read, CLEAR)
+                check("latetime_previous_pacific_day", r["day"] == "2026-12-10" and r["t"] is not None
+                      and "Thu" in s["day"] and "11:40 PM" in s["day"], [s["day"], r])
+                check("latetime_nearest_hour_not_first", s["cur"].startswith("Thu 10 PM") and not s["dif"]
+                      and r["cur"] and r["cur"]["kind"] == "past" and r["cur"]["t"] == expected,
+                      [s["cur"], s["dif"], r, expected])
+                opened = await shelf(pg, "cur")
+                selected = [d["k"] for d in opened["days"] if d["on"]]
+                check("latetime_last_measured_hour_selected", selected == ["2026-12-10"]
+                      and "10 PM" in opened["shelfText"] and await pg.is_enabled('#wbShelf [data-hr="-1"]')
+                      and await pg.is_disabled('#wbShelf [data-hr="1"]'), [selected, opened["shelfText"]])
+            finally:
+                await close(ctx, "latetime", errs)
+
+
         async def sizes(k):
             vp = SIZES[k]; ctx, pg, errs = await page(vp, day=made("2026-12-11T20:40Z"), state={"cur": "now", "cross": True}); s = await shelf(pg); await pg.screenshot(path=f"{OUT}/{k}-shelf.png")
             check(f"9_{k}_the_list_fits", len(s["days"]) == 4 and all(x["b"][2] - x["b"][0] >= 48 and x["b"][3] - x["b"][1] >= 48 for x in s["days"]) and not clashes(s) and not s["cut"], [s["days"], clashes(s), s["cut"]])
@@ -226,15 +335,180 @@ async def main():
             check("2_goto_yesterdays_pass_says_its_day", "Fri 12:40 PM · stripes: cloud" in s["stamp"], s["stamp"]); await pg.evaluate("document.querySelector('#stamp').style.maxWidth = '150px'"); s = await st(pg, 500); check("2_goto_and_still_with_no_room", "Fri 12:40 PM" in s["stamp"] and s["stampFits"], [s["stamp"], s["stampFits"]]); await close(ctx, "goto_old", errs)
 
         async def keys():
-            ctx, pg, errs = await page((1280, 800), day=made()); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-day=pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)
+            ctx, pg, errs = await page((1280, 800), day=made()); await forecast(pg); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-day=pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)
             check("keyboard_picks_the_pass", "1:40 PM" in s["day"], s["day"]); lab = await pg.get_attribute("#tempsDay", "aria-label"); check("the_button_is_named_for_a_screen_reader", "Today" in lab and "1:40 PM" in lab, lab); lab = await pg.get_attribute("#stamp", "aria-label"); check("so_is_the_label", "1:40 PM" in lab, lab); await close(ctx, "keys", errs)
 
+        async def passstall():
+            # Hold just the optional crossing. Refresh must finish without losing the selected pass.
+            ctx, pg, errs = await page(day=made())
+            await onpass(pg)
+            await pg.evaluate('''() => {
+              const real = window.fetch;
+              window.fetch = (url, opts) => {
+                if (!String(url).endsWith('data/daypass.json')) return real(url, opts);
+                window.fetch = real;
+                window.passPending = true;
+                return new Promise((_, reject) => opts?.signal?.addEventListener('abort', () => {
+                  window.passAborted = true;
+                  reject(new DOMException('Stopped', 'AbortError'));
+                }));
+              };
+              window.sfcT.layers.refresh().then(() => { window.refreshDone = true; });
+            }''')
+            for _ in range(80):
+                if await pg.evaluate('!!window.passPending'): break
+                await pg.wait_for_timeout(100)
+            else: raise AssertionError('pass not requested')
+            await pg.clock.fast_forward(16000)
+            await pg.wait_for_timeout(1200)
+            done = await pg.evaluate('[!!window.passAborted, !!window.refreshDone]')
+            check("pass_timeout_releases_refresh", done == [True, True], done)
+            s = await st(pg)
+            check("pass_timeout_keeps_selection", "1:40 PM" in s["stamp"], s["stamp"])
+            if done[1]:
+                pg.file = {"pass": None}
+                s = await refresh(pg)
+                check("pass_timeout_next_refresh_can_remove_it", "1:40 PM" not in s["stamp"] and not has(s), s["stamp"])
+            await close(ctx, "pass_timeout", errs)
+
+        async def passrefresh():
+            # A second copy of exactly the same pass must still paint cloud on new tiles.
+            same = made()
+            ctx, pg, errs = await page(day=same)
+            await onpass(pg)
+            await pg.wait_for_timeout(700)
+            before = await pg.evaluate(WATER, CLOUD)
+            check("3_cloud_before_identical_refresh", before["gray"] > 500 and before["color"] == 0 and before["n"] == 2, before)
+            async with pg.expect_response("**/data/daypass.json", timeout=20000) as reply:
+                await refresh(pg)
+            response = await reply.value
+            check("identical_pass_was_served_again", response.status == 200 and await response.json() == same, response.status)
+            # Start away from CLOUD at a new zoom so an old canvas cannot satisfy the check.
+            await pg.evaluate("void sfcT.map.setView([33.9, -119.6], 10, {animate:false})")
+            await pg.wait_for_timeout(600)
+            await pg.evaluate("x => void sfcT.map.panTo(x, {animate:false})", CLOUD)
+            s = await st(pg, 900)
+            c = await pg.evaluate(WATER, CLOUD)
+            r = await pg.evaluate(read, CLOUD)
+            check("3_identical_refresh_keeps_cloud_stripes_after_pan",
+                  "1:40 PM" in s["stamp"] and "Cloud" in s["key"] and r["day"] == "2026-12-11" and r["t"] is None
+                  and c["gray"] > 500 and c["color"] == 0 and c["n"] == 2, [s["stamp"], s["key"], r, c])
+            await close(ctx, "same_pan", errs)
+
+            # Keep the list open throughout. Reopening it would rebuild the buttons.
+            ctx, pg, errs = await page(day=made("2026-12-11T20:00Z"))
+            await day(pg, "temps", "12:00 PM")
+            old = await shelf(pg)
+            check("open_shelf_starts_with_noon_selected",
+                  old["shelf"] and [x["t"] for x in old["days"] if x["on"]] == ["Today 12:00 PM"], old["days"])
+            pg.file = made(add=3)
+            s = await refresh(pg, 0)
+            r = await pg.evaluate(read, CLEAR)
+            check("1_replacement_reaches_map_with_shelf_open",
+                  "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and r["t"] is not None and abs(r["t"] - 64) < .15,
+                  [s["day"], s["stamp"], r])
+            check("1_open_shelf_tracks_the_replacement_without_reopening",
+                  s["shelf"] and [x["t"] for x in s["days"] if x["on"]] == ["Today 1:40 PM"]
+                  and "12:00 PM" not in s["shelfText"], [s["day"], s["shelfText"], s["days"]])
+            await close(ctx, "replaced_open", errs)
+
+        async def passedge():
+            # One missing sample near CLEAR. At 13/32 of a cell east the old .35 rule
+            # returned the eastern neighbor's entire reading inside the missing cell.
+            row, col, step = 135, 135, GRID["res"]
+            lat, lon = GRID["lat0"] + row * step, GRID["lon0"] + col * step
+            edge, east = (lat, lon + .40625 * step), (lat, lon + step)
+            packet = made(cloud=lambda a, o: a == lat and o == lon)
+            raw = base64.b64decode(packet["pass"]["t16"].split(":")[1])
+            i = row * GRID["nx"] + col
+            if not water(lat, lon) or raw[i:i + 2] != bytes([255, 100]):   # 32.99 N, missing then 61.0 F
+                check("3_pass_edge_fixture", False, [edge, east, list(raw[i:i + 2])])
+                return
+            ctx, pg, errs = await page(day=packet)
+            try:
+                latest = await pg.evaluate(read, edge)
+                if latest["t"] is None:
+                    check("3_pass_edge_needs_full_day_water", False, [edge, latest])
+                    return
+                s = await onpass(pg)
+                hole = await pg.evaluate(read, edge)
+                neighbor = await pg.evaluate(read, east)
+                check("3_pass_missing_cell_stays_blank_off_center",
+                      "1:40 PM" in s["day"] and hole["day"] == "2026-12-11" and hole["t"] is None, [s["day"], edge, hole])
+                check("3_pass_adjacent_cell_still_reads_61",
+                      neighbor["day"] == "2026-12-11" and neighbor["t"] == 61, [east, neighbor])
+                await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", edge)
+                s = await st(pg, 700)
+                check("6_pass_off_center_tap_says_cloud",
+                      "Cloud, not seen" in s["read"] and "Today 1:40 PM" in s["read"] and "°F" not in s["read"], s["read"])
+            finally:
+                await close(ctx, "pass_edge", errs)
+
+        async def passbreak():
+            # Saved break pick only. Latest is the positive control on both sides of the pass.
+            ctx, pg, errs = await page(day=made(), state={"mq": {"b": True}})
+            try:
+                card = pg.locator("#mqCard")
+                status = card.locator("i[role=status]")
+                ordinary = "sfcT.maps.settled() && sfcT.maps.breaks().length && sfcT.maps.count().n"
+                await forecast(pg)
+                await until(pg, ordinary, 20000)
+                start = await st(pg)
+                before = await pg.evaluate("sfcT.maps.count()")
+                check("passbreak_latest_has_pick", start["day"].startswith("Latest Dec 9") and
+                      await card.is_visible() and "of a break" in await card.inner_text() and
+                      before["yes"] < before["n"], [start["day"], before])
+
+                await onpass(pg)
+                await until(pg, "sfcT.maps.settled()", 20000)
+                s = await st(pg, 400)  # allow the card's deferred count to settle
+                words = " ".join((await card.inner_text()).split())
+                check("passbreak_unavailable_not_no_matches", "1:40 PM" in s["stamp"] and
+                      s["breaks"].startswith("0") and await status.is_visible() and
+                      "Near a break is unavailable on a single pass" in words and
+                      "nothing matches" not in words.lower() and "no water here matches" not in words.lower(),
+                      [s["stamp"], s["breaks"], words])
+                clear, cloud = [await pg.evaluate(read, x) for x in (CLEAR, CLOUD)]
+                w, c = [await pg.evaluate(WATER, x) for x in (CLEAR, CLOUD)]
+                check("passbreak_clear_is_colored", w["color"] > 500 and w["gray"] == 0, w)
+                check("passbreak_distinct_cloud", clear["day"] == cloud["day"] == "2026-12-11" and
+                      clear["t"] is not None and cloud["t"] is None and c["gray"] > 500 and
+                      c["color"] == 0 and c["n"] == 2, [clear, cloud, c])
+                # Inspect the mask too. Stripes alone can hide a wrongly matched cloud.
+                sample = await pg.evaluate("""([a,o]) => {
+                    const q = sfcT.maps.matched(12).filter(p => Math.abs(p.a-a)<.04 && Math.abs(p.o-o)<.04);
+                    return {n:q.length, seen:q.filter(p => p.t != null).length, yes:q.filter(p => p.m).length};
+                }""", CLOUD)
+                check("passbreak_cloud_never_matches", sample["n"] > 0 and not sample["seen"] and not sample["yes"], sample)
+
+                await day(pg, "temps", "Latest")
+                await until(pg, ordinary, 20000)
+                end = await st(pg, 400)
+                after = await pg.evaluate("sfcT.maps.count()")
+                words = " ".join((await card.inner_text()).split())
+                check("passbreak_latest_filter_resumes", end["day"] == start["day"] and
+                      end["breaks"] == start["breaks"] and "of a break" in words and "unavailable" not in words and
+                      after["yes"] < after["n"] and (not before["yes"] or after["yes"] > 0),
+                      [end["day"], end["breaks"], words, before, after])
+                await card.locator(".mqe").click(position={"x": 35, "y": 36}, timeout=5000)  # below the folded legend tap area
+                near = pg.locator("#mqNear")
+                check("passbreak_pick_still_pressed", await near.is_visible() and await near.get_attribute("aria-pressed") == "true")
+            finally:
+                await close(ctx, "passbreak", errs)
+
+
         jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"goto_{k}": (lambda k=k: goto(k)) for k in ("320", "390", "side_small")}, "goto_old": goto_old, "goto_gale": lambda: goto("320", gale()), **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs["passrefresh"] = passrefresh
+        jobs["passstall"] = passstall
+        jobs["passbreak"] = passbreak
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:
                 try: await f()
                 except Exception as e: check(f"{n}_ran", False, str(e)[:500])
+        jobs["passedge"] = passedge
+        jobs["midnightpass"] = midnightpass
+        jobs["latetime"] = latetime
         await asyncio.gather(*[run(n, f) for n, f in jobs.items() if not only or any(n == o or n.startswith(o) for o in only.split(','))])
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (": " + ", ".join(fails) if fails else "")); print("ALL PASS" if not fails else "FAILED"); sys.exit(bool(fails))

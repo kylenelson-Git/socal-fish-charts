@@ -5,6 +5,7 @@ import asyncio, sys, datetime
 fails = []
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page(viewport={'width':390,'height':844})

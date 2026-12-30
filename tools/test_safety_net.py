@@ -5,7 +5,7 @@ a file in no list, a missing file, a file in two lists, a hang, a crash, a print
 the pinned data, the blocked network and a damaged fixture must all come out right. Then it checks the real
 repository's lists and pinned data.        python3 tools/test_safety_net.py
 """
-import hashlib, json, os, shutil, socket, subprocess, sys, tempfile
+import difflib, hashlib, json, os, random, re, shutil, socket, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RUNNER = os.path.join(ROOT, 'tools', 'run_gate.py')
@@ -13,13 +13,28 @@ fails, made = [], []
 
 
 def check(name, ok, info=''):
-    print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '\n     ' + str(info)[-1500:]))
+    print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '\n     ' + str(info)[-1500:].replace('\n', '\n     ')))   # (five spaces: the gate shows a failure's detail lines)
     if not ok:
         fails.append(name)
 
 
-def free_port():
-    s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
+def free_port(n=30):
+    """The first of `n` free ports in a row: inside a gate run each file of a run gets the next one. They are below the range the machine hands
+    out to whoever connects (from 32768 on Linux). From inside it, one was sometimes taken before its test server started, and that run
+    stopped: 4 of 896 here, and once on GitHub (Dec 26)."""
+    top = max(20000, int(open('/proc/sys/net/ipv4/ip_local_port_range').read().split()[0])) if os.path.exists('/proc/sys/net/ipv4/ip_local_port_range') else 32768
+    for _ in range(200):
+        first = random.randrange(10000, top - n)
+        held = []
+        try:
+            for p in range(first, first + n):
+                held.append(socket.socket()); held[-1].bind(('127.0.0.1', p))
+            return first
+        except OSError:
+            continue
+        finally:
+            for s in held: s.close()
+    raise RuntimeError('no free ports')
 
 
 OK = "print('ALL PASS')\n"
@@ -91,6 +106,7 @@ def mini(lists, tests, fixture=None, bugs=None, extra=None, timeouts=None, args=
 
 def run(d, *extra_args, timeout=180, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k != 'SCB_GATE_MINDIR'}   # nothing of an outer gate run's minified build leaks in
+    env['GITHUB_RUN_ATTEMPT'] = '1'   # nor its attempt: on GitHub's second attempt these checks still make up their own
     env.update(extra_env or {})
     p = subprocess.run([sys.executable, os.path.join(d, 'tools', 'run_gate.py'), '--port', str(free_port()), *extra_args],
                        capture_output=True, text=True, timeout=timeout, env=env)
@@ -129,6 +145,91 @@ rc, out = run(mini({'gate': ['test_crash.py']}, {'test_crash.py': CRASH}))
 check('a test that crashes fails', rc != 0 and '1 failed' in summary(out), out)
 rc, out = run(mini({'gate': ['test_failline.py']}, {'test_failline.py': FAIL_LINE}))
 check('a test that prints FAIL but exits 0 fails', rc != 0 and '1 failed' in summary(out), out)
+# A busy page asks for many files at once: the gate's server keeps them all waiting, and turns none away (Python's own lets 5 wait; the rest stall or are lost)
+CROWD = """import re, socket, sys
+port = int(re.search(r':(\\d+)/', sys.argv[1]).group(1))
+def turned_away():
+    a, b = [x.split() for x in open('/proc/net/netstat') if x.startswith('TcpExt:')]; return int(b[a.index('ListenOverflows')])
+was, many = turned_away(), []
+for _ in range(300):
+    s = socket.socket(); s.setblocking(False); s.connect_ex(('127.0.0.1', port)); many.append(s)
+got = 0
+for s in many:
+    s.settimeout(20); s.sendall(b'GET /index.html HTTP/1.0\\r\\n\\r\\n'); got += b'<title>mini' in b''.join(iter(lambda: s.recv(9999), b''))
+print('answered', got, 'turned away', turned_away() - was); assert got == 300
+print('ALL PASS' if turned_away() == was else 'FAIL turned away')
+"""
+rc, out = run(mini({'gate': ['test_crowd.py']}, {'test_crowd.py': CROWD}))
+check('300 requests at once: none is turned away', rc == 0 and 'answered 300 turned away 0' in out, out)
+LATE = "import socket, sys, re\nport = int(re.search(r':(\\d+)/', sys.argv[1]).group(1))\ns = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1)\nc = []\nfor _ in range(9):\n    x = socket.socket(); x.setblocking(False); x.connect_ex(s.getsockname()); c.append(x)\nimport time; time.sleep(1.5)\nprint('FAIL on purpose'); sys.exit(1)\n"
+rc, out = run(mini({'gate': ['test_late.py']}, {'test_late.py': LATE}))
+check('a failed file says when connections were turned away while it ran', rc == 1 and 'connections turned away while it ran' in out, out)
+# On a busy computer a page can stand still for a second: a test's wait counts the page's own time (tools/patient.py), and a button that isn't there still fails in its own limit
+PATIENT = f"""import asyncio, sys, time
+sys.path.insert(0, {os.path.join(os.path.realpath(ROOT), 'tools')!r})
+from playwright.async_api import async_playwright
+import patient
+async def main():
+    async with async_playwright() as p:
+        pg = await (await p.chromium.launch()).new_page(); await pg.goto(sys.argv[1]); patient.limit(pg, 1500)
+        await pg.evaluate("() => {{ setTimeout(() => {{ const e = performance.now() + 1500; while (performance.now() < e); setTimeout(() => setTimeout(() => {{ window.done = 1; }}, 60), 60); }}, 20); }}")
+        await pg.wait_for_timeout(300); print('stood still:', 'done' if await pg.evaluate('window.done') else 'looked too soon')
+        t = time.monotonic(); await pg.wait_for_timeout(1000); print('quick:', time.monotonic() - t < 1.4)
+        await pg.evaluate("() => {{ window.taps = 0; const b = document.createElement('button'); b.id = 'b'; b.textContent = 'b'; b.onclick = () => window.taps++; document.body.append(b); setTimeout(() => {{ const e = performance.now() + 2500; while (performance.now() < e); }}, 0); }}")
+        await pg.click('#b'); print('tapped after a standstill:', await pg.evaluate('window.taps'))
+        await pg.evaluate("() => {{ document.querySelector('#b').disabled = true; setTimeout(() => {{ document.querySelector('#b').disabled = false; }}, 3000); }}")
+        t = time.monotonic()
+        try: await pg.click('#b'); print('a dead button was tapped')
+        except Exception as e: print('a dead button fails:', type(e).__name__, time.monotonic() - t < 2.9)
+asyncio.run(main())
+"""
+rc, out = run(mini({'gate': ['test_patient.py']}, {'test_patient.py': PATIENT + "print('ALL PASS')"}))
+check('a wait counts the time the page was really running', 'stood still: done' in out and 'quick: True' in out, out)
+check('a tap waits out a page that stands still, and a button dead longer than its limit still fails', 'tapped after a standstill: 1' in out and 'a dead button fails: TimeoutError True' in out, out)
+# A message counts as heard once it stayed up long enough to read; an app that freezes for 10 seconds fails, and a shorter standstill is named
+STILL = PATIENT.split("        await pg.evaluate(")[0] + """        await pg.evaluate("() => { const t = document.createElement('div'); t.id = 'toast'; t.textContent = 'old'; document.body.append(t); window.say = (s, ms) => { t.textContent = s; t.hidden = false; setTimeout(() => { t.hidden = true; }, ms); }; }")
+        await patient.hear(pg); await pg.evaluate("document.querySelector('#toast').classList.toggle('x')"); await pg.wait_for_timeout(1300); print('from before:', repr(await patient.flashed(pg)))
+        await pg.evaluate("() => { say('said just before', 5000); (" + patient.HEAR + ")(); document.querySelector('#toast').classList.toggle('x'); }"); await pg.wait_for_timeout(1300); print('and again:', repr(await patient.flashed(pg)))
+        await pg.evaluate("() => { say('a flash', 40); setTimeout(() => say('a message', 1800), 300); }"); await pg.wait_for_timeout(2600)
+        print('heard:', await patient.heard(pg), '/', await patient.flashed(pg))
+        block = "ms => { setTimeout(() => { const e = performance.now() + ms; while (performance.now() < e); }, 20); }"
+        await pg.evaluate(block, 4000); await pg.wait_for_timeout(300); print('went on')
+        await pg.evaluate(block, 14000)
+        try: await pg.wait_for_timeout(300); print('a frozen app went by')
+        except Exception as e: print('a frozen app fails:', type(e).__name__)
+asyncio.run(main())
+print('ALL PASS')
+"""
+rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': STILL}))
+check('a message counts as heard only when it stayed up long enough to read, and one from before does not', 'heard: a message / a flash | a message' in out and "from before: ''" in out and "and again: ''" in out, out)
+check('an app that freezes for 10 seconds fails, and a shorter standstill is named', 'went on' in out and 'a frozen app fails: TimeoutError' in out and re.search(r'A PAGE STOOD STILL: \d times? for 3 seconds or more, the longest [\d.]+ s', out), out)
+# A page that lost one of the app's files fails with an error that names something else: the gate says which file and why. One the test held back itself isn't lost
+LOST = f"""import asyncio, socket, sys, threading
+sys.path.insert(0, {os.path.join(os.path.realpath(ROOT), 'tools')!r})
+from playwright.async_api import async_playwright
+import patient
+drop = socket.socket(); drop.bind(('127.0.0.1', 0)); drop.listen(9)
+def hang_up():
+    while True: c = drop.accept()[0]; c.recv(999); c.close()
+threading.Thread(target=hang_up, daemon=True).start()
+async def main():
+    async with async_playwright() as p:
+        pg = await (await p.chromium.launch()).new_page(); await pg.route('**/held.js', lambda r: r.abort()); await pg.goto(sys.argv[1])
+        await pg.evaluate("p => Promise.all(['held.js', `http://127.0.0.1:${{p}}/home.js?v=1`].map(u => new Promise(r => {{ const s = document.createElement('script'); s.onerror = s.onload = r; s.src = u; document.head.append(s); }})))", drop.getsockname()[1])
+        await pg.wait_for_timeout(300)
+asyncio.run(main())
+"""
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': LOST + "print('FAIL a button is missing'); sys.exit(1)"}))
+check('a failed file names the app files its pages lost, and why', rc == 1 and re.search(r"test_lost\.py \(exit code 1; app files did not load: home\.js \(net::ERR_\w+, \dx, first at [\d.]+ s\)", summary(out) + out) and 'held.js' not in out.split('app files did not load', 1)[1], out)
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': LOST + "print('ALL PASS')"}))
+check('one that passes all the same still says so', rc == 0 and '1 passed' in summary(out) and 'APP FILES THAT DID NOT LOAD: home.js' in out, out)
+ONCE = LOST.replace("asyncio.run(main())", "import os\nif not os.path.exists('once'): open('once', 'w').close(); asyncio.run(main())\nelse: print('FAIL something else'); sys.exit(1)")
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': ONCE}), '--repeat', '2')
+check('a file lost in one round is not blamed for the next', rc == 1 and out.count('home.js') == 1 and 'FAIL something else' in out, out)
+EARLY = "print('FAIL the early one: 3')\nfor i in range(40): print('PASS', i)\nprint('40 passed, 1 failed')\n"
+for more in ([], ['--jobs', '2']):
+    rc, out = run(mini({'gate': ['test_early.py', 'test_ok.py']}, {'test_early.py': EARLY, 'test_ok.py': OK}), *more)
+    check(f'a failure far up in a long printout is still shown {more}', rc == 1 and out.count('FAIL the early one: 3') == 1, out)
 rc, out = run(mini({'gate': ['test_failslist.py']}, {'test_failslist.py': FAILS_LIST}))
 check('a test that prints a list of FAILS fails', rc != 0, out)
 rc, out = run(mini({'gate': ['test_failsnone.py']}, {'test_failsnone.py': FAILS_NONE}))
@@ -145,6 +246,29 @@ rc, out = run(mini({'gate': ['test_data.py']}, {'test_data.py': DATA}))
 check('tests read the pinned data, on disk and over the local server, never the day\'s', rc == 0, out)
 rc, out = run(mini({'gate': ['test_net.py']}, {'test_net.py': NET}))
 check('tests reach the local server but nothing outside', rc == 0 and 'Network: off' in summary(out), out)
+# Chrome drops every file it's loading at the moment one of the computer's network addresses appears or changes. Linux gives a new link an
+# IPv6 address of its own accord and checks it for a second or two, so a page opened meanwhile could lose its code (GitHub, Dec 24).
+STILL = """import subprocess, time
+def look(): return subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True, text=True).stdout
+was = look(); assert 'scbgate0' in was, was
+end = time.time() + 4
+while time.time() < end:
+    now = look(); assert now == was, 'an address changed:\\n' + was + now
+    time.sleep(0.1)
+print('tentative' in was, 'FAIL not settled' if 'tentative' in was else 'ALL PASS')
+"""
+rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': STILL}))
+check('no network address appears or changes while a test runs', rc == 0, out)
+LOOK = "def look(): return subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True, text=True).stdout\n"; assert LOOK in STILL
+CHANGES = STILL.replace(LOOK, "looks = []\ndef look(): looks.append(1); return 'scbgate0' + (' inet6 fe80::1/64' if len(looks) > 5 else '')\n")   # made up: inside a gate run no new network can be made
+rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': CHANGES}))
+check('an address that appears while a test runs is seen', rc == 1 and 'an address changed' in out, out)
+sys.path.insert(0, os.path.dirname(RUNNER)); import run_gate   # noqa: E402
+UP = '2: scbgate0@scbgate1: <UP> state UP\n3: scbgate1@scbgate0: <UP> state UP\n'
+looks = [UP.replace('state UP', 'state LOWERLAYERDOWN'), UP, UP + 'inet6 fe80::1/64 tentative', UP + 'inet6 fe80::1/64 tentative', UP + 'inet6 fe80::1/64', UP + 'inet6 fe80::1/64', 'never asked']
+rest = iter(looks)
+check('the gate waits for both links, and for every address to be checked and stay the same', run_gate.settled(lambda: next(rest), pause=0) and list(rest) == ['never asked'])
+check('a network that never settles is said, not run on', not run_gate.settled(lambda: UP + 'tentative', limit=0.3, pause=0.05))
 rc, out = run(mini({'gate': ['test_online.py']}, {'test_online.py': ONLINE}))
 check('the browser reports online (like a phone with signal) but every outside request is refused', rc == 0, out)
 rc, out = run(mini({'gate': ['test_args.py']}, {'test_args.py': ARGS}, args={'test_args.py': 'none'}))
@@ -182,7 +306,7 @@ port = sys.argv[1].rstrip('/').rsplit(':', 1)[1]
 for pid in filter(str.isdigit, os.listdir('/proc')):
     try: c = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')
     except OSError: continue
-    if b'http.server' in c and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
+    if any(b'serve_forever' in x for x in c) and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
 print('ALL PASS')
 """
 STUCK = "import os, signal; os.kill(os.getppid(), signal.SIGSTOP); print('ALL PASS')\n"   # the file's own run never ends
@@ -227,6 +351,16 @@ os.environ['SCB_GATE_RUN_EXTRA_S'] = '4'
 rc, out, seen = many({'test_a.py': OK, 'test_stuck.py': STUCK, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_stuck.py': 3})
 del os.environ['SCB_GATE_RUN_EXTRA_S']
 check('a file whose own run never ends is stopped and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_stuck.py' in out, out)
+WHY = "print('NOTE try 1 of 3 was slow'); print('FAIL the tide\\n     it read 3.1, not 4.0\\n     second line'); print('\\n'.join(f'PASS {i}' for i in range(60))); print('     a detail of nothing'); print('\\n'.join('PASS' for i in range(30)))\n"
+rc, out, seen = many({'test_a.py': WHY, 'test_b.py': OK}, '--jobs', '2')
+check('a note and a failure early in a long output are shown, the failure with its detail lines (an intermittent one can\'t be asked again)',
+      rc == 1 and 'NOTE try 1 of 3 was slow\nFAIL the tide\n     it read 3.1, not 4.0\n     second line' in out and 'a detail of nothing' not in out and 'PASS 5\n' not in out, out)
+MANY = "print('\\n'.join('FAIL %d\\n' % i + '\\n'.join('     more' for _ in range(5)) for i in range(50))); print('FAIL last\\n' + '     more\\n' * 130 + 'FAIL after\\n' + 'PASS\\n' * 30)\n"
+rc, out, seen = many({'test_a.py': MANY, 'test_b.py': OK}, '--jobs', '2')
+check('and no number of detail lines hides a failure', rc == 1 and all(f'\nFAIL {i}\n' in out for i in [*range(50), 'last', 'after']) and out.count('     more') <= 60, out)
+NOTES = "print('\\n'.join('NOTE %d\\n     detail' % i for i in range(130))); print('FAIL the last\\n     why it failed\\n' + 'PASS\\n' * 30)\n"
+rc, out, seen = many({'test_a.py': NOTES, 'test_b.py': OK}, '--jobs', '2')
+check('and no number of notes hides a failure or its details', rc == 1 and '\nFAIL the last\n     why it failed\n' in out and out.count('\nNOTE ') == 60, out)
 stray = f'test_stray{os.getpid()}.py'
 rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
 def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
@@ -248,7 +382,7 @@ check('suites.json never gets more at once than the machine\'s cores less one', 
 rc, out, seen = many({'test_a.py': OK, 'test_skip.py': SKIP}, '--jobs', '2')
 check('a skip among several is still counted and named', rc == 0 and '1 passed, 0 failed' in summary(out) and '1 skipped' in summary(out) and 'SKIPPED: test_skip.py' in out, out)
 rc, out, seen = many({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW, 'test_d.py': SLOW, 'test_alone2.py': SLOW}, '--jobs', '3', more={'alone': ['test_alone.py', 'test_alone2.py']})
-over = [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
+over = [f'{f} never ran' for f in ('test_alone.py', 'test_alone2.py') if f not in seen] or [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
 check('a file marked to run alone never shares its time with another', rc == 0 and '5 passed' in summary(out) and not over, [over, out])
 rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW}, more={'alone': ['test_gone.py']})
 check('a name in "alone" that is no gate file fails the run (a typo would drop the protection)', rc == 2 and 'test_gone.py' in out and not seen, out)
@@ -267,6 +401,233 @@ check('--jobs 0 is refused', rc == 2 and 'GATE SUMMARY' not in out, out)
 rc, out, seen = many({f'test_{c}.py': "print('page %s')\nimport time; time.sleep(.3)\nprint('page %s')\n" % (c, c) for c in 'abcd'}, '--jobs', '4')
 blocks = [b.split('::endgroup::')[0] for b in out.split('::group::')[1:]]
 check('each file\'s output is printed whole, not mixed with another\'s', len(blocks) == 4 and all(b.count(f'page {b[5]}') == 2 and b.count('page ') == 2 for b in blocks), out)
+
+# 4c. the gate in parts (Tests on several machines, tests.yml; plans/tests-in-parts.md): --part K/N runs one part of the list, --join adds the
+# parts up. The join is what says pass, so every way a file can be missed, doubled, skipped or failed must turn it red.
+def in_git(d):   # the parts and the join say which commit they ran on
+    for c in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x']):
+        subprocess.run(['git', '-C', d, *c], check=True, capture_output=True, env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull))   # this machine's own git settings (signing, say) stay out of it
+    return d
+
+
+def part(d, k, n, *extra, env=None):
+    out = os.path.join(d, 'gate-part.json')
+    if os.path.exists(out):
+        os.remove(out)
+    rc, said = run(d, '--part', f'{k}/{n}', '--part-result', out, *extra, extra_env=env)
+    return rc, said, open(out).read() if os.path.exists(out) else None
+
+
+def join(d, answers, env=None):   # answers: what GitHub hands the last job, {"p1": "<the first part's answer>", ...}
+    f = os.path.join(d, 'gate-parts.json'); open(f, 'w').write(answers if isinstance(answers, str) else json.dumps(answers))
+    return run(d, '--join', f, extra_env=env)
+
+
+SEVEN = {f'test_{c}.py': OK for c in 'abcdefg'}
+d = in_git(mini({'gate': list(SEVEN), 'unsorted': ['test_later.py']}, {**SEVEN, 'test_later.py': CRASH}, more={'jobs': {'gate': 2}}))
+got = [part(d, k, 3) for k in (1, 2, 3)]
+good = {f'p{k + 1}': g[2] for k, g in enumerate(got)}
+ran = [f for g in got if g[2] for f, *_ in json.loads(g[2])['results']]
+check('three parts run every file of the list once between them', all(g[0] == 0 for g in got) and sorted(ran) == sorted(SEVEN), [ran, [g[1][-600:] for g in got]])
+check('a part never says GATE SUMMARY: only the whole gate does', not any(summary(g[1]) for g in got) and all(f'GATE PART {k + 1} OF 3: ' in g[1] for k, g in enumerate(got)), [g[1][-600:] for g in got])
+rc, out = join(d, good)
+check('the join of all parts passes, in the usual summary line', rc == 0 and summary(out).startswith('GATE SUMMARY: 7 passed, 0 failed, 0 known bugs, 0 skipped, 1 unsorted') and '3 machines' in summary(out) and all(f in out for f in SEVEN), out)
+
+
+x = json.loads(part(d, 1, 3, env={'GITHUB_RUN_ATTEMPT': '3'})[2] or '{}')
+check('a part says which attempt, commit, list and build it is of', [x.get(k) for k in ('attempt', 'commit', 'lists', 'network', 'build', 'part', 'of')] ==
+      ['3', subprocess.run(['git', '-C', d, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip(), ['gate'], 'off', 'as written', 1, 3], x)
+
+
+def wrong(name, answers, *words, env=None, at=None):
+    rc, out = join(at or d, answers, env)
+    check(f'the join fails: {name}', rc == 1 and 'NOT A PASS' in out and all(w in out for w in words) and 'Traceback' not in out, [rc, out])
+
+
+def changed_part(p, **new):   # the good answers with one part's own words changed
+    x = json.loads(good[p] or '{}'); x.update(new); return {**good, p: json.dumps(x)}
+
+
+res = lambda p: json.loads(good[p] or '{"results": []}')['results']
+lost = res('p2')[0][0] if res('p2') else '?'
+wrong('a part gave no answer', {k: v for k, v in good.items() if k != 'p2'}, 'part 2 of 3', lost)
+wrong('an empty answer', {**good, 'p2': ''}, 'part 2 of 3')
+wrong('no answers at all', {})
+wrong('an answer cut short', {**good, 'p2': (good['p2'] or '')[:40]}, 'p2')
+wrong('answers that are no list of answers', '[1, 2]')
+wrong('unreadable answers', '{"p1": ')
+wrong('an answer of another shape', {**good, 'p2': '[1]'}, 'p2')
+wrong('results of another shape', changed_part('p2', results=[1, 'x']), 'p2')
+wrong('a part left a file out', changed_part('p2', results=res('p2')[1:]), lost, 'never ran')
+wrong('a file ran twice', changed_part('p1', results=res('p1') + res('p2')[:1]), lost, 'ran 2 times')
+wrong('a file twice, and another left out', changed_part('p2', results=res('p2')[1:] + res('p1')[:1]), lost, 'never ran', 'ran 2 times')
+wrong('the same part twice', {**good, 'p2': good['p1']}, 'part 1 of 3', 'part 2 of 3')
+wrong('a file that is not in the list', changed_part('p2', results=res('p2') + [['test_later.py', 'passed', 1]]), 'test_later.py', 'not in the list')
+wrong('a time that makes no sense', changed_part('p2', took=float('nan')), 'p2')
+for v in ('failed', 'skipped', 'Passed', '', None, True):
+    wrong(f'a file whose verdict is {v!r}', changed_part('p2', results=[[lost, v, 1]] + res('p2')[1:]), lost)
+wrong('a part from another commit', changed_part('p2', commit='0' * 40), 'commit')
+wrong('a part that couldn\'t tell its commit', changed_part('p2', commit=''), 'commit')
+wrong('a part from an earlier attempt ("re-run failed jobs")', good, 'attempt', env={'GITHUB_RUN_ATTEMPT': '2'})
+wrong('parts of different splits', changed_part('p2', of=4), 'agree on the split')
+wrong('a part of another list', changed_part('p2', lists=['server']), 'list')
+wrong('a part with the network on', changed_part('p2', network='on'), 'network')
+wrong('parts of different builds', changed_part('p2', build='minified'), 'build')
+bare = mini({'gate': list(SEVEN)}, SEVEN)
+wrong('no commit to compare with', good, 'commit', at=bare)
+
+BADS = {'a failing file': (FAIL_LINE, 1, 'test_bad.py'), 'a skipped file': (SKIP, 0, 'skipped'), 'a file whose runner is stopped': (KILLED, 1, 'test_bad.py')}
+for why, (body, code, word) in BADS.items():
+    notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
+    files = {'test_a.py': OK, 'test_bad.py': body, 'test_c.py': OK, 'test_d.py': OK}
+    b = in_git(mini({'gate': list(files)}, files, more={'jobs': {'gate': 2}}))
+    two = [part(b, k, 2, env={'SCB_NOTES': notes}) for k in (1, 2)]
+    check(f'{why}: only its own part is affected, and the others still run', sorted(g[0] for g in two) == [0, code] and all(g[2] for g in two), [g[1][-800:] for g in two])
+    wrong(f'{why}, for real', {'p1': two[0][2], 'p2': two[1][2]}, word, at=b)
+# a file added to the list but not to the parts' answers: the same commit check catches it, and so does the list itself
+more_files = {**SEVEN, 'test_new.py': OK}
+e = in_git(mini({'gate': list(more_files)}, more_files))
+here = subprocess.run(['git', '-C', e, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+wrong('a listed file that no part had', {p: json.dumps({**json.loads(v or '{}'), 'commit': here}) for p, v in good.items()}, 'test_new.py', 'never ran', at=e)
+
+for arg in ('0/3', '4/3', '1', 'x/3', '1/0', '-1/3', '1/3/3'):
+    rc, out, ans = part(d, *arg.split('/', 1)) if arg.count('/') == 1 else (*run(d, '--part', arg), None)
+    check(f'--part {arg} is refused', rc == 2 and 'PASS' not in out and not ans, out)
+rc, out, ans = part(d, 1, 8)
+check('more parts than files is refused: a part with nothing to run must not look like a pass', rc == 2 and not ans, out)
+for extra in (['--only', 'test_a.py'], ['--repeat', '2'], ['--allow-network']):
+    rc, out, ans = part(d, 1, 3, *extra)
+    check(f'--part with {extra[0]} is refused', rc == 2 and not ans, out)
+
+# the deploy's gate (daily.yml): the same on the minified build
+dep = {p: json.dumps({**json.loads(v or '{}'), 'build': 'minified', 'code': 'c0de'}) for p, v in good.items()}
+
+
+def dep_join(name, ok, answers, *words, at=d, commit=None):
+    f, tested = os.path.join(at, 'gate-parts.json'), os.path.join(at, 'gate-tested'); open(f, 'w').write(json.dumps(answers))
+    if os.path.exists(tested): os.remove(tested)
+    rc, out = run(at, '--minified', '--join', f, '--tested', tested)
+    said = open(tested).read() if os.path.exists(tested) else ''
+    check(f'the deploy\'s join: {name}', (rc == 0 and re.fullmatch(r'[0-9a-f]{40} c0de\n', said) if ok else rc == 1 and not said and 'NOT A PASS' in out) and all(w in out for w in words), [rc, said, out])
+
+
+dep_join('all passed on the minified build, and it says which commit and code', True, dep, 'Build: minified.')
+dep_join('parts that tested the plain build fail it', False, good, 'as written')
+wrong('minified parts in the Tests run', dep, 'minified')
+dep_join('parts that tested different code fail it', False, {**dep, 'p2': dep['p2'].replace('c0de', 'beef')}, 'different code')
+dep_join('a part left out fails it', False, {k: v for k, v in dep.items() if k != 'p1'}, 'part 1 of 3')
+said_skip = lambda f: {p: v.replace(f'["{f}", "passed"', f'["{f}", "skipped"') for p, v in dep.items()}
+dep_join('a skipped file fails it', False, said_skip('test_a.py'), 'test_a.py skipped')
+reads = {**SEVEN, 'test_pipeline_fixes.py': SKIP}; pf = in_git(mini({'gate': list(reads)}, reads)); one = json.loads(part(pf, 1, 1)[2])
+dep_join('but the one file that by design leaves out a part on minified code may say so', True, {'p1': json.dumps({**one, 'build': 'minified', 'code': 'c0de'})}, '1 skipped', at=pf)
+wrong('that file skipped in the Tests run', {'p1': json.dumps(one)}, 'test_pipeline_fixes.py skipped', at=pf)
+dep_join('and it may not fail', False, {'p1': json.dumps({**one, 'build': 'minified', 'code': 'c0de'}).replace('"skipped"', '"failed"')}, 'test_pipeline_fixes.py failed', at=pf)
+
+
+def whole(tests, **kw):   # everything as one part, 1/1: a file in a part runs as it does in the gate
+    notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
+    rc, out, ans = part(in_git(mini({'gate': list(tests)}, tests, **kw)), 1, 1, env={'SCB_NOTES': notes})
+    return rc, out, json.loads(ans or '{"results": []}'), noted(notes)
+
+
+rc, out, ans, seen = whole({'test_a.py': NET, 'test_b.py': CLOCK, 'test_c.py': DATA, 'test_d.py': ARGS}, args={'test_d.py': 'none'}, more={'jobs': {'gate': 2}})
+check('in a part the blocked network, the pinned clock, the pinned data and a file\'s own arguments hold too', rc == 0 and '4 passed' in out and 'Network: off' in out and ans.get('network') == 'off', out)
+FIRST_FAILS = NOTE + "bad = seen('end') == 0; note('end'); print('FAIL the first time' if bad else 'ALL PASS'); sys.exit(1 if bad else 0)\n"
+for jobs in (1, 2):
+    rc, out, ans, seen = whole({'test_a.py': FIRST_FAILS, 'test_b.py': OK}, more={'jobs': {'gate': jobs}})
+    check(f'in a part a file that fails is not tried again (jobs {jobs})', rc == 1 and len(seen['test_a.py']['start']) == 1 and ['test_a.py', 'failed'] in [x[:2] for x in ans['results']], [seen, out])
+rc, out, ans, seen = whole({'test_a.py': OK, 'test_hang.py': HANG}, timeouts={'test_hang.py': 3}, more={'jobs': {'gate': 2}})
+check('in a part a file\'s own time limit holds', rc == 1 and 'FAILED: test_hang.py (timed out after 3 s)' in out, out)
+for why, body in {'hangs': 'time.sleep(600)', 'stops its runner': 'import signal; os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)'}.items():
+    rc, out, ans, seen = whole({'test_a.py': NOTE + f"if len(open(os.path.join(notes, me + '.start')).read().split()) == 1: {body}\nprint('ALL PASS')\n", 'test_b.py': OK}, timeouts={'test_a.py': 3}, more={'jobs': {'gate': 2}})
+    check(f'in a part a file that {why} the first time is not tried again', rc == 1 and len(seen['test_a.py']['start']) == 1 and ['test_a.py', 'failed'] in [x[:2] for x in ans['results']], [seen, out])
+rc, out, ans, seen = whole({f'test_{c}.py': SLOW for c in 'abcdefg'[:cores + 3]}, more={'jobs': {'gate': 99}})
+top = max(sum(1 for w in seen.values() if w['start'][0] <= v['start'][0] < w['end'][0]) for v in seen.values()) if seen else 0
+check('in a part never more run at once than the machine\'s cores less one', rc == 0 and top <= max(1, cores), [top, cores, out])
+rc, out, ans, seen = whole({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW}, more={'jobs': {'gate': 3}, 'alone': ['test_alone.py']})
+me = seen.get('test_alone.py')
+check('in a part a file marked to run alone runs alone', rc == 0 and me and all(v['end'][0] <= me['start'][0] or v['start'][0] >= me['end'][0] for f, v in seen.items() if f != 'test_alone.py'), [seen, out])
+
+T = {f'test_{i:02d}.py': 30 + 7 * i for i in range(40)}; T['test_39.py'] = 900
+names = list(T)
+for what, secs in (('known', T), ('none known', {}), ('one unknown', {k: v for k, v in T.items() if k != 'test_05.py'}), ('an old name', {**T, 'test_gone.py': 50}), ('nonsense', {**T, 'test_01.py': 'x', 'test_02.py': -5, 'test_03.py': None, 'test_04.py': True})):
+    for n in (1, 2, 5, 40):
+        ps = run_gate.split_files(names, n, 3, secs)
+        check(f'the split gives each file to exactly one of {n} parts, none empty, the same every time (times: {what})',
+              len(ps) == n and all(ps) and sorted(f for p in ps for f in p) == sorted(names) and ps == run_gate.split_files(names[::-1], n, 3, secs), ps)
+loads = [sum(T[f] for f in p) for p in run_gate.split_files(names, 5, 3, T)]
+check('and shares the work evenly', max(loads) < 1.35 * min(loads), loads)
+real = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
+ps = run_gate.split_files(real['lists']['gate'], 5, real['jobs']['gate'], run_gate.file_times())
+check('the real list, in 5 parts: every file in exactly one', sorted(f for p in ps for f in p) == sorted(real['lists']['gate']), ps)
+b = mini({'gate': list(SEVEN)}, SEVEN); open(os.path.join(b, 'tools', 'gate_times.json'), 'w').write('{"secs": [')
+rc, out, ans = part(in_git(b), 1, 2)
+check('an unreadable tools/gate_times.json never stops the gate', rc == 0 and ans, out)
+
+# tests.yml, word for word but for its comments and the installing: "|| true", a comment sign, one more condition, another shell (without -e a
+# failed join would be ignored), a path filter or a second try would each excuse a failure. Change both on purpose or not at all.
+TESTS_YML = r'''name: Tests
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests
+  cancel-in-progress: true
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    outputs:
+      p1: ${{ steps.answer.outputs.p1 }}
+      p2: ${{ steps.answer.outputs.p2 }}
+      p3: ${{ steps.answer.outputs.p3 }}
+      p4: ${{ steps.answer.outputs.p4 }}
+      p5: ${{ steps.answer.outputs.p5 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the browser
+        run: |
+      - name: Run this machine's part of the tests
+        run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+      - name: Hand its answer to the last job
+        id: answer
+        if: ${{ !cancelled() }}
+        run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
+  browser:
+    needs: part
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Every listed file ran once and passed
+        env:
+          PARTS: ${{ toJSON(needs.part.outputs) }}
+          RESULT: ${{ needs.part.result }}
+        run: |
+          printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --join "$RUNNER_TEMP/parts.json"
+          [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
+'''
+ty = '\n'.join(re.sub(r'\s+#.*$', '', x) for x in open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read().splitlines() if not x.strip().startswith('#')) + '\n'
+ty = re.sub(r'(      - name: Install the browser\n        run: \|\n)(?:          .*\n)+', r'\1', ty)
+nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', ty).group(1).split(',')] if 'part: [' in ty else []
+check('tests.yml is the one these checks know', ty == TESTS_YML, ''.join(difflib.unified_diff(TESTS_YML.splitlines(True), ty.splitlines(True), n=1)))
+check('tests.yml: every machine has a part of its own, and its answer a name of its own',
+      nums == list(range(1, len(nums) + 1)) and len(nums) > 1 and [int(a) for a, b in re.findall(r'^      p(\d+): \$\{\{ steps\.answer\.outputs\.p(\d+) \}\}$', ty, re.M) if a == b] == nums, nums)
 
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):
@@ -333,6 +694,8 @@ try:
     own = tempfile.mkdtemp(prefix='scb-own-'); os.chmod(own, 0o777); made.append(own)
     rc, out = run(d, '--minified', '--jobs', '2', extra_env={'TMPDIR': own})
     check('--minified with several at once: each sees the minified code', rc == 0 and '2 passed' in summary(out) and 'Build: minified.' in summary(out), out)
+    in_git(d); rc, out, ans = part(d, 1, 1, '--minified'); x = json.loads(ans or '{}')
+    check('--minified in a part: it sees the minified code, and its number is that code\'s, not the plain one\'s', rc == 0 and '2 passed' in out and x.get('build') == 'minified' and len(x.get('code', '')) == 64 and x['code'] != run_gate.code_mark(os.path.join(d, 'web')), out)
     check('and nothing is left behind in the temporary folder', not os.listdir(own), os.listdir(own))
     d = mini_min(OK); open(os.path.join(d, 'web', 'depth.js'), 'w').write('var = ;\n')
     rc, out = run(d, '--minified')

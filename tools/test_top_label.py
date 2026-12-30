@@ -3,6 +3,7 @@ Only a Home button and one label stay at the top; the views and their color key 
     python3 tools/run_gate.py --only test_top_label.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('TOP_SHOTS', '/tmp/top-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
@@ -25,16 +26,18 @@ STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && get
   const st = document.querySelector('#stamp'), over = (x, y) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('[id]') || {}).id : ''; };
   return { W, H: Hh, share: Math.round(100 * map / all), cut, over: document.documentElement.scrollWidth > W, corner: over(3, 3), gap: over(W - 3, 60), home: one('#brandHome'), homeText: txt('#brandHome'), homeName: document.querySelector('#brandHome').getAttribute('aria-label'),
     stamp: one('#stamp'), stampText: txt('#stamp'), stampName: st.getAttribute('aria-label'), warn: st.classList.contains('warn'), adv: st.classList.contains('adv'), lines: q('#stamp b, #stamp small').map(e => [e.tagName, e.innerText.trim(), box(e)]), stampBg: getComputedStyle(st).backgroundColor,
-    views: one('#views'), modes: one('#modes'), tabs: q('#modes button').map(e => ({ t: e.innerText.trim(), b: box(e), on: e.classList.contains('on') })), legend: one('#legend'), strip: one('.keystrip'), stripText: txt('.keystrip').replace(/ ?▸$/, ''), key: txt('#legend'), stripHit: q('#legend').map(e => { const b = e.getBoundingClientRect(), x = b.left + b.width / 2; let n = 0; for (let y = b.top - 30; y < b.bottom + 40; y++) { const h = document.elementFromPoint(x, y); if (h && h.closest('#legend')) n++; } return n; })[0],
+    views: one('#views'), modes: one('#modes'), tabs: q('#modes button').map(e => ({ t: e.innerText.trim(), b: box(e), on: e.classList.contains('on'), tap: (() => { const b = e.getBoundingClientRect(), x = b.left + b.width / 2; let n = 0; for (let y = b.top - 20; y < b.bottom + 20; y++) { const h = document.elementFromPoint(x, y); if (h && e.contains(h)) n++; } return n; })() })), legend: one('#legend'), strip: one('.keystrip'), stripText: txt('.keystrip').replace(/ ?▸$/, ''), key: txt('#legend'), stripHit: q('#legend').map(e => { const b = e.getBoundingClientRect(), x = b.left + b.width / 2; let n = 0; for (let y = b.top - 30; y < b.bottom + 40; y++) { const h = document.elementFromPoint(x, y); if (h && h.closest('#legend')) n++; } return n; })[0],
     notes: txt('.dnote'), noteBox: one('.dnote'), tip: one('#tipStrip'), tipText: txt('#tipStrip'), tipBtn: q('#tipStrip button').map(e => ({ t: e.innerText.trim() || e.getAttribute('aria-label'), b: box(e) })), card: q('#tipsCard').length, rec: one('#recPill'), recText: txt('#recPill'), toast: txt('#toast'), toastBox: one('#toast'),
-    tools: q('#tools button').map(box), water: one('#waterBtns'), dif: one('#difDays'), shelf: one('#wbShelf'), low: one('#low'), opt: one('#optPanel'), read: one('#readout'), route: one('#routebar'), anchor: one('#anchorBar'), nav: one('#navbar'), wx: one('#wxBar') }; })()"""
+    tools: q('#tools button').map(box), water: one('#waterBtns'), fcs: one('#fcRow'), dif: one('#difDays'), shelf: one('#wbShelf'), low: one('#low'), opt: one('#optPanel'), read: one('#readout'), route: one('#routebar'), anchor: one('#anchorBar'), nav: one('#navbar'), navParts: q('#navbar .nd, #navbar .nd-steer, #navbar .nd-msg, #navbar .nd-more, #navbar button, #navName').map(e => { const b = box(e), d = document.querySelector('#navDash').getBoundingClientRect(); if (e.closest('#navDash')) { b[1] = Math.max(b[1], d.top); b[3] = Math.min(b[3], d.bottom); } return b; }), wx: one('#wxBar') }; })()"""
 CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const bgOf = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > .9) return c; } return [255, 255, 255]; };
   return [...document.querySelectorAll('#stamp *, #modes span, #legend *, #tipStrip *, #recPill')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !/^[■▲△]$/.test(e.textContent.trim())).map(e => { const nv = document.documentElement.dataset.sd === 'nv' && e.closest('#top, #modes, #recPill, #tipStrip'), red = c => { if (!nv) return c; const [r, g, b] = c; return [r + .7152 * g + .0722 * b, .12 * r + .0858 * g + .0087 * b, 0].map(v => Math.min(255, v)); };   /* as Night vision's red filter shows it */ const a = lum(red(rgb(getComputedStyle(e).color))), b = lum(red(bgOf(e))); return [e.id || e.className || e.tagName, e.textContent.trim().slice(0, 30), +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2)]; }).filter(r => r[2] < 4.5); })()"""
 def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
 def tall(b, n=44): return bool(b) and b[3] - b[1] >= n and b[2] - b[0] >= n
 def clashes(s, skip=()):
-    parts = {k: s[k] for k in ("home", "stamp", "views", "tip", "rec", "water", "dif", "shelf", "low", "opt", "read", "route", "anchor", "nav", "wx") if s[k] and k not in skip}
+    parts = {k: s[k] for k in ("home", "stamp", "views", "tip", "rec", "water", "fcs", "dif", "shelf", "low", "opt", "read", "route", "anchor", "nav", "wx") if s[k] and k not in skip}
+    inside = s["rec"] and s["nav"] and "nav" in parts and all(s["nav"][i] <= s["rec"][i] for i in (0, 1)) and all(s["rec"][i] <= s["nav"][i] for i in (2, 3))
+    if inside and not any(hit(s["rec"], b) for b in s.get("navParts", [])): parts["nav"] = [parts["nav"][0], parts["nav"][1], parts["nav"][2], s["rec"][1]]   # (on a low screen a recording stands in the big panel's own foot, clear of everything in it)
     parts.update({f"tool{i}": b for i, b in enumerate(s["tools"])}); n = list(parts)
     return [(a, b) for i, a in enumerate(n) for b in n[i + 1:] if hit(parts[a], parts[b]) and {a, b} != {"wx", "low"}] + [k for k, b in parts.items() if b[0] < 0 or b[2] > s["W"] or b[1] < 0 or b[3] > s["H"]]
 def neat(s, skip=()): return not clashes(s, skip) and not s["cut"] and not s["over"]
@@ -45,6 +48,16 @@ async def until(pg, js, timeout=9000):   # the app's own security policy refuses
         if await pg.evaluate(f"() => !!({js})"): return
         await pg.wait_for_timeout(100)
     raise TimeoutError(js[:120])
+
+# The Stop button asks for its second tap within 3 seconds. On a slow computer that can be over before the test's second tap, and then the app rightly asks
+# again. So: tap until one tap came while it asked (4 more at most). What stop() returns must be empty: a tap that didn't reach the button, or one that came
+# within the 3 seconds and found it no longer asking (by the page's own clock)
+TAPS = "() => { window.__taps = []; document.addEventListener('click', e => { const b = document.querySelector('#recPill'); if (b.contains(e.target)) window.__taps.push([performance.now(), b.classList.contains('confirm')]); }, true); }"
+async def stop(pg, tap, done):
+    for _ in range(5 - done):
+        await tap(); done += 1; got = await pg.evaluate("window.__taps")
+        if got and got[-1][1]: break
+    return ([] if len(got) == done else [f"{done} taps, {len(got)} reached it"]) + [f"no longer asking after {round(b[0] - a[0])} ms" for a, b in zip(got, got[1:]) if not a[1] and not b[1] and b[0] - a[0] < 2900]
 
 async def main():
     only = os.environ.get('ONLY', '')
@@ -80,7 +93,7 @@ async def main():
             long = await pg.evaluate("(() => { const e = document.querySelector('#stamp').cloneNode(true); e.id = ''; e.style.cssText = 'position:fixed;visibility:hidden;width:max-content;max-width:none;font-size:14px;font-weight:600'; (e.querySelector('.sl b') || e.querySelector('.sl')).textContent = 'Temps Dec 9 · 2 days old · buoys Fri 10:56 AM'; document.querySelector('#top').append(e); const w = e.getBoundingClientRect().width; e.remove(); return w; })()")   # wider system letters leave no room for the buoys' time on a 430 phone
             check(f"{k}_one_label_with_the_data_age", tall(s["stamp"]) and s["stamp"][3] - s["stamp"][1] <= 46 and "Temps Dec 9 · 2 days old" in s["stampText"] and ("buoys Fri" in s["stampText"]) == (vp[0] >= 430 and long <= vp[0] - 62) and not s["warn"], [s["stamp"], s["stampText"], long])
             check(f"{k}_map_shows_to_the_top_edge", s["corner"] == "map" and (wide or s["gap"] == "map"), [s["corner"], s["gap"]])
-            check(f"{k}_views_and_key_are_one_panel", s["views"] and s["strip"] and s["views"][0] <= s["strip"][0] and s["strip"][2] <= s["views"][2] and s["strip"][3] <= s["views"][3] and s["views"][2] - s["views"][0] <= (400 if side else 300) and s["views"][3] - s["views"][1] <= 76 and [t["t"] for t in s["tabs"]] == ["Chart", "Bottom", "Satellite", "Wind"] and all(tall(t["b"]) for t in s["tabs"]), [s["views"], s["strip"], s["tabs"]])
+            check(f"{k}_views_and_key_are_one_panel", s["views"] and s["strip"] and s["views"][0] <= s["strip"][0] and s["strip"][2] <= s["views"][2] and s["strip"][3] <= s["views"][3] and s["views"][2] - s["views"][0] <= (400 if side else min(560, vp[0] - 16)) and s["views"][3] - s["views"][1] <= (76 if side else 56) and [t["t"] for t in s["tabs"]] == ["Chart", "Bottom", "Satellite", "Wind"] and all(t["tap"] >= 44 and t["b"][2] - t["b"][0] >= 44 for t in s["tabs"]), [s["views"], s["strip"], s["tabs"]])
             check(f"{k}_key_strip_names_the_water", s["stripText"].startswith("Water temp") and s["stripText"].endswith("°F") and s["strip"][3] - s["strip"][1] <= (40 if side else 24), [s["stripText"], s["strip"]])
             check(f"{k}_key_strip_takes_a_44_tap", s["stripHit"] >= 44, s["stripHit"])
             check(f"{k}_start_neat", neat(s), why(s))
@@ -92,7 +105,10 @@ async def main():
             await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()")
             s = await press(pg, "#legend"); await shot(pg, f"{k}-key-open"); check(f"{k}_open_key_neat", s["legend"][3] - s["legend"][1] > 30 and not [c for c in clashes(s) if not (isinstance(c, tuple) and "water" in c)] and s["legend"][3] <= (s["water"] or s["low"])[1], [s["legend"], s["water"], why(s)]); await press(pg, "#legend")
             s = await press(pg, "#btnLayers", 500); await shot(pg, f"{k}-layers"); check(f"{k}_layers_neat", neat(s), why(s))
-            if not side: check(f"{k}_share_with_layers", s["share"] >= (35 if small else 48 if mid else 60), s["share"])
+            if not side:
+                least = 35 if small else 48 if mid else 60; row = await pg.evaluate("!!document.querySelector('#mqOpen')") and 100 * 52 / vp[1]   # "Water that matches" has one row of its own there (spec: Better maps than the rivals), and may cost no more than that
+                check(f"{k}_share_with_layers_and_the_match_row", s["share"] >= least - row - .5, [s["share"], least, row]); await pg.evaluate("document.querySelector('#mqOpen')?.style.setProperty('display', 'none')"); plain = await st(pg)
+                await pg.evaluate("document.querySelector('#mqOpen')?.style.removeProperty('display')"); check(f"{k}_share_with_layers", plain["share"] >= least, plain["share"])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); await st(pg)
             await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); s = await st(pg, 700); await shot(pg, f"{k}-spot"); check(f"{k}_spot_neat", s["read"] and neat(s), why(s))
             if not side: check(f"{k}_share_with_a_spot", s["share"] >= (55 if small else 55 if mid else 65), s["share"])
@@ -218,7 +234,7 @@ async def main():
                 await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); s = await st(pg, 700); check(f"{k}_recording_stays_with_a_spot_open", s["rec"] and s["read"] and neat(s), why(s))
                 await pg.evaluate("[...document.querySelectorAll('#readout button')].find(b => /Go to/.test(b.innerText)).click()"); s = await st(pg, 1200); s["toastBox"] and check(f"{k}_a_note_covers_neither_the_label_nor_the_stop_button", not hit(s["toastBox"], s["stamp"]), s["toastBox"])
                 await shot(pg, f"{k}-recording-steering"); check(f"{k}_steering_keeps_recording_and_the_warning_in_sight", s["nav"] and s["rec"] and s["rec"][3] <= s["low"][1] and "Gale warning" in s["stampText"] and not [c for c in clashes(s) if "rec" in c or "stamp" in c or "home" in c] and not s["cut"], [s["nav"], s["rec"], s["stamp"], why(s)])
-                await pg.click("#recPill"); s = await st(pg, 100); check(f"{k}_first_tap_asks", "again" in s["recText"] and not s["cut"] and not hit(s["rec"], s["stamp"]), [s["recText"], why(s)]); await pg.click("#recPill"); s = await st(pg, 300); check(f"{k}_second_tap_stops", not s["rec"] and s["stamp"], s["recText"]); await close(ctx, f"{k}_running", errs)
+                await pg.evaluate(TAPS); await pg.click("#recPill"); s = await st(pg, 100); check(f"{k}_first_tap_asks", "again" in s["recText"] and not s["cut"] and not hit(s["rec"], s["stamp"]), [s["recText"], why(s)]); n = await stop(pg, lambda: pg.click("#recPill"), 1); s = await st(pg, 300); check(f"{k}_second_tap_stops", not s["rec"] and s["stamp"] and not n, [s["recText"], n]); await close(ctx, f"{k}_running", errs)
 
         async def look(k):
             ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now"}, alerts=[GALE], init=FIRST); s = await st(pg, 1500); await shot(pg, f"look-{k}"); low = await pg.evaluate(CONTRAST); check(f"{k}_words_4_5_to_1", not low, low); check(f"{k}_neat", neat(s), why(s))
@@ -238,9 +254,10 @@ async def main():
                 await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); await st(pg, 600); await pg.evaluate("document.querySelector('#rdMore').click()"); s = await st(pg, 600); await shot(pg, f"{k}-rev-full-spot"); check(f"{k}_a_full_spot_leaves_the_stop_button", s["read"] and await pg.evaluate(REACH, "#recPill") >= 90 and await pg.evaluate(REACH, "#stamp") >= 90, [s["read"], s["rec"], s["views"]]); await close(ctx, f"{k}_review", errs)
             # a press that lasts over the once-a-second redraw still stops the recording
             ctx, pg, errs = await page(); await pg.evaluate("document.querySelector('#btnTrack').click()"); await st(pg, 600)
-            for _ in range(2):
-                await pg.hover("#recPill b" if _ == 0 else "#recPill"); await pg.mouse.down(); await pg.wait_for_timeout(1300); await pg.mouse.up(); await pg.wait_for_timeout(100)
-            s = await st(pg, 200); check("a_long_press_on_stop_counts", not s["rec"], s["recText"]); await close(ctx, "long_press", errs)
+            async def long():
+                await pg.hover("#recPill b" if await pg.evaluate("!!document.querySelector('#recPill b')") else "#recPill"); await pg.mouse.down(); await pg.wait_for_timeout(1300); await pg.mouse.up(); await pg.wait_for_timeout(100)
+            await pg.evaluate(TAPS); n = await stop(pg, long, 0)
+            s = await st(pg, 200); check("a_long_press_on_stop_counts", not s["rec"] and not n, [s["recText"], n]); await close(ctx, "long_press", errs)
             # steering: a note covers neither the label nor the Stop button, and larger text keeps Stop on the screen
             for k, al, big in (("320", GALE, 0), ("390", GALE, 0), ("side_small", alert("Hurricane Force Wind Warning", 5.75, 40, OUTER), 0), ("320", GALE, 1)):
                 ctx, pg, errs = await page(SIZES[k], alerts=[al], init="document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.webkitTextSizeAdjust = '150%'; });" if big else ""); await pg.evaluate("document.querySelector('#btnTrack').click(); void sfcT.map.fire('click', { latlng: { lat: 32.8, lng: -117.7 } })"); await st(pg, 700)
@@ -249,7 +266,7 @@ async def main():
                 check(f"{n}_steering_stop_on_the_screen", s["rec"][3] <= s["H"] - 10 and await pg.evaluate(REACH, "#recPill") >= 90, [s["rec"], s["nav"]]); await close(ctx, f"{n}_steer", errs)
             # a tip gives way to an open key and an open day shelf
             ctx, pg, errs = await page(SIZES["320"], init=FIRST, state={"cur": "now"}); await st(pg, 1500); s = await press(pg, "#legend", 400); check("no_tip_under_an_open_key", not s["tip"] and neat(s), [s["tip"], why(s)]); s = await press(pg, "#legend", 400); check("the_tip_is_back_once_folded", bool(s["tip"]) and neat(s), why(s))
-            s = await press(pg, "#curDay", 700); check("no_tip_with_the_day_shelf", s["shelf"] and not s["tip"] and neat(s), [s["tip"], why(s)]); await close(ctx, "tip_gives_way", errs)
+            await press(pg, "#btnFc"); s = await press(pg, "#curDay", 700); check("no_tip_with_the_day_shelf", s["shelf"] and not s["tip"] and neat(s), [s["tip"], why(s)]); await close(ctx, "tip_gives_way", errs)
             # a warning that starts while the app is open stops saying "from"
             ctx, pg, errs = await page(alerts=[alert("Gale Warning", .02, 15.75)]); s = await st(pg); a = s["stampText"]; await pg.clock.run_for(110000); s = await st(pg, 500); check("a_warning_that_has_started_doesnt_say_from", "from 12:16 PM" in a and "Gale warning to Sat 4 AM" in s["stampText"], [a, s["stampText"]])
             # the key opens from a keyboard, and says what it is

@@ -4,11 +4,12 @@ notification tap open Groups as a full page in the Settings page's look: a big t
 right, the bottom bar with Groups marked, and cards in this order: Your groups, Friends, Newest, Live now, Join a group. Every part of
 today's sheet is on the page with the same buttons and words. A chat (or any group card) opens as a view inside the page; the back swipe
 returns to the list. No groups and no friends: one card says what a group is, with New group, Add a friend and Join a group. Its own
-switch (CFG.pages.groups): off is today's sheet; a mistake in the page puts the sheet back and leaves the rest working (Bennett's rule).
+switch (CFG.pages.groups): off is today's sheet; a mistake in the page puts the sheet back and leaves the rest working (the own-piece rule).
 Invented names only; pinned data and clock (the gate).
     python3 tools/run_gate.py --only test_groups_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_groups_page.py)"""
 import asyncio, base64, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('GROUPS_SHOTS', '/tmp/groups-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment, where the gate starts the clock
@@ -96,16 +97,17 @@ PARTS = "(ids => ids.filter(i => { const e = document.getElementById(i), p = doc
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(state=None, vp=(390, 844), patch=(), extra=FULL, hash="", wait=900, big=False):
+        async def page(state=None, vp=(390, 844), patch=(), extra=FULL, hash="", wait=900, big=False, routes=()):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4", tipsSeen=1) + extra + " } catch (e) {}"
             await ctx.add_init_script(init)
             if big: await ctx.add_init_script("document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '125%'; const s = document.createElement('style'); s.textContent = 'body{font-size:125%}'; document.head.appendChild(s); });")
-            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(15000)
+            pg = await ctx.new_page(); errs = []; patient.limit(pg, 15000)
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            for pat, fn in routes: await pg.route(pat, fn)   # stand-in relay answers (later routes come first)
             if patch:
                 async def served(route):
                     resp = await route.fetch(); body = await resp.text()
@@ -123,7 +125,7 @@ async def main():
             except Exception as e: say(f"NOTE evaluate failed: {str(e)[:120]}"); return None
         async def st(pg): return (await ev(pg, ST)) or {k: None for k in ('sec', 'hash', 'home', 'page', 'plan', 'log', 'set', 'title', 'bar', 'mark', 'sheet', 'oldPanel', 'card', 'cardIn', 'kind', 'list', 'back', 'focus', 'sub')}
         async def tap(pg, sel, ms=500):   # a missing control is a failed check later, never a crash here
-            try: await pg.click(sel, timeout=4000)
+            try: await patient.click(pg, sel, 4000)
             except Exception as e: say(f"NOTE could not tap {sel}: {str(e)[:120]}")
             await pg.wait_for_timeout(ms)
         async def back(pg, ms=700): await ev(pg, "history.back()"); await pg.wait_for_timeout(ms)
@@ -157,6 +159,8 @@ async def main():
         # Kyle, Dec 14 (privacy audit, his yes): the paragraph says what the server sees and that the link holds the key; never "not even our server"
         pw = " ".join(await ev(pg, PRIV) or [])
         check("the_privacy_words_say_what_the_server_sees", all(w in pw for w in ("AES-256-GCM", "never sent to our server", "whether a post is a hot bite", "including a member who was later removed")) and "not even our server" not in pw, pw[:300])
+        # Kyle, Dec 15 (decisions log): and the rest it sees, in plain words, and that a group quiet for 6 months is deleted
+        check("the_privacy_words_say_the_rest_the_server_sees", all(w in pw for w in ("notification address", "link one phone across its groups", "which member sent each post and chat message", "who leads", "the day each member last checked in", "who is sharing their live location and when", "whether a group is just two friends", "no activity for 6 months is deleted", "cleaned up the first time anyone opens it")), pw)
         check("the_privacy_words_are_todays_word_for_word", await ev(pg, PRIV) == off_text and len(off_text) == 1, {"on": await ev(pg, PRIV), "off": off_text})
         txt = txt or ""
         check("both_groups_and_the_friend_are_listed", all(n in txt for n in ("Test boat", "The club", "A friend")), txt[:400])
@@ -302,6 +306,37 @@ async def main():
         check("a_mistake_while_showing_brings_groups_back_the_old_way", s["oldPanel"] and not s["page"] and s["sec"] == "groups", s)
         check("a_mistake_while_showing_leaves_the_map_in_reach", reach, reach)
         await ctx.close()
+
+        # ---- Dec 15: the relay's answers a phone must say plainly
+        TOAST = "document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent"
+        CREWS_NOW = "JSON.parse(localStorage.getItem('sfc.crews') || '[]')"
+        def answer(status, body):
+            async def fn(route): await route.fulfill(status=status, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"}, body=json.dumps(body))
+            return fn
+        # a join the relay holds back (429: lots joined this hour): it says so, and keeps the group to join on a later check
+        G4 = "E" * 22
+        link = "#crew=" + base64.urlsafe_b64encode(json.dumps({"i": G4, "k": b64u(32), "j": b64u(32), "n": "Busy club"}).encode()).decode().rstrip("=")
+        ctx, pg, errs = await page(hash=link, wait=1500, routes=[("**/v1/crews/*/join", answer(429, {"error": "slow down"}))])
+        await tap(pg, "#cwJoin", 1500)
+        t = await ev(pg, TOAST) or ""
+        check("a_join_held_back_says_lots_joined_just_now", "Lots of people joined" in t and "few minutes" in t and "reach" not in t, t)
+        kept = [c for c in (await ev(pg, CREWS_NOW) or []) if c.get("i") == G4]
+        check("a_join_held_back_keeps_the_group_to_join_later", len(kept) == 1 and not kept[0].get("mid") and not kept[0].get("gone"), kept)
+        check("a_join_held_back_no_page_errors", not errs, errs)
+        await pg.unroute_all(behavior="ignoreErrors"); await ctx.close()
+        # a group the relay deleted after 6 months with nothing (it answers 401, as for a group that never existed)
+        D = 86400000
+        for tag, at, ok, want, never in (("idle", MS - 200 * D, None, "hadn’t checked “Old boat” for 6 months", "stays here"),
+                                         ("idle_seen_before", MS - 400 * D, MS - 190 * D, "hadn’t checked “Old boat” for 6 months", "stays here"),
+                                         ("recent", MS - 200 * D, MS - 2 * D, "no longer in", "6 months")):
+            G5 = "F" * 22
+            c5 = {"i": G5, "k": b64u(32), "j": b64u(16), "n": "Old boat", "at": at, "m": b64u(32), "mid": "M" * 16, **({"ok": ok} if ok else {})}
+            ctx, pg, errs = await page(extra=seed(crews=[c5], crewMe="Me"), wait=600, routes=[(f"**/v1/crews/{G5}/**", answer(401, {"error": "not allowed"}))])
+            await ev(pg, "window.sfcT.crew.poll()"); await pg.wait_for_timeout(1200)
+            t = await ev(pg, TOAST) or ""
+            check(f"{tag}: a_deleted_group_is_told_plainly" if tag != "recent" else "recent: a_group_seen_lately_still_says_no_longer_in", want in t and never not in t, t)
+            check(f"{tag}: no_page_errors", not errs, errs)
+            await pg.unroute_all(behavior="ignoreErrors"); await ctx.close()
 
         # ---- looks, small screen and large text
         for name, look in LOOKS.items():

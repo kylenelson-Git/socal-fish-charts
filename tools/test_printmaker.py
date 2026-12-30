@@ -13,6 +13,7 @@ unchanged (tools/test_styles.py keeps their checks). What this file pins, in eac
     python3 tools/run_gate.py --only test_printmaker.py"""
 import asyncio, base64, datetime, hashlib, json, os, re, sys, urllib.request
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PM_SHOTS', '/tmp/printmaker-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc
@@ -196,7 +197,8 @@ async def main():
             check(f"{sd}: the_maps_home_button_is_the_looks_dark_ink", top == [hexrgb(TOKENS[sd]["--sd-top"])], top)
             check(f"{sd}: the_bar_beside_the_apps_name_is_terracotta_on_home_and_log", bars == [INK["terracotta"]] * 2, bars)
             fr = await pg.evaluate(FRAME, '#tools button, #views')
-            badf = [f for f in fr if f["shadow"] or f["grad"] or f["edge"] < (1.5 if sd == "sun" else 1) or f["color"] != line]
+            mapline = "rgb(111, 135, 152)" if sd == "night" else line   # the woodcut look (Kyle's pick, Dec 22): at night the map's own edges are gray-blue, 2 points in every look
+            badf = [f for f in fr if f["shadow"] or f["grad"] or f["edge"] < 2 or f["color"] != mapline]
             check(f"{sd}: the_maps_buttons_and_legend_frame_have_an_ink_edge_and_no_shadow", len(fr) >= 3 and not badf, badf or len(fr))
             lg = await pg.evaluate("(c => parseFloat(c.borderTopLeftRadius))(getComputedStyle(document.querySelector('#views')))")
             check(f"{sd}: the_legend_frame_has_8_to_10_px_corners", 8 <= lg <= 10, lg)

@@ -35,4 +35,4 @@ Tests first (Playwright not run here: the PC is short on memory; the lead runs t
    because those cards show over the map. Changing it is a product call for Kyle (Backup and Restore, which show no card, are the
    strongest case for staying on the page).
 
-Bennett's rule: everything added is inside home.js's router, pages.js's page objects or logpage.js; nothing new outside a page needs undoing.
+the own-piece rule: everything added is inside home.js's router, pages.js's page objects or logpage.js; nothing new outside a page needs undoing.

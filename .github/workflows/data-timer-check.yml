@@ -3,18 +3,28 @@
 # hasn't: its token may have expired or been refused, or the Worker stopped. GitHub's own timer in daily.yml keeps the data building
 # meanwhile. Quiet until the timer has started its first build or pipeline/lanes.py says TIMER_ON (the switch-on); at most about one
 # email when it stops and one a day after (15 UTC). It reads only data/stamps.json, from our own site.
+#
+# With the repository variable SFC_DATA_ALERTS at "1" the "watch" job runs instead (pipeline/watch.py, plans/data-watch.md): it looks at
+# every data source the live site publishes, the timer included, and opens one GitHub issue a problem, assigned to the owner, and closes it
+# when the source has worked for 24 hours. Anything else, or no variable: the timer check alone, as before.
 name: Outside data timer check
 on:
   schedule:
     - cron: "13 */3 * * *"
   workflow_dispatch:
+    inputs:
+      trial:
+        description: "Send the test message (one issue, opened and closed) instead of checking. Works only while SFC_DATA_ALERTS is 1"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: data-timer-check
-  cancel-in-progress: true
+  cancel-in-progress: false   # a check that is writing an issue is never cut off
 jobs:
   check:
+    if: vars.SFC_DATA_ALERTS != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -23,3 +33,21 @@ jobs:
           sparse-checkout: pipeline/lanes.py
           sparse-checkout-cone-mode: false
       - run: python3 pipeline/lanes.py timer-check
+  watch:
+    if: vars.SFC_DATA_ALERTS == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 270   # a new problem gets another look 75 minutes later, up to 3 while it waits for a build (watch.py AGAIN_S, LOOKS)
+    permissions:
+      contents: read
+      issues: write   # to open and close its own messages, nothing else
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            pipeline/lanes.py
+            pipeline/watch.py
+          sparse-checkout-cone-mode: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CMD: ${{ github.event_name == 'workflow_dispatch' && inputs.trial && 'trial' || 'tell' }}
+        run: python3 pipeline/watch.py "$CMD"

@@ -4,7 +4,7 @@ Each line was read on CDFW's page for the area and in 14 CCR 632(b) on Dec 22, 2
   2. the pipeline gives the same lines, and an area it doesn't know keeps "check the CDFW rules", never a blank or another area's rule
   3. a tap in each area shows its line with CDFW's link; where Anacapa's closure and its conservation area overlap, a tap shows both
   4. the trip plan and its share carry Salt Creek's line
-  5. Farnsworth Bank's and Coronado Canyon's notes
+  5. Farnsworth Bank's and Coronado Canyon's notes, and in Plan's Spots list every place's own (Mexican waters, protected areas)
   6. the longest line and the longest card fit a 320-pixel phone in all four looks
   7. without the reserve file the tap still says the spot isn't checked
 
@@ -13,12 +13,14 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sys
 
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].startswith("http") else "http://127.0.0.1:8796/"
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,10 +28,10 @@ SHOTS = os.getenv("AREA_SHOTS")
 NOW = dt.datetime(2026, 12, 11, 20, 15, tzinfo=dt.timezone.utc)
 GENERIC = "limited take: check the CDFW rules for what's allowed"
 
-SPEAR = "limited take: white seabass and pelagic fish by spear only; no hook and line"
+SPEAR = "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; no hook and line"
 LOBSTER = "limited take: lobster and pelagic fish only; no calico or sand bass, bottom fish or white seabass"
-OFFSHORE = "limited take: pelagic fish by hook and line or spear, white seabass by spear only, squid by dip net; no calico or sand bass, no bottom fish"
-HOOK = "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
+OFFSHORE = "limited take: pelagic fish by hook and line or spear (no salmon or swordfish by spear), white seabass by spear only, market squid by dip net; no calico or sand bass, no bottom fish"
+HOOK = "limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken"
 CLOSURE = "Anacapa Island Special Closure"
 LINES = {
     CLOSURE: "special closure: no entry Jan 1–Oct 31 on the north side of West Anacapa, from Portuguese Rock to Frenchy’s Cove, out to 120 ft of water (brown pelicans); no nets or traps in water under 20 ft around the island; check the CDFW rules",
@@ -40,25 +42,25 @@ LINES = {
     "Anacapa Island SMCA": LOBSTER,
     "Anacapa Island FMCA": LOBSTER,
     "Point Dume SMCA": SPEAR,
-    "Abalone Cove SMCA": "limited take: white seabass and pelagic fish by spear only, squid by dip net; no hook and line",
+    "Abalone Cove SMCA": "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; market squid by dip net; no hook and line",
     "Arrow Point to Lion Head Point SMCA": "limited take: normal fishing rules, but no lobster, squid or other invertebrates",
     "Blue Cavern Offshore SMCA": OFFSHORE,
     "Lover's Cove SMCA": "limited take: hook and line from the Cabrillo Mole only; no fishing from boats",
-    "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish by spear only; marlin, tuna and dorado by trolling; squid by dip net; no other hook and line",
+    "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish other than salmon and swordfish, by spear only; marlin, tuna and dorado by trolling; market squid by dip net; no other hook and line",
     "Farnsworth Offshore SMCA": OFFSHORE,
-    "Cat Harbor SMCA": "limited take: fish by hook and line or spear, squid by hook and line, plus lobster and urchin; nothing else may be taken",
-    "Bolsa Bay SMCA": "limited take: fish by hook and line from shore in marked areas only; no boats or wading; closed 8 p.m. to 6 a.m.",
+    "Cat Harbor SMCA": "limited take: fish by hook and line or spear (no salmon or swordfish by spear), market squid by hook and line, plus lobster and urchin; nothing else may be taken",
+    "Bolsa Bay SMCA": "limited take: finfish by hook and line from shore in marked areas only; no boats, swimming, wading or diving; closed 8 p.m. to 6 a.m.",
     "Upper Newport Bay SMCA": "limited take: fish by hook and line from shore only; no fishing from boats",
     "Crystal Cove SMCA": HOOK,
     "Dana Point SMCA": HOOK,
-    "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish by spear; no hook and line from boats",
-    "San Dieguito Lagoon SMCA": "limited take: fish by hook and line from shore only; no boats or wading; closed 8 p.m. to 5 a.m.",
+    "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish other than salmon and swordfish by spear; no hook and line from boats",
+    "San Dieguito Lagoon SMCA": "limited take: finfish by hook and line from shore only; no boats, swimming, wading or diving; closed 8 p.m. to 5 a.m.; the reserve’s shoreline is currently closed to the public",
     "San Diego-Scripps Coastal SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hook and line",
     "South La Jolla SMCA": "limited take: pelagic fish by hook and line only; no calico or sand bass, bottom fish or white seabass, no spearfishing",
     "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
 }
-FARNSWORTH = "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish."
-CORONADO = "Canyon edges in Mexican waters: you need a Mexican fishing license and a boat permit."
+FARNSWORTH = "NOAA’s depth grid reads 18 fm on top, but its chart shows 57 ft a fifth of a mile away, and the pinnacles can come shallower still. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear (no salmon or swordfish by spear), white seabass by spear only, market squid by dip net, no calico or sand bass, no bottom fish."
+CORONADO = "Canyon edges in Mexican waters: each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross."
 # The reserve file and the spots before this change (v0.36.47), everything but the wording
 SHAPES = "4c4c757f1e483cdce72190088584df6b02217288498844b48f99713627893c14"
 PINS = "aa2027bbae4ad89fc92b85d78201b9e283c61387ca8702b04c3bcdfa9aa5d168"
@@ -113,8 +115,14 @@ def files():
     spots = json.loads((ROOT / "web/data/spots.json").read_text())["spots"]
     note = {s["id"]: s.get("note") for s in spots}
     check("Farnsworth Bank's note says what's allowed", note["farns"] == FARNSWORTH, note["farns"])
+    check("Cortes Bank's note has the chart's own shallower depth, and Bishop Rock", "chart shows 54 ft" in note["cortes"] and "Bishop Rock" in note["cortes"], note["cortes"])   # NOAA's chart, read Dec 26, 2026: 16.4 m, 0.09 nm off; Farnsworth 17.5 m, 0.18 nm off
     check("Coronado Canyon's note says it's in Mexican waters", note["coronadocyn"] == CORONADO, note["coronadocyn"])
-    pins = hashlib.sha256(json.dumps([[s[k] for k in s if k != "note"] for s in spots]).encode()).hexdigest()
+    TIDE = {"f175": ("≈175 fm top", "≈176 fm top"), "osborn": ("≈20 fm top", "≈26 fm top")}   # Dec 24, 2026: two bank tops' depths corrected with the depth fix; everything else is as it was
+    check("the two corrected bank tops", all(s["dep"] == TIDE[s["id"]][0] for s in spots if s["id"] in TIDE), [s["dep"] for s in spots if s["id"] in TIDE])
+    MOVED = {"coronadocyn": {"lat": (32.5222, 32.4915), "lon": (-117.337, -117.4386), "src": ("NOAA chart named area; set on the canyon floor in NOAA’s depths", "NOAA chart named area (center)")}}   # Dec 28, 2026: one of NOAA's charts writes the name over open bottom, 5 nm west of the canyon in its depths (tools/test_v088.py, NAMED)
+    check("the one corrected position", all(s[k] == now for s in spots for k, (now, _) in MOVED.get(s["id"], {}).items()), [s for s in spots if s["id"] in MOVED])
+    was = lambda s, k: TIDE[s["id"]][1] if k == "dep" and s["id"] in TIDE else MOVED[s["id"]][k][1] if k in MOVED.get(s["id"], {}) else s[k]
+    pins = hashlib.sha256(json.dumps([[was(s, k) for k in s if k != "note"] for s in spots]).encode()).hexdigest()
     check("no spot moved or changed besides notes", pins == PINS, pins)
 
     sys.path.insert(0, str(ROOT / "pipeline"))
@@ -141,7 +149,7 @@ async def open_app(b, width=390, look="day", no_mpa=False, extra=None):
     ctx = await b.new_context(viewport={"width": width, "height": 844}, is_mobile=True, has_touch=True,
                               device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(15000)
+    patient.limit(pg, 15000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(NOW)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
@@ -153,7 +161,7 @@ async def open_app(b, width=390, look="day", no_mpa=False, extra=None):
         async def add(route):
             response = await route.fetch()
             data = await response.json()
-            data["areas"].append(extra)
+            data["areas"].extend(extra if isinstance(extra, list) else [extra])
             await route.fulfill(response=response, json=data)
         await pg.route("**/data/mpa.json*", add)
     state = {"port": 2, "screen": "night" if look == "nv" else look, "nightRed": look == "nv"}
@@ -194,6 +202,7 @@ async def taps(b, areas):
         rows = await tap(pg, *spot_in(areas, want))
         text = " ".join(r["text"] for r in rows)
         check(f"tap: {want[1]} still answers no fishing under the closure", f"Inside {want[1]}: no fishing of any kind." in text and rows[0]["nt"] and "limited take" not in text, text)
+        check(f"tap: and {want[0]}'s own rule shows with it", said(want[0]).strip() in text and text.index(want[1]) < text.index(want[0]), text)
     check("open water shows no protected-area row", not await tap(pg, 33.0, -117.9))
     if SHOTS:
         for name, at in (("anacapa-overlap", both), ("dana-point", (33.46, -117.72)), ("farnsworth-onshore", spot_in(areas, ["Farnsworth Onshore SMCA"]))):
@@ -228,6 +237,42 @@ async def spot_notes(b):
         check(f"{sid}: its card shows the note", r["note"] == note, r)
         if sid == "coronadocyn":
             check("the Coronado Canyon pin is south of the boundary the app draws, as its note says", r["mx"], r)
+    await pg.context.close()
+
+
+def in_mexico(la, lo, line):   # south of the treaty line, straight between its points on the map
+    merc = lambda y: math.log(math.tan(math.pi / 4 + math.radians(y) / 2))
+    if lo >= line[0][1]: return la < line[0][0]
+    for (a1, o1), (a2, o2) in zip(line, line[1:]):
+        if o2 <= lo <= o1: return merc(la) < merc(a1) + (lo - o1) / (o2 - o1) * (merc(a2) - merc(a1))
+    return la < line[-1][0]
+
+
+async def list_notes(b, areas):
+    """Plan's Spots list names no place in Mexican waters or a protected area without its note (Kyle's rule; 7 stood there bare, Dec 26)."""
+    sp = json.loads((ROOT / "web/data/spots.json").read_text()); spots = [s for s in sp["spots"] if not s.get("private")]
+    one = next(s for s in spots if s["n"] == "The 267"); la, lo = one["lat"], one["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
+    new = {"name": "Brand New SMCA", "full": "Brand New", "type": "SMCA", "noTake": False, "rule": GENERIC, "rings": [box]}
+    over = {**new, "name": "Second Special Closure", "full": "Second", "type": "SpecialClosure", "rule": "no entry from January 1 to October 31"}   # two limited areas over one spot: both rules show, as on its card
+    two = next(s for s in spots if s["n"] == "The 209"); la, lo = two["lat"], two["lon"]; box = [[la - .02, lo - .02], [la - .02, lo + .02], [la + .02, lo + .02], [la + .02, lo - .02]]
+    none, shut = {"name": "Third SMR", "full": "Third", "type": "SMR", "noTake": True, "rule": "no fishing of any kind", "rings": [box]}, {**over, "name": "Fourth Special Closure", "type": "Special Closure", "rings": [box]}   # and a no-fishing area doesn't hide the closure's no-entry rule
+    pg = await open_app(b, extra=[new, over, shut, none]); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000)
+    await pg.wait_for_timeout(1500)
+    rows = await pg.evaluate("Object.fromEntries([...document.querySelectorAll('#spotList li')].map(li => [li.querySelector('[data-spot]').dataset.spot, li.textContent.replace(/\\s+/g, ' ')]))")
+    mx = [s for s in spots if in_mexico(s["lat"], s["lon"], sp["boundary"])]
+    bare = [s["n"] for s in mx if "Mexican waters: fishing permit for each person; check boat and entry papers" not in rows.get(s["id"], "")]
+    check("the Spots list: every place in Mexican waters carries its note", len(mx) >= 5 and not bare, bare or len(mx))
+    check("the Spots list: and no other place does", rows and not [s["n"] for s in spots if s not in mx and "Mexican waters" in rows.get(s["id"], "")])
+    prot = [(s, a) for s in spots for a in [*areas, new, over, shut, none] if within(a, s["lat"], s["lon"])]
+    bare = [(s["n"], a["name"]) for s, a in prot if f"nside {a['name']}: {a['rule']}" not in rows.get(s["id"], "")]
+    check("the Spots list: every place in a protected area names it and its rule", len(prot) >= 5 and not bare, bare or len(prot))
+    said = "The reserve map hasn’t loaded, so these spots aren’t checked against the reserves."
+    check("the Spots list: with the reserve map there it says nothing of it", said not in await pg.evaluate("document.querySelector('#spotsNote').textContent"))
+    await pg.context.close()
+    pg = await open_app(b, no_mpa=True); await patient.until(pg, "document.querySelector('#spotList').textContent.includes('Farnsworth')", 9000); await pg.wait_for_timeout(800)
+    t = await pg.evaluate("document.querySelector('#spotsNote').textContent"); check("the Spots list: without the reserve map it says the reserves aren't checked", said in t, t)
+    await pg.unroute("**/data/mpa.json*"); await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(1500)
+    t = await pg.evaluate("document.querySelector('#spotsNote').textContent"); check("the Spots list: and stops saying so once it has loaded", said not in t and "spots" in t, t)
     await pg.context.close()
 
 
@@ -294,7 +339,7 @@ async def main():
                     await job
                 except Exception as e:   # one broken part doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in [taps(b, areas), spot_notes(b), plan(b), *(small(b, areas, look) for look in ("day", "night", "sun", "nv"))]))
+        await asyncio.gather(*(one(j) for j in [taps(b, areas), spot_notes(b), list_notes(b, areas), plan(b), *(small(b, areas, look) for look in ("day", "night", "sun", "nv"))]))
         await b.close()
     if errors:
         raise SystemExit("FAILED: " + ", ".join(errors))

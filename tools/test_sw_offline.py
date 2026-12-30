@@ -6,6 +6,7 @@ PNG relief tiles are cleared when the new worker takes over.
 """
 import asyncio, json, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 RELIEF_PNG = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage?bbox=1&format=png&f=image"

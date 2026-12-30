@@ -133,7 +133,7 @@ async def run():
         mf, chips = await box("#mfText"), await box("#mfZone")
         check("ensenada_no_zone_forecast", mf and "no zone forecast for Mexican waters" in mf["text"] and chips and chips["hidden"], (mf, chips))
         al = await box("#alertBox")
-        check("ensenada_mexico_line", al and not al["hidden"] and "Mexican fishing license and boat permit" in al["text"], al)
+        check("ensenada_mexico_line", al and not al["hidden"] and "Each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross." in al["text"], al)
         bait, up, now = await box("#baitBox"), await box("#upBox"), await box("#nowBox")
         check("ensenada_nothing_from_socal", bait["hidden"] and up["hidden"] and now["hidden"], (bait, up, now))
         cur = await box("#curNow")

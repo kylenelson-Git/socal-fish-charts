@@ -7,7 +7,8 @@ Usage:  python3 currents.py                # download (GitHub Actions)
         python3 currents.py --local DIR    # use DIR/W6.csv and DIR/W2.csv instead (testing)
         SFC_SKIP=coastwatch.pfeg.noaa.gov,upwell.pfeg.noaa.gov python3 currents.py   # pretend those are down (testing)
 
-Sources, freshest first: the same HFRNet grids are served by NOAA CoastWatch's ERDDAP (two servers) and by NOAA NDBC's
+Dec 24, 2026: with SFC_NDBC_ONLY=1 (daily.yml's default) NDBC's THREDDS server is the only source (polite.py says why).
+Sources without it, freshest first: the same HFRNet grids are served by NOAA CoastWatch's ERDDAP (two servers) and by NOAA NDBC's
 THREDDS server. CoastWatch sometimes blocks GitHub's machines (HTTP 403) or stalls, and its 2 km grid can lag hours behind
 NDBC's copy, so each run asks every source for its newest hour and downloads from the freshest one that answers. A source
 that refuses or times out once is skipped for the rest of the run instead of being retried. If a grid can't be had from
@@ -16,12 +17,14 @@ If a grid is missing from both places, the other grid can still go through the n
 A grid downloaded fine but older than the live one (a source behind the one used last run) isn't published either: the live
 grid stays, with its own times, marked "reused", "keptNewer" and "freshEnd" (keep_newer; plans/radar-hour-regress.md).
 """
-import base64, datetime as dt, io, json, os, re, sys, urllib.parse, urllib.request, warnings
+import base64, datetime as dt, io, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, warnings
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
-SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
+T_START, NET_END_S = time.monotonic(), 340   # daily.yml: timeout 420 python3 currents.py. The buoy center alone is waited on until NET_END_S, leaving 60 s for the live copy
+SERVERS = [] if polite.ndbc_only() else ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
+RETRY_S, RETRY_BEFORE_S = 10, 200   # the only source gets one more try, unless the script (420 s, daily.yml) is this far along
 NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"
 GRIDS = [  # name, ERDDAP dataset, NDBC dataset, hours, lat range, lon range
     ("2 km", "ucsdHfrW2", "hfradar_uswc_2km", 25, (32.40, 33.62), (-118.70, -117.05)),   # (north of it, v0.18's wider chart has the 6 km grid)
@@ -39,6 +42,10 @@ except OSError: pass
 
 
 def fetch(u, timeout):
+    if not SERVERS:
+        left = NET_END_S - (time.monotonic() - T_START)
+        if left < 1: raise RuntimeError("no time left this run")
+        timeout = min(timeout, left)
     with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout) as r:
         return r.read().decode()
 
@@ -51,6 +58,14 @@ def tried(host, fn):
         dead.add(host)
         with open(DEAD_FILE, "a") as f: f.write(host + "\n")
         raise RuntimeError(f"{host}: {e}") from None
+
+
+def again(fn):
+    """fn(), and once more after RETRY_S when the buoy center is the only source and there is time: one dropped answer isn't an outage."""
+    try: return fn()
+    except Exception as e:  # noqa: BLE001
+        if SERVERS or time.monotonic() - T_START > RETRY_BEFORE_S or (isinstance(e, urllib.error.HTTPError) and e.code == 404): raise
+        print(f"  dods.ndbc.noaa.gov: {e}; one more try"); time.sleep(RETRY_S); return fn()
 
 
 def url(server, ds, hours, la, lo):
@@ -112,8 +127,8 @@ def download(ds, nds, hours, la, lo):
         try: cands.append((tried(host, lambda s=server: erddap_newest(s, ds)), host, lambda s=server: erddap_get(s, ds, hours, la, lo)))
         except RuntimeError as e: errs.append(str(e))
     try:
-        axes = tried("dods.ndbc.noaa.gov", lambda: ndbc_axes(nds))
-        cands.append((pd.Timestamp(axes[2][-1], unit="s", tz="UTC"), "dods.ndbc.noaa.gov", lambda: ndbc_get(nds, hours, la, lo, axes)))
+        axes = tried("dods.ndbc.noaa.gov", lambda: again(lambda: ndbc_axes(nds)))
+        cands.append((pd.Timestamp(axes[2][-1], unit="s", tz="UTC"), "dods.ndbc.noaa.gov", lambda: again(lambda: ndbc_get(nds, hours, la, lo, axes))))
     except RuntimeError as e: errs.append(str(e))
     for newest, host, load in sorted(cands, key=lambda c: c[0], reverse=True):   # ties keep CoastWatch first
         try:

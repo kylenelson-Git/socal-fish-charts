@@ -5,7 +5,7 @@ Spec: the spec doc's section "Groups and Settings pages: the requirement" (Group
 
 ## Build decisions (within the spec; nothing new added)
 - Switch CFG.pages.groups (needs frame). Off: today's sheet, exactly. A mistake in the page puts every part back in #crewSec in its
-  order and takes only this page out (Bennett's rule); the other pages go on.
+  order and takes only this page out (the own-piece rule); the other pages go on.
 - The page is #hgrp, in the Settings page's look: big title "Groups" with the accent mark, "+ New group" (today's #crewNew, moved) at
   the header's right, as in mockup A.
 - Cards, in this order: Your groups (#crewList), Friends (#friendSec: heading, + Add, list; no card with Friends off), Newest (#grpFeedBox

@@ -6,6 +6,7 @@ mark, route, track and catch (with its photo and conditions) came across, and th
 import asyncio, base64, io, json, sys, tempfile
 from pathlib import Path
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 from PIL import Image
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -49,7 +50,6 @@ def lost(seed, got, path=""):
         if not isinstance(got, list) or len(got) != len(seed): return [f"{path}: length {len(got) if isinstance(got, list) else got!r} vs {len(seed)}"]
         for i, v in enumerate(seed): out += lost(v, got[i], f"{path}[{i}]")
     elif isinstance(seed, float): out += [] if isinstance(got, (int, float)) and abs(got - seed) < 1e-9 else [f"{path}: {got!r} vs {seed!r}"]
-    elif path.endswith(".photo"): out += [] if bool(seed) == bool(got) else [f"{path}: {got!r} vs {seed!r}"]   # a restored photo gets a new id
     elif path.endswith(".t") and isinstance(seed, str) and "T" in seed: out += [] if str(got).replace(".000Z", "Z") == seed else [f"{path}: {got!r} vs {seed!r}"]   # same instant
     elif seed != got: out.append(f"{path}: {got!r} vs {seed!r}")
     return out
@@ -101,8 +101,6 @@ async def run():
         check("same_catches_and_conditions", bb["log"] == a["log"], (a["log"], bb["log"]))
         check("photo_came_across", len(bb["photos"]) == 1 and bb["photos"][0] > 500, bb["photos"])
         fa, fb = await A.evaluate(READ_FULL), await B.evaluate(READ_FULL)
-        for f_ in (fa, fb):
-            for e in f_["log"]: e["photo"] = bool(e.get("photo"))   # each restore gives a photo a new id
         check("every_field_same_on_both_phones", json.dumps(fa, sort_keys=True) == json.dumps(fb, sort_keys=True), [k for k in fa if json.dumps(fa[k], sort_keys=True) != json.dumps(fb[k], sort_keys=True)])
         key = lambda k: (lambda x: str(x.get("id" if k == "log" else "name")))
         dropped = [d for k in ("marks", "routes", "tracks", "log") for d in lost(sorted(SEED[k], key=key(k)), sorted(fb[k], key=key(k)), k)]

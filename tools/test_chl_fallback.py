@@ -193,6 +193,7 @@ for aq_mg in (0.20, 0.30):
 if BASE:
     import asyncio
     from playwright.async_api import async_playwright
+    import patient   # waits count the page's own time
     sys.path.insert(0, str(ROOT / "tools")); from fresh import fresh_data
     async def look(est):
         async with async_playwright() as p:

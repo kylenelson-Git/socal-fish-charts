@@ -1,10 +1,10 @@
 """v0.12: code group leaders
 Four phones against the group server's own code run here (tools/crew_dev_server.mjs):
-- Kyle makes "Dana Point boys" and leads it; Bennett and Pat join from his link; everyone sees the members, Kyle as leader,
+- Kyle makes "Dana Point boys" and leads it; Testpal and Pat join from his link; everyone sees the members, Kyle as leader,
   and only Kyle gets Remove and Make leader
-- Kyle removes Pat: Pat's phone drops the group the next time it looks, his old link no longer joins, Bennett's phone picks up
+- Kyle removes Pat: Pat's phone drops the group the next time it looks, his old link no longer joins, Testpal's phone picks up
   the new link by itself, and Sam joins with it
-- Kyle hands the lead to Bennett: now only Bennett can remove people; as leader he deletes Sam's post
+- Kyle hands the lead to Testpal: now only Testpal can remove people; as leader he deletes Sam's post
 - Kyle's backup file carries the group: a fresh phone restored from it is still in the group and still leads it
 - a group made before leaders (the old kind): its maker's phone joins and takes the lead by itself; another phone joins as a member;
   when that leader's phone hasn't checked in for two weeks, the member is offered the lead and takes it
@@ -52,7 +52,7 @@ async def press(pg, who, what):   # tap twice (the buttons ask to be sure)
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        kp, kerr = await phone(b, "Kyle"); bp, berr = await phone(b, "Bennett"); pp, perr = await phone(b, "Pat"); sp, serr = await phone(b, "Sam")
+        kp, kerr = await phone(b, "Kyle"); bp, berr = await phone(b, "Testpal"); pp, perr = await phone(b, "Pat"); sp, serr = await phone(b, "Sam")
         # Kyle makes the group and leads it
         await ready(kp, BASE + "index.html"); await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
@@ -62,7 +62,7 @@ async def run():
         await join(bp, link1); await join(pp, link1)
         await open_group(kp); km = await kp.evaluate(MEMBERS); out["kyle_sees"] = km
         names = [m["t"] for m in km]
-        check("members_listed_leader_first", len(km) == 3 and "Kyle (you)" in names[0] and "leader" in names[0] and any("Bennett" in n for n in names) and any("Pat" in n for n in names), km)
+        check("members_listed_leader_first", len(km) == 3 and "Kyle (you)" in names[0] and "leader" in names[0] and any("Testpal" in n for n in names) and any("Pat" in n for n in names), km)
         check("leader_gets_remove_and_handoff", [m["rm"] for m in km] == [False, True, True] and [m["lead"] for m in km] == [False, True, True], km)
         await open_group(bp); bm = await bp.evaluate(MEMBERS)
         check("members_see_the_list_but_no_controls", len(bm) == 3 and not any(m["rm"] or m["lead"] for m in bm) and any("Kyle" in m["t"] and "leader" in m["t"] for m in bm), bm)
@@ -96,14 +96,14 @@ async def run():
         t2 = await k2.text_content("#toast") or ""
         await open_group(k2); k2m = await k2.evaluate(MEMBERS); k2lead = await k2.evaluate("!document.querySelector('.cwlead').hidden")
         check("restored_phone_still_leads", "1 code group came back" in t2 and k2lead and len(k2m) == 3 and sum("Kyle" in m["t"] for m in k2m) == 1, (t2, k2lead, k2m))
-        # Sam posts; Kyle hands the lead to Bennett, who deletes Sam's post
+        # Sam posts; Kyle hands the lead to Testpal, who deletes Sam's post
         st, _ = DEV.call("GET", "/v1/health"); check("server_up", st == 200, st)
-        await open_group(kp); await press(kp, "Bennett", "handoff")
+        await open_group(kp); await press(kp, "Testpal", "handoff")
         km3 = await kp.evaluate(MEMBERS)
-        check("handoff_moves_the_controls", not any(m["rm"] for m in km3) and any("Bennett" in m["t"] and "leader" in m["t"] for m in km3), km3)
+        check("handoff_moves_the_controls", not any(m["rm"] for m in km3) and any("Testpal" in m["t"] and "leader" in m["t"] for m in km3), km3)
         await open_group(bp); bm2 = await bp.evaluate(MEMBERS); blead = await bp.evaluate("!document.querySelector('.cwlead').hidden")
         check("new_leader_has_the_controls", blead and any(m["rm"] for m in bm2), bm2)
-        # Sam sends a hot bite through the app's own code, then Bennett (leader) deletes it
+        # Sam sends a hot bite through the app's own code, then Testpal (leader) deletes it
         await sp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
         await sp.evaluate("window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: 33.33, lon: -117.76, z: 13}}))"); await sp.wait_for_timeout(1200)
         bb = await (await sp.query_selector("#map")).bounding_box()
@@ -122,7 +122,7 @@ async def run():
         op, oerr = await phone(b, "Kyle", old); await ready(op, BASE + "index.html"); await open_group(op)
         oc = await op.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
         check("old_group_maker_takes_the_lead", len(oc) == 1 and oc[0].get("mid") and oc[0].get("lead") == oc[0]["mid"], oc)
-        mp, merr = await phone(b, "Bennett", [{**old[0], "own": False}]); await ready(mp, BASE + "index.html"); await open_group(mp)
+        mp, merr = await phone(b, "Testpal", [{**old[0], "own": False}]); await ready(mp, BASE + "index.html"); await open_group(mp)
         mc = await mp.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
         check("old_group_member_joins", len(mc) == 1 and mc[0].get("mid") and mc[0].get("lead") == oc[0]["mid"], mc)
         st, _ = DEV.call("GET", f"/v1/crews/{i3}/posts?since=0", token=inv3); check("old_group_now_needs_membership", st == 401, st)
@@ -135,7 +135,7 @@ async def run():
         mc2 = await mp.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
         check("member_takes_over", mc2 and mc2[0].get("lead") == mc2[0].get("mid") and await mp.evaluate("!document.querySelector('.cwlead').hidden"), mc2)
         dump = json.dumps(DEV.dump())
-        check("server_holds_nothing_readable", not any(w in dump for w in ("Kyle", "Bennett", "Pat", "Sam", "Dana Point", d1["k"], d1["j"], d2["j"])), "")
+        check("server_holds_nothing_readable", not any(w in dump for w in ("Kyle", "Testpal", "Pat", "Sam", "Dana Point", d1["k"], d1["j"], d2["j"])), "")
         check("no_page_errors", not (kerr or berr or perr or serr or oerr or merr or k2err), (kerr + berr + perr + serr + oerr + merr + k2err)[:3])
         await b.close()
 

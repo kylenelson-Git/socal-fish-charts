@@ -4,6 +4,7 @@ older copy never clears a warning. The rules one by one: tools/check_alert_updat
     python3 tools/run_gate.py --only test_warning_list.py"""
 import asyncio, datetime, json, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Friday Dec 11, 12:15 PM in San Diego
 H = datetime.timedelta(hours=1); IN, OFF = "PZZ740", "PZZ745"; SENDER = "w-nws.webmaster@noaa.gov"

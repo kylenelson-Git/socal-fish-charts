@@ -3,6 +3,7 @@ before yesterday or when the app can't tell if there is a newer map, on Home, th
     python3 tools/run_gate.py --only test_old_mark.py"""
 import asyncio, datetime, json, re, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc); H = datetime.timedelta(hours=1)   # Friday Dec 11, 12:15 PM in San Diego
 def zulu(t): return t.strftime('%Y-%m-%dT%H:%MZ')
@@ -26,17 +27,20 @@ CASES = (   # name, chart, the phone's saved copy?, old?, how the map's line sta
     ("two_days_with_only_the_water_color_down", chart("2026-12-09", heads=[COLOR]), False, True, "Temps Dec 9, 2 days old: satellites tuned to"),
     ("two_days_with_only_the_gap_free_blend_down", chart("2026-12-09", heads=[MISSED]), False, True, "Temps Dec 9, 2 days old: satellites tuned to"),
     ("three_days_and_the_chart_couldnt_be_built", chart("2026-12-08", built=60, heads=[FAILED]), False, True, "Temps Dec 8, 3 days old. Today’s chart couldn’t be built"),
+    ("two_weeks_and_the_chart_couldnt_be_built", chart("2026-11-27", built=12 * 24, heads=[FAILED]), False, True, "Temps Nov 27, 14 days old. Today’s chart couldn’t be built"),   # it goes out again however old (plans/old-chart.md), and says so
     ("yesterday_but_the_phone_cant_tell", chart("2026-12-10", built=30), True, True, "Temps Dec 10, 1 day old. This phone couldn’t check"))
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900]}", flush=True)
+TOP = "(e => ({ t: e.textContent.replace(/\\s+/g, ' ').trim(), yellow: e.classList.contains('adv'), said: e.getAttribute('aria-label') }))(document.querySelector('#stamp'))"
 LINE = "(() => { const n = document.querySelector('#tbNote'); return { t: n.textContent.trim(), warn: n.classList.contains('warn') }; })()"
 
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
+        newer = {}   # a page's newer Baja map: its day and build
         async def page(change, saved=False, path="index.html", state=None, baja=None):
             ctx = await b.new_context(viewport={'width': 320, 'height': 640}, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, **(state or {})})) + ");")
@@ -48,7 +52,7 @@ async def main():
                 await route.fulfill(status=200, content_type='application/json', headers={'X-SFC-Saved': '1'} if saved else {}, body=json.dumps(body))   # the header the offline copy carries (sw.js)
             await pg.route("**/data/app.json", app)
             async def south(route):   # Baja's own map, from this day
-                body = json.loads(await (await route.fetch()).text()); body["t"]["day"] = baja; await route.fulfill(json=body)
+                body = json.loads(await (await route.fetch()).text()); body["t"]["day"], body["built"] = newer.get(pg) or (baja, body["built"]); await route.fulfill(json=body)
             if baja: await pg.route("**/data/baja.json*", south)
             await pg.goto(BASE + path); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
             return ctx, pg, errs
@@ -61,7 +65,7 @@ async def main():
             plan = await pg.evaluate("document.querySelector('[data-card=chart] .hcsub').classList.contains('old')"); app = {"stats": {}}; change(app)
             check(f"{name}: home_the_map_and_plan_say_{'old' if old else 'not_old'}", r["old"] == line["warn"] == plan == old and not errs, [r, line, plan])
             check(f"{name}: the_maps_line_has_the_day_and_whose_map_it_is", re.sub(r"^\W+", "", line["t"]).startswith(starts), line["t"][:200])
-            check(f"{name}: the_label_at_the_top_has_the_day_and_is_yellow_from_three_days_or_when_it_cant_tell", ("days old" in top["t"]) == (old and "1 day" not in starts) and re.search(r"Dec \d+", starts)[0] in top["t"] and top["yellow"] == ("3 days" in starts or saved) and top["sign"] == bool(app["heads"] or top["yellow"]), top)
+            check(f"{name}: the_label_at_the_top_has_the_day_and_is_yellow_from_three_days_or_when_it_cant_tell", ("days old" in top["t"]) == (old and "1 day" not in starts) and re.search(r"(Nov|Dec) \d+", starts)[0] in top["t"] and top["yellow"] == bool(re.search(r"\b(3|14) days", starts) or saved) and top["sign"] == bool(app["heads"] or top["yellow"]), top)
             told = sum(h in line["t"] for h in app["heads"]); left = len(app["heads"]) - told   # what the line doesn't say itself, it counts
             check(f"{name}: the_line_counts_only_what_it_leaves_out", re.findall(r"\((\d+) more in Plan\)", line["t"]) == ([str(left)] if told and left else []), line["t"])
             check(f"{name}: plan_lists_every_feeds_trouble", all(h in r["heads"] for h in app["heads"]), r["heads"]); await ctx.close()
@@ -91,6 +95,15 @@ async def main():
                 await pg.wait_for_timeout(200)
             south_line = await pg.evaluate(LINE)
             check(f"bajas_map_{name}", age in south_line["t"] and south_line["warn"] == marked and ("couldn’t check for a newer chart" in south_line["t"]) == saved and not errs, south_line)
+            # the label at the top names the map on screen: Baja's own day there, the chart's again back north (Dec 26, 2026)
+            south_top = await pg.evaluate(TOP); late = "3 days" in age or saved; short = age.split(",")[0]; old_ = re.search(r"\d+ days old", age)
+            check(f"the_label_at_the_top_names_bajas_day_{name}", south_top["t"].startswith(f"Baja temps {short}{' · ' + old_[0] if old_ else ' · 1 day old' if saved else ''}") and south_top["yellow"] == late and short in south_top["said"], south_top)
+            if name == "three_days_under_a_new_chart":   # a newer map arrives while Baja is on screen (a slow refresh): the label changes with it, no move needed
+                newer[pg] = ("2026-12-10", "2026-12-11T20:14Z"); await pg.evaluate("sfcT.loadBaja(true).then(() => 0)"); await pg.wait_for_timeout(500); new_top, new_line = await pg.evaluate(TOP), await pg.evaluate(LINE)
+                check("a_newer_baja_map_changes_the_label_at_once", "Dec 10" in new_line["t"] and new_top["t"].startswith("Baja temps Dec 10") and not new_top["yellow"], [new_top, new_line])
+            app = {"stats": {}}; change(app); north = "Temps Dec " + str(int(app["stats"]["fromSharp"][-2:]))
+            await pg.evaluate("sfcT.map.setView([32.85, -117.4], 9, { animate: false }) && 0"); await pg.wait_for_timeout(500); north_top = await pg.evaluate(TOP)
+            check(f"and_the_charts_again_back_north_{name}", north_top["t"].startswith(north), north_top)
             if saved:   # the newest day this phone has may not be the newest there is
                 await pg.evaluate("sfcT.map.setView([32.85, -117.4], 9, { animate: false }) && 0"); await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(1200); sat = await pg.evaluate(LINE)
                 check(f"a_picked_day_{name}_is_only_the_newest_on_this_phone", "(newest on this phone)" in sat["t"] and not sat["warn"], sat)

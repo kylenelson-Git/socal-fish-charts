@@ -144,11 +144,23 @@ for n in range(8):
     try: r = subprocess.run([sys.executable, "-c", code], cwd=w, capture_output=True, text=True, timeout=25); left = r.stdout.strip()
     except subprocess.TimeoutExpired: hung += 1
 check("stopped mid-way at the hard end, the build can still exit", hung == 0 and left.isdigit() and int(left) > 0, (hung, left))
+# a time limit that rings while the pool starts a reader leaves one the pool never hears of, and the build waits for it for good
+early = """import signal, multiprocessing.context as C
+start_ = C.ForkProcess.start
+def start(self):
+    start_(self)
+    if signal.getitimer(signal.ITIMER_REAL)[0]: signal.raise_signal(signal.SIGALRM)   # a time limit is set: let it ring here
+C.ForkProcess.start = start
+""" + code.replace("range(20000)", "range(30)").replace("budget=1.5", "budget=60")
+w = TMP / "early"; w.mkdir()
+try: r = subprocess.run([sys.executable, "-c", early], cwd=w, capture_output=True, text=True, timeout=25); say = (r.returncode, r.stdout.strip(), r.stderr[-300:])
+except subprocess.TimeoutExpired: say = "still there after 25 s"
+check("no time limit rings while the readers are being started: all read, and the build exits", say[:2] == (0, "0"), say)
 # a file that crashes the reader itself
 # time: all of it for a first read, a minute once recent passes are in hand
-ends = []; import l3s_nasa as L; w_ = L.wall; L.wall = lambda sec: ends.append(sec) or w_(sec)
-STORE.clear(); STORE.update(keep); run("top", 140); STORE[key(NOW - dt.timedelta(hours=20))] = made(0.2); run("top", 140); STORE[key(NOW - dt.timedelta(hours=16))] = made(0.2); run("top", 140); L.wall = w_
-check("the first read has the whole budget, a top-up a minute", ends[1] > 100 and ends[-1] <= N.TOPUP_S, ends)
+ends = []; w_ = N.finished; N.finished = lambda jobs, stop: ends.append(stop - time.monotonic()) or w_(jobs, stop)
+STORE.clear(); STORE.update(keep); run("top", 140); STORE[key(NOW - dt.timedelta(hours=20))] = made(0.2); run("top", 140); STORE[key(NOW - dt.timedelta(hours=16))] = made(0.2); run("top", 140); N.finished = w_
+check("the first read has the whole budget, a top-up a minute", ends[0] > 100 and ends[-1] <= N.TOPUP_S, ends)
 STORE.clear(); STORE.update(keep); bad_ = key(D1 + dt.timedelta(minutes=5)); STORE[bad_] = b"x" * 100; r_ = N.read_file
 N.read_file = lambda f: os.kill(os.getpid(), 11) if f.raw.size == 100 else r_(f); d_ = []
 for n in range(5):   # one more good file each build
@@ -283,6 +295,7 @@ check("make_app_data.py hands it to the app", '{"s3": False} if D.get("cs3") is 
 if BASE:
     import asyncio
     from playwright.async_api import async_playwright
+    import patient   # waits count the page's own time
     sys.path.insert(0, str(ROOT / "tools")); from fresh import fresh_data
     async def look(alone):
         async with async_playwright() as p:

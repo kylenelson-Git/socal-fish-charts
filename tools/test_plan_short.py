@@ -13,6 +13,7 @@ import re
 
 import test_trip_restrictions as T
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 check, errors, choose, gale = T.check, T.errors, T.choose, T.gale
 APR, JAN, JUL, DEC = T.APR, T.JAN, T.JUL, T.DEC
@@ -278,7 +279,9 @@ async def places(b):
     shows("Mexican waters", r, {"that U.S. marine alerts don't reach there": r"Mexican waters are outside this marine alert feed"})
     check("KEEP Mexican waters: the sample has a place there", r["P"]["spots"], r["P"]["spots"])
     for s in r["P"]["spots"][:1]:
-        shows("Mexican waters", r, {"the license and permit note beside the place": r"Mexican waters: license and boat permit"}, beside(r, s["n"]))
+        shows("Mexican waters", r, {"the permit note beside the place": r"Mexican waters: fishing permit for each person; check boat and entry papers"}, beside(r, s["n"]))
+    keeps("Mexican waters", r, {"whose rules apply and what to check": r"Mexican rules apply there, not California’s, and each person needs a Mexican fishing permit\. Check Mexico’s boat and entry paperwork before you cross\."})
+    check("KEEP Mexican waters: no unfinished text", "${" not in r["plan"] + r["share"], r["plan"][:600])
     await pg.context.close()
     pg = await open_plan(b, APR)
     r = await plan(pg, "protected area", choose("Yellowtail", "15"))

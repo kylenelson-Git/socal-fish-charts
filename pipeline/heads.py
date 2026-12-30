@@ -43,6 +43,10 @@ def obs(s):   # fetch_report's "last", "2026-12-06T12:00:00Z"
 # Hours: a VIIRS/Aqua file whose newest observation is older than this is stale even when the download answered 200 (Dec 15, 2026).
 # Their maps normally run 1.5 to 2.5 days behind; NOAA's VIIRS stalled on Dec 2 and still downloaded fine.
 VIIRS_OLD_H = 120
+def feeds_now(env=os.environ):
+    """The feeds status.json lists: without Aqua when it isn't asked for (SFC_AQUA=0, fetch.py)."""
+    return tuple(f for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS if f != "v_AQ" or env.get("SFC_AQUA", "1").strip() != "0")
+
 def feed_entry(f, status, report):
     """One feed's line in status.json. For the afternoon satellites the data's age is judged apart from the HTTP success."""
     r = report.get(f, {})
@@ -66,6 +70,7 @@ def lines(report, status, failed):
         stale = [c[0] for c in copies]
         unk = [when(status.get(f, {}).get("unknownSince")) for f in feeds if status.get(f, {}).get("unknownSince")]
         unk = [t for t in unk if t]
+        if key == "m_mur" and report.get("m_mur", {}).get("via") and not stale: unk = []   # NASA's own copy (mur_nasa.py): the same map from its maker, nothing to say unless it is old
         missing = any(not report.get(f, {}).get("ok") for f in feeds) if report else False
         dl, seen = min(copies, key=lambda c: c[0]) if copies else (None, None)
         kept = f" The chart is using the last good copy, from the {say(dl)} download{f' (newest observation {say(seen)})' if seen else ''}." if copies else ""
@@ -81,7 +86,7 @@ def lines(report, status, failed):
         elif key == "chl" and missing and not failed:   # a required Sentinel-3 file is missing: the build skips the color map
             # (chl_ok false, no in/CHL_OK in daily.yml), so a kept copy or an unknown dataset elsewhere can't be what's shown (Dec 16, 2026)
             out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
-        elif key == "m_l3s" and report.get("m_l3s", {}).get("via") and not stale and not failed:   # l3s_nasa.py: the same NOAA map from NASA's archive
+        elif key == "m_l3s" and report.get("m_l3s", {}).get("via") and not report["m_l3s"].get("nasa_first") and not stale and not failed:   # l3s_nasa.py: the same NOAA map from NASA's archive
             new = obs(report["m_l3s"].get("last"))
             out.append(f"NOAA’s server isn’t delivering its newest sharp temperature map, so this chart uses NASA’s copy of the same map{f' (newest day {new:%a %b} {new.day})' if new else ''}.")
         elif unk:
@@ -132,7 +137,7 @@ def main():
     if not failed: app["asof"] = (oldest or NOW).strftime("%Y-%m-%dT%H:%MZ")
     json.dump(app, open(path, "w"), separators=(",", ":"))
     feeds = {f: feed_entry(f, status, report)
-             for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS}
+             for f in feeds_now()}
     wst = {"built": wind.get("built"), **({"kept": wind["kept"]} if wind.get("kept") else {})} if isinstance(wind, dict) else {"missing": True}
     json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds, "wind": wst}, open("../web/data/status.json", "w"), indent=1)
     print(f"heads.py: {len(heads)} heads-up line(s){'; chart data as of ' + app.get('asof', '?') if app.get('asof') else ''}")

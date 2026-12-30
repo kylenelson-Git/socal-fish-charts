@@ -53,7 +53,7 @@ r = await call('GET', `/v1/crews/${id}/posts?since=0`, { token }); check('delete
 
 let limited = null;   // 120 posts an hour per crew
 for (let i = 0; i < 125; i++) { clock += 1000; const x = await call('POST', `/v1/crews/${id}/posts`, { body: { ct: b64u(40), iv: b64u(12) }, token }); if (x.status === 429) { limited = i; break; } }
-check('hourly limit', limited === 120, limited);
+check('hourly limit (119 more: the one posted and deleted above counts too, Dec 24)', limited === 119, limited);
 
 clock += 31 * 864e5;   // a month later: old posts expire with the next post
 r = await call('POST', `/v1/crews/${id}/posts`, { body: { ct: b64u(40), iv: b64u(12) }, token });
@@ -65,10 +65,10 @@ r = await call('GET', `/v1/crews/${id}/posts?since=0`, { token }); check('read a
   clock += 31 * 864e5; await env.CREW.get(id).alarm();
   const n = [...o.st.m.keys()].filter(k => k.startsWith('p:')).length, m2 = o.st.m.get('meta');
   check('quiet group swept after 30 days', n === 0 && m2.n === 0 && o.st.m.has('meta'), { n, meta: m2 });
-  check('sweep stops when nothing is left', o.st.alarm == null, o.st.alarm);
+  check('the sweep keeps going while the group is there (Dec 15: an idle group is deleted after 180 days)', o.st.alarm != null && o.st.alarm > clock, o.st.alarm);
   r = await call('POST', `/v1/crews/${id}/posts`, { body: { ct: b64u(40), iv: b64u(12) }, token }); check('posting after a sweep', r.status === 201, r); }
 const meta = env.CREW.objs.get(id).st.m.get('meta');
-check('server keeps no key or text', meta && Object.keys(meta).sort().join() === 'auth,created,last,n' && meta.n === 1, meta);
+check('server keeps no key or text', meta && Object.keys(meta).sort().join() === 'auth,created,last,n,seen' && meta.n === 1, meta);
 
 // ---- v2: members, a leader who can remove people, the invite replaced on removal; old groups until someone takes the lead ----
 clock += 1000;
@@ -338,13 +338,13 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   check('push: the server keeps no message it could read', !JSON.stringify([...st(id5).m.entries()]).includes('"text"'), '');
   // ---- v5 (app v0.23.1): fixes from two independent reviews of v0.23 (Dec 10) ----
   const drain = async gid => { for (let i = 0; i < 12; i++) { await env.CREW.get(gid).alarm(); if (!keysOf(gid, 'q:').length) break; clock += 1000; } };
-  { // the group's 120 an hour holds whoever writes: four members at their 30 each, then even the leader waits
+  { // the group's 120 an hour holds whoever writes: four members at their 30 each, then the leader, who has sent nothing, still has their first 5 (Dec 24), and waits after those
     const id7 = b64u(16).slice(0, 22), inv7 = b64u(32), L7 = b64u(32), m7 = [b64u(32), b64u(32), b64u(32), b64u(32)]; clock += 1000;
     await call('POST', '/v1/crews', { body: { id: id7, auth: await sha(inv7), mtok: await sha(L7), name: box() } });
     for (const m of m7) await call('POST', `/v1/crews/${id7}/join`, { body: { mtok: await sha(m), name: box() }, token: inv7 });
     let n = 0; for (const m of m7) for (let i = 0; i < 30; i++) { clock += 500; const x = await call('POST', `/v1/crews/${id7}/chat`, { body: box(), token: m }); if (x.status === 201) n++; }
-    r = await call('POST', `/v1/crews/${id7}/chat`, { body: box(), token: L7 });
-    check('chat: 120 an hour per group, whoever writes', n === 120 && r.status === 429 && !(r.j && r.j.you), { n, st: r.status }); }
+    let few = 0; for (let i = 0; i < 6; i++) { clock += 100; r = await call('POST', `/v1/crews/${id7}/chat`, { body: box(), token: L7 }); if (r.status === 201) few++; }
+    check('chat: 120 an hour per group, whoever writes (but the first 5 of each)', n === 120 && few === 5 && r.status === 429 && !(r.j && r.j.you), { n, st: r.status }); }
   { const id8 = b64u(16).slice(0, 22), inv8 = b64u(32), L8 = b64u(32), P = b64u(32), Q = b64u(32); clock += 1000;
     const midL8 = (await call('POST', '/v1/crews', { body: { id: id8, auth: await sha(inv8), mtok: await sha(L8), name: box() } })).j.mid;
     const midP = (await call('POST', `/v1/crews/${id8}/join`, { body: { mtok: await sha(P), name: box() }, token: inv8 })).j.mid;
@@ -530,7 +530,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
 // ---- relay hardening (Dec 15): limits on joins, failed requests, one member's posts, new groups per IPv6 /64, and body size ----
 { const mk = async (ip) => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32), L: b64u(32) }; clock += 1000;
     g.r = await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.L), name: box() }, ip }); return g; };
-  const join = async (g, m, ip) => call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(m), name: box() }, token: g.inv, ip });
+  let from = 0; const join = async (g, m, ip = `198.18.9.${from++ % 200}`) => call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(m), name: box() }, token: g.inv, ip });
   // 1. joins: 25 new members an hour and 60 a day per group (a club's morning fits; Dec 15 pre-mortem); a member repeating their join is never held back
   { const g = await mk('192.0.2.101'), ms = []; let ok = 0, first = null;
     for (let i = 0; i < 26; i++) { const m = b64u(32); const x = await join(g, m); if (x.status === 201) { ok++; ms.push(m); } else { first = x; break; } }
@@ -556,7 +556,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     const g = await mk('192.0.2.103'); let ok = 0; for (let i = 0; i < 40; i++) { const x = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L, ip: '198.51.100.79' }); if (x.status === 200) ok++; }
     check('fails: a member’s own requests aren’t counted', ok === 40, ok);
     for (let i = 0; i < 120; i++) await call('DELETE', `/v1/crews/${g.id}/posts/${b64u(12)}x`, { token: b64u(32), ip: '2001:db8:77:1::5' });
-    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L, ip: '2001:db8:77:1:abcd::9' }); check('fails: an IPv6 address counts by its /64', r.status === 429, r);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: b64u(32), ip: '2001:db8:77:1:abcd::9' }); check('fails: an IPv6 address counts by its /64', r.status === 429, r);
     // with Cloudflare's rate-limit binding (AUTH_FAILS): its answer, shared by the location's isolates, blocks too
     let asked = 0; const env2 = { ...env, AUTH_FAILS: { limit: async ({ key }) => ({ success: ++asked <= 5 && typeof key === 'string' }) } };
     const call2 = (path, ip2) => worker.fetch(new Request('https://api.example' + path, { headers: { 'CF-Connecting-IP': ip2, Authorization: 'Bearer ' + b64u(32) } }), env2);
@@ -588,6 +588,294 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     check('bodies: the same for a new group', r.status === 413 && s.pulled <= 4, { st: r.status, pulled: s.pulled });
     r = await raw(`/v1/crews/${g.id}/posts`, { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.104', Authorization: 'Bearer ' + g.L, 'Content-Type': 'application/json' }, body: JSON.stringify(box()) });
     check('bodies: an ordinary post still goes', r.status === 201, r.status); }
+}
+
+// ---- Dec 15 (owner's decision): push addresses go for a member not seen in 60 days; a group with no posts, chat, joins or
+// member check-ins for 180 days is deleted whole (nothing kept, no alarm); the daily sweep keeps going while a group has members ----
+{ const D = 864e5, S = gid => env.CREW.objs.get(gid).st, ks = (gid, pre) => [...S(gid).m.keys()].filter(k => k.startsWith(pre));
+  const sub = () => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${b64u(12)}`, p: b64u(65), a: b64u(16) });
+  const mkIdle = async () => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32), L: b64u(32), P: b64u(32), Q: b64u(32) }; clock += 1000;
+    g.lid = (await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.L), name: box() }, ip: '192.0.2.160' })).j.mid;
+    clock += 1000; g.pid = (await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(g.P), name: box() }, token: g.inv })).j.mid;
+    clock += 1000; g.qid = (await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(g.Q), name: box() }, token: g.inv })).j.mid;
+    return g; };
+  const sweep = async (gid, days) => { for (let i = 0; i < days; i++) { clock += D; if (S(gid).alarm != null) await env.CREW.get(gid).alarm(); } };   // the daily alarm, a day at a time
+  // 1. push addresses: P's phone goes quiet; L and Q keep checking in
+  { const g = await mkIdle();
+    for (const t of [g.L, g.P, g.Q]) { clock += 1000; r = await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: t }); }
+    check('idle: three phones gave push addresses', ks(g.id, 'w:').length === 3, ks(g.id, 'w:'));
+    for (let i = 0; i < 6; i++) { await sweep(g.id, 10); await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L }); await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.Q }); }
+    check('idle: the sweep keeps going in a group with members and no posts or chat', S(g.id).alarm != null && S(g.id).alarm > clock, S(g.id).alarm);
+    await sweep(g.id, 2);
+    const w = ks(g.id, 'w:');
+    check('idle: a member not seen in 60 days loses their push addresses', !w.some(k => k.startsWith('w:' + g.pid)), w);
+    check('idle: members seen lately keep theirs', w.some(k => k.startsWith('w:' + g.lid)) && w.some(k => k.startsWith('w:' + g.qid)), w);
+    check('idle: the quiet member is still in the group', S(g.id).m.has('m:' + g.pid), [...S(g.id).m.keys()]);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.P }); check('idle: and can still read it', r.status === 200, r); }
+  // 2. a whole group, 180 days with nothing at all: deleted
+  { const g = await mkIdle(); clock += 1000; await call('POST', `/v1/crews/${g.id}/posts`, { body: box(), token: g.L });
+    clock += 1000; await call('POST', `/v1/crews/${g.id}/chat`, { body: box(), token: g.P }); clock += 1000; await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.Q });
+    await sweep(g.id, 179);
+    check('idle: 179 days quiet: the group is still there', S(g.id).m.has('meta') && S(g.id).alarm != null, { meta: S(g.id).m.has('meta'), alarm: S(g.id).alarm });
+    await sweep(g.id, 2);
+    check('idle: 180 days with no posts, chat, joins or check-ins: everything is deleted', S(g.id).m.size === 0, [...S(g.id).m.keys()]);
+    check('idle: and no alarm is left', S(g.id).alarm == null, S(g.id).alarm);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L }); check('idle: a deleted group answers like one that never existed', r.status === 401 && r.j.error === 'not allowed', r);
+    check('idle: that answer stores nothing', S(g.id).m.size === 0 && S(g.id).alarm == null, [...S(g.id).m.keys()]); }
+  // 3. each kind of activity keeps it: a check-in, a post, a chat message, a join
+  for (const how of ['check-in', 'post', 'chat', 'join']) {
+    const g = await mkIdle(); await sweep(g.id, 170);
+    if (how === 'check-in') await call('GET', `/v1/crews/${g.id}/members`, { token: g.Q });
+    if (how === 'post') await call('POST', `/v1/crews/${g.id}/posts`, { body: box(), token: g.P });
+    if (how === 'chat') await call('POST', `/v1/crews/${g.id}/chat`, { body: box(), token: g.P });
+    if (how === 'join') await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(b64u(32)), name: box() }, token: g.inv });
+    await sweep(g.id, 20);
+    check(`idle: a ${how} at day 170 keeps the group at day 190`, S(g.id).m.has('meta') && S(g.id).alarm != null, { keys: S(g.id).m.size, alarm: S(g.id).alarm }); }
+  // 4. an old group (made before members) with no posts for 180 days goes too
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.161' });
+    await call('GET', `/v1/crews/${gid}/posts?since=0`, { token: gi });   // its first request starts the sweep
+    await sweep(gid, 181);
+    check('idle: an old group with nothing for 180 days is deleted too', S(gid).m.size === 0 && S(gid).alarm == null, [...S(gid).m.keys()]); }
+  // 5. groups whose daily alarm had already stopped (made before Dec 15, no posts or chat) and that nobody has touched since: the
+  //    first contact of any kind (a request, or an alarm) applies the retention at once, and a legacy create schedules its sweep itself
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P });
+    S(g.id).alarm = null; clock += 181 * D;   // a stopped alarm, no traffic for 181 days
+    check('idle migration: premise: the alarm is stopped and the push address is kept', S(g.id).alarm == null && ks(g.id, 'w:').length === 1, S(g.id).alarm);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L });
+    check('idle migration (a): a dormant group with a stopped alarm, first touched after 181 days, is deleted (answers like one that never existed)', r.status === 401 && S(g.id).m.size === 0 && S(g.id).alarm == null, { status: r.status, keys: [...S(g.id).m.keys()], alarm: S(g.id).alarm }); }
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P }); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    S(g.id).alarm = null; clock += 181 * D; await env.CREW.get(g.id).alarm();
+    check('idle migration (a): a stray alarm on a dormant group with a stopped alarm deletes it and leaves no alarm', S(g.id).m.size === 0 && S(g.id).alarm == null, [...S(g.id).m.keys()]); }
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P }); clock += 1000; await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    S(g.id).alarm = null; clock += 70 * D;
+    r = await call('GET', `/v1/crews/${g.id}/members`, { token: g.L });   // L checks in; P has been quiet 70 days
+    check('idle migration (a): after 70 quiet days a stopped alarm is restarted by the first request', r.status === 200 && S(g.id).alarm != null && S(g.id).alarm > clock, { status: r.status, alarm: S(g.id).alarm });
+    check('idle migration (a): ... and that request removes the push address of the member who returns after 70 days (unseen 60+ days), theirs too, before their check-in is counted',
+      ks(g.id, 'w:').length === 0, ks(g.id, 'w:'));
+    r = await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    check('idle migration (a): ... and they can subscribe again', r.status < 300 && ks(g.id, 'w:').some(k => k.startsWith('w:' + g.lid)), { status: r.status, w: ks(g.id, 'w:') }); }
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); r = await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.162' });   // a legacy create, no first GET
+    check('idle migration (b): a legacy create (no member token) schedules its own daily sweep', r.status === 201 && S(gid).alarm != null && S(gid).alarm > clock, { status: r.status, alarm: S(gid).alarm });
+    await sweep(gid, 181);
+    check('idle migration (b): ... and with no request ever, it is deleted at 180 days', S(gid).m.size === 0 && S(gid).alarm == null, [...S(gid).m.keys()]); }
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.163' });
+    S(gid).alarm = null; clock += 181 * D; r = await call('GET', `/v1/crews/${gid}/posts?since=0`, { token: gi });
+    check('idle migration (b): a legacy group with a stopped alarm, touched after 181 days, is deleted', r.status === 401 && S(gid).m.size === 0 && S(gid).alarm == null, { status: r.status, keys: [...S(gid).m.keys()] }); }
+}
+
+// ---- Dec 24 (security check of the groups): what an ordinary group needs to stay the group its leader thinks it is ----
+{ const D = 864e5, S = gid => env.CREW.objs.get(gid).st, ks = (gid, pre) => [...S(gid).m.keys()].filter(k => k.startsWith(pre)); let gn = 0;
+  const mk = async (joins = 1, max) => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32), L: b64u(32), m: [] }; clock += 1000;
+    g.lid = (await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.L), name: box(), ...(max ? { max } : {}) }, ip: `192.0.2.${200 + (gn++ / 15 | 0)}` })).j.mid;
+    for (let i = 0; i < joins; i++) g.m.push(await jn(g)); return g; };
+  const jn = async (g, inv = g.inv, t = b64u(32)) => { clock += 1000; const x = await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(t), name: box() }, token: inv }); return { t, mid: x.j && x.j.mid, status: x.status, j: x.j }; };
+  const at = (g, p) => `/v1/crews/${g.id}/${p}`, many = async (g, mids, inv = b64u(32), token = g.L) => { clock += 1000; const x = await call('POST', at(g, 'members/remove'), { body: { mids, auth: await sha(inv), inv: box() }, token }); return { ...x, inv }; };
+  const sub = async g => { const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']); return { endpoint: `https://fcm.googleapis.com/fcm/send/${b64u(12)}`, p: Buffer.from(await crypto.subtle.exportKey('raw', kp.publicKey)).toString('base64url'), a: b64u(16) }; };
+
+  const bare = gid => { const m = S(gid).m.get('meta'); return S(gid).m.size === 1 && Object.keys(m).sort().join() === 'ended,hs' && m.hs.length === 0 && S(gid).alarm === m.ended + 30 * D; };   // nothing left but when it ended
+
+  // 1. the leader removes several members in one step, with one new invite: none of them is there to pick it up
+  { const g = await mk(6), out = g.m.slice(0, 4), stay = g.m.slice(4);
+    for (const m of out) { await call('POST', at(g, 'push'), { body: { sub: await sub() }, token: m.t }); await call('POST', at(g, 'live'), { body: box(), token: m.t }); }
+    r = await many(g, [out[0].mid], undefined, stay[0].t); check('several: only the leader can', r.status === 403, r);
+    r = await call('POST', at(g, 'members/remove'), { body: { mids: out.map(m => m.mid) }, token: g.L }); check('several: a new invite is needed', r.status === 400 && ks(g.id, 'm:').length === 7, r);
+    r = await many(g, [out[0].mid, g.lid]); check('several: never the leader themselves', r.status === 400 && ks(g.id, 'm:').length === 7, r);
+    for (const bad of [[], 'x', [5], ['x'], Array(201).fill(out[0].mid)]) { r = await many(g, bad); check(`several: a bad list is refused (${JSON.stringify(bad).slice(0, 12)})`, r.status === 400, r); }
+    
+    r = await many(g, [...out.map(m => m.mid), out[0].mid, b64u(12)]); check('several: removed together (one listed twice, one already gone)', r.status === 200 && r.j.removed === 4, r);
+    const inv = r.inv, st = await Promise.all(out.map(m => call('GET', at(g, 'posts?since=0'), { token: m.t })));
+    check('several: none of them reads any more, or is handed the new invite', st.every(x => x.status === 401 && !x.j.inv), st.map(x => x.status));
+    check('several: their push addresses and positions are gone', ks(g.id, 'w:').length === 0 && (await call('GET', at(g, 'live'), { token: g.L })).j.live.length === 0, ks(g.id, 'w:'));
+    check('several: the member count is right', S(g.id).m.get('meta').mn === 3 && ks(g.id, 'm:').length === 3 && ks(g.id, 'h:').length === 3, S(g.id).m.get('meta'));
+    r = await jn(g); check('several: the old invite is dead', r.status === 401, r); r = await jn(g, inv); check('several: the new one works', r.status === 201, r);
+    r = await call('GET', at(g, 'posts?since=0'), { token: stay[0].t }); check('several: the others stay, with the new invite', r.status === 200 && !!r.j.inv, r);
+    const o = await jn(g, inv); await call('DELETE', at(g, 'members/me'), { token: o.t }); r = await many(g, [o.mid], b64u(32)); check('several: one who left a moment before can’t come back with the old link', r.status === 200 && r.j.removed === 0 && (await jn(g, inv)).status === 401 && (await jn(g, r.inv)).status === 201, r);
+    const p = await mk(1, 2); r = await many(p, [p.m[0].mid]); check('several: a pair ends for both, as with a single remove', r.status === 200 && (await call('GET', at(p, 'posts'), { token: p.L })).status === 410, r); }
+
+  // 2. the invite is only ever an invite
+  { const g = await mk(0); r = await call('POST', at(g, 'join'), { body: { mtok: await sha(g.inv), name: box() }, token: g.inv });
+    check('invite: it can’t be registered as a member’s own token', r.status === 400 && ks(g.id, 'm:').length === 1, r);
+    const a = await jn(g), b = await jn(g); check('invite: everyone who joins gets a place of their own', a.status === 201 && b.status === 201 && a.mid !== b.mid && (await call('GET', at(g, 'posts'), { token: a.t })).status === 200, [a.status, b.status]);
+    const gid = b64u(16).slice(0, 22), i = b64u(32); r = await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(i), mtok: await sha(i), name: box() }, ip: '192.0.2.222' }); check('invite: nor by the maker', r.status === 400, r);
+    // one registered that way before this version: it opens nothing, new members still join, and removing it works
+    const w = b64u(12); S(g.id).m.set('m:' + w, { mid: w, h: await sha(g.inv), ts: clock, name: box() }); S(g.id).m.set('h:' + await sha(g.inv), w); { const M = S(g.id).m.get('meta'); S(g.id).m.set('meta', { ...M, mn: M.mn + 1 }); }
+    r = await call('GET', at(g, 'posts'), { token: g.inv }); check('invite: one registered before reads nothing', r.status === 401, r);
+    const c = await jn(g); check('invite: and doesn’t stand in for the next to join', c.status === 201 && c.mid !== w, c);
+    const inv2 = b64u(32); r = await call('POST', at(g, `members/${a.mid}/remove`), { body: { auth: await sha(inv2), inv: box() }, token: g.L }); r = await call('GET', at(g, 'posts'), { token: g.inv });
+    check('invite: a replaced one stays dead, also when it had been registered', r.status === 401 && !S(g.id).m.has('h:' + await sha(g.inv)), r);
+    r = await call('POST', at(g, `members/${b.mid}/remove`), { body: { auth: await sha(g.L), inv: box() }, token: g.L }); check('invite: a new invite can’t be a member’s token either', r.status === 400, r); }
+
+  // 3. the last one out: the group goes with them
+  { const g = await mk(1); await call('POST', at(g, 'posts'), { body: box(), token: g.L }); await call('POST', at(g, 'chat'), { body: box(), token: g.L });
+    await call('DELETE', at(g, 'members/me'), { token: g.L }); check('empty: one leaves, the group is still there', ks(g.id, 'p:').length === 1, ks(g.id, ''));
+    r = await call('DELETE', at(g, 'members/me'), { token: g.m[0].t }); check('empty: the last one leaves: everything is deleted but a note that it ended', bare(g.id), [...S(g.id).m.entries()]);
+    r = await jn(g); check('empty: the old link opens nothing', r.status === 401 && r.j.error === 'not allowed', r);
+    r = await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(b64u(32)), name: box() }, ip: '192.0.2.224' }); check('empty: nor can someone with the old link make it again under them', r.status === 409 && bare(g.id), r);
+    clock += 30 * D; await env.CREW.get(g.id).alarm(); check('empty: the note goes after 30 days, and no alarm is left', S(g.id).m.size === 0 && S(g.id).alarm == null, [...S(g.id).m.keys()]);
+    // a group that everyone had left before this version
+    const h = await mk(0); await call('POST', at(h, 'posts'), { body: box(), token: h.L }); const k = structuredClone(S(h.id).m); await call('DELETE', at(h, 'members/me'), { token: h.L });
+    const old = () => { S(h.id).m = structuredClone(k); for (const x of [...S(h.id).m.keys()]) if (/^[mh]:/.test(x)) S(h.id).m.delete(x); S(h.id).m.set('meta', { ...k.get('meta'), lead: null, mn: 0, v: 2 }); S(h.id).alarm = clock + D; };
+    old(); r = await jn(h); check('empty: a group everyone had already left opens for nobody', r.status === 401 && bare(h.id), r);
+    old(); clock += D; await env.CREW.get(h.id).alarm(); check('empty: and its daily sweep deletes it', bare(h.id), [...S(h.id).m.keys()]);
+    // an old group nobody ever led is read with its invite: a member leaving it doesn't empty it for the others
+    const gid = b64u(16).slice(0, 22), gi = b64u(32); await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.223' }); const o = { id: gid, inv: gi }, m = await jn(o); await call('POST', at(o, 'posts'), { body: box(), token: gi });
+    await call('DELETE', at(o, 'members/me'), { token: m.t }); r = await call('GET', at(o, 'posts?since=0'), { token: gi }); check('empty: an old group without a leader keeps going', r.status === 200 && r.j.posts.length === 1, r); }
+
+  // 4. the hourly limits count what was sent, also when it's deleted again; a phone always hears of the newest deletions
+  { const g = await mk(1), M = g.m[0].t; let ok = 0;
+    for (let i = 0; i < 40; i++) { clock += 2000; const x = await call('POST', at(g, 'chat'), { body: { ...box(), del: await sha('d' + i) }, token: M }); if (x.status !== 201) { r = x; break; } ok++; await call('DELETE', at(g, `chat/${x.j.id}`), { token: M, del: 'd' + i }); }
+    check('sent and deleted: chat still stops at 30 an hour', ok === 30 && r.status === 429 && r.j.you === true, { ok, r }); ok = 0;
+    for (let i = 0; i < 40; i++) { clock += 2000; const x = await call('POST', at(g, 'posts'), { body: { ...box(), del: await sha('e' + i) }, token: M }); if (x.status !== 201) { r = x; break; } ok++; await call('DELETE', at(g, `posts/${x.j.id}`), { token: M, del: 'e' + i }); }
+    check('sent and deleted: posts too', ok === 30 && r.status === 429, { ok, r });
+    r = await call('POST', at(g, 'chat'), { body: box(), token: g.L }); check('sent and deleted: the others can still send', r.status === 201, r);
+    clock += 3600e3; r = await call('POST', at(g, 'chat'), { body: box(), token: M }); check('sent and deleted: an hour later, so can they', r.status === 201, r);
+    for (let i = 0; i < 600; i++) S(g.id).m.set(`cg:${String(clock - 7200e3 + i * 1000).padStart(14, '0')}:x${i}`, { id: 'x' + i, ts: clock - 7200e3 + i * 1000 });
+    const x = await call('POST', at(g, 'chat'), { body: { ...box(), del: await sha('z') }, token: M }); clock += 1000; await call('DELETE', at(g, `chat/${x.j.id}`), { token: M, del: 'z' });
+    r = await call('GET', at(g, 'chat?since=0'), { token: g.L }); check('deleted: the newest deletion is always among those a phone is told of', r.j.gone.length === 500 && r.j.gone.includes(x.j.id), [r.j.gone.length, r.j.gone.includes(x.j.id)]); }
+
+  // 5. a full group makes room from whoever has the most in it, not from whoever wrote first
+  for (const kind of ['posts', 'chat']) { const g = await mk(2), pre = kind === 'posts' ? 'p:' : 'c:', ix = kind === 'posts' ? 'ix:' : 'cx:';
+    const first = []; for (let i = 0; i < 3; i++) { clock += 1000; first.push((await call('POST', at(g, kind), { body: box(), token: g.L })).j.id); } const M = S(g.id).m;
+    for (let i = 0; i < 1997; i++) { const ts = clock + i, id = `f${i}`, k = `${pre}${String(ts).padStart(14, '0')}:${id}`; M.set(k, { id, ts, ...box(), del: null, from: g.m[0].mid }); M.set(ix + id, k); }
+    M.set('meta', { ...M.get('meta'), [kind === 'posts' ? 'n' : 'cn']: 2000 }); clock += 2 * 3600e3;
+    for (let i = 0; i < 5; i++) { clock += 1000; r = await call('POST', at(g, kind), { body: box(), token: g.m[i % 2].t }); }
+    const ids = [...M.entries()].filter(([k]) => k.startsWith(pre)).map(([, v]) => v.id), n = M.get('meta')[kind === 'posts' ? 'n' : 'cn'];
+    check(`full (${kind}): the first member’s are still there, at most 2,000 in all, and the count is right`, r.status === 201 && first.every(x => ids.includes(x)) && ids.length <= 2000 && n === ids.length && ks(g.id, ix).length === ids.length && !ids.includes('f0'), { n, len: ids.length, first: first.map(x => ids.includes(x)) }); }
+
+  // 6. your own post or message can be deleted with its own token after you've left, and by nobody else
+  { const g = await mk(2), [a, b] = g.m, p = await call('POST', at(g, 'posts'), { body: { ...box(), del: await sha('mine') }, token: a.t }), c = await call('POST', at(g, 'chat'), { body: { ...box(), del: await sha('mine2') }, token: a.t });
+    await call('DELETE', at(g, 'members/me'), { token: a.t });
+    r = await call('DELETE', at(g, `posts/${p.j.id}`), { token: a.t, del: 'guess' }); check('left: a wrong token deletes nothing', r.status === 401 && ks(g.id, 'p:').length === 1, r);
+    r = await call('DELETE', at(g, `posts/${b64u(12)}`), { token: a.t, del: 'mine' }); check('left: nor says what is there', r.status === 401, r);
+    r = await call('DELETE', at(g, `posts/${p.j.id}`), { token: a.t, del: 'mine' }); check('left: your own post, with its own token', r.status === 200 && ks(g.id, 'p:').length === 0 && ks(g.id, 'ix:').length === 0, r);
+    r = await call('DELETE', at(g, `chat/${c.j.id}`), { token: a.t, del: 'mine2' }); check('left: your own message, and the others hear of it', r.status === 200 && (await call('GET', at(g, 'chat?since=0'), { token: b.t })).j.gone.includes(c.j.id), r);
+    r = await call('GET', at(g, 'posts?since=0'), { token: a.t }); check('left: and still reads nothing', r.status === 401, r); }
+
+  // 7. sent again after a lost answer (the same delete token): the same post, not a second one, and no second buzz
+  { const g = await mk(1), b1 = { ...box(), del: await sha('once'), notify: true }; await call('POST', at(g, 'push'), { body: { sub: await sub() }, token: g.L });
+    const a = await call('POST', at(g, 'posts'), { body: b1, token: g.m[0].t }); clock += 5000; r = await call('POST', at(g, 'posts'), { body: { ...box(), del: b1.del, notify: true }, token: g.m[0].t });
+    check('again: a post sent twice is there once', r.status === 200 && r.j.id === a.j.id && r.j.ts === a.j.ts && ks(g.id, 'p:').length === 1 && ks(g.id, 'q:').length === 1, r);
+    const c = await call('POST', at(g, 'chat'), { body: { ...box(), del: b1.del }, token: g.m[0].t }); clock += 5000; r = await call('POST', at(g, 'chat'), { body: { ...box(), del: b1.del }, token: g.m[0].t });
+    check('again: a message too', c.status === 201 && r.status === 200 && r.j.id === c.j.id && ks(g.id, 'c:').length === 1, r);
+    r = await call('POST', at(g, 'posts'), { body: { ...box(), del: b1.del }, token: g.L }); check('again: someone else’s is their own', r.status === 201 && ks(g.id, 'p:').length === 2, r); }
+
+  // 8. deleted while its notifications are going out: the ones not sent yet aren't
+  { const g = await mk(9), real = globalThis.fetch; let sent = 0, id = null, hit = false;
+    for (const m of g.m) await call('POST', at(g, 'push'), { body: { sub: await sub() }, token: m.t });
+    globalThis.fetch = async () => { sent++; if (!hit) { hit = true; await call('DELETE', at(g, `posts/${id}`), { token: g.L }); } return new Response(null, { status: sent < 3 ? 500 : 201 }); };
+    try { id = (await call('POST', at(g, 'posts'), { body: { ...box(), notify: true }, token: g.L })).j.id;
+      for (let i = 0; i < 6; i++) { clock += 1100; if (S(g.id).alarm != null && S(g.id).alarm <= clock) await env.CREW.get(g.id).alarm(); } } finally { globalThis.fetch = real; }
+    check('deleted during its notifications: no more go out, and none is tried again', sent === 6 && ks(g.id, 'q:').length === 0, { sent, q: ks(g.id, 'q:') }); }
+
+  // 9. limits by address for every request, before a group is woken; a member's changes
+  { const g = await mk(1); let asked = [], woke = 0; const CREW2 = { idFromName: n => n, get: i => { woke++; return env.CREW.get(i); } };
+    const e2 = { ...env, CREW: CREW2, REQS: { limit: async ({ key }) => { asked.push(key); return { success: asked.length <= 3 }; } } };
+    const c2 = (path, h = {}) => worker.fetch(new Request('https://api.example' + path, { headers: { 'CF-Connecting-IP': '203.0.113.44', ...h } }), e2), A = { Authorization: 'Bearer ' + g.L };
+    const st = []; for (let i = 0; i < 5; i++) st.push((await c2(at(g, 'posts?since=0'), A)).status);
+    check('requests: past the limit an address gets 429, and no group is woken', st.join() === '200,200,200,429,429' && woke === 3, { st, woke });
+    check('requests: health and the push key count too', (await c2('/v1/health')).status === 429 && (await c2('/v1/push/key')).status === 429, asked.length);
+    check('requests: the limiter never sees the address itself', asked.every(k => typeof k === 'string' && !k.includes('203.0.113')) && new Set(asked).size === 1, asked[0]);
+    const e3 = { ...e2, REQS: { limit: async () => { throw new Error('down'); } } }; r = await worker.fetch(new Request('https://api.example' + at(g, 'posts?since=0'), { headers: A }), e3); check('requests: the limiter’s own trouble stops nobody', r.status === 200, r.status);
+    let n = 0; for (let i = 0; i < 60; i++) { const x = await call('POST', at(g, 'members/me/name'), { body: { name: box() }, token: g.m[0].t }); if (x.status === 200) n++; else { r = x; break; } }
+    check('changes: one member can change things 20 times a minute', n === 20 && r.status === 429, { n, r }); r = await call('POST', at(g, 'members/me/name'), { body: { name: box() }, token: g.L }); check('changes: the others aren’t held up', r.status === 200, r);
+    clock += 61e3; r = await call('POST', at(g, 'members/me/name'), { body: { name: box() }, token: g.m[0].t }); check('changes: a minute later it goes again', r.status === 200, r); }
+
+  // 10. health doesn't wake the key's object every time; addresses are hashed with a value only the server has
+  { let woke = 0; const K = { idFromName: n => n, get: i => { const o = env.KEYS.get(i); return { fetch: (...a) => { woke++; return o.fetch(...a); } }; } }, e2 = { ...env, KEYS: K }; clock += 10 * 60e3;
+    for (let i = 0; i < 20; i++) { await worker.fetch(new Request('https://api.example/v1/health'), e2); await worker.fetch(new Request('https://api.example/v1/push/key'), e2); }
+    check('health and push key: asked for once, then from memory', woke <= 3, woke); r = await call('GET', '/v1/push/key'); check('push key: still right', r.status === 200 && r.j.key.length === 87 && r.cors === '*', r);
+    clock += 1000; await call('POST', '/v1/crews', { body: { id: b64u(16).slice(0, 22), auth: await sha(b64u(8)) }, ip: '192.0.2.250' }); const day = new Date(clock).toISOString().slice(0, 10);
+    check('addresses: a stored counter isn’t named by a hash anyone can work out', !env.GATE.objs.has(await sha(`192.0.2.250|${day}|sfc-gate`)), ''); } }
+
+// ---- Dec 24, after the fresh review ----
+{ const D = 864e5, H = 3600e3, S = gid => env.CREW.objs.get(gid).st, ks = (gid, pre) => [...S(gid).m.keys()].filter(k => k.startsWith(pre)); let gn = 0;
+  const mk = async (joins = 0) => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32), L: b64u(32), m: [] }; clock += 1000;
+    g.lid = (await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.L), name: box() }, ip: `198.18.0.${gn++}` })).j.mid;
+    for (let i = 0; i < joins; i++) g.m.push(await jn(g)); return g; };
+  const mkOld = async () => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32) }; clock += 1000; await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv) }, ip: `198.18.0.${gn++}` }); return g; };
+  const jn = async (g, { inv = g.inv, ip = `198.18.1.${gn++ % 250}`, t = b64u(32) } = {}) => { clock += 1000; const x = await call('POST', at(g, 'join'), { body: { mtok: await sha(t), name: box() }, token: inv, ip }); return { t, mid: x.j && x.j.mid, status: x.status, j: x.j }; };
+  const at = (g, p) => `/v1/crews/${g.id}/${p}`, send = (g, t, kind = 'chat', x = {}) => call('POST', at(g, kind), { body: { ...box(), ...x }, token: t });
+  const seed = (g, kind, n, from, ts0, x = {}) => { const M = S(g.id).m, [pre, ix, c] = kind === 'posts' ? ['p:', 'ix:', 'n'] : ['c:', 'cx:', 'cn']; for (let i = 0; i < n; i++) { const ts = ts0 + i, id = `${from}s${i}`, k = `${pre}${String(ts).padStart(14, '0')}:${id}`; M.set(k, { id, ts, ...box(), del: null, from, ...x }); M.set(ix + id, k); } const m = M.get('meta'); M.set('meta', { ...m, [c]: (m[c] || 0) + n }); };
+
+  // a group at its hourly limits opens again at once when members are removed: for new members, and for what the others send
+  { const g = await mk(1), f = []; for (let i = 0; i < 24; i++) f.push(await jn(g)); r = await jn(g); check('busy: past 25 new members an hour, the next one waits', r.status === 429, r);
+    for (const kind of ['chat', 'posts']) for (let i = 0; i < 120; i++) { clock += 100; await send(g, f[i % 24].t, kind); }
+    clock += 1000; const inv = b64u(32); r = await call('POST', at(g, 'members/remove'), { body: { mids: f.map(m => m.mid), auth: await sha(inv), inv: box() }, token: g.L }); check('busy: the leader takes them out', r.j.removed === 24, r);
+    await env.CREW.get(g.id).alarm(); await env.CREW.get(g.id).alarm();   // (the sweep runs at once when a message is waiting to go out)
+    r = await jn(g, { inv }); check('busy: a friend with the new link gets in at once', r.status === 201, r);
+    let ok = 0; for (const kind of ['chat', 'posts']) for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(g, g.L, kind)).status === 201) ok++; } check('busy: and what they sent no longer counts against the others', ok === 24, ok);
+    const h = await mk(4); for (let i = 0; i < 120; i++) { clock += 100; await send(h, h.m[i % 4].t); } const i2 = b64u(32); await call('POST', at(h, `members/${h.m[0].mid}/remove`), { body: { auth: await sha(i2), inv: box() }, token: h.L });
+    ok = 0; for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(h, h.L)).status === 201) ok++; } check('busy: the same after taking out just one', ok === 12, ok);
+    const w = await mk(1), ws = []; for (let i = 0; i < 20; i++) ws.push(await jn(w, { ip: '203.0.113.62' })); const i3 = b64u(32); await call('POST', at(w, 'members/remove'), { body: { mids: ws.map(m => m.mid), auth: await sha(i3), inv: box() }, token: w.L });
+    r = await jn(w, { inv: i3, ip: '203.0.113.62' }); check('busy: a friend on the same wifi gets in with the new link too', r.status === 201, r);
+    const l = await mk(5); for (let i = 0; i < 120; i++) { clock += 100; await send(l, l.m[i % 4].t); } for (const m of l.m.slice(0, 4)) await call('DELETE', at(l, 'members/me'), { token: m.t }); await call('POST', at(l, `members/${l.m[4].mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: l.L });
+    ok = 0; for (let i = 0; i < 12; i++) { clock += 1000; if ((await send(l, l.L)).status === 201) ok++; } check('busy: nor does what those who left by themselves sent, once the leader takes someone out', ok === 12, ok); }
+
+  // a group whose 120 an hour are used up still takes the first few from everyone else
+  for (const kind of ['chat', 'posts']) { const g = await mk(4); for (let i = 0; i < 120; i++) { clock += 100; await send(g, g.m[i % 4].t, kind); }
+    let ok = 0; for (let i = 0; i < 8; i++) { clock += 1000; const x = await send(g, g.L, kind); if (x.status === 201) ok++; else { r = x; break; } } check(`used up (${kind}): someone who has sent nothing can still send 5`, ok === 5 && r.status === 429, { ok, r }); }
+
+  // one address can't use up a group's new members; the others behind it, and everyone else, still get in
+  { const g = await mk(); let ok = 0; for (let i = 0; i < 24; i++) { r = await jn(g, { ip: '203.0.113.60' }); if (r.status === 201) ok++; } check('joins: 20 an hour from one address', ok === 20 && r.status === 429, { ok, r });
+    r = await jn(g, { ip: '203.0.113.61' }); check('joins: a friend somewhere else still gets in', r.status === 201, r); clock += H; r = await jn(g, { ip: '203.0.113.60' }); check('joins: an hour later so does the next from there', r.status === 201, r);
+    check('joins: no address is kept, not even its hash', !JSON.stringify([...S(g.id).m]).includes('203.0.113') && Object.keys(S(g.id).m.get('meta')).sort().join() === 'auth,created,jr,jt,lead,mk,mn,n,rev,v' && S(g.id).m.get('meta').jt.every(x => typeof x === 'number') && [...S(g.id).m].every(([k, v]) => k[0] !== 'm' || k === 'meta' || Object.keys(v).sort().join() === 'h,mid,name,ts'), S(g.id).m.get('meta')); }
+
+  // somebody else's refused requests from the same address don't stop a phone the group knows
+  { const g = await mk(), ip = '203.0.113.70', ask = (t, i = ip) => call('GET', at(g, 'posts?since=0'), { token: t, ip: i }); r = await ask(g.L); check('shared address: a phone reads its group', r.status === 200, r.status);
+    let n = 0; for (let i = 0; i < 130; i++) if ((await ask(b64u(32))).status === 429) n++; check('shared address: junk from there is stopped after 120', n === 10, n);
+    r = await ask(g.L); check('shared address: the phone still reads its group', r.status === 200, r.status); r = await call('POST', at(g, 'live'), { body: box(), token: g.L, ip }); check('shared address: and shares its position', r.status === 200, r.status);
+    const x = await mk(1); await ask(g.L, '203.0.113.71'); const m = x.m[0]; await call('GET', at(x, 'posts'), { token: m.t, ip: '203.0.113.71' }); await call('POST', at(x, `members/${m.mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: x.L });
+    const st = []; for (let i = 0; i < 3; i++) st.push((await call('GET', at(x, 'posts'), { token: m.t, ip })).status); check('shared address: one that was taken out isn’t known any more', st.join() === '401,429,429', st);
+    clock += H + 1000; for (let i = 0; i < 121; i++) await ask(b64u(32)); r = await ask(g.L); check('shared address: a phone is known for an hour after its last visit', r.status === 429, r.status); }
+
+  // removed by the list the leader was looking at: when it has changed since, the leader hears so and nothing happens
+  { const g = await mk(2); const rev = (await call('GET', at(g, 'members'), { token: g.L })).j.rev, late = await jn(g), inv = b64u(32), b = { mids: [g.m[0].mid], auth: await sha(inv), inv: box() };
+    r = await call('POST', at(g, 'members/remove'), { body: { ...b, rev }, token: g.L }); check('the list changed: nobody is removed, and nobody gets the new invite', r.status === 409 && r.j.error === 'changed' && ks(g.id, 'm:').length === 4 && !S(g.id).m.get('meta').inv, r);
+    r = await call('POST', at(g, `members/${g.m[0].mid}/remove`), { body: { auth: b.auth, inv: b.inv, rev }, token: g.L }); check('the list changed: the same for a single one', r.status === 409 && ks(g.id, 'm:').length === 4, r);
+    r = await call('POST', at(g, 'members/remove'), { body: { ...b, mids: [...b.mids, late.mid], rev: rev + 1 }, token: g.L }); check('the list is the current one: removed', r.status === 200 && r.j.removed === 2 && r.j.rev === rev + 2, r);
+    const h = await mk(2), v = (await call('GET', at(h, 'members'), { token: h.L })).j.rev; for (let i = 0; i < 3; i++) await call('POST', at(h, 'members/me/name'), { body: { name: box() }, token: h.m[0].t }); await call('DELETE', at(h, 'members/me'), { token: h.m[1].t });
+    r = await call('POST', at(h, 'members/remove'), { body: { mids: [h.m[0].mid], auth: await sha(b64u(32)), inv: box(), rev: v }, token: h.L }); check('the list changed only by a new name or someone leaving: still removed', r.status === 200 && r.j.removed === 1, r); }
+
+  // who sent when: for the hour the limits need it, and no longer than the next daily sweep
+  { const g = await mk(1); for (let i = 0; i < 3; i++) { const p = await send(g, g.m[0].t, 'posts', { del: await sha('q' + i) }); clock += 1000; await call('DELETE', at(g, `posts/${p.j.id}`), { token: g.m[0].t, del: 'q' + i }); }
+    check('who sent when: kept for the limits', S(g.id).m.get('rl').p.length === 3, S(g.id).m.get('rl')); clock += D; await env.CREW.get(g.id).alarm(); check('who sent when: gone with the daily sweep', !S(g.id).m.has('rl'), S(g.id).m.get('rl')); }
+
+  // an old group (no members, read with its invite) isn't idle while it's read, and doesn't go when the one phone that took its lead leaves
+  { const g = await mkOld(); for (let i = 0; i < 19; i++) { clock += 10 * D; await env.CREW.get(g.id).alarm(); r = await call('GET', at(g, 'posts?since=0'), { token: g.inv }); } check('old group: read every 10 days, it is there after 190', r.status === 200, r.status);
+    const a = await jn(g); await call('POST', at(g, 'claim'), { token: a.t }); await send(g, a.t, 'posts'); await call('DELETE', at(g, 'members/me'), { token: a.t });
+    const b = await jn(g); r = await call('GET', at(g, 'posts?since=0'), { token: b.t }); check('old group: its only member led it and left: the others still get in', b.status === 201 && r.status === 200 && r.j.posts.length === 1, [b.status, r.status]);
+    // the same for a group the version before this one let someone take the lead of (nothing in it says so): not when its maker is or was a member
+    for (const [was, want] of [['old', 201], ['made', 401]]) { const o = was === 'old' ? await mkOld() : await mk(), x = was === 'old' ? await jn(o) : { t: o.L }; if (was === 'old') await call('POST', at(o, 'claim'), { token: x.t });
+      { const M = { ...S(o.id).m.get('meta') }; delete M.old; delete M.mk; delete M.seen; S(o.id).m.set('meta', M); } await call('DELETE', at(o, 'members/me'), { token: x.t }); r = await jn(o); check(`before this version (${was}): after the last member left, the link ${want === 201 ? 'still lets the others in' : 'opens nothing'}`, r.status === want, r); }
+    { const o = await mkOld(), x = await jn(o), y = await jn(o); await call('POST', at(o, 'claim'), { token: x.t }); await call('POST', at(o, `members/${y.mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: x.t }); await call('DELETE', at(o, 'members/me'), { token: x.t });
+      check('old group: once its link was replaced, the last one leaving empties it like any other', S(o.id).m.size === 1 && !!S(o.id).m.get('meta').ended, [...S(o.id).m.keys()]); }
+    // its last member checked in for 200 days, posted nothing and left: the 180 days count from then
+    { const o = await mkOld(), x = await jn(o); await call('POST', at(o, 'claim'), { token: x.t }); for (let i = 0; i < 20; i++) { clock += 10 * D; await env.CREW.get(o.id).alarm(); await call('GET', at(o, 'posts?since=0'), { token: x.t }); }
+      await call('DELETE', at(o, 'members/me'), { token: x.t }); clock += D; await env.CREW.get(o.id).alarm(); r = await jn(o); check('old group: 180 quiet days count from when the last member left', r.status === 201, r);
+      const q = await mkOld(), y = await jn(q), z = await jn(q); await call('POST', at(q, 'claim'), { token: y.t }); await call('POST', at(q, `members/${z.mid}/remove`), { body: { auth: await sha(b64u(32)), inv: box() }, token: y.t });
+      { const M = { ...S(q.id).m.get('meta') }; delete M.old; delete M.mk; S(q.id).m.set('meta', M); } await call('DELETE', at(q, 'members/me'), { token: y.t }); check('before this version (link replaced): the last one leaving empties it', !!S(q.id).m.get('meta').ended, S(q.id).m.get('meta')); }
+    const n = await mkOld(); clock += 100 * D; S(n.id).alarm = null; r = await call('GET', at(n, 'posts?since=0'), { token: n.inv }); check('old group: made 100 days ago and never posted in, it isn’t idle yet', r.status === 200 && S(n.id).m.has('meta'), r); }
+
+  // the first hour of this version counts what was sent just before it
+  { const g = await mk(1), m = g.m[0]; seed(g, 'chat', 30, m.mid, clock - 1000); seed(g, 'posts', 30, m.mid, clock - 1000); S(g.id).m.delete('rl'); clock += 1000; const a = await send(g, m.t), b = await send(g, m.t, 'posts'); check('limits: what was sent before this version counts too', a.status === 429 && b.status === 429, [a.status, b.status]); }
+
+  // the same delete token is the same message for an hour, not for ever
+  { const g = await mk(1), del = await sha('again'), a = await send(g, g.m[0].t, 'chat', { del }); clock += H + 1000; r = await send(g, g.m[0].t, 'chat', { del }); check('again: more than an hour later it is a new one', r.status === 201 && r.j.id !== a.j.id, r); }
+
+  // a full group: what someone no longer in it left goes first; room is made 50 at a time
+  { const g = await mk(2), [a, b] = g.m; seed(g, 'posts', 1500, a.mid, clock); seed(g, 'posts', 500, b.mid, clock + 5000); await call('DELETE', at(g, 'members/me'), { token: b.t }); clock += 2 * H; r = await send(g, g.L, 'posts');
+    const left = who => [...S(g.id).m.entries()].filter(([k, v]) => k.startsWith('p:') && v.from === who).length; check('full: what someone who left had sent goes first, 50 at a time', r.status === 201 && left(a.mid) === 1500 && left(b.mid) === 449, [left(a.mid), left(b.mid)]); }
+
+  // the key's object not answering, or failing: groups go on, it isn't asked again for a minute, and counters keep their private names
+  { const g = await mk(); let asks = 0, mode = 'hang'; const K = { idFromName: n => n, get: () => ({ fetch: () => { asks++; return mode === 'hang' ? new Promise(() => {}) : Promise.reject(new Error('down')); } }) };
+    const G = { objs: [], idFromName: n => { G.objs.push(n); return n; }, get: i => env.GATE.get(i) };
+    for (mode of ['hang', 'throw']) { const e2 = { ...env, GATE: G, KEYS: { ...K } }, go = () => worker.fetch(new Request('https://api.example' + at(g, 'posts?since=0'), { headers: { Authorization: 'Bearer ' + g.L, 'CF-Connecting-IP': '203.0.113.80' } }), e2); asks = 0; const t0 = performance.now();
+      const st = []; for (let i = 0; i < 20; i++) { clock += 1000; st.push(await Promise.race([go().then(x => x.status), new Promise(z => setTimeout(() => z('no answer'), 2500))])); } const ms = performance.now() - t0;
+      check(`key object (${mode}): groups go on`, st.every(x => x === 200) && ms < 2400, [st.slice(0, 3), ms]); check(`key object (${mode}): asked once, not with every request`, asks === 1, asks);
+      await worker.fetch(new Request('https://api.example/v1/crews', { method: 'POST', body: JSON.stringify({ id: b64u(16).slice(0, 22), auth: await sha(b64u(8)) }), headers: { 'CF-Connecting-IP': '203.0.113.80' } }), e2); }
+    { let n = 0, real = null; const late = [], e2 = { ...env, KEYS: { idFromName: x => x, get: i => ({ fetch: async (...a) => { n++; const x = await env.KEYS.get(i).fetch(...a); await new Promise(z => setTimeout(z, 1150)); return x; } }) } }, go = () => worker.fetch(new Request('https://api.example' + at(g, 'posts?since=0'), { headers: { Authorization: 'Bearer ' + g.L } }), e2, { waitUntil: p => late.push(p) });
+      await go(); await Promise.all(late); const t0 = performance.now(); clock += 61e3; await go(); await go(); check('key object (slow): its late answer still counts, so it isn’t waited for again', n === 1 && late.length === 1 && performance.now() - t0 < 500, [n, performance.now() - t0]); }
+    const day = new Date(clock).toISOString().slice(0, 10), guess = await sha(`203.0.113.80|${day}|sfc-gate`); check('key object: the counter’s name still can’t be worked out', G.objs.length === 2 && !G.objs.includes(guess), G.objs); }
 }
 
 let made = 0;   // 20 new crews a day per address

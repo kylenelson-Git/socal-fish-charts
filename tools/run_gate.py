@@ -23,6 +23,10 @@ can't start, a test file in no list, a listed file that's missing, or a fixture 
                     less one); without either, one at a time. Each file gets its own run of this script: its own blocked network, copy
                     of the site and test server. Files in "alone" there run after the others with nothing beside them, and files in
                     "first" (the longest) start first, so the run doesn't end waiting for one of them.
+  --part K/N        part K of the list split in N, so N machines can share it (tests.yml); --part-result FILE leaves what happened for:
+  --join FILE       add the parts up (FILE: GitHub's {"p1": "<part 1's result>", ...}). Only this says whether the gate passed: every listed
+                    file must be in the parts exactly once, passed, on this commit and in this attempt (plans/tests-in-parts.md). With
+                    --minified the parts must have tested the minified code, and --tested FILE names what they tested (daily.yml)
 Needs: Python 3.10+, libfaketime (apt-get install faketime) and, to block the network, root or passwordless sudo.
 """
 import argparse, datetime as dt, hashlib, json, os, pwd, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
@@ -41,6 +45,9 @@ FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
 RUN_EXTRA_S = int(os.environ.get('SCB_GATE_RUN_EXTRA_S', 180))   # with --jobs: how long a file's run may take beyond the test's own limit (a check sets it low)
 MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
 CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js, friends.js and boot.js)
+
+
+SKIPS_MINIFIED = {'test_pipeline_fixes.py'}   # reads app.js's source text, so on the minified build it says SKIP for that part, by design; anything else that skips turns a split gate red
 
 
 def load_suites():
@@ -105,6 +112,41 @@ def check_fixture(s):
     return errs, man
 
 
+def file_times():
+    """About how many seconds each file takes on GitHub (tools/gate_times.json). It only balances the parts: a missing or wrong time never changes which files run."""
+    try:
+        return dict(json.load(open(os.path.join(TOOLS, 'gate_times.json')))['secs'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def split_files(files, n, at_once, secs, alone=()):
+    """The files in n parts, each file in exactly one and the longest first: every file goes to the part that would start it soonest.
+    Depends only on what is given, never on the machine, so every machine finds the same parts."""
+    def known(f):
+        return isinstance(secs.get(f), (int, float)) and not isinstance(secs[f], bool) and secs[f] > 0
+    times = sorted(secs[f] for f in files if known(f))
+    usual = times[len(times) // 2] if times else 60
+    parts, busy = [[] for _ in range(n)], [[0] * at_once for _ in range(n)]
+    for f in sorted(files, key=lambda f: (-(secs[f] if known(f) else usual), f)):
+        k = min(range(n), key=lambda k: (min(busy[k]), sum(busy[k]), k))
+        t = secs[f] if known(f) else usual
+        if f in alone:
+            busy[k] = [max(busy[k]) + t] * at_once
+        else:
+            busy[k][busy[k].index(min(busy[k]))] += t
+        parts[k].append(f)
+    return parts
+
+
+def commit():
+    """The commit checked out here, '' if git doesn't say."""
+    try:
+        return subprocess.run(['git', '-C', ROOT, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ''
+
+
 def clock(man):
     return dt.datetime.fromisoformat(man['clock_utc'].replace('Z', '+00:00')).astimezone(dt.timezone.utc)
 
@@ -136,6 +178,18 @@ def outside_reachable():
     return None
 
 
+def sums_too(workflow=None):
+    """Does the deploy fill in the offline code's checksums (tools/app_sums.py) after minifying? Then the gate does the same, so what it tests is
+    what goes out: the deploy publishes nothing else (code_mark). daily.yml alone decides, for both."""
+    if workflow is None:
+        try:
+            with open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')) as f:
+                workflow = f.read()
+        except FileNotFoundError:   # a copy of the app without a deploy (the gate's own tests make some)
+            return False
+    return re.search(r'^(?! *#).*python3 tools/app_sums\.py web\b', workflow, re.M) is not None
+
+
 def minified_web():
     """A temporary folder with minified copies of the code files, made by tools/minify_web.sh exactly as the deploy makes them.
     Done before the network namespace: npx needs the network, and inside there is none. Any problem: SETUP FAILED, exit 2."""
@@ -150,6 +204,10 @@ def minified_web():
             why = f'tools/minify_web.sh failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-600:]}'
         elif os.path.getsize(os.path.join(d, 'app.js')) >= os.path.getsize(os.path.join(ROOT, 'web', 'app.js')):
             why = 'app.js came out no smaller than the original, so it was not minified'
+        elif sums_too():
+            p = subprocess.run([sys.executable, os.path.join(TOOLS, 'app_sums.py'), d, '--rest', os.path.join(ROOT, 'web')], capture_output=True, text=True, timeout=60)
+            if p.returncode != 0:
+                why = f'tools/app_sums.py failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-600:]}'
     except (OSError, subprocess.TimeoutExpired) as e:
         why = f'tools/minify_web.sh could not run ({e})'
     if why:
@@ -202,12 +260,36 @@ NETNS_SETUP = [
 NETNS_SETUP_V6 = [['ip6tables', '-A', 'OUTPUT', '-o', 'lo', '-j', 'ACCEPT'], ['ip6tables', '-A', 'OUTPUT', '-j', 'REJECT']]
 
 
+
+def addresses():
+    """The links and their addresses, as Linux says them now."""
+    return ''.join(subprocess.run(['ip', '-o', what, 'show'], capture_output=True, text=True).stdout for what in ('link', 'addr'))
+
+
+def settled(look=addresses, limit=10, pause=0.2):
+    """Wait until the blocked network has stopped changing: both links up, no address still being checked ("tentative"), and the same twice.
+    When an address appears or changes, Chrome drops every file it's loading: a page opened in the first seconds lost its code (Dec 24)."""
+    end, was = time.monotonic() + limit, None
+    while time.monotonic() < end:
+        now = look()
+        if now == was and now.count('state UP') == 2 and 'tentative' not in now:
+            return True
+        was = now
+        time.sleep(pause)
+    return False
+
+
 def netns_child():
     """Inside the new network namespace, as root: set up the blocked network, then go back to the user who started the gate."""
     user = os.environ.pop('SCB_GATE_LO_UP', None)
     if user is None:
         return
     path = os.environ.pop('SCB_GATE_PATH', os.environ.get('PATH', ''))
+    try:   # the two new links get no IPv6 address of their own accord (Linux would add one and check it for a second or two)
+        with open('/proc/sys/net/ipv6/conf/default/disable_ipv6', 'w') as f:
+            f.write('1')
+    except OSError:
+        pass   # no IPv6 here, or not ours to set: settled() below waits
     for cmd in NETNS_SETUP:
         p = subprocess.run(cmd, capture_output=True, text=True)
         if p.returncode != 0:
@@ -216,6 +298,9 @@ def netns_child():
     if shutil.which('ip6tables'):
         for cmd in NETNS_SETUP_V6:
             subprocess.run(cmd, capture_output=True)
+    if not settled():
+        print(f'SETUP FAILED: the blocked network didn\'t settle:\n{addresses()}', flush=True)
+        sys.exit(2)
     os.environ['SCB_GATE_NETNS'] = '1'
     if os.geteuid() == 0 and user != 'root':
         os.execvp('sudo', ['sudo', '-n', '-E', '-u', user, 'env', f'PATH={path}', 'SCB_GATE_NETNS=1',
@@ -258,8 +343,26 @@ def build_farm(fixture, minified=None, into=None):
     return farm
 
 
+# Python's own http.server, with one change: 1024 connections may wait instead of 5. A page asks for dozens of files at once, and on a busy
+# machine the sixth was turned away and came a second or more late, or never: a page without its data or its styles failed a good test.
+SERVER = '''import functools, http.server as h, sys
+class Server(h.ThreadingHTTPServer):
+    request_queue_size = 1024
+Server(('127.0.0.1', int(sys.argv[1])), functools.partial(h.SimpleHTTPRequestHandler, directory=sys.argv[2])).serve_forever()
+'''
+
+
+def turned_away():
+    """How many connections this network has turned away because too many were waiting (0 if the machine doesn't say)."""
+    try:
+        names, counts = [x.split() for x in open('/proc/net/netstat') if x.startswith('TcpExt:')]
+        return int(counts[names.index('ListenOverflows')])
+    except (OSError, ValueError):
+        return 0
+
+
 def start_server(web, port):
-    p = subprocess.Popen([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1', '--directory', web],
+    p = subprocess.Popen([sys.executable, '-c', SERVER, str(port), web],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(100):
         if p.poll() is not None:
@@ -283,15 +386,34 @@ def stop(p):
         p.wait()
 
 
+def page_notes(path):
+    """What tools/patient.py wrote about a test's pages, as [files they asked the local test server for and didn't get, how often they stood still]: a line each, or ''."""
+    lost, still = {}, []
+    for x in open(path) if os.path.exists(path) else []:
+        try:
+            kind, *what, at = json.loads(x)
+        except ValueError:      # a test stopped while it wrote this line
+            continue
+        if kind == 'lost':
+            lost.setdefault((what[0] or 'the page itself', what[1]), []).append(at)
+        else:
+            still.append(what[0])
+    said = [f'{n} ({r}, {len(at)}x, first at {at[0]} s)' for (n, r), at in lost.items()]
+    return [', '.join(said[:8]) + (f' and {len(said) - 8} more' if len(said) > 8 else ''),
+            f'{len(still)} time{"s" if len(still) > 1 else ""} for 3 seconds or more, the longest {max(still)} s' if still else '']
+
+
 def run_one(f, s, farm, url, env):
     path = os.path.join(farm, 'tools', f)
     style = s.get('args', {}).get(f, 'url')
     cmd = (['node', path] if f.endswith('.mjs') else [sys.executable, path]) + {'url': [url], 'web': [os.path.join(farm, 'web')], 'none': []}[style]
     limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
     log = os.path.join(farm, 'gate-logs', f + '.log')
-    t0 = time.monotonic()
+    if os.path.exists(log + '.lost'):      # the round before (--repeat)
+        os.remove(log + '.lost')
+    t0, away = time.monotonic(), turned_away()
     with open(log, 'w') as out:
-        p = subprocess.Popen(cmd, cwd=farm, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        p = subprocess.Popen(cmd, cwd=farm, env=dict(env, SCB_GATE_LOST=log + '.lost'), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             rc, why = p.wait(timeout=limit), ''
         except subprocess.TimeoutExpired:
@@ -309,11 +431,35 @@ def run_one(f, s, farm, url, env):
         verdict, why = 'skipped', SKIPPED.search(text) and text[SKIPPED.search(text).start():].splitlines()[0]
     else:
         verdict = 'passed'
+    away = turned_away() - away
+    if verdict == 'failed' and away:      # said, never excused: the file still failed
+        text = text.rstrip() + f'\n(connections turned away while it ran: {away} times, retries counted; a page may have missed a file)\n'
+    lost, still = page_notes(log + '.lost')
+    if still:
+        text = text.rstrip() + f'\nA PAGE STOOD STILL: {still}\n'
+    if lost:      # the same: said, never excused. On a pass it's only said
+        text = text.rstrip() + f'\nAPP FILES THAT DID NOT LOAD: {lost}\n'
+        why += f'; app files did not load: {lost}' if verdict == 'failed' else ''
     return verdict, why, secs, text
 
 
 def show(f, verdict, why, secs, text):
-    print('\n'.join(text.rstrip().splitlines()[-25:]))
+    lines = text.rstrip().splitlines()
+    # the end of it, and before that every failure and every note (a slow try, say), each with its detail lines (five spaces). 60 failures,
+    # 60 notes and 60 detail lines of each at most, counted apart so that notes never hide a failure
+    early, kind, heads, more = [], '', {'FAIL': 0, 'NOTE': 0}, {'FAIL': 0, 'NOTE': 0}
+    for x in lines[:-25]:
+        if x[:4] in heads:
+            kind = x[:4]; heads[kind] += 1
+            if heads[kind] > 60: kind = ''
+        elif kind and x.startswith('     '):
+            more[kind] += 1
+            if more[kind] > 60: continue
+        else:
+            kind = ''
+        if kind:
+            early.append(x)
+    print('\n'.join(early + lines[-25:]))
     print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
     print('::endgroup::', flush=True)
     if verdict == 'failed':
@@ -397,7 +543,7 @@ def run_many(files, s, jobs, a, minidir):
                                     verdict, why, secs, text, bad = 'failed', f'its run couldn\'t be made ({e!r})', 0, '', False
                                 print(f'::group::{f}{note}')
                                 show(f, verdict, why, secs, text)
-                                results.append((f, verdict, why))
+                                results.append((f, verdict, why, secs))
                                 broken = broken or bad      # the rest would fail the same way: start no more, but hear out the ones going
                     except BaseException:
                         sweep(top)
@@ -408,20 +554,103 @@ def run_many(files, s, jobs, a, minidir):
         shutil.rmtree(top, ignore_errors=True)
 
 
+def code_mark(web):
+    """One number for the code files in this folder, the same as daily.yml's "shipped" step finds for the build: what is published is what was tested."""
+    lines = [f'{hashlib.sha256(open(os.path.join(web, f), "rb").read()).hexdigest()}  {f}\n' for f in CODE_FILES if os.path.isfile(os.path.join(web, f))]
+    return hashlib.sha256(''.join(lines).encode()).hexdigest()
+
+
+def join_parts(path, s, man, build, tested):
+    """Add up what the parts of a split gate said (--join). A pass needs every listed file in them exactly once and passed; anything else, or
+    anything unreadable, is a failure. Returns the exit code; on a pass the commit and its code_mark go into the file `tested`, if one is named."""
+    listed, here, attempt = s['lists']['gate'], commit(), os.environ.get('GITHUB_RUN_ATTEMPT', '')
+    wrong, parts, ran, codes = [], {}, [], set()
+    try:
+        answers = json.load(open(path))
+        if not isinstance(answers, dict):
+            raise ValueError('not a list of parts')
+    except (OSError, ValueError) as e:
+        answers = {}
+        wrong.append(f'the parts\' answers can\'t be read ({e})')
+    if not here:
+        wrong.append('git doesn\'t say which commit this is, so the parts can\'t be checked against it')
+    for name, text in sorted(answers.items()):
+        try:
+            x = json.loads(text)
+            k, of, took = int(x['part']), int(x['of']), float(x['took'])
+            rows = [(str(f), verdict, float(secs)) for f, verdict, secs in x['results']]
+            if not all(0 <= secs < 1e6 for secs in [took] + [r[2] for r in rows]):      # NaN too
+                raise ValueError('a time that makes no sense')
+            bad = ([f'it ran on commit {str(x["commit"])[:7] or "(unknown)"}, not {here[:7]}'] if x['commit'] != here else []) + \
+                  ([f'it is from attempt {x["attempt"]}, not {attempt}: use "Re-run all jobs", never only the failed ones'] if x['attempt'] != attempt else []) + \
+                  ([f'it ran the list {x["lists"]}, not the gate'] if x['lists'] != ['gate'] else []) + \
+                  (['it ran with the network on'] if x['network'] != 'off' else []) + \
+                  ([f'its build was "{x["build"]}"'] if x['build'] != build else [])
+            codes.add(str(x['code']))
+        except (ValueError, KeyError, TypeError) as e:
+            wrong.append(f'{name}: its answer can\'t be read ({type(e).__name__})')
+            continue
+        wrong += [f'part {k} of {of}: {b}' for b in bad]
+        if k in parts:
+            wrong.append(f'part {k} of {of} answered twice')
+        parts[k] = (of, took)
+        ran += rows
+    ofs = sorted({of for of, _ in parts.values()})
+    if len(ofs) > 1:
+        wrong.append(f'the parts don\'t agree on the split: some are of {" and some of ".join(map(str, ofs))}')
+    for k in range(1, (ofs[-1] if ofs else 0) + 1):
+        if k not in parts:
+            wrong.append(f'part {k} of {ofs[-1]} gave no answer')
+    if not parts:
+        wrong.append('no part gave an answer')
+    if len(codes) > 1:
+        wrong.append('the parts tested different code files')
+    count = {}
+    for f, verdict, secs in ran:
+        count.setdefault(f, []).append(verdict)
+        print(f'{verdict} in {secs:.0f} s: {f}')
+    for f in listed:
+        said = count.get(f, [])
+        if not said:
+            wrong.append(f'{f} never ran')
+        elif len(said) > 1:
+            wrong.append(f'{f} ran {len(said)} times')
+        wrong += [f'{f} {v if v in ("failed", "skipped") else f"has no verdict I know ({v!r})"}' for v in said
+                  if v != 'passed' and not (v == 'skipped' and build == 'minified' and f in SKIPS_MINIFIED)]
+    wrong += [f'{f} is not in the list, but a part ran it' for f in count if f not in listed]
+    n = {v: sum(1 for _, x, _ in ran if x == v) for v in ('passed', 'failed', 'skipped')}
+    mins, secs = divmod(int(max([took for _, took in parts.values()] or [0])), 60)
+    print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
+          f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, of {len(listed)} in the list, in {mins} min {secs} s on '
+          f'{len(parts)} machines (the slowest). Lists: gate. Build: {build}. Data: {os.path.basename(s["fixture"])}, clock {clock(man):%Y-%m-%d %H:%M} UTC. '
+          f'Commit: {here[:7]}. {"NOT A PASS: " + str(len(wrong)) + " wrong" if wrong else "Every listed file ran once, and none failed"}.', flush=True)
+    for w in wrong:
+        print(f'::error::{w}', flush=True)
+    if tested and not wrong:
+        with open(tested, 'w') as f:
+            f.write(f'{here} {codes.pop()}\n')
+    return 1 if wrong else 0
+
+
 def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
     """The summary line, what didn't pass, and the exit code."""
     missed = len(files) * a.repeat - sum(1 for r in results if r[0] in files)
     if missed > 0:      # never a pass with a file unaccounted for
-        results.append((f'({missed} more)', 'failed', 'never ran'))
+        results.append((f'({missed} more)', 'failed', 'never ran', 0))
+    if a.part:
+        with open(a.part_result, 'w') as f:
+            json.dump({'part': a.part[0], 'of': a.part[1], 'commit': commit(), 'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''), 'lists': names, 'network': 'on' if a.allow_network else 'off',
+                       'build': 'minified' if minidir else 'as written', 'code': a.code, 'took': round(took), 'results': [[f, v, round(t)] for f, v, _, t in results]}, f)
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(took), 60)
-    print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
+    title = 'GATE SUMMARY' if not a.part else f'GATE PART {a.part[0]} OF {a.part[1]}'      # a part is never the gate: --join says whether that passed
+    print(f'{title}: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
           f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, in {mins} min {secs} s{at_once}. '
           f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
           f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
           f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
           f'Build: {"minified" if minidir else "as written"}.', flush=True)
-    for f, v, why in results:
+    for f, v, why, _ in results:
         if v != 'passed':
             print(f'  {v.upper()}: {f} ({why})')
     sys.exit(1 if n['failed'] or not results else 0)
@@ -439,11 +668,26 @@ def main():
     ap.add_argument('--minified-dir', help=argparse.SUPPRESS)   # the inner re-run's: the minified copy the first run already made
     ap.add_argument('--jobs', type=int)
     ap.add_argument('--result', help=argparse.SUPPRESS)   # where one file's own run (--jobs) leaves what happened
+    ap.add_argument('--part')
+    ap.add_argument('--part-result')
+    ap.add_argument('--join')
+    ap.add_argument('--tested', help=argparse.SUPPRESS)
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
     a = ap.parse_args()
     if a.jobs is not None and a.jobs < 1:
         ap.error('--jobs needs 1 or more')
+    if bool(a.part) != bool(a.part_result):
+        ap.error('--part and --part-result go together')
+    if a.part:
+        m = re.fullmatch(r'([1-9]\d?)/([1-9]\d?)', a.part)
+        if not m or int(m[1]) > int(m[2]):
+            ap.error('--part is K/N, such as 2/5')
+        if a.only or a.lists or a.repeat != 1 or a.allow_network or a.join:
+            ap.error('--part is part of one whole gate run: not with --only, --list, --repeat, --allow-network or --join')
+        a.part = (int(m[1]), int(m[2]))
+        if os.path.exists(a.part_result):      # an older answer must not stand in for this run's
+            os.remove(a.part_result)
     s = load_suites()
 
     errs = check_lists(s)
@@ -460,9 +704,16 @@ def main():
     if errs or ferrs:
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
+    if a.join:
+        sys.exit(join_parts(a.join, s, man, 'minified' if a.minified else 'as written', a.tested))
 
     names = a.lists or ['gate']
     files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
+    if a.part:
+        if a.part[1] > len(files):
+            print(f'SETUP FAILED: {a.part[1]} parts for {len(files)} files: a part would have nothing to run.', flush=True)
+            sys.exit(2)
+        files = split_files(files, a.part[1], max(1, s.get('jobs', {}).get('gate', 1)), file_times(), s.get('alone', []))[a.part[0] - 1]
     jobs = a.jobs or (min([s.get('jobs', {}).get(n, 1) for n in names] + [max(1, (os.cpu_count() or 1) - 1)]) if not a.only else 1)
     many = jobs > 1 and len(files) > 1 and not a.result
     minidir, argv = None, sys.argv[1:]
@@ -480,6 +731,7 @@ def main():
         else:
             minidir = minified_web()
             argv = argv + ['--minified-dir', minidir]
+    a.code = code_mark(minidir or os.path.join(ROOT, 'web')) if a.part else ''
     if many:
         t_all = time.monotonic()
         try:
@@ -518,11 +770,11 @@ def main():
                 print(f'::group::{f}' + (f' (run {rnd + 1} of {a.repeat})' if a.repeat > 1 else ''), flush=True)
                 verdict, why, secs, text = run_one(f, s, farm, url, env)
                 show(f, verdict, why, secs, text)
-                results.append((f, verdict, why))
+                results.append((f, verdict, why, secs))
                 dead = server.poll() is not None
                 if dead:
                     print('::error::the local test server stopped during the run', flush=True)
-                    results.append(('(local test server)', 'failed', 'stopped'))
+                    results.append(('(local test server)', 'failed', 'stopped', 0))
                     verdict, why = 'failed', 'the local test server stopped during the run'
                 if a.result:
                     json.dump({'verdict': verdict, 'why': why, 'secs': secs, 'text': text}, open(a.result, 'w'))

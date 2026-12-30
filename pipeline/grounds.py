@@ -22,6 +22,8 @@ it). Only areas he has seen, with a position that public sources support, are wr
 read only "grounds", so they are never handed places they have no rules for. An area that touches a no-take reserve stops this script.
 Added Dec 13, 2026 (owner's decisions; plans/requirements/trip-plan-rules.md): "how" per fish (bonus: a lift, the fish's own rules still apply; rare: a
 low-scored exception), Yellowfin tuna at Box Canyon (rare) and three weather buoys (46277, 46225, 46086) as known yellowfin grounds (bonus).
+Changed Dec 25, 2026 (owner: "Don't recommend halibut fishing inside Dana point harbor."): Dana Cove is for spotted bay bass only. The app also keeps every
+other place inside those breakwaters out of its halibut plans (noHalibut in web/app.js).
 """
 import json, datetime, math, os
 K = ['Calico bass', 'Sheephead', 'Yellowtail', 'White seabass']; H = ['Halibut', 'Sand bass']; B = ['Spotted bay bass', 'Halibut']
@@ -45,7 +47,7 @@ G = [  # kelp: box = [lat0, lon0, lat1, lon1]
     dict(n='De Anza Cove', k='bay', lat=32.7953, lon=-117.2125, fish=B),
     dict(n='Americas Cup Harbor and Shelter Island', k='bay', lat=32.7214, lon=-117.2250, fish=B),
     dict(n='Crown Cove', k='bay', lat=32.6370, lon=-117.1310, fish=B + ['Bonefish'], note='bay side of the Silver Strand, about 6 ft (moved east off the Strand, Dec 10)'),
-    dict(n='Dana Cove', k='bay', lat=33.4623, lon=-117.7048, fish=B),
+    dict(n='Dana Cove', k='bay', lat=33.4623, lon=-117.7048, fish=['Spotted bay bass']),
 ]
 def _off(lat, lon, brg, nm): return lat + nm * math.cos(math.radians(brg)) / 60, lon + nm * math.sin(math.radians(brg)) / (60 * math.cos(math.radians(lat)))
 def _nm(a, b): return math.hypot((a[0] - b[0]) * 60, (a[1] - b[1]) * 60 * math.cos(math.radians((a[0] + b[0]) / 2)))

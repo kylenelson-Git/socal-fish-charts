@@ -130,7 +130,7 @@ async def run():
         # the dashboard switch decides how Go to opens
         await go_to(pg); nav = await pg.evaluate("({ dash: !document.querySelector('#navDash').hidden, nums: !document.querySelector('#navNums').hidden })")
         check("dashboard_switch_respected", nav == {"dash": False, "nums": True}, nav)
-        await pg.click("#navEnd"); await pg.wait_for_timeout(300)
+        await pg.click("#navEnd"); await pg.wait_for_timeout(600); await pg.click("#navAskDo"); await pg.wait_for_timeout(300)
         # they survive a reload, and the other doors work
         await ready(pg); await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         s3 = await pg.evaluate("({ night: document.documentElement.classList.contains('night'), chip: document.querySelector('#screenMode button.on').dataset.screen, cvd: document.querySelector('#lCvd').checked, kn: document.querySelector('#setKn').value, port: document.querySelector('#port').value, dash: document.querySelector('#setDash').checked })")
@@ -150,7 +150,7 @@ async def run():
 
         # ---------- a new name in Settings reaches the group ----------
         if DEV:
-            kctx, kp, kerr = await phone(b, ua=IPHONE, name="Kyle", dev=True); bctx, bp, berr = await phone(b, ua=ANDROID, name="Bennett", dev=True)
+            kctx, kp, kerr = await phone(b, ua=IPHONE, name="Kyle", dev=True); bctx, bp, berr = await phone(b, ua=ANDROID, name="Testpal", dev=True)
             await ready(kp); await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
             await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
             link = await kp.evaluate("document.querySelector('#cwLink').value")

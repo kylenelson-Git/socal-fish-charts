@@ -16,8 +16,9 @@ What this file holds the planner to, on the pinned data with the clock fixed:
 Words: no go, no-go or safe; nothing says where the boats fished. The deploy runs this on the minified build: nothing here depends on app.js's text except the switches' names.
     python3 tools/run_gate.py --only test_plan_followups.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_followups.py)"""
 import asyncio, base64, datetime, json, math, re, sys
-from plan_steps import plan_form
+from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
 # the emoji it stands for, so these checks still see the same symbol in the same place.
@@ -131,7 +132,7 @@ async def main():
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
-            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            try: await plan_ready(pg, n0)
             except Exception: return None, ''
             await pg.wait_for_timeout(300); await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append('\n'.join(l for l in txt.split('\n') if '📋' not in l)); return P, txt
         async def done(*pgs):   # close a page the test has finished with (its errors stay counted): keeps memory and time down on a 2-core machine
@@ -184,7 +185,7 @@ async def main():
         ko = await page(known=K5, patches=[sw('rankGrounds')], wx={'Box Canyon': windy9, '*': calm}); Po, _ = await plan(ko); await done(ko)
         check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == GN and not moved(Po), Po and names(Po, 'all')[:5])
         # Salt Creek is inside Dana Point SMCA: wherever the plan names it as a place, the area's rule line goes with it
-        RULE = "Dana Point SMCA", "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
+        RULE = "Dana Point SMCA", "limited take: fish by hook and line or spear (no salmon or swordfish by spear), plus lobster and urchin; nothing else may be taken"
         sw_ = [s for Q in (P, Pw, Pc) for s in (Q or {}).get('spots', []) if s['n'] == 'Salt Creek']
         check("salt_creek_in_where_carries_its_rule_line_in_the_three_reasons_shown", sw_ and all(any(RULE[0] in w and RULE[1] in w for w in s['why'][:3]) for s in sw_), [s['why'][:3] for s in sw_])
         bl = [l for x_ in (t, tw) for l in x_.split('\n') if 'Salt Creek, ' in l and 'nm from the harbor' in l]

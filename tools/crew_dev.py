@@ -1,14 +1,27 @@
 """Test helper: the group server (server/src/index.js) running on this computer (tools/crew_dev_server.mjs), with a browser
 context's calls to the real API address sent there instead, so the app tests exercise the real server code."""
-import json, pathlib, socket, subprocess, time, urllib.request
+import json, os, pathlib, socket, subprocess, time, urllib.request
 API = "https://scb-api.socalbight.workers.dev"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Ask the app for a check of its groups, and get one. The app does one check at a time: asked for a second whole one meanwhile, it does nothing. Its
+# own first check starts 2.5 s after opening, so on a slow machine a test's ask could fall into it, and what the test had just posted was never
+# read (Dec 26, 2026: it stopped a deploy). An ask that did nothing is over at once, before any answer could come: ask again, for 20 s at most.
+CHECK = """(async () => {
+  for (let i = 0; i < 200; i++) {
+    let over = false; const p = sfcT.crew.poll().then(() => { over = true; });
+    await new Promise(r => setTimeout(r));
+    if (!over || !navigator.onLine || !sfcT.crew.list().length) return p;
+    await new Promise(r => setTimeout(r, 100));
+  }
+})()"""
 
 
 class DevServer:
     def __init__(self):
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
-        self.p = subprocess.Popen(["node", str(ROOT / "tools" / "crew_dev_server.mjs"), str(self.port)], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        # the gate pins the clock with FAKETIME, and every new process begins again at the pin: a server started later in a test would be behind the phones
+        env = dict(os.environ, **({"FAKETIME": time.strftime("@%Y-%m-%d %H:%M:%S")} if os.environ.get("FAKETIME", "").startswith("@") else {}))
+        self.p = subprocess.Popen(["node", str(ROOT / "tools" / "crew_dev_server.mjs"), str(self.port)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         self.base, self.calls = f"http://127.0.0.1:{self.port}", []
         for _ in range(100):
             try: urllib.request.urlopen(self.base + "/v1/health", timeout=1).read(); break

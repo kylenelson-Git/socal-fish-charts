@@ -2,7 +2,7 @@
    and Settings, open as full pages in the Home look (Round 8 board D), made of cards a thumb can tap; each card shows today's
    numbers and opens, in place, the detail the app already has (the same boxes, moved, never changed). A bar along the bottom of
    Home and the pages (board A) moves between sections; the map keeps its own look, with a Home button and a chat bubble in its top bar.
-   Its own piece (Bennett's rule): home.js starts it (window.sfcPagesStart) and asks it to draw a section; each part has its own
+   Its own piece: home.js starts it (window.sfcPagesStart) and asks it to draw a section; each part has its own
    switch in app.js (CFG.pages: frame, plan, trip), and a part switched off is exactly as in v0.29.1. A mistake in here takes the
    pages out (everything moved goes back) and Home shows that section the old way. Only finished sections are pages: Log book,
    Groups and Settings open as before until their slices are built. Tests: tools/test_pages.py. */
@@ -18,7 +18,7 @@ window.sfcPagesStart = (A, H) => {
   const DARK = ':where(html:not([data-sd="day"]):not([data-sd="sun"]) #hpage)', DARK_ID = 'html:not([data-sd="day"]):not([data-sd="sun"]) #hpage';
   if (!ON.frame && !ON.plan) return null;
 
-  // ---------- Bennett's rule: everything changed outside this file is put back by uninstall() ----------
+  // ---------- the own-piece rule: everything changed outside this file is put back by uninstall() ----------
   let dead = false;
   const undo = [];
   function uninstall() {
@@ -98,7 +98,7 @@ window.sfcPagesStart = (A, H) => {
   const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
   const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
-  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'lowLeft', 'low', 'optPanel', 'credCard', 'routebar', 'navbar', 'ndAct', 'navAsk', 'navBack', 'anchorBar', 'cross'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
   function buildPlan() {
     const pt = $('#p-today'); if (!pt) return;
@@ -161,7 +161,7 @@ window.sfcPagesStart = (A, H) => {
   // controls are the old card's own elements, moved, so every handler in app.js and home.js keeps working and saves at once; app.js's
   // setOpen() still fills them in and its setClose() still says where to go back to (home.js, 'setClosed'). The emptied card is kept out of
   // sight while the page is in (body.hseton). Its own switch (CFG.pages.settings, needs frame): off is the old card exactly as before. Its own
-  // undo (Bennett's rule): a mistake in here puts every part back in the old card in its order and takes only this page out; the other
+  // undo (the own-piece rule): a mistake in here puts every part back in the old card in its order and takes only this page out; the other
   // pages go on, and Settings opens the old way. Tests: tools/test_settings_page.py.
   function buildSettings() {
     const sundo = []; let gone = false;
@@ -207,6 +207,7 @@ window.sfcPagesStart = (A, H) => {
       const cards = $('#hsetCards'), secs = []; let cur = null;
       for (const k of kids) {
         if (k === head) continue;
+        if (k.id === 'setTop') { cards.appendChild(k); continue; }   // another site's card: first, with cards of its own (app.js)
         if (k.tagName === 'H2') { cur = { els: [k] }; secs.push(cur); continue; }
         if (k.id === 'setGroup') { cur = { els: [k] }; secs.push(cur); continue; }
         if (cur) cur.els.push(k); else { cur = { els: [k] }; secs.push(cur); }
@@ -252,10 +253,25 @@ window.sfcPagesStart = (A, H) => {
       }));
       for (const [c] of OVER) overMo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
       sundo.push(() => overMo.disconnect());
-      const step = sg(sub => {
+      // ---------- another site's own page (app.js, PAGES: none here): in place of the cards, under the same title bar and Back ----------
+      const h1 = $('#hsetTitle'), word = h1.lastChild; let pg = null, pgName = null, listAt = 0;
+      const title = t => { if (pg) word.nodeValue = t; };
+      const closePage = again => {
+        if (!pg) return; const n = pgName; pg.remove(); pg = pgName = null; word.nodeValue = 'Settings'; el.classList.remove('hsetsub'); A.leftPage(n);
+        if (again) { A.drawTop(); el.scrollTop = listAt; h1.focus({ preventScroll: true }); }
+      };
+      const openPage = name => {
+        if (!A.PAGES.has(name)) { closePage(true); return !!A.SITE.edition; }   // (its script may still come: home.js, 'pages')
+        if (pgName === name) return true;
+        if (!pg) listAt = el.scrollTop; closePage(false); closeOver();
+        pg = document.createElement('div'); pg.id = 'hsetPage'; pg.dataset.page = pgName = name; cards.appendChild(pg); el.classList.add('hsetsub'); el.scrollTop = 0;
+        title(name[0].toUpperCase() + name.slice(1)); A.drawPage(name, pg); h1.focus({ preventScroll: true }); return true;
+      };
+      sundo.push(() => closePage(false));
+      const step = sg((sub, id) => {
         if (sub === 'card') return !!over();
-        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return !sub; }   // another card opened before the step back landed: it stays, with a step of its own
-        closeOver(); return !sub; });
+        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return sub === 'page' ? openPage(id) : (closePage(true), !sub); }   // another card opened before the step back landed: it stays, with a step of its own
+        closeOver(); if (sub === 'page') return openPage(id); closePage(true); return !sub; });
       window.sfcSetUp = () => !gone && !el.hidden; sundo.push(() => { window.sfcSetUp = null; });
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
@@ -266,9 +282,9 @@ window.sfcPagesStart = (A, H) => {
         setTimeout(sg(() => { up = !!over(); if (up && !el.hidden && !onStep()) H.step('card'); }), 0);   // a card that was open before (What's new after an update) gets its step too, once the router is done
         return true;
       });
-      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); } });   // (hidden first: a card closed by leaving takes no step back)
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); closePage(false); } });   // (hidden first: a card closed by leaving takes no step back)
       if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
-      return { show, hide, step, covers: () => !gone && !el.hidden, el, off };
+      return { show, hide, step, title: sg(title), covers: () => !gone && !el.hidden, el, off };
     } catch (e) { off(e); return null; }
   }
   // ---------- the Groups page (spec: "Groups and Settings pages: the requirement", Groups 1 to 4 and 8 to 12; Kyle Dec 14, 9:52 AM; layout A, 11:46 AM) ----------
@@ -279,7 +295,7 @@ window.sfcPagesStart = (A, H) => {
   // while the page is up (a step in the phone's history, so the back swipe returns to the list), and goes back to its own place under
   // <body> when the page hides, so a card opened from the map still shows there. No groups and no friends: one card says what a group is,
   // with New group, Add a friend and Join a group. Its own switch (CFG.pages.groups, needs frame): off is the old sheet exactly. Its own
-  // undo (Bennett's rule): a mistake in here puts every part back in #crewSec in its order and takes only this page out. Tests:
+  // undo (the own-piece rule): a mistake in here puts every part back in #crewSec in its order and takes only this page out. Tests:
   // tools/test_groups_page.py.
   function buildGroups() {
     const gundo = []; let gone = false;
@@ -396,11 +412,15 @@ window.sfcPagesStart = (A, H) => {
     const on = force != null ? force : !open[k]; open[k] = on;
     c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
     if (on) drawNone(k);
+    if (k === 'wind') {
+      drawWind();
+      if (on) A.freshWind(true);   // "Tap to load a new one" does, when it's an hour old (W1)
+    }
   }
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
     const none = body.querySelector('.hcnone'), any = [...body.children].some(el => el !== none && !el.hidden);
-    none.hidden = any; if (!any) none.textContent = body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
+    none.hidden = any; if (!any) none.textContent = (k === 'now' && A.noSea()) || body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
   }
   // the old panel's colors for a dark page: app.css's Night rules, read from the page's own stylesheet and applied under the page
   // (same order and weight as the originals), so every part keeps its contrast without a second copy of app.css to keep in step
@@ -435,7 +455,7 @@ window.sfcPagesStart = (A, H) => {
     const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
-    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = A.homeMx;
+    const unread = A.watersLost || !A.alertsCurrent(now), mx = A.homeMx;
     const more = A.harborOthers(hw, now);
     const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
@@ -463,22 +483,53 @@ window.sfcPagesStart = (A, H) => {
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
     setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
+  const windClock = new Intl.DateTimeFormat('en-US', {
+    timeZone: fmtClock.resolvedOptions().timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+  });
+  let windTimer;
+  document.addEventListener('visibilitychange', drawWind);
+  undo.push(() => { clearTimeout(windTimer); document.removeEventListener('visibilitychange', drawWind); });
   function drawWind() {
+    clearTimeout(windTimer);
+    if (dead || !page || page.hidden || $('#p-today').hidden || document.hidden) return;
     const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
-    const key = H.fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    const fresh = f && Array.isArray(f.wind) && now - (f.made || f.at || 0) < 12 * 36e5;   // (fixes-data: Mexico's copy is as old as the wind map it came from)
-    if (!fresh) { setCard('wind', line('', f && Array.isArray(f.wind) ? 'The saved forecast is over 12 hours old. Tap to load a new one.' : 'Forecast not loaded yet. Tap to load it.'), ''); return; }
-    const m = H.nextMorning(), at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
+    const key = H.fcKey(), snapshot = A.windSnapshot(key ? A.fcSaved(key) : null);
+    const { f, now, current, hours: h, expires } = snapshot, age = Number.isFinite(h) ? H.ageSaid(h) : '';
+    const detail = open.wind && f && Array.isArray(f.wind) ? A.paintForecast(snapshot) : Infinity;
+    if (!current) {
+      setCard('wind', line('', !f || !Array.isArray(f.wind) ? 'Forecast not loaded yet. Tap to load it.' : !age ? 'The forecast doesn’t say when it was made, so it isn’t shown here.' : A.fcNewest(f) ? `The newest forecast is ${age}.` : `The saved forecast is ${A.fcKept(f) ? 'over 12 hours old' : age}. Tap to load a new one.`), ''); return;
+    }
+    const m = H.nextMorning(f, now), t0 = Math.ceil(now / 36e5) * 36e5;
+    // At exactly h:00 the column for that hour is still valid. It moves on the next millisecond.
+    let next = Math.min(detail, expires, now === t0 ? t0 + 1 : t0);
     const bars = []; let hi = null;
-    for (let i = 0, t = Math.ceil(now / 36e5) * 36e5; i < 16; i++, t += 3 * 36e5) { const w = at(f.wind, t); const kn = w == null ? null : w / 1.852; bars.push(kn); if (kn != null && (hi == null || kn > hi.kn)) hi = { kn, t }; }
+    for (let i = 0, t = t0; i < 16; i++, t += 3 * 36e5) {
+      const from = i === 0 ? now : t;   // extend only the first bar back to now, keeping the three-hour boundaries
+      let kn = null;
+      for (const [start, duration, speed] of f.wind) {
+        if (speed == null || !(duration > 0 && start < t + 3 * 36e5 && start + duration > from)) continue;
+        const value = speed / 1.852, when = Math.max(start, from);
+        if (!i) next = Math.min(next, start + duration);
+        if (kn == null || value > kn) kn = value;
+        if (!hi || value > hi.kn || (value === hi.kn && when < hi.t)) hi = { kn: value, t: when };
+      }
+      bars.push(kn);
+    }
     const top = Math.max(20, ...bars.filter(x => x != null));
     const hrs = t => `${fmtWkd.format(t)} ${fmtClock.format(t)}`;
-    const t0 = Math.ceil(now / 36e5) * 36e5;
+    let peakTime = 'now';
+    if (hi && hi.t > now) {
+      next = Math.min(next, hi.t);
+      const t = hi.t, label = hrs(t);
+      peakTime = label === hrs(t - 36e5) || label === hrs(t + 36e5)
+        ? `${fmtWkd.format(t)} ${windClock.format(t)}` : label;
+    }
     const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
       <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
     const [big, ...rest] = (m || '').split(': ');
-    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + chart
-      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(hrs(hi.t))}. Orange bars: 15 kn or more.</span>` : ''), '');
+    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + (h > A.FC_SAY_H ? `<span class="hcsub old">Forecast, ${esc(H.ageWords(h))}</span>` : '') + chart
+      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(peakTime)}. Orange bars: 15 kn or more.</span>` : ''), '');
+    windTimer = setTimeout(drawWind, Math.max(0, next - Date.now()));
   }
   function drawTides() {
     const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
@@ -487,25 +538,26 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawBait() {
     const b = A.baitHead();
-    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : 'Bait report didn’t load'), ''); return; }
+    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }
   function drawCounts() {
     const c = A.landHead();
-    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
+    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : A.noSea('landings') || 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
+    if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
     const recent = c.day === 'Today' || c.day === 'Yesterday';
-    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
+    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>` + (c.paused ? `<span class="hcsub">${esc(c.paused)}</span>` : ''), '');   // the fish counts switch is off: the last counts, and one line
   }
   function drawOffline() {
-    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n);
-    setCard('offline', ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
+    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n), part = ok && rec.failed > rec.n * .1;   // (app.js: partSaved)
+    setCard('offline', part ? `<span class="hcline old">Map partly saved</span><span class="hcsub">${(rec.n - rec.failed).toLocaleString('en-US')} of ${rec.n.toLocaleString('en-US')} map tiles, ${esc(A.whenTxt(rec.at))}</span>` : ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
   }
   function drawChart() {
-    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
+    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }
     const t = A.tempsLook();
     setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.stale ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
@@ -529,6 +581,7 @@ window.sfcPagesStart = (A, H) => {
   }
   undo.push(() => setUnder(false));
   const show = guard(function show(s, sub, from) {
+    clearTimeout(windTimer);
     if (LOG && s !== 'log') LOG.hide();
     if (SET && s !== 'settings') SET.hide();
     if (GRP && s !== 'groups') GRP.hide();
@@ -565,8 +618,8 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
-  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
+  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step, title: t => { if (SET) SET.title(t); } };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
 };

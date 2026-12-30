@@ -319,7 +319,18 @@ baja_ok = (bsrc.count('threading.Thread') == 1 and 'def timed(' in bsrc and bsrc
 check(f'3f. no script that asks ERDDAP ({", ".join(erd_scripts)}) runs ERDDAP requests side by side', erd_scripts and pools == ['baja.py'] and baja_ok, pools)
 check('3g. daily.yml: one run at a time (concurrency group, never cancelled midway), and no step sends a script to the background',
       re.search(r'\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n', yml_) and not re.search(r'python3 [^\n]*[^&]&\s*$', yml_, re.M)
-      and not re.search(r'^\s+needs: \[', yml_, re.M))
+      and set(re.findall(r'^    needs: \[(.+)\]', yml_, re.M)) == {'fresh, part', 'fresh, build, gate'})
+# The test gate's jobs run beside the build (Dec 25, 2026), so more than one job at a time is fine as long as the build job alone runs the data scripts.
+jobs_, job_ = {}, None
+for x in yml_[yml_.index('\njobs:\n') + 7:].splitlines():   # any name YAML allows for a job, not only a plain word
+    m = re.match(r'  ([^\s#][^:]*):', x)
+    if m: job_ = m[1]
+    jobs_[job_] = jobs_.get(job_, '') + x + '\n'
+code_ = {n: re.sub(r'(^|\s)#.*', '', j) for n, j in jobs_.items()}
+scripts_ = [f for f in os.listdir(os.path.join(ROOT, 'pipeline')) if f.endswith('.py')]
+asks = {n for n, j in code_.items() if 'pipeline' in j or any(re.search(rf'(?<![\w/]){re.escape(f)}\b', j) for f in scripts_) or re.search(r'https?://(?!\$\{owner\}\.github\.io/)|\bcurl\b(?! -sf -m 30 "https://\$\{owner\})|\bwget\b', j)}
+check('3h. daily.yml: only the build job runs the data scripts or names a data server, so the jobs beside it ask nobody for data',
+      set(jobs_) == {'fresh', 'part', 'gate', 'build', 'deploy'} and asks == {'build'}, (sorted(jobs_), sorted(asks)))
 readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
 flat = ' '.join(contract.split())
 missing = [(h, ds) for h, ds, _ in ASK if f'{h} `{ds}`' not in flat]
@@ -497,8 +508,8 @@ check('5f. fetch.py: the fallback ends NDBC_MARGIN_S (10 s) before the hard limi
       'fetch.py at most 2.8 s with every feed on its last good copy at real sizes, now.py 0.2 s)',
       all(abs(fetch.ndbc_limit(e) + e - (fetch.LIMIT_S - 10)) < 1e-9 for e in range(0, fetch.LIMIT_S - 10, 7)) and fetch.ndbc_limit(fetch.LIMIT_S) == 0
       and fetch.NDBC_MARGIN_S == 10 and _now.NDBC_MARGIN_S == 2)
-check('5h. GOES after the fallback gets the smaller of its 150 s and what is left less GOES_END_S (3 s): never past the hard limit',
-      [fetch.goes_budget(e) for e in (0, 700, 790, 850, 897, 900)] == [150, 150, 107, 47, 0, 0] and fetch.GOES_END_S == 3)
+check('5h. GOES after the fallback gets the smaller of its 150 s and what is left less GOES_END_S (10 s): never past the hard limit',
+      [fetch.goes_budget(e) for e in (0, 700, 790, 850, 897, 900)] == [150, 150, 100, 40, 0, 0] and fetch.GOES_END_S == 10)
 # the whole of fetch.main late in its 900 s, both buoy servers down: the limits it really passes
 lim5 = {}
 def tab5(*a, **k): lim5['ndbc'] = k.get('limit'); return csv_for(BUOY, NEWEST[BUOY])
@@ -508,8 +519,8 @@ try:
     s5 = Side('e5', fetch); at5 = dt.datetime(2026, 12, 28, 1, 0, tzinfo=dt.timezone.utc)
     fetch.T_START = time.monotonic() - 800; servers_at(at5, outage=False); MODE.update({PFEG: '503', UPWELL: '503'}); r5_ = s5.build(at5)
 finally: ndbc.table, goes.fetch_days, fetch.T_START = keep5
-check('5i. fetch.main 800 s in, both buoy servers down: the NDBC fallback gets about 90 s, GOES about 97 s (not 150), so the build ends inside 900 s',
-      85 <= lim5.get('ndbc', 0) <= 90 and 92 <= lim5.get('goes', 0) <= 97, lim5)
+check('5i. fetch.main 800 s in, both buoy servers down: the NDBC fallback gets about 90 s, GOES about 90 s (not 150), so the build ends inside 900 s',
+      85 <= lim5.get('ndbc', 0) <= 90 and 85 <= lim5.get('goes', 0) <= 90, lim5)
 nsrc = open(os.path.join(ROOT, 'pipeline', 'ndbc.py')).read()
 check('5g. limit=None is main\'s code path (ThreadPoolExecutor(6)), and the limited path keeps WORKERS 6 and FILE_S 90',
       'with ThreadPoolExecutor(6) as ex:' in nsrc and ndbc.WORKERS == 6 and ndbc.FILE_S == 90)

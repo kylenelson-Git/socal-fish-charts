@@ -5,6 +5,7 @@ or a swipe up shows everything. The map moves so the spot isn't under a panel; t
     python3 tools/run_gate.py --only test_short_panel.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('SHORT_SHOTS', '/tmp/short-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)
@@ -66,7 +67,8 @@ async def main():
             check(f"{k}_head_position_depth_and_distance", "32°" in s["head"] and "ft" in s["sub"] and "nm from port" in s["sub"], [s["head"], s["sub"]])
             check(f"{k}_water_with_its_date_wind_and_seas_with_seconds", "Water est., Dec 9" in s["nums"] and "°F" in s["nums"] and "Wind" in s["nums"] and " kn" in s["nums"] and "Seas" in s["nums"] and " ft at " in s["nums"] and " s" in s["nums"], s["nums"])
             check(f"{k}_says_the_age_and_that_its_a_forecast", "2 days old" in s["when"] and "forecast" in s["when"].lower() and "Fri" in s["when"], s["when"])
-            check(f"{k}_only_the_three_buttons", [x["id"] for x in s["btn"] if x["id"] not in ("rdName", "")] == ["goIt", "markIt", "rdMore"], s["btn"])
+            roomy = k in ("375", "390", "430")   # 3-D joins the four where there's room for it (spec: Better maps than the rivals, part 5), and waits under More where there isn't
+            check(f"{k}_only_the_four_buttons_and_3d_with_room", [x["id"] for x in s["btn"] if x["id"] not in ("rdName", "")] == ["goIt", "markIt", *(["b3dReadout"] if roomy else []), "driftIt", "rdMore"], s["btn"])
             check(f"{k}_touch_areas_44", all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["btn"]), s["btn"])
             check(f"{k}_nothing_cut_or_scrolling", not s["cut"] and not s["wide"] and not s["scrolls"], {x: s[x] for x in ("cut", "wide", "scrolls", "panel")})
             check(f"{k}_top_label_stays_and_nothing_overlaps", s["top"] and not any(hit(s["panel"], s[x]) for x in ("top", "modes", "legend")), {x: s[x] for x in ("panel", "top", "modes", "legend")})
@@ -75,7 +77,7 @@ async def main():
                 q = await look(pg, OPEN, off=off); check(f"{k}_spot_in_sight_tapped_{n}", q["inSight"] and not hit(q["panel"], [q["spot"][0] - 9, q["spot"][1] - 9, q["spot"][0] + 9, q["spot"][1] + 9]), [q["spot"], q["panel"], q["top"], q["legend"]])
                 if n == "middle": print(f"INFO {k} map share, short panel: {q['share']}%", flush=True); check(f"{k}_map_share", q["share"] >= {"320": 55, "375": 50, "390": 60, "430": 60}.get(k, 30), q["share"])
             f = await more(pg); await pg.screenshot(path=f"{OUT}/{k}-more.png")
-            check(f"{k}_more_shows_everything", not f["short"] and f["expanded"] == ["true", "true"] and all(x in f["text"] for x in ("Depth", "Water", "Current", "Wind", "From", "Block", "Save as")) and {"goIt", "markIt", "copyIt", "routeIt", "logIt", "obsIt", "rdMore"} <= {x["id"] for x in f["btn"]}, f["text"])
+            check(f"{k}_more_shows_everything", not f["short"] and f["expanded"] == ["true", "true"] and all(x in f["text"] for x in ("Depth", "Water", "Current", "Wind", "From", "Block", "Save as")) and {"goIt", "markIt", "copyIt", "routeIt", "logIt", "obsIt", "b3dReadout", "rdMore"} <= {x["id"] for x in f["btn"]}, f["text"])
             check(f"{k}_more_keeps_the_spot_in_sight", f["inSight"] and not hit(f["panel"], f["top"]) and not hit(f["panel"], f["modes"]), {x: f[x] for x in ("spot", "panel", "top", "modes", "legend")})
             await pg.tap("#readout .x"); await pg.wait_for_timeout(300); s = await pg.evaluate(STATE)
             check(f"{k}_closing_brings_the_buttons_back", not s["open"] and s["tools"] > 0 and bool(s["modes"]), [s["tools"], s["modes"]])
@@ -90,7 +92,7 @@ async def main():
             await pg.evaluate(swipe, [90, 20]); await pg.wait_for_timeout(300); s = await pg.evaluate(STATE); check("swipe_up_opens_everything", not s["short"], s["expanded"])
             await look(pg, OPEN); await pg.evaluate(swipe, [20, 60]); s = await pg.evaluate(STATE); check("swipe_down_doesnt", s["short"])
             await pg.evaluate(swipe, [40, 34]); s = await pg.evaluate(STATE); check("a_shaky_tap_doesnt", s["short"])
-            s = await look(pg, MEX); check("mexico_note_without_a_tap", s["short"] and "Mexican waters" in s["notes"] and "CONAPESCA" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/mexico.png")
+            s = await look(pg, MEX); check("mexico_note_without_a_tap", s["short"] and "Mexican waters" in s["notes"] and "each person needs a Mexican fishing permit (CONAPESCA)" in s["notes"] and "boat and entry paperwork" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/mexico.png")
             s = await look(pg, SHUT, 12); check("closed_area_note_without_a_tap", s["short"] and "Laguna Beach" in s["notes"] and "aren’t the legal lines" in s["notes"], s["notes"]); await pg.screenshot(path=f"{OUT}/closed.png")
             # a named spot leads with its name; a danger in its note is never folded away
             async def spot(id):

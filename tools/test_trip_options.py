@@ -8,6 +8,7 @@ import sys
 
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 NOW = dt.datetime(2027, 4, 15, 17, tzinfo=dt.timezone.utc)
@@ -36,7 +37,7 @@ async def open_trip(b, isolated=False):
     ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
                               has_touch=True, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(10000)
+    patient.limit(pg, 10000); pg.set_default_navigation_timeout(30000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(NOW)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
@@ -61,6 +62,8 @@ async def open_trip(b, isolated=False):
     """ % json.dumps(marks))
     await pg.goto(BASE + "index.html", wait_until="domcontentloaded")
     await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await pg.wait_for_selector("#warnChip", state="visible", timeout=20000)   # the warning pushes the tiles down as it arrives: a tap at that very moment misses
+    await pg.wait_for_timeout(150)
     await pg.tap("#tiles [data-go=plan]")
     await pg.tap("#hpage [data-pt=trip]")
     await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")

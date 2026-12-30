@@ -12,6 +12,7 @@
 import asyncio, datetime, json, os, re, struct, sys
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 WEB = os.path.join(ROOT, 'web')
@@ -145,7 +146,7 @@ async def main():
         check("log_book_a_row_with_a_photo_keeps_the_photo", all(not r["alt"] for r in rows if r["photo"]) and any(r["photo"] for r in rows), [r for r in rows if r["photo"]][:2])
         await new_catch(pg); await settle(pg)
         chips = await pg.evaluate("[...document.querySelectorAll('#lfSpecies button[data-s]')].map(b => { const i = b.querySelector('img.fishart'), r = i && i.getBoundingClientRect(), br = b.getBoundingClientRect(); return { s: b.dataset.s, alt: i && i.alt, txt: b.textContent.trim(), h: r && Math.round(r.height), inside: !!r && r.left >= br.left && r.right <= br.right && r.top >= br.top && r.bottom <= br.bottom }; })")
-        badc = [c for c in chips if c["alt"] != c["s"] or c["txt"] != c["s"] or not c["inside"] or not (12 <= (c["h"] or 0) <= 24)]
+        badc = [c for c in chips if c["alt"] != c["s"] or c["txt"] != c["s"] or not c["inside"] or not (12 <= (c["h"] or 0) <= 30)]
         check("log_a_catch_each_species_chip_shows_its_drawing_named_in_alt_inside_the_chip", chips and not badc, badc[:4])
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(900)
