@@ -82,6 +82,12 @@ async def missing_zones(browser, saved, active, unrelated=False):
     # The 267 is within range. The 43 is just outside, leaving only the invented pin in saved cases.
     pg = await T.open_app(browser, T.APR, alerts=alerts, marks=marks, only=["f43" if saved else "r267"])
     try:
+        # The chart can suggest extra temperature-break stops independently of the named spots.
+        async def no_break_stops(route):
+            data = await (await route.fetch()).json()
+            data["brk"] = []
+            await route.fulfill(json=data)
+        await pg.route("**/data/app.json*", no_break_stops)
         if unrelated:
             # A real polygon in the fixture, but nowhere near the public stop.
             async def other_area(route):
