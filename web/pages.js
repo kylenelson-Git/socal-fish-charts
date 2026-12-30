@@ -451,12 +451,13 @@ window.sfcPagesStart = (A, H) => {
   }
   const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
   function drawWarn() {
-    let hw = null, storms = []; try { hw = A.harborAlert(); storms = A.stormHits(); } catch (e) { /* not loaded */ }
-    const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.portSet() ? H.port() : null, now = Date.now();
+    const regional = !H.portSet();
+    let hw = null, storms = []; try { hw = A.harborAlert(regional); storms = A.stormHits(); } catch (e) { /* not loaded */ }
+    const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = regional ? null : H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
     const unread = A.watersLost || !A.alertsCurrent(now), mx = A.homeMx;
-    const more = A.harborOthers(hw, now);
+    const more = A.harborOthers(hw, now, regional);
     const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
     const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs || later?.rank > 2 || more.some(a=>a.rank>2));
