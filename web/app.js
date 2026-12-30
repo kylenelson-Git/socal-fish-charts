@@ -5453,7 +5453,8 @@ if (CFG.latLonGrid) {
   sync();
   button.onclick = () => { S.latLonGrid = S.latLonGrid !== true; sync(); save(); labelsSoon(); };
   map.on('movestart', () => { gridMoving = true; if (chartGrid) chartGrid.hidden = true; });
-  map.on('moveend', () => { gridMoving = false; labelsSoon(); });
+  // The shared moveend handler below fits the grid with all other labels.
+  map.on('moveend', () => { gridMoving = false; });
   if (window.ResizeObserver) {
     const obs = new ResizeObserver(() => { if (S.latLonGrid === true) labelsSoon(); });
     for (const el of document.querySelectorAll('#navbar,#navFull,#scaleNm,#views,#stamp,#low,#optPanel,#dayBar,#fcRow')) obs.observe(el);
@@ -6065,6 +6066,16 @@ function dayPicker(index, selected, latest, button) {
     (notes.length ? '<p>' + esc(notes.join(' ')) + '</p>' : '');
 }
 
+// Keep the scale and the scrolling days below both the key and the height source.
+function fitDayShelf(el) {
+  const r = el.getBoundingClientRect();
+  const top = Math.min(...['#wbShelf', '#difDays', '#scaleNm'].map(s => $(s).getBoundingClientRect())
+    .filter(b => b.height).map(b => b.top));
+  const above = ['#modes', '#seaNote', ...(S.legMini ? ['#legend'] : [])];
+  const floor = Math.max(...above.map(s => $(s).getBoundingClientRect())
+    .map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
+  if (top < floor + 6) el.style.maxHeight = Math.max(60, r.height - (floor + 6 - top)) + 'px';
+}
 function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
   if (colorShelfOn()) { colorShelf(); return; }
@@ -6104,9 +6115,7 @@ function shelfUI() {
       const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
       row.scrollLeft += offset - (row.clientWidth - on.offsetWidth) / 2;
     }
-    // on a short screen the days end under the views and the key, and scroll there
-    const r = el.getBoundingClientRect(), top = Math.min(...['#wbShelf', '#difDays', '#scaleNm'].map(s => $(s).getBoundingClientRect()).filter(b => b.height).map(b => b.top)), floor = Math.max(...['#modes', ...(S.legMini ? ['#legend'] : [])].map(s => $(s).getBoundingClientRect()).map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
-    if (top < floor + 6) el.style.maxHeight = Math.max(60, parseFloat(getComputedStyle(el).height) - (floor + 6 - top)) + 'px';
+    fitDayShelf(el);
     const older = el.querySelector('.dayHeading span'); if (older) older.hidden = row.scrollWidth <= row.clientWidth + 1;   // every day already shows
   }
 }
@@ -16667,7 +16676,9 @@ function initSeaHeight() {
       const word=c.high?'High':'Low', turn=c.high?'clockwise':'counterclockwise';
       const icon=L.divIcon({className:'seaTurn '+(c.high?'high':'low'),iconSize:[62,34],
         html:'<b aria-label="'+word+', '+turn+'">'+word+'</b>'});
-      L.marker(c.point,{pane:'lines',icon,keyboard:false,interactive:false}).addTo(layer);
+      // fitLabels reveals only centers that have room after the map moves.
+      const marker=L.marker(c.point,{pane:'lines',icon,keyboard:false,interactive:false}).addTo(layer);
+      marker.getElement().style.visibility='hidden';
       used.push(pos);
     }
   }
@@ -16681,7 +16692,18 @@ function initSeaHeight() {
   let lastDay = 0;
   const refresh = () => { if (enabled) draw(); };
   map.on('moveend resize',refresh);
-  new ResizeObserver(refresh).observe($('#views'));
+  // The source can wrap or arrive late. A new key can also move it without resizing it.
+  function fitBelowSource() {
+    const shelf = $('#wbShelf');
+    if (!shelf.hidden && shelf.dataset.of === 'temps' && shelf.classList.contains('withDays')) {
+      shelf.style.maxHeight = '';
+      fitDayShelf(shelf);
+    }
+  }
+  new ResizeObserver(() => {
+    if (enabled) { draw(); fitBelowSource(); }
+  }).observe($('#views'));
+  new ResizeObserver(fitBelowSource).observe(note);
   document.addEventListener('visibilitychange',refresh);
   setInterval(() => {
     const day=laDay(new Date());
