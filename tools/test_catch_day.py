@@ -42,7 +42,12 @@ DB = """async rows => {
 }"""
 # Home's Log tile has kept its place for more than the 0.3 s a late tap is given.
 STILL = """() => {
-  const top = document.querySelector('#tiles [data-go=log]').getBoundingClientRect().top, was = window.tileAt;
+  const tile = document.querySelector('#tiles [data-go=log]');
+  if (!tile || !tile.checkVisibility({visibilityProperty: true, opacityProperty: true})) {
+    window.tileAt = null;
+    return false;
+  }
+  const top = tile.getBoundingClientRect().top, was = window.tileAt;
   if (!was || was.top !== top) { window.tileAt = {top, t: performance.now()}; return false; }
   return performance.now() - was.t > 700;
 }"""
@@ -111,6 +116,7 @@ async def run():
         await pg.wait_for_selector('body[data-ready="1"]')
         # Chart readiness and the Log book's IndexedDB read finish independently.
         await pg.wait_for_function("n => window.sfcT?.catches.length === n", arg=len(SAVED))
+        await pg.wait_for_function(STILL, timeout=20000)
         await pg.locator('#tiles [data-go=log]').click()
         trip = pg.locator('.hltrip').filter(has=pg.locator('[data-id="old"]')).first.locator('.hltcond')
         line = await trip.inner_text()

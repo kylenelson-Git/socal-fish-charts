@@ -112,7 +112,8 @@ class Phone:
                 return
             return route.fulfill(json=CHART)
         if name == "data/mpa.json":
-            return route.fulfill(json=dict(areas=[]))
+            return route.fulfill(json=dict(areas=[dict(name="Invented Outer Reserve", type="SMR", noTake=True, rule="no fishing of any kind",
+                rings=[[[31.49, -118.76], [31.49, -118.74], [31.51, -118.74], [31.51, -118.76], [31.49, -118.76]]])]))   # an empty list counts as not loaded
         file = WEB / name
         if file.parent in (WEB, WEB / "vendor", WEB / "fonts", WEB / "icons" / "ui") and file.is_file():
             return route.fulfill(path=file)
