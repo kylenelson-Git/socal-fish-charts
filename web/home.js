@@ -387,7 +387,8 @@ window.sfcHomeStart = A => {
       const m=/^(\d{4}-\d\d-\d\d)[ T](\d\d):(\d\d)(?::\d\d)?$/.exec(q.t);
       if(!m)continue;
       const [,day,hh,mm]=m,h=+hh,min=+mm;
-      if(h>23||min>59||day<today||(day===today&&h*60+min<=minutes))continue;
+      if(h>23||min>59||day<today)continue;
+      if(Number.isFinite(q.utc) ? q.utc<=+now : day===today&&h*60+min<=minutes)continue;
       const midday=new Date(day+'T12:00:00Z');
       if(!Number.isFinite(+midday)||midday.toISOString().slice(0,10)!==day)continue;
       const key=day+hh+mm;

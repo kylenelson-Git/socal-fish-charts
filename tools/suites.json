@@ -4,6 +4,14 @@
  "timeout_s": 300,
  "lists": {
   "gate": [
+    "test_catch_day.py",
+    "test_clock_change.py",
+    "test_csv_columns.py",
+    "test_feedback_post.py",
+    "test_first_visit_retry.py",
+    "test_offline_spot_coverage.py",
+    "test_spot_and_catch.py",
+    "test_update_undo.py",
     "test_mark_ids.py",
     "test_saved_things.py",
     "test_way_in.py",
@@ -244,6 +252,13 @@
  },
  "bugs": {},
  "args": {
+  "test_clock_change.py": "none",
+  "test_csv_columns.py": "none",
+  "test_feedback_post.py": "none",
+  "test_first_visit_retry.py": "none",
+  "test_offline_spot_coverage.py": "none",
+  "test_spot_and_catch.py": "none",
+  "test_update_undo.py": "none",
   "test_delete_right_catch.py": "none",
   "test_route_new_harbor.py": "none",
   "test_wind_peak.py": "none",

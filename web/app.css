@@ -170,6 +170,14 @@ body.tray-open #legend:not(.mini) { padding: 1px 9px 4px; overflow: hidden; } bo
 #readout .rdsub span { white-space: nowrap; } #readout .rdsub span + span:not(:empty)::before { content: " · "; white-space: normal; }
 #readout.brief .pos { flex-wrap: wrap; gap: 0 9px; padding-right: 40px; }
 #readout.brief .pos .x { position: absolute; right: -8px; top: 0; }
+#rdHere, #rdEntries button { display: flex; align-items: center; width: 100%; min-height: 44px; gap: 8px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); padding: 0; text-align: left; font: inherit; font-size: 16px; cursor: pointer; }
+#rdHere { border-top: 1px solid var(--line); font-weight: 700; margin: 6px 0 9px; }
+#rdHere .ic { width: 22px; height: 22px; }
+#rdHere::after { content: ""; margin: 0 6px 0 auto; border: solid currentColor; border-width: 0 2px 2px 0; width: 8px; height: 8px; transform: rotate(-45deg); }
+#rdHere[aria-expanded=true]::after { transform: rotate(45deg); }
+#rdEntries { margin: -9px 0 9px; max-height: 176px; overflow-y: auto; }
+#rdEntries button { flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 6px 0; overflow-wrap: anywhere; }
+#rdEntries small { color: var(--sub); }
 #rdNums .nm { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin-top: 5px; font-size: 13px; color: var(--sub); line-height: 1.25; }
 #rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; } #rdNums .nm b.cloud { font-size: 16px; line-height: 25px; } #rdNums .nm i { font-style: normal; }
 #rdWhen { font-size: 12.5px; color: var(--sub); line-height: 1.3; margin: 2px 0 8px; }
@@ -370,6 +378,8 @@ body.navigating #topLeft { z-index: 965; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .alertbox .al .fine { color: #ffd6dc; } } :where(html.night) .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .alertbox .al .fine { color: #ffd6dc; }
 #tools button.catchbtn { background: #ff7a1a; color: #fff; }
 #tools button.catchbtn svg { fill: #fff; stroke: none; }
+.catchBadge { display: grid; place-items: center; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 4px #0005; background: #ff8b34; color: #151515; }
+.catchBadge .ic { width: 17px; height: 17px; }
 .ck { width: 28px; height: 28px; border-radius: 14px; background: #fff; border: 2px solid #ff7a1a; display: grid; place-items: center; font-size: 15px; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
 .lbl2 { font-size: 13px; font-weight: 600; color: var(--sub); margin: 12px 0 6px; }
 .txt { width: 100%; min-height: 42px; font: inherit; font-size: 16px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); }
@@ -906,6 +916,14 @@ a { color: #1d6fe0; }
 #plotBox .btn small { font-size: 11.5px; font-weight: 500; opacity: .85; } #plotBox .btn:disabled { opacity: .45; }
 /* Ready for the boat */
 .boathead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#hcb-offline #boatBox .boathead h2 { display: none; }
+#hch-offline[aria-expanded="true"] .boat-outside { display: none; }
+#boatGo { margin-left: auto; }
+#boatOutside { margin: 6px 0 9px; padding: 14px 10px 14px 12px; border-left: 3px solid var(--orange, #ac4c23); border-radius: 0 8px 8px 0; background: var(--chip); color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.3; }
+html[data-sd="day"] #boatOutside { background: #fae8d5; color: #6d2c10; border-color: #ac4c23; }
+#boatOutside .wholerow { margin: 12px 0 0; }
+#boatBox .wholerow { flex-wrap: wrap; }
+#wholeGo { min-height: 44px; max-width: 100%; white-space: normal; }
 .boathead h2 { margin: 0; } .boathead .btn { flex: none; min-height: 40px; padding: 0 14px; }
 .boatlist { list-style: none; margin: 8px 0 4px; padding: 0; font-size: 14px; line-height: 1.35; }
 .boatlist li { padding: 2px 0; } .boatlist li.no { color: var(--sub); }
