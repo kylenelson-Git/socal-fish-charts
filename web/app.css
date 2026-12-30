@@ -1538,6 +1538,8 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf.withDays { grid-template-columns: minmax(0, 1fr); max-height: 34vh; max-height: 34dvh; overflow-y: auto; }
 #wbShelf .dayHeading, #wbShelf .dayChoices, #wbShelf .dayRow { display: flex; align-items: center; gap: 6px; }
 #wbShelf .dayHeading { flex-wrap: wrap; justify-content: space-between; font-size: 12px; }
+/* Keep the ink inside the button in both styles so the two borders cannot wrap Compare days. */
+#wbShelf .dayHeading button { border: 0; box-shadow: inset 0 0 0 1.5px var(--ink); }
 #wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
 #wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
 #wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
