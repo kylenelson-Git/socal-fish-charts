@@ -315,18 +315,29 @@ const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, 
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
-  t.style.top = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
+  t.style.top = ''; t.style.maxWidth = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
   const h = t.offsetHeight, r = t.getBoundingClientRect(), H = innerHeight, gap = 6, on = []; t.style.visibility = 'hidden';   // (while measuring, so its own Undo button hides nothing under it)
   for (const e of document.querySelectorAll('h1, h2, button, a[href], select, input, textarea, summary, label, [role=button]')) {
     if (t.contains(e)) continue; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2 || b.bottom <= 0 || b.top >= H || b.right <= r.left || b.left >= r.right) continue;
     const x = Math.min(Math.max((b.left + b.right) / 2, 1), innerWidth - 2), y = Math.min(Math.max((b.top + b.bottom) / 2, 1), H - 2), hit = document.elementFromPoint(x, y);
-    if (hit && (e.contains(hit) || hit.contains(e) && hit.tagName === 'LABEL')) on.push([b.top - gap, b.bottom + gap, /^H/.test(e.tagName) || /close|back/i.test(e.id + (e.getAttribute('aria-label') || '')) ? 20 : b.height > 100 ? .2 : 1]); }   // (a tall card that is one big button can lose a strip: taps go through a note)
+    if (hit && (e.contains(hit) || hit.contains(e) && hit.tagName === 'LABEL')) on.push([b.top - gap, b.bottom + gap, /^H/.test(e.tagName) || /close|back/i.test(e.id + (e.getAttribute('aria-label') || '')) ? 20 : b.height > 100 ? .2 : 1, b.left, b.right]); }   // (a tall card that is one big button can lose a strip: taps go through a note)
   t.style.visibility = '';
   const cost = y => on.reduce((n, [a, b, w]) => n + Math.max(0, Math.min(y + h, b) - Math.max(y, a)) * w, 0), vv = window.visualViewport, kb = vv && vv.scale < 1.01 && vv.offsetTop + vv.height < H - 80 ? vv.offsetTop + vv.height : 0,   // (the phone's keyboard is over the bottom of the page)
     top = Math.max(parseFloat(getComputedStyle(t).top) || gap, kb ? vv.offsetTop + gap : 0),   // (and an iPhone slides the page up under it)
     low = (kb || H - (parseFloat(getComputedStyle(t).scrollMarginBottom) || 0)) - h - gap;   // (scroll-margin-bottom only carries --safe-b here, worked out in pixels)
   let best = top, least = Infinity;
   for (const y of [low, ...on.map(o => o[0] - h), ...on.map(o => o[1]), top].filter(y => y >= top && y <= low).sort((a, b) => b - a)) { const c = cost(y); if (c < least - .5) { least = c; best = y; } }
+  // A packed Settings page can have room beside a switch but no full-width gap.
+  // Try a narrower centered note there only if it clears every control, including after Undo wraps.
+  if (least > 0 && document.body.dataset.sec === 'settings') {
+    const mid = (r.left + r.right) / 2;
+    const width = Math.floor(2 * (Math.min(...on.filter(([a, b]) => best < b && best + h > a).map(([, , , l, right]) => Math.max(l - mid, mid - right))) - gap));
+    if (width >= 180 && width < r.width) {
+      t.style.maxWidth = width + 'px';
+      const box = t.getBoundingClientRect();
+      if (best + box.height > low + h || on.some(([a, b, , l, right]) => best < b && best + box.height > a && box.left < right && box.right > l)) t.style.maxWidth = '';
+    }
+  }
   t.style.top = best + 'px';
 };
 // what is free changes while a note shows: an Undo button added to it, a turn of the phone, the keyboard, another section, a form or card opening or closing
@@ -3680,7 +3691,7 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
   const seas = p && p.seas != null && !rdSure ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
   const age = baja ? daysSince(BT.day) : k ? k.days : 0, at = W ? W.T[wxFrame()] : 0, made = W ? Date.parse(W.built) : NaN, b = rdArgs && rdArgs[2], bt = b && b.t ? Date.parse(b.t) : NaN, also = p ? [gust ? `gusts ${gust} kn` : '', !rdSure && p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
   const when = [b && b.f != null ? `Buoy read ${b.f.toFixed(1)}°F${Number.isFinite(bt) ? ` ${fmtStamp.format(bt)}` : ''}` : '', t != null && passPM() ? 'Surface, afternoon' : '', t != null && !hist && age > 0 && !(baja ? age >= 3 : k && k.late) ? `Water ${daysOld(age)}` : '', p ? `<span class="ws">Wind and seas: </span><span class="wn">wind </span>forecast ${[`for ${Math.abs(at - Date.now()) > 6 * 864e5 ? fmtStamp.format(at) : wxWhen(at)}`, Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '', ...also].filter(Boolean).join(', ')}` : W ? 'No wind forecast here' : noSea() || noSea('wind') || 'No wind forecast on this phone yet'].filter(Boolean);
-  return `<div class="nm${CFG.bearingChoice && p && p.kt >= 1 ? ' trueWind' : ''}"><span>${rdLand || rdNear ? 'Nearest water' : `${b ? 'Chart' : hist && hist === PASS ? '<i class="wtr">Water, </i>' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${(t != null || cloud) && day ? `${!rdLand && !rdNear && !b && hist && hist === PASS ? '' : ', '}${esc(day)}` : ''}<b${cloud ? ' class="cloud"' : ''}>${t != null ? t.toFixed(1) + '°F' : cloud ? 'Cloud, not seen' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
+  return `<div class="nm${CFG.bearingChoice && S.magnetic === true && p && p.kt >= 1 ? ' trueWind' : ''}"><span>${rdLand || rdNear ? 'Nearest water' : `${b ? 'Chart' : hist && hist === PASS ? '<i class="wtr">Water, </i>' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${(t != null || cloud) && day ? `${!rdLand && !rdNear && !b && hist && hist === PASS ? '' : ', '}${esc(day)}` : ''}<b${cloud ? ' class="cloud"' : ''}>${t != null ? t.toFixed(1) + '°F' : cloud ? 'Cloud, not seen' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
 }
 function rdAll(open) {   // everything, or short again
@@ -4997,7 +5008,7 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.9', ['Choose true or magnetic bearings in Settings. True is still the default.', 'Turn on a latitude and longitude grid in Layers.', 'Compare two days of water temperature, browse earlier water colors and set your own color range.']],
+  const NEWS = [['0.37.9', ['Choose true or magnetic bearings in Settings. True is still the default.', 'Turn on a latitude and longitude grid in Settings.', 'Compare two days of water temperature, browse earlier water colors and set your own color range.']],
                 ['0.37.8', ['Trip Plan shows when you’ll return after sunset and keeps the return time you entered for an overnight trip when you change boat speed.', 'Pick a home port to narrow regional marine warnings to your waters.', 'Home labels forecast waves and the next tide. Go To labels chart depth.']],
                 ['0.37.7', ['In Layers, turn on Sea height to see large offshore eddies.', 'Print your Trip Plan or save it as a PDF.']],
                 ['0.37.6', ['Spots has a clearer list in Plan.', 'Tap a spot to see it on the map.']],
@@ -6551,7 +6562,7 @@ function nearestObs(ll, key, maxNm = 35, tkey = '') {   // tkey: the reading's t
   for (const s of NOW.stations) { if (s[key] == null || obsAhead(s[OBS_T[key]]) || (tkey && !(obsAgeH(s[tkey]) <= 12))) continue; const nm = nmBetween(ll, L.latLng(s.lat, s.lon)); if (nm <= maxNm && (!best || nm < best.nm)) best = { ...s, nm }; }
   return best;
 }
-const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16] + (CFG.bearingChoice ? ' true' : '');
+const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16] + (CFG.bearingChoice && S.magnetic === true ? ' true' : '');   // wind and seas stay true: said only beside magnetic bearings
 // v0.18.4: a buoy reading used to show a clock time only, so last night's 7:50 PM read as tonight's. Now: the day when it isn't today, the age past
 // 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
 const OBS_OLD_MS = 12 * 36e5;   // a reading older than this isn't shown as the sea right now: Home, Plan and the Wind view (requirement W6)
@@ -12293,8 +12304,13 @@ function mexNote() {
   toast(baseView() === 'sat' ? 'The aerial photos stop at the border: down here the Satellite view has the seafloor relief only.' : 'NOAA’s charts stop at the border: down here you see the seafloor relief, not a nautical chart. Navigate with your plotter’s Mexican charts.', 7000, 'under');
 }
 let tbBaja = false;
-map.on('moveend', () => { syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
-  syncLoopRegion();
+map.on('moveend', () => {
+  // The pass switch cancels the old selection. Remember only a pending
+  // chart day or an archived pass, never the live pass of the previous area.
+  const pending = loadingDay?.selection === dayPick ? loadingDay.day :
+    dayIdx === PASS_K && PASS?.archived ? PASS.day : null;
+  syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+  syncLoopRegion(pending);
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
@@ -13215,9 +13231,9 @@ const dayAsks = new Set();   // when each past days' file on its way was asked f
 function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
 const loopRegion = () => bajaView() ? 'baja' : 'main';
 let loopArea = 'main', loadingDay = null;
-function syncLoopRegion() {
+function syncLoopRegion(pending) {
   if (!CFG.twentyDays || loopArea === loopRegion()) return;
-  const crossedDay = loadingDay?.selection === dayPick ? loadingDay.day : dayOn()?.day;
+  const crossedDay = pending || (loadingDay?.selection === dayPick ? loadingDay.day : dayOn()?.day);
   stopDayLoop();
   dayPick++;
   changeEdit = null;
@@ -16231,7 +16247,7 @@ if (CFG.bearingChoice) {
     save(); example();
     if (navTo) navHud();
     if (measuring) routeLinesDraw();
-    drawSaved(); rdFrom(); renderSpots();
+    drawSaved(); rdFrom(); renderSpots(); homeHook('draw');
   };
 }
 function setOpen() {
