@@ -45,6 +45,7 @@ permissions:
 concurrency:
   group: pages
   cancel-in-progress: false
+  queue: max   # every waiting run keeps its place, up to 100 (GitHub, since May 2026). Without this line GitHub keeps one waiting run and a newer one throws it out: on Dec 29, 2026 the ten-minute timer's run took the place of a release's waiting publish (52694770528), found the data fresh and did nothing
 jobs:
   fresh:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
