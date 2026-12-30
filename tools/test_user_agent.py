@@ -73,10 +73,28 @@ lit = [(f, m.group(0)) for f in scripts if f not in NOT_PROVIDERS and f != 'poli
        for m in re.finditer(r'''["']User-Agent["']\s*:\s*["'][^"']+["']|-A["']?\s*,\s*["'][^"']+["']|^UA\s*=\s*["']''',
                             open(os.path.join(PIPE, f), encoding='utf-8').read(), re.M)]
 check('1b. no pipeline script hard-codes an agent of its own: each uses polite.UA', not lit, lit)
+# Copernicus Marine's toolkit and three local fixture lines. Match the entire
+# line in its own file before shortening any diagnostic for display.
+SEA_LOCAL = {
+    ('sea_height.py', 'return copernicusmarine.open_dataset(**request)'),
+    ('test_sea_height.py', 'import xarray as xr'),
+    ('test_sea_height.py', r'"def open_dataset(**kw):\n"'),
+    ('test_sea_height.py', "call = Mock(return_value=xr.open_dataset(path, engine='scipy'))"),
+}
+
+
+def remote_read(f, line):
+    l = line.strip()
+    return (f, l) not in SEA_LOCAL and not l.startswith('#') and bool(re.search(r'\b(netCDF4|xarray|pydap)\b|open_dataset\(|\bDataset\(\s*["\']?https?', l))
+
+
 remote_nc = [(f, l.strip()[:120]) for f in scripts if f != 'copernicus.py' for l in open(os.path.join(PIPE, f), encoding='utf-8')
-             if re.search(r'\b(netCDF4|xarray|pydap)\b|open_dataset\(|\bDataset\(\s*["\']?https?', l) and not l.lstrip().startswith('#')]
+             if remote_read(f, l)]
 check('1c. OPeNDAP: no script opens a remote file with netCDF4, xarray or pydap (no way to send our agent); WCOFS is read as '
-      'OPeNDAP ASCII through urllib (copernicus.py: Copernicus Marine\'s own toolkit, not a NOAA host)', not remote_nc, remote_nc)
+      'OPeNDAP ASCII through urllib (Copernicus Marine uses its own toolkit)', not remote_nc, remote_nc)
+probe = 'xr.open_dataset("https://example.invalid/remote.nc")'
+check('1c. both sea height files still reject another remote read, even after an allowed expression',
+      all(remote_read(f, probe) and remote_read(f, line + '; ' + probe) for f, line in SEA_LOCAL))
 curl_wf = [l.strip()[:140] for l in wf.splitlines() if re.search(r'\bcurl\b', l) and re.search(r'https?://[^\s"]*(noaa\.gov|weather\.gov|nasa\.gov)', l) and ' -A ' not in l]
 check('1d. no workflow curl call to a NOAA, NWS or NASA host without -A', not curl_wf, curl_wf)
 mc = open(os.path.join(PIPE, 'model_currents.py'), encoding='utf-8').read()

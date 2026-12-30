@@ -349,11 +349,32 @@ def day_row(browser, width, height, night):
         assert "Dec 21" in page.locator("#wbShelf").inner_text()
     assert row.evaluate("""r => r.scrollWidth > r.clientWidth && r.lastElementChild.getBoundingClientRect().right <= r.getBoundingClientRect().right + 1""")
     if night:
-        page.add_style_tag(content='#wbShelf :is(button,small,h6,p){font-size: 22px; line-height: 1.15}')
+        page.add_style_tag(content='#wbShelf :is(button,small,h6,p){font-size: 22px}')
     assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
         s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 20""")
     page.locator('#wbShelf [data-day="2026-12-23"]').click()
     page.locator("#wbShelf").get_by_text("74% clear", exact=False).wait_for(timeout=6000)
+    if night:
+        # At twice the app text size, a weekday must stay above its date.
+        # Test the actual ink boxes, including pass times over their coverage.
+        doubled = page.add_style_tag(content="""
+            #wbShelf .dayRow button, #wbShelf .dayChoices button {font-size:29px!important}
+            #wbShelf .dayRow small, #wbShelf .dayChoices small, #wbShelf h6 {font-size:24px!important}
+        """)
+        for orientation in [(height, width), (width, height)]:
+            page.set_viewport_size(dict(zip(('width','height'),orientation)))
+            assert page.locator('#wbShelf :is(.dayRow,.dayChoices) button').evaluate_all("""buttons => {
+              const box = node => {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                return range.getBoundingClientRect();
+              };
+              return buttons.length >= 20 && buttons.every(b => {
+                const sub = b.querySelector('small');
+                return !sub || box(b.firstChild).bottom <= box(sub).top + 1;
+              });
+            }"""), f"Overlapping day or pass labels at {orientation}"
+        doubled.evaluate("tag => tag.remove()")
     found = page.evaluate("historyTrial.sample()")
     assert found["temperature"] == 57.3 and found["day"] == "2026-12-23", found
     assert len(requests) == 2 and requests[-1].startswith("2026-12-23")

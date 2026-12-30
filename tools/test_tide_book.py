@@ -224,7 +224,7 @@ async def signed_out(b):   # another site's gate says no to the ocean data: tide
     check("tides_without_a_subscription", same(got, pacific("TWC0419", dt.date(2026, 12, 25))) and not ctx.asked and "Sign in" in says, [got[:2], says, ctx.asked[:3]]); await ctx.close()
 
 async def main():
-    sw = open(os.path.join(ROOT, "web/sw.js"), encoding="utf-8").read(); check("kept_by_the_offline_code_with_the_days_data", re.search(r"\\/data\\/\([a-z|]*\btides\b[a-z|]*\)\\\.json", sw) is not None)
+    sw = open(os.path.join(ROOT, "web/sw.js"), encoding="utf-8").read(); check("kept_by_the_offline_code_with_the_days_data", re.search(r"\\/data\\/\([a-z|-]*\btides\b[a-z|-]*\)\\\.json", sw) is not None)
     check("not_among_the_files_an_update_waits_for", "data/tides.json" not in re.search(r"const FILES = \[(.*?)\];", sw, re.S)[1])
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--no-sandbox"])

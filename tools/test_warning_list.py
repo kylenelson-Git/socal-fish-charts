@@ -38,12 +38,22 @@ async def main():
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.set_fixed_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(box["reply"])))
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
+            # Home draws just after the first reply is stored. Even a clear list draws the
+            # hidden chip. The old phone fixture has no 'seen' until the new reply arrives.
+            await pg.add_init_script("""new MutationObserver((changes, observer) => {
+                if (!changes.some(m => m.target.id === 'warnChip')) return;
+                if (!Number.isFinite(JSON.parse(localStorage.getItem('sfc.alerts') || '{}').seen)) return;
+                observer.disconnect(); document.documentElement.dataset.warningsDrawn = '1';
+            }).observe(document, {subtree: true, attributeFilter: ['hidden', 'aria-label']});""")
+            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_selector("html[data-warnings-drawn]", state="attached", timeout=20000)
+            await pg.wait_for_timeout(700)   # and the rest of the opening
             async def again(new):   # the refresh button, once the answer is in
                 box["reply"] = new
                 async with pg.expect_response("https://api.weather.gov/alerts/active*", timeout=20000): await pg.evaluate("document.querySelector('[data-refresh]').click()")
                 # An alert can arrive before the rest of Refresh. A tap while it spins joins the old request.
                 await pg.wait_for_selector("[data-refresh].spin", state="detached", timeout=20000)
+                await pg.wait_for_timeout(700)   # Home draws a moment after the answer (drawSoon in home.js)
                 return await pg.evaluate(TOLD)
             return ctx, errs, again, await pg.evaluate(TOLD)
         near = warning("n", SCA, IN, 4, "Update"); far = [warning("f1", SCA, "PZZ655", 5, "Update"), warning("f2", SCA, "PZZ650", 5, "Update")]; gale = warning("g", GALE, OFF, 0.5)

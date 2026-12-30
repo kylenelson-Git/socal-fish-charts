@@ -1,4 +1,4 @@
-"""Check temperature history indexes offline with Python and Node 18+."""
+"""Check mutable map data and dated history offline with Python and Node 18+."""
 import argparse
 import json
 import os
@@ -58,16 +58,19 @@ function index(region, day) {
 const json = value => Response.json(value);
 const down = () => { throw new TypeError('synthetic offline'); };
 const busy = () => new Response('synthetic unavailable', {status:503});
+const error500 = () => new Response('synthetic error', {status:500});
+const login = () => new Response('<html>Sign in</html>', {headers:{'Content-Type':'text/html'}});
 const cut = () => new Response('{"v":1,"days":[', {headers:{'Content-Type':'application/json'}});
 
 // A fresh VM for each request shares only CacheStorage. No host fetch, module
 // loader, process, clients or network API is exposed to the worker.
-async function request(url, reply) {
+async function request(url, reply, timers = []) {
   let handler, answer;
   const waits = [], start = calls.length;
   const scope = {
     location, caches, URL, Request, Response, Headers, TextDecoder, Uint8Array,
-    setTimeout, clearTimeout, AbortController,
+    setTimeout(fn, ms) { timers.push(ms); return setTimeout(fn, ms); },
+    clearTimeout, AbortController,
     addEventListener(type, fn) {
       if (type === 'fetch') {
         assert.equal(handler, undefined);
@@ -93,7 +96,7 @@ async function request(url, reply) {
     },
     waitUntil(value) { waits.push(Promise.resolve(value)); },
   });
-  assert.ok(answer, 'worker did not handle the index');
+  assert.ok(answer, 'worker did not handle the file');
   const response = await answer;
   // Record the response chosen for this request, even if a background write
   // has completed by the time the cache is inspected.
@@ -142,6 +145,50 @@ async function check(region) {
     try { await check(region); }
     catch (error) { console.error('FAIL', region, error); process.exitCode = 1; }
   }
+  // Prior workers could leave an older answer in the installed shell.
+  // A background update is too late for the first connected opening.
+  const paths = [root + 'color/index.json', 'data/sea-height.json', 'data/daypass-baja.json',
+    'data/fine/main.json', ...['0-0','0-1','1-0','1-1'].map(id => 'data/fine/baja-' + id + '.json')];
+  const shell = await caches.open(SOURCE.match(/sfc-shell-v\d+/)[0]);
+  await shell.put(new URL('sfc-set.json', location), json({n:1, at:1, ok:1}));
+  const data = await caches.open('sfc-data');
+  for (const path of paths) {
+    try {
+      const url = new URL(path, location).href;
+      await shell.put(url, json({day:10}));
+      const timers = [];
+      const fresh = await request(url, () => json({day:11}), timers);
+      assert.deepEqual(await fresh.json(), {day:11}, 'first online opening used yesterday');
+      assert.equal(fresh.headers.has('X-SFC-Saved'), false);
+      assert.equal(timers[0], 9000, 'wrong first wait');
+      for (const fail of [down, error500, cut, login, down]) {
+        const r = await request(url, fail);
+        assert.equal(r.status, 200, fail.name);
+        assert.equal(r.headers.get('X-SFC-Saved'), '1', fail.name);
+        assert.deepEqual(await r.json(), {day:11}, fail.name);
+        assert.deepEqual(await (await data.match(url)).json(), {day:11}, fail.name);
+      }
+      console.log('PASS', path, 'online, saved after offline, 500, cut, login, offline');
+    } catch (error) { console.error('FAIL', path, error); process.exitCode = 1; }
+  }
+  // A dated file still answers immediately from the cache.
+  for (const region of ['main', 'baja', 'color']) {
+    const url = new URL(root + region + '/' + index(region, 10).days[0].file, location).href;
+    await shell.put(url, json({from:'cache'}));
+    const dated = await request(url, () => json({from:'network'}));
+    assert.deepEqual(await dated.json(), {from:'cache'}, 'changed dated file routing: ' + region);
+    console.log('PASS', region, 'dated file stays cache-first');
+  }
+  // Without a shell the current file must still survive loss of signal.
+  stores.clear();
+  for (const path of paths) {
+    const url = new URL(path, location).href;
+    await request(url, () => json({day:12}));
+    const offline = await request(url, down);
+    assert.equal(offline.headers.get('X-SFC-Saved'), '1', path);
+    assert.deepEqual(await offline.json(), {day:12}, path);
+  }
+  console.log('PASS', paths.length, 'files without an installed shell');
   console.log('Synthetic fetch calls:', calls.length);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
