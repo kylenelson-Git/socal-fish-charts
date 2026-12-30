@@ -11346,7 +11346,7 @@ function formUI() {
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
   $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
   $('#lfSave').textContent = form.entry ? 'Save changes' : form.obs ? 'Save conditions' : 'Save catch';
-  $('#lfAskOld').textContent = form.ask === 'date' ? 'Save it anyway' : form.ask === 'gone' ? 'Leave it deleted' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'date' ? 'Change the date' : form.ask === 'gone' ? 'Save it again' : 'Log it as a new catch';
+  $('#lfAskOld').textContent = form.ask === 'kept' ? 'Save as Released' : form.ask === 'date' ? 'Save it anyway' : form.ask === 'gone' ? 'Leave it deleted' : 'Change the old one'; $('#lfAskNew').textContent = form.ask === 'kept' ? 'Keep editing' : form.ask === 'date' ? 'Change the date' : form.ask === 'gone' ? 'Save it again' : 'Log it as a new catch';
   $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask || !!form.fast; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   const one = !form.obs && form.count === 1;
@@ -11447,8 +11447,16 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
   $('#lfTitle').focus({ preventScroll: true });
 }
 $('#lfNew').onclick = newInstead;
-$('#lfAskNew').onclick = () => { if (form && form.ask === 'gone') { form.ask = false; form.again = true; hush(form); formUI(); saveForm(false); return; } if (!form || form.ask !== 'date') { newInstead(); return; } form.ask = false; hush(form); formUI(); $('#lfTime').scrollIntoView({ block: 'center' }); $('#lfTime').focus({ preventScroll: true }); };
-$('#lfAskOld').onclick = () => { if (!form || !form.ask) return; if (form.ask === 'gone') { $('#lfClose').onclick(); loadCatches(); return; } if (form.ask === 'date') { form.ask = false; form.sureT = form.askT; hush(form); formUI(); saveForm(false); return; } form.ask = false; form.sure = fishOf(form); hush(form); formUI(); saveForm(false); };
+$('#lfAskNew').onclick = () => {
+  if (form?.ask === 'kept') { form.ask = false; hush(form); formUI(); return; }
+  if (form && form.ask === 'gone') { form.ask = false; form.again = true; hush(form); formUI(); saveForm(false); return; } if (!form || form.ask !== 'date') { newInstead(); return; } form.ask = false; hush(form); formUI(); $('#lfTime').scrollIntoView({ block: 'center' }); $('#lfTime').focus({ preventScroll: true }); };
+$('#lfAskOld').onclick = () => {
+  if (!form || !form.ask) return;
+  if (form.ask === 'kept') {
+    const reviewed = form.keptConflict;
+    form.ask = false; hush(form); formUI(); saveForm(false, reviewed); return;
+  }
+  if (form.ask === 'gone') { $('#lfClose').onclick(); loadCatches(); return; } if (form.ask === 'date') { form.ask = false; form.sureT = form.askT; hush(form); formUI(); saveForm(false); return; } form.ask = false; form.sure = fishOf(form); hush(form); formUI(); saveForm(false); };
 $('#lfPhoto').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0]; if (!file || !form) return;
   if (file.size > 40e6) { toast('That photo is too big.'); return; }
@@ -11504,11 +11512,18 @@ function entryOf(f, when) {   // the catch as the form shows it
   if (f.obs) e.obs = true; if (seen) e.seen = seen; return e;
 }
 // An edit puts only what was changed in its form on the entry as it's stored now, in one step: another open copy may have changed the rest meanwhile. Gives what was saved, or null when that catch is gone
-async function saveOver(f, e) {
+async function saveOver(f, e, reviewed) {
+  f.keptConflict = null;
   const b = f.base, differ = (x, y) => JSON.stringify(x || null) !== JSON.stringify(y || null), set = Object.keys({ ...b, ...e }).filter(k => k !== 'cond' && differ(e[k], b[k])), any = l => l.some(k => set.includes(k));
   const WHERE = ['lat', 'lon', 'src'], FISH = ['species', 'count', 'kept', 'size', 'obs']; let out = null, old = null;
   await DB.mend(e.id, x => {
+    // Choosing Coho can leave Released unchanged in this form while the stored catch became Kept.
+    // Check and write in the same transaction. A confirmation applies only to the row just reviewed.
+    const conflict = !x.obs && !e.obs && any(['species']) && e.species === 'Coho salmon' &&
+      b.kept === 'released' && e.kept === 'released' && x.kept === 'kept';
+    if (conflict && differ(reviewed, x)) { f.keptConflict = x; return; }
     const y = out = { ...x }, put = new Set(set); old = x.photo;
+    if (conflict) put.add('kept');
     if (any(['lat', 'lon'])) for (const k of WHERE) put.add(k);
     if (any(FISH) && !x.obs !== !e.obs) for (const k of FISH) put.add(k);   // (a fish in one and a conditions report in the other: never half of each)
     for (const k of put) if (e[k] === undefined) delete y[k]; else y[k] = e[k];
@@ -11533,7 +11548,7 @@ async function saveOver(f, e) {
   if (out) for (const p of new Set([f.photo, old])) if (p && p !== out.photo) dropPhoto(p);   // (the old photo goes only once the catch is saved with the new one)
   return out;
 }
-async function saveForm(quick) {
+async function saveForm(quick, reviewed) {
   const f = form; if (!f || f.saving) return;   // (saving: a second tap)
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   if (!Number.isFinite(formWhen(f))) { toast($('#lfTime').value ? 'That time doesn’t exist on this Pacific date. Choose another time.' : 'Enter the date and time first.'); $('#lfTime').focus(); return; }
@@ -11553,7 +11568,19 @@ async function saveForm(quick) {
     const soonYet = !wetHere && hasPos(e) && Math.abs(Date.now() - when) < 6 * 36e5; if (soonYet) e.cond = { ...e.cond, pend: true }; const cond = e.cond;   // (saved before the app's data is in: its water is read when it comes, by pendFinish)
     f.writing = true;   // from here it's being saved: nothing starts it a second time
     if (pic) { const pid = 'p' + newId(); await DB.putPhoto(pid, pic); e.photo = pid; }
-    if (old) { const pid = e.photo; e = await saveOver(f, e); if (!e) { if (pic) DB.delPhoto(pid).catch(() => {}); if (form === f) askGone(f); return; } } else await DB.put(e);
+    if (old) {
+      const pid = e.photo;
+      e = await saveOver(f, e, reviewed);
+      if (!e) {
+        if (pic) DB.delPhoto(pid).catch(() => {});
+        if (form === f && f.keptConflict) {
+          f.writing = false; stopSave(); f.ask = 'kept'; hush(f);
+          $('#lfAskT').textContent = 'This catch was saved as Kept in another window. You chose Released here.';
+          formUI(); $('#lfAskNew').focus({ preventScroll: true });
+        } else if (form === f) askGone(f);
+        return;
+      }
+    } else await DB.put(e);
     if (pic) said('photo', e.photo, 'add'); said('catch', e.id, old ? 'change' : 'add');
     const id = e.id, was = lates.get(id), seen = e.seen; if (soonYet) wetIn.then(() => { if (wetHere) pendFinish(); }); else if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
