@@ -22,7 +22,7 @@ CHART_DAY = "2026-12-24"
 SATELLITE_DAY = "2026-12-26"
 GRID = {"lat0": 31.75, "lon0": -122.85, "res": 0.1, "nx": 52, "ny": 29}
 SHELL = set("""
-    index.html manifest.webmanifest app.css app.js boot.js depth.js depthwork.js
+    index.html manifest.webmanifest app.css app.js boot.js depth.js depthwork.js drift.js
     fish.css fish.js friends.css friends.js home.css home.js logpage.css logpage.js
     native.js pages.js relief.js woodcut.css vendor/leaflet.js vendor/leaflet.css
     icons/bottom-styles.webp icons/tab-32.png icons/icon-192.png icons/apple-touch-icon.png
