@@ -1,0 +1,273 @@
+"""Write opt-in temperature history files from the build's already published inputs.
+
+After the publish gate, --data contains the matched app.json/history.json and
+baja.json. --carry is a separate directory restored by the build's feed cache.
+There are no network calls. With no --enable, the command writes nothing.
+"""
+import argparse
+import base64
+import binascii
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import NamedTemporaryFile
+from zoneinfo import ZoneInfo
+
+
+VERSION = 1
+KEEP_DAYS = 20
+PACIFIC = ZoneInfo("America/Los_Angeles")
+GRID_FIELDS = ("lat0", "lon0", "res", "nx", "ny")
+ENCODINGS = {"main": ("t8", "t16"), "baja": ("t15",)}
+SHARD = re.compile(r"\d{4}-\d{2}-\d{2}\.[0-9a-f]{16}\.json")
+
+
+def pacific_day(now):
+    return now.astimezone(PACIFIC).date()
+
+
+def calendar_day(value):
+    if isinstance(value, str):
+        try:
+            day = date.fromisoformat(value)
+        except ValueError:
+            return None
+        if day.isoformat() == value:
+            return day
+    return None
+
+
+def timestamp(value):
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value)
+            if stamp.tzinfo is not None:
+                return stamp.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def number_in(value, low, high):
+    return type(value) in (int, float) and low <= value <= high
+
+
+def valid_grid(grid):
+    if not isinstance(grid, dict) or not all(type(grid.get(k)) is int and grid[k] > 0 for k in ("nx", "ny")):
+        return False
+    nx, ny = grid["nx"], grid["ny"]
+    lat, lon, res = (grid.get(k) for k in ("lat0", "lon0", "res"))
+    return (nx * ny <= 1_000_000 and number_in(lat, -90, 90) and number_in(lon, -180, 180)
+            and number_in(res, 0.00001, 1) and lat + (ny - 1) * res <= 90 and lon + (nx - 1) * res <= 180)
+
+
+def valid_breaks(lines):
+    return isinstance(lines, list) and all(
+        isinstance(line, list) and len(line) >= 2 and all(
+            isinstance(point, list) and len(point) == 2
+            and number_in(point[0], -180, 180) and number_in(point[1], -90, 90)
+            for point in line)
+        for line in lines)
+
+
+def valid_frame(frame, region):
+    if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
+        return False
+    grid, temp, clear = (frame.get(k) for k in ("grid", "temp", "clear"))
+    if not isinstance(temp, str) or "clear" not in frame or (clear is not None and not number_in(clear, 0, 100)):
+        return False
+    tag, _, encoded = temp.partition(":")
+    count = grid["nx"] * grid["ny"]
+    if tag not in ENCODINGS[region] or len(encoded) != 4 * ((count + 2) // 3):
+        return False
+    try:
+        cells = base64.b64decode(encoded, validate=True)
+    except binascii.Error:
+        return False
+    if len(cells) != count or cells.count(255) == count or not valid_breaks(frame.get("brk")):
+        return False
+    if region == "main":
+        return bool(frame.get("note")) and isinstance(frame["note"], str)
+    limits = frame.get("range")
+    return (bool(frame.get("source")) and isinstance(frame["source"], str)
+            and isinstance(limits, list) and len(limits) == 2
+            and all(number_in(x, -2, 110) for x in limits) and limits[0] <= limits[1])
+
+
+def read_object(raw):
+    try:
+        obj = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+def read_bytes(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return b""
+
+
+def json_bytes(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
+
+
+def write_atomic(path, raw):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        pending = Path(temp.name)
+        try:
+            temp.write(raw)
+            temp.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
+class MapFile:
+    raw: bytes
+    source_built: datetime
+
+    def name(self, day):
+        digest = hashlib.sha256(self.raw).hexdigest()[:16]
+        return f"{day}.{digest}.json"
+
+    def row(self, day):
+        return {"day": str(day), "file": self.name(day), "bytes": len(self.raw),
+                "sourceBuilt": self.source_built.isoformat()}
+
+
+def read_main(data):
+    app = read_object(read_bytes(data / "app.json"))
+    history = read_object(read_bytes(data / "history.json"))
+    days = history.get("days")
+    if (app.get("v") != 1 or history.get("v") != 1 or app.get("built") != history.get("built")
+            or not isinstance(days, list)):
+        return
+    grid = app.get("grid")
+    if not valid_grid(grid):
+        return
+    grid = {key: grid[key] for key in GRID_FIELDS}
+    for day in days:
+        if isinstance(day, dict):
+            yield history.get("built"), {
+                "day": day.get("day"), "grid": grid, "temp": day.get("t16") or day.get("t"),
+                "clear": day.get("clear"), "brk": day.get("brk"), "note": history.get("note"),
+            }
+
+
+def read_baja(data):
+    baja = read_object(read_bytes(data / "baja.json"))
+    temp = baja.get("t")
+    if baja.get("v") == 1 and isinstance(temp, dict):
+        yield baja.get("built"), {
+            "day": temp.get("day"), "grid": {key: temp.get(key) for key in GRID_FIELDS},
+            "temp": temp.get("temp"), "brk": temp.get("brk"), "clear": None,
+            "source": temp.get("src"), "range": temp.get("range"),
+        }
+
+
+READERS = {"main": read_main, "baja": read_baja}
+
+
+def carry_maps(folder, region, window):
+    index = read_object(read_bytes(folder / "index.json"))
+    kept, known = {}, set()
+    if index.get("v") != VERSION or index.get("region") != region:
+        return kept, known
+    if isinstance(index.get("missing"), list):
+        known.update(calendar_day(day) for day in index["missing"])
+        known.intersection_update(window)
+    if not isinstance(index.get("days"), list):
+        return kept, known
+    for row in index["days"]:
+        if not isinstance(row, dict):
+            continue
+        day = calendar_day(row.get("day"))
+        if day not in window:
+            continue
+        known.add(day)
+        name, built = row.get("file"), timestamp(row.get("sourceBuilt"))
+        if not isinstance(name, str) or not SHARD.fullmatch(name) or built is None:
+            continue
+        raw = read_bytes(folder / name)
+        candidate = MapFile(raw, built)
+        if candidate.row(day) != row:
+            continue
+        frame = read_object(raw)
+        if calendar_day(frame.get("day")) == day and valid_frame(frame, region):
+            kept[day] = candidate
+    return kept, known
+
+
+def export(folder, shards, index):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, raw in shards.items():
+        path = folder / name
+        if read_bytes(path) != raw:
+            write_atomic(path, raw)
+    # An interrupted write leaves the old index and its files in place.
+    write_atomic(folder / "index.json", index)
+    for path in folder.iterdir():
+        if SHARD.fullmatch(path.name) and path.name not in shards and path.is_file():
+            path.unlink(missing_ok=True)
+
+
+def write_region(data, carry, today, region):
+    # Include the current day if a chart exists. A region one day behind can
+    # still fill all 20 slots. No chart can be more than 20 calendar days old.
+    window = {today - timedelta(days=age) for age in range(KEEP_DAYS + 1)}
+    held, known = carry_maps(carry, region, window)
+    for raw_stamp, frame in READERS[region](data):
+        day, built = calendar_day(frame.get("day")), timestamp(raw_stamp)
+        if day not in window or built is None:
+            continue
+        known.add(day)
+        frame.update(v=VERSION, region=region)
+        if valid_frame(frame, region) and (day not in held or built > held[day].source_built):
+            held[day] = MapFile(json_bytes(frame), built)
+
+    days = sorted(held)[-KEEP_DAYS:]
+    missing = []
+    if known:
+        first = days[0] if len(days) == KEEP_DAYS else min(known)
+        last = max(known)
+        missing = [str(day) for day in sorted(window) if first <= day <= last and day not in held]
+    index = {"v": VERSION, "region": region, "days": [held[day].row(day) for day in days], "missing": missing}
+    shards = {held[day].name(day): held[day].raw for day in days}
+    for folder in (carry, data / "temp-loop" / region):
+        export(folder, shards, json_bytes(index))
+
+
+def write(data, carry, today, regions=tuple(READERS)):
+    failed = []
+    for region in regions:
+        try:
+            write_region(data, carry / region, today, region)
+        except OSError as error:
+            print(f"Temperature history ({region}): {error}", file=sys.stderr)
+            failed.append(region)
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--carry", type=Path, required=True)
+    parser.add_argument("--region", action="append", choices=READERS)
+    parser.add_argument("--enable", action="store_true")
+    args = parser.parse_args()
+    if not args.enable:
+        return 0
+    return int(bool(write(args.data, args.carry, pacific_day(datetime.now(timezone.utc)),
+                          args.region or READERS)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

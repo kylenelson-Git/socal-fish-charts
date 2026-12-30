@@ -1,0 +1,179 @@
+"""Local, invented-data tests for the opt-in temperature history writer."""
+import base64
+from datetime import date, datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import temp_loop
+
+
+GRID = {"lat0": 0, "lon0": 0, "res": 0.1, "nx": 2, "ny": 2}
+GRID_BAJA = {**GRID, "lat0": -1}
+BUILD = "2026-12-21T00:00Z"
+TODAY = date(2026, 12, 21)
+NOTE = "Satellite where the water was clear that day, the daily blend under clouds"
+BREAKS = [[[0, 0], [0.1, 0.1]]]
+
+
+def packed(tag="t8", cells=b"\x21\x22\xff\x23"):
+    return tag + ":" + base64.b64encode(cells).decode()
+
+
+def frame(day_of_month, **changes):
+    return {"day": f"2026-12-{day_of_month:02}", "t": packed(), "clear": 71, "brk": BREAKS, **changes}
+
+
+class TemperatureLoopTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.data, self.carry = root / "data", root / "carry"
+        self.data.mkdir()
+        self.out = self.data / "temp-loop"
+
+    def save(self, name, value):
+        (self.data / name).write_text(json.dumps(value))
+
+    def main_maps(self, days, built=BUILD, history_built=None):
+        self.save("app.json", {"v": 1, "grid": GRID, "built": built})
+        self.save("history.json", {"v": 1, "built": history_built or built, "note": NOTE, "days": days})
+
+    def baja_map(self, day):
+        self.save("baja.json", {"v": 1, "built": BUILD, "t": {
+            **GRID_BAJA, "day": f"2026-12-{day:02}", "temp": packed("t15"),
+            "brk": [], "src": "Invented satellite blend", "range": [65, 78],
+        }})
+
+    def run_writer(self, today=TODAY, regions=("main", "baja")):
+        temp_loop.write(self.data, self.carry, today, regions=regions)
+
+    def index(self, region="main"):
+        return json.loads((self.out / region / "index.json").read_bytes())
+
+    def day_file(self, row, region="main", root=None):
+        return (root or self.out) / region / row["file"]
+
+    def dates(self, region="main"):
+        return [row["day"] for row in self.index(region)["days"]]
+
+    def test_disabled_cli_never_creates_files(self):
+        self.main_maps([frame(20)])
+        subprocess.run([sys.executable, temp_loop.__file__, "--data", str(self.data),
+                        "--carry", str(self.carry)], check=True)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.carry.exists())
+
+    def test_enabled_cli_with_only_cache_and_clean_data_directory(self):
+        today = temp_loop.pacific_day(datetime.now(timezone.utc))
+        self.main_maps([frame(20, day=(today - timedelta(days=1)).isoformat())])
+        self.run_writer(today)
+        fresh = self.data.parent / "fresh"
+        subprocess.run([sys.executable, temp_loop.__file__, "--data", str(fresh),
+                        "--carry", str(self.carry), "--enable"], check=True)
+        new = fresh / "temp-loop" / "main"
+        original = self.out / "main"
+        self.assertEqual({p.name: p.read_bytes() for p in original.iterdir()},
+                         {p.name: p.read_bytes() for p in new.iterdir()})
+
+    def test_zero_one_seven_and_twenty_days_with_retention(self):
+        self.run_writer(regions=("main",))
+        self.assertEqual(self.dates(), [])
+        for lo, hi, count in [(1, 2, 1), (2, 8, 7), (8, 21, 20), (21, 22, 20)]:
+            self.main_maps([frame(i) for i in range(lo, hi)])
+            self.run_writer(regions=("main",))
+            self.assertEqual(len(self.dates()), count)
+        self.assertEqual(self.dates()[0], "2026-12-02")
+        self.assertEqual(self.dates()[-1], "2026-12-21")
+        self.assertEqual(len(list((self.carry / "main").glob("2026-*.json"))), 20)
+        self.assertEqual(len(list((self.out / "main").glob("2026-*.json"))), 20)
+        self.run_writer(date(2027, 1, 11), regions=("main",))
+        self.assertEqual(self.dates(), [])
+
+    def test_region_grid_and_own_daily_metadata(self):
+        self.main_maps([frame(18, t16=packed("t16")), frame(20, clear=None)])
+        self.baja_map(19)
+        inputs = {p.name: p.read_bytes() for p in self.data.glob("*.json")}
+        self.run_writer()
+        self.assertEqual(self.index()["missing"], ["2026-12-19"])
+        main = self.index()["days"][0]
+        raw = self.day_file(main).read_bytes()
+        self.assertEqual(main["bytes"], len(raw))
+        payload = json.loads(raw)
+        self.assertEqual(payload["grid"], GRID)
+        self.assertEqual(payload["temp"], packed("t16"))
+        self.assertEqual((payload["clear"], payload["brk"], payload["note"]), (71, BREAKS, NOTE))
+        self.assertIsNone(json.loads(self.day_file(self.index()["days"][1]).read_bytes())["clear"])
+        baja = self.index("baja")["days"][0]
+        payload = json.loads(self.day_file(baja, "baja").read_bytes())
+        self.assertEqual(payload["grid"], GRID_BAJA)
+        self.assertEqual(payload["day"], "2026-12-19")
+        self.assertEqual(payload["temp"], packed("t15"))
+        self.assertEqual(payload["range"], [65, 78])
+        self.assertEqual(payload["source"], "Invented satellite blend")
+        self.assertIsNone(payload["clear"])
+        self.assertEqual(inputs, {p.name: p.read_bytes() for p in self.data.glob("*.json")})
+
+    def test_corrupt_day_and_bad_source_do_not_stop_other_dates(self):
+        self.main_maps([frame(17), frame(18), frame(19)])
+        self.baja_map(20)
+        self.run_writer()
+        broken = self.index()["days"][1]
+        self.day_file(broken, root=self.carry).write_bytes(b"damaged")
+        self.main_maps([frame(20)], history_built="2026-12-20T00:00Z")
+        self.run_writer()
+        self.assertEqual(self.dates(), ["2026-12-17", "2026-12-19"])
+        self.assertEqual(self.index()["missing"], ["2026-12-18"])
+        self.assertEqual(self.dates("baja"), ["2026-12-20"])
+        self.assertFalse(self.day_file(broken).exists())
+
+    def test_new_valid_same_day_gets_new_file_older_and_bad_inputs_keep_it(self):
+        self.main_maps([frame(19), frame(20)])
+        self.run_writer()
+        first, old = self.index()["days"]
+        self.main_maps([frame(19), frame(20, clear=80)], built="2026-12-21T01:00Z")
+        self.run_writer()
+        still_first, revised = self.index()["days"]
+        self.assertEqual(first["file"], still_first["file"])
+        self.assertNotEqual(old["file"], revised["file"])
+        self.assertFalse(self.day_file(old).exists())
+        self.main_maps([frame(20, clear=99)], built=BUILD)
+        self.run_writer()
+        self.main_maps([frame(20, t="t16:???")], built="2026-12-21T02:00Z")
+        self.run_writer()
+        self.assertEqual(self.index()["days"][1], revised)
+
+    def test_pacific_midnight_and_future_readings(self):
+        self.assertEqual(temp_loop.pacific_day(datetime.fromisoformat("2026-12-21T07:59:59+00:00")),
+                         date(2026, 12, 20))
+        self.assertEqual(temp_loop.pacific_day(datetime.fromisoformat("2026-12-21T08:00:00+00:00")),
+                         TODAY)
+        self.main_maps([frame(20), frame(21), frame(22)])
+        self.run_writer(date(2026, 12, 20))
+        self.assertEqual(self.dates(), ["2026-12-20"])
+        self.run_writer()
+        self.assertEqual(self.dates(), ["2026-12-20", "2026-12-21"])
+
+    def test_bad_shape_no_water_invalid_clear_and_breaks_are_missing(self):
+        self.main_maps([frame(13), frame(14, t=packed(cells=b"\x01")),
+                        frame(15, t=packed(cells=b"\xff"*4)), frame(16, clear=101),
+                        frame(17, brk=[[[0, 0], ["wrong", 1]]]), frame(18)])
+        self.run_writer()
+        self.assertEqual(self.dates(), ["2026-12-13", "2026-12-18"])
+        self.assertEqual(self.index()["missing"], [f"2026-12-{i}" for i in range(14, 18)])
+
+    def test_baja_output_failure_leaves_main_available(self):
+        self.main_maps([frame(20)])
+        self.baja_map(19)
+        (self.carry / "baja").mkdir(parents=True)
+        (self.carry / "baja" / "index.json").mkdir()
+        self.assertEqual(temp_loop.write(self.data, self.carry, TODAY), ["baja"])
+        self.assertEqual(self.dates(), ["2026-12-20"])
+
+
+if __name__ == "__main__":
+    unittest.main()
