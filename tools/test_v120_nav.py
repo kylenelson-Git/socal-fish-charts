@@ -43,7 +43,7 @@ async def run():
         for _ in range(6):
             pos = move(pos, course, 8.4); await ctx.set_geolocation({"latitude": pos[0], "longitude": pos[1], "accuracy": 6}); await pg.wait_for_timeout(2050)
         tl = await pg.evaluate(TILES); steer = await pg.evaluate("document.querySelector('#navDash .nd-steer').innerText"); out["straight"] = {"tiles": tl, "steer": steer}
-        check("nine_tiles", len(tl) == 9 and all(k in tl for k in ("HEADING", "TO SPOT", "SPEED", "DISTANCE", "TIME TO GO", "ARRIVE", "CLOSING", "OFF LINE", "DEPTH")), list(tl))
+        check("nine_tiles", len(tl) == 9 and all(k in tl for k in ("HEADING", "TO SPOT", "SPEED", "DISTANCE", "TIME TO GO", "ARRIVE", "CLOSING", "OFF LINE", "CHART DEPTH")), list(tl))
         spd = float(re.match(r"[\d.]+", tl.get("SPEED", "0")).group()); clo = float((re.match(r"-?[\d.]+", tl.get("CLOSING", "x")) or [0])[0]) if re.match(r"-?[\d.]+", tl.get("CLOSING", "x")) else -1
         check("on_course_straight_at_it", "On course" in steer and 6.5 < spd < 9.5 and 6 < clo < 9.5, (steer, spd, clo))
         xte = float((re.match(r"[\d.]+", tl.get("OFF LINE", "9")) or ["9"])[0])
