@@ -1486,3 +1486,35 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* ... and five, with 3-D between them where it has room (b3dFit) */
 #readout.brief .row.snug:has(#goIt) { gap: 5px; flex-wrap: wrap; } #readout.brief .row.snug:has(#goIt) .btn { flex: 1 1 auto; padding: 0 5px; } #readout.brief .row.snug:has(#goIt) #goIt .ic { display: none; }   /* larger text */
 #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) { gap: 6px; } #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) .btn { flex: 1 1 auto; padding: 0 5px; } @media (max-width: 419px) { #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) #goIt .ic { display: none; } }
+
+#wbShelf.withDays { grid-template-columns: minmax(0, 1fr); max-height: 34vh; max-height: 34dvh; overflow-y: auto; }
+#wbShelf .dayHeading, #wbShelf .dayChoices, #wbShelf .dayRow { display: flex; align-items: center; gap: 6px; }
+#wbShelf .dayHeading { flex-wrap: wrap; justify-content: space-between; font-size: 12px; }
+#wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
+#wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
+#wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
+#wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
+#wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }
+#wbShelf .dayChoices { flex-wrap: wrap; }
+#wbShelf .dayChoices button { padding-inline: 10px; }
+#wbShelf.withDays h6 { grid-row: auto; }
+#wbShelf .dayChoices { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+#wbShelf .dayChoices p { flex: 1; min-width: 86px; }
+
+/* The optional temperature scale opens below the key, clear of the top warning. */
+#tempColors:not([hidden]), #tempWarning:not([hidden]) { display: grid; gap: 6px; padding: 8px; box-sizing: border-box; font-size: 14px; line-height: 1.25; color: var(--ink); background: var(--panel); }
+#tempColors { position: fixed; z-index: 970; border-radius: 10px; border: 1.5px solid var(--ink); overflow: auto; }
+#tempColors :is(.colorsHead,.colorsMode,.colorLimits,.colorStep), #tempWarning:not([hidden]) { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+#tempColors button, #tempWarning button { min-width: 44px; min-height: 44px; flex: none; padding: 0 4px; border: 1.5px solid var(--ink); border-radius: 8px; font: inherit; font-weight: 700; color: var(--ink); background: var(--panel); }
+#tempColors button[aria-pressed=true] { background: #d89a35; color: #0b1218; }
+#tempColors button:disabled { opacity: .55; }
+#tempColors .colorsMode button, #tempColors .colorLimits > div { flex: 1; }
+#tempColors .colorStep { gap: 2px; margin-top: 4px; font-size: 13px; }
+#tempColors output { font-weight: 700; font-variant-numeric: tabular-nums; }
+#tempWarning:not([hidden]) { position: relative; z-index: 2; pointer-events: auto; border-top: 1px solid var(--ink); font-size: 13px; border-radius: 0 0 9px 9px; }
+#views #legend:has(+ #tempWarning:not([hidden])).mini::after { height: 100%; }
+@media (max-width: 359px) {
+  #legend.customScale .keystrip u { display: none; }
+  #tempColors .colorStep { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #tempColors output { grid-column: 1/-1; grid-row: 1; text-align: center; }
+}
