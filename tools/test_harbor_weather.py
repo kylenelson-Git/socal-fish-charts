@@ -22,7 +22,7 @@ def stamp(t):
 def history(*offsets):
     return [dict(id=i+200, run_number=i+100, workflow_id=15, path='.github/workflows/daily.yml',
                  run_attempt=1, head_branch='main', event='workflow_dispatch', display_title=h.CANDIDATE,
-                 created_at=stamp(START+t), status='in_progress' if i == len(offsets)-1 else 'completed')
+                 created_at=stamp(START+t), status='in_progress' if i == len(offsets) else 'completed')
             for i, t in enumerate((-60, *offsets))][::-1]
 
 
