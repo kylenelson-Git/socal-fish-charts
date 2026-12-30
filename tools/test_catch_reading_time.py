@@ -10,8 +10,8 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8796/'
 AT = dt.datetime(2026, 12, 11, 23, tzinfo=dt.timezone.utc)
 SAMPLE = dict(id='demo', name='Sample Pier', lat=33.29, lon=-118.27,
               windKn=6, windDir=270, gustKn=9, windT='2026-12-11T13:00Z',
-              waveFt=3.2, waveS=10, waveT='2026-12-11T17:35Z',
-              waterF=64.5, waterT='2026-12-11T19:00Z')
+              waveFt=3.2, waveS=10, waveT='2026-12-11T17:35:00Z',
+              waterF=64.5, waterT='2026-12-11T19:00:00.000Z')
 
 
 def source(route):
@@ -107,6 +107,19 @@ def exercise(browser):
         wind = rows(p)['Wind']
         assert wind == '6 kn'+expected+' (Test)', (caught, read, wind)
         print('PASS offset example', i+1)
+    for i, (stamp, expected) in enumerate([
+        ('2026-12-11T17:35Z', ', 9:35 AM'),
+        ('2026-12-11T17:35:08Z', ', 9:35 AM'),
+        ('not a time', ''),
+        ('2026-02-30T12:00Z', ''),
+        ({'t': 1}, ''),
+    ]):
+        item = dict(e, id='history'+str(i), cond=dict(live=True, wind=dict(kn=6, at='Test', nm=3),
+                    filled=dict(wind=dict(t=stamp))))
+        p.evaluate('item => { sfcT.catches.push(item); sfcT.v036.edit(item.id); }', item)
+        wind = ' '.join(rows(p)['Wind'].split())
+        assert wind == '6 kn (Test) Filled in later · 3 nm away'+expected, (stamp, wind)
+        print('PASS historical timestamp', i+1)
     assert not errors, errors
     ctx.close()
 

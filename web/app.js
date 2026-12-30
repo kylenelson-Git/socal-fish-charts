@@ -5814,10 +5814,17 @@ const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16];
 // 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
 const OBS_OLD_MS = 12 * 36e5;   // a reading older than this isn't shown as the sea right now: Home, Plan and the Wind view (requirement W6)
 // a reading dated over 10 minutes ahead has a wrong clock behind it: nobody knows when it was read, so it isn't used
-const OBS_AHEAD_MS = 10 * 60e3, OBS_T = { windKn: 'windT', waveFt: 'waveT', waterF: 'waterT' }, obsAhead = t => !!t && Date.parse(t.replace('Z', ':00Z')) - Date.now() > OBS_AHEAD_MS;
+const OBS_AHEAD_MS = 10 * 60e3, OBS_T = { windKn: 'windT', waveFt: 'waveT', waterF: 'waterT' };
+// A station can send minutes, seconds or fractional seconds. Never append a second time field.
+function obsMillis(t) {
+  if (typeof t !== 'string' || !validReportDay(t.slice(0, 10)) ||
+      !/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(t.slice(10))) return NaN;
+  return Date.parse(t);
+}
+const obsAhead = t => obsMillis(t) - Date.now() > OBS_AHEAD_MS;
 const liveOk = o => Date.now() - o.t <= OBS_OLD_MS && o.t - Date.now() <= OBS_AHEAD_MS;
-const obsAgeH = t => t && !obsAhead(t) ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
-const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
+const obsAgeH = t => { const age = Date.now() - obsMillis(t); return age >= -OBS_AHEAD_MS ? age / 36e5 : Infinity; };
+const obsTime = t => { const at = obsMillis(t); if (!Number.isFinite(at)) return ''; const d = new Date(at), h = (Date.now() - d) / 36e5;
   return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
 // Record the accepted build once. A later adjustment to the phone clock
 // must not demote a known file below a cached copy from an earlier hour.
@@ -9097,7 +9104,7 @@ function drawWx() {
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
     if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT }); continue; }
     if (s.windKn == null && (s.waveFt == null || map.getZoom() < 10)) continue;   // wave-only buoys crowd the coast when zoomed out
-    const t = Date.parse(String((s.windKn != null ? s.windT : s.waveT) || '').replace('Z', ':00Z'));
+    const t = obsMillis(s.windKn != null ? s.windT : s.waveT);
     pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT, waveDir: s.waveDir });
   }
   // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
@@ -9111,7 +9118,7 @@ function drawWx() {
     m.on('click', e => { L.DomEvent.stopPropagation(e);
       const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
       const seas = p.waveFt != null && young(p.waveT)
-        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(Date.parse(p.waveT.replace('Z', ':00Z')))}` : '';
+        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(obsMillis(p.waveT))}` : '';
       toast(`${p.name}: ${wind}${seas}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
   }
@@ -10002,11 +10009,8 @@ function wasText(w, when) {
 }
 // Compare elapsed time with the catch itself, even after reopening it or crossing a clock change.
 function catchReadingTime(reading, when) {
-  const t = reading.observed;
-  if (typeof t !== 'string' || !Number.isFinite(when) || !validReportDay(t.slice(0, 10)) ||
-      !/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z$/.test(t.slice(10))) return '';
-  const at = Date.parse(t);
-  if (!Number.isFinite(at) || Math.abs(at - when) <= 2 * 36e5) return '';
+  const at = obsMillis(reading.observed);
+  if (!Number.isFinite(at) || !Number.isFinite(when) || Math.abs(at - when) <= 2 * 36e5) return '';
   const day = laDay(at), caught = laDay(when);
   const date = day === caught ? '' : ' on ' + fmtMonDay.format(at) + (day.slice(0, 4) === caught.slice(0, 4) ? '' : ', ' + day.slice(0, 4));
   return ' at ' + fmtClock.format(at).replace(':00', '') + date;
@@ -10127,9 +10131,10 @@ const hourText = (a, b) => { const f = t => { const p = fmtClock.formatToParts(n
 function filledText(c, k, when) {   // the small line under a filled-in reading: where it came from
   if (!k || !c || !c[k]) return ''; const m = c.filled && c.filled[k]; if (!m) return '';
   if (!pastFilled(c, k)) return 'Worked out from the time and place';
-  if (k === 'sst') return `Filled in later · NASA’s satellite map${/^\d{4}-\d\d-\d\d$/.test(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)}` : ''}`;
-  if (k === 'cur') return `Filled in later · shore radar${m.a && m.b ? `, ${hourText(m.a, m.b)}` : ''}`;
-  return `Filled in later · ${nmTxt(c[k].nm)}${m.t ? `, ${fmtClock.format(new Date(m.t))}` : ''}`;
+  if (k === 'sst') return `Filled in later · NASA’s satellite map${validReportDay(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)}` : ''}`;
+  if (k === 'cur') return `Filled in later · shore radar${Number.isFinite(obsMillis(m.a)) && Number.isFinite(obsMillis(m.b)) ? `, ${hourText(m.a, m.b)}` : ''}`;
+  const at = obsMillis(m.t);
+  return `Filled in later · ${nmTxt(c[k].nm)}${Number.isFinite(at) ? `, ${fmtClock.format(at)}` : ''}`;
 }
 function pastNote(when) {   // said on a catch logged too late to read live
   if (!pastOn()) return 'Logged later: water temperature, current, waves and wind are only saved for catches logged within 6 hours.';
