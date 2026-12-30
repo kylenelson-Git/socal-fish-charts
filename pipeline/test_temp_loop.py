@@ -388,6 +388,18 @@ class TemperatureLoopTest(unittest.TestCase):
         self.save('daypass-baja.json', dict(feed, **{'pass':None}))
         temp_loop.write(self.data, self.carry, TODAY, previous=[self.out/'carry.zip'], passes=True)
         self.assertEqual(self.index('baja')['passes'], [row])
+        # A rollback hides passes in all public output but retains the local archive.
+        with patch.object(temp_loop, 'KEEP_BAJA_PASSES', False):
+            for _ in range(2):
+                temp_loop.write(self.data, self.carry, TODAY, previous=[self.out/'carry.zip'], passes=True)
+                self.assertFalse({'passes','passDays','passRepair'} & self.index('baja').keys())
+                self.assertFalse(self.day_file(row, 'baja').exists())
+                with ZipFile(self.out/'carry.zip') as archive:
+                    self.assertNotIn('baja/'+row['file'], archive.namelist())
+                self.assertTrue(self.day_file(row, 'baja', self.carry).exists())
+        temp_loop.write(self.data, self.carry, TODAY, previous=[self.out/'carry.zip'], passes=True)
+        self.assertEqual(self.index('baja')['passes'], [row])
+        self.assertEqual(json.loads(self.day_file(row, 'baja').read_bytes()), obj)
         self.day_file(row, 'baja', self.carry).write_bytes(b'bad')
         temp_loop.write(self.data, self.carry, TODAY, passes=True)
         self.assertEqual(self.index('baja')['passRepair'], [row])

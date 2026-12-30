@@ -414,11 +414,20 @@ def write_region(data, carry, today, region, previous, passes=False):
     if repair:
         index["repair"] = repair
     shards = {held[day].name(day): held[day].raw for day in days}
-    if region == "main" or (region == "baja" and KEEP_BAJA_PASSES):
-        pass_files(data, carry, previous, today, index, shards, passes)
+    # A rollback must keep verified passes locally, even when the previous
+    # public zip has no passes. Never copy disabled passes to web or carry.zip.
+    sources = previous
+    if region == "baja" and previous is not None and None not in previous:
+        sources = [*previous, None]
+    if region == "baja" and not KEEP_BAJA_PASSES:
+        local_index, local_shards = index.copy(), shards.copy()
+        pass_files(data, carry, sources, today, local_index, local_shards, False)
+        export(carry, local_shards, json_bytes(local_index))
+    else:
+        pass_files(data, carry, sources, today, index, shards, passes)
+        export(carry, shards, json_bytes(index))
     index = json_bytes(index)
-    for folder in (carry, data / "temp-loop" / region):
-        export(folder, shards, index)
+    export(data / "temp-loop" / region, shards, index)
     return {**shards, "index.json": index}
 
 
