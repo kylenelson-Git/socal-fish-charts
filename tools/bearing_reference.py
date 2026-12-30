@@ -83,11 +83,15 @@ def check(browser, width, height, enabled):
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
-    def enable(route):
-        js = re.sub(r"bearingChoice:\s*(?:false|!1)", "bearingChoice:true", route.fetch().text(), count=1)
-        route.fulfill(body=js.rsplit('})();',1)[0]+HOOK,content_type='application/javascript')
-    if enabled:
-        page.route('**/app.js',enable)
+    def set_switch(route):
+        value = 'true' if enabled else 'false'
+        js, n = re.subn(r'\bbearingChoice:\s*(?:true|false|![01])\b', 'bearingChoice:' + value, route.fetch().text())
+        if n != 1:
+            errors.append(f'expected one bearingChoice switch, found {n}')
+        if enabled:
+            js = js.rsplit('})();', 1)[0] + HOOK
+        route.fulfill(body=js, content_type='application/javascript')
+    page.route('**/app.js', set_switch)
     page.goto(BASE,wait_until='domcontentloaded')
     page.wait_for_selector('body[data-ready="1"]',timeout=40000)
     page.evaluate("document.querySelector('#mapTile').click()")
