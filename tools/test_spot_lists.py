@@ -602,6 +602,117 @@ def warning(ctx, page, panel, errors):
     names(panel, *ALL)
 
 
+def change_default(page, panel, label, latitude=None):
+    field = edit(page, panel, REEF)
+    field.fill(label)
+    if latitude is not None:
+        page.get_by_role("textbox", name="Latitude", exact=True).fill(latitude)
+    button(page, "Save changes").tap()
+    expect(field).not_to_be_visible()
+
+
+def catalog_cycle(ctx, page, panel, errors):
+    # A catalog ID can return. An earlier conversion must not consume a new edit.
+    catalog = DATA["data/spots.json"]
+    _, bank = catalog["spots"]
+    for label in ("First private name", "Second private name"):
+        change_default(page, panel, label)
+        with patch.dict(catalog, {"spots": [bank]}):
+            page, panel = reopen(ctx, page, errors)
+            expect(panel.locator(ROWS).filter(has_text=label)).to_be_visible()
+        page, panel = reopen(ctx, page, errors)
+    names(panel, *ALL, "First private name", "Second private name")
+    pins = page.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))")
+    assert len({pin["id"] for pin in pins}) == 3
+
+
+def interrupted_conversion(ctx, page, panel, errors):
+    catalog = DATA["data/spots.json"]
+    _, bank = catalog["spots"]
+    change_default(page, panel, ALIAS)
+    ctx.add_init_script("""(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key === 'sfc.spotChanges' && localStorage.getItem('test.pause')) {
+          throw new DOMException('Full', 'QuotaExceededError');
+        }
+        return set.call(this, key, value);
+      };
+    })()""")
+    page.evaluate("localStorage.setItem('test.pause', '1')")
+    with patch.dict(catalog, {"spots": [bank]}):
+        page, panel = reopen(ctx, page, errors)
+        names(panel, ALIAS, OWN, BANK)
+        assert page.evaluate("JSON.parse(localStorage.getItem('sfc.spotChanges')).length") == 1
+        before = page.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))")
+        page.evaluate("localStorage.removeItem('test.pause')")
+        page, panel = reopen(ctx, page, errors)
+        names(panel, ALIAS, OWN, BANK)
+        page.wait_for_function("() => !JSON.parse(localStorage.getItem('sfc.spotChanges') || '[]').length")
+        assert page.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))") == before
+
+
+def catalog_move(ctx, page, panel, errors):
+    # The angler moved less than 2 nm. A later catalog correction moves the reference farther away.
+    change_default(page, panel, ALIAS, "33.16")
+    catalog = DATA["data/spots.json"]
+    first, bank = catalog["spots"]
+    with patch.dict(catalog, {"spots": [dict(first, lat=33.21), bank]}):
+        page, panel = reopen(ctx, page, errors)
+        panel.locator("[data-spot=cafe01]").tap()
+        card = page.locator("#readout")
+        button(card, "Keep mine").tap()
+        expect(button(card, "Keep mine")).not_to_be_visible()
+        page, panel = reopen(ctx, page, errors)
+        name = edit(page, panel, ALIAS)
+        latitude = page.get_by_role("textbox", name="Latitude", exact=True)
+        expect(latitude).to_have_value("33.16")
+        name.fill("My updated name")
+        button(page, "Save changes").tap()
+        expect(name).not_to_be_visible()
+        page, panel = reopen(ctx, page, errors)
+        names(panel, "My updated name", OWN, BANK)
+        panel.locator("[data-spot=cafe01]").tap()
+        expect(page.locator("#readout")).not_to_contain_text("We corrected this spot")
+        button(page.locator("#readout"), "Edit").tap()
+        latitude = page.get_by_role("textbox", name="Latitude", exact=True)
+        latitude.fill("33.14")
+        button(page, "Save changes").tap()
+        expect(button(page, "Save as my spot")).to_be_visible()
+
+
+def accepted_position(ctx, page, panel, errors):
+    # Restore into an empty test store after a correction, then correct the catalog again.
+    catalog = DATA["data/spots.json"]
+    first, bank = catalog["spots"]
+    change_default(page, panel, ALIAS, "33.16")
+    with patch.dict(catalog, {"spots": [dict(first, lat=33.21), bank]}):
+        page, panel = reopen(ctx, page, errors)
+        panel.locator("[data-spot=cafe01]").tap()
+        card = page.locator("#readout")
+        button(card, "Keep mine").tap()
+        expect(button(card, "Keep mine")).not_to_be_visible()
+        contents = page.evaluate("sfcT.links.backup()")
+        page.evaluate("localStorage.removeItem('sfc.spotChanges')")
+        page, panel = reopen(ctx, page, errors)
+        names(panel, *ALL)
+        page.evaluate("text => sfcT.imp.restore(text)", contents)
+        names(panel, ALIAS, OWN, BANK)
+        card = page.locator("#readout")
+        panel.locator("[data-spot=cafe01]").tap()
+        expect(card).to_contain_text("Edited by you")
+        expect(button(card, "Keep mine")).to_have_count(0)
+    with patch.dict(catalog, {"spots": [dict(first, lat=33.22), bank]}):
+        page, panel = reopen(ctx, page, errors)
+        panel.locator("[data-spot=cafe01]").tap()
+        card = page.locator("#readout")
+        button(card, "Use ours").tap()
+        expect(button(card, "Use ours")).not_to_be_visible()
+        page, panel = reopen(ctx, page, errors)
+        edit(page, panel, ALIAS)
+        expect(page.get_by_role("textbox", name="Latitude", exact=True)).to_have_value("33.22")
+
+
 def main():
     web = Path(__file__).resolve().parents[1] / "web"
     with sync_playwright() as pw, patch.dict(DATA, {"data/currents.json": CURRENTS}):
@@ -617,7 +728,8 @@ def main():
                 print("PASS", check.__name__, flush=True)
             with patch.dict(SEED, {"sfc.test": 1}):
                 for check in (personal, deletion, restore_all, conflict, owned, invalid,
-                              storage, map_draft, near_label, round_trip, bad_file):
+                              storage, map_draft, near_label, round_trip, bad_file,
+                              catalog_cycle, catalog_move, interrupted_conversion, accepted_position):
                     run(browser, web, check)
                     print("PASS", check.__name__, flush=True)
                 with patch.dict(DATA["data/spots.json"]["spots"][0], {"note": "Keep the boat clear of the test post."}):

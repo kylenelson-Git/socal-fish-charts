@@ -7183,8 +7183,9 @@ function validChoice(c) {
   return c && text(c.id, 100) && text(c.original, 80) && goodSpotPoint(c.base) &&
     (c.name === undefined || text(c.name, 80)) && (c.note === undefined || text(c.note, 300)) &&
     (c.at === undefined || (goodSpotPoint(c.at) && nmBetween(L.latLng(c.base), L.latLng(c.at)) <= 2)) &&
+    (c.accepted === undefined || (c.at && goodSpotPoint(c.accepted))) &&
     (c.deleted === undefined || c.deleted === true) &&
-    Object.keys(c).every(k => ['id','original','base','name','note','at','deleted'].includes(k));
+    Object.keys(c).every(k => ['id','original','base','name','note','at','accepted','deleted'].includes(k));
 }
 function choicesOf(list) {
   const out = new Map(), seen = new Set();
@@ -7208,7 +7209,8 @@ async function restoreSpotChanges(list) {
   const entries = [...choicesOf(list).values()].filter(c => {
     const s = originals.get(c.id);
     return s && (c.name || c.at || c.note || c.deleted) &&
-      (!c.at || nmBetween(L.latLng(spotAt(s)), L.latLng(c.at)) <= 2);
+      (!c.at || (c.accepted && samePoint(c.accepted,spotAt(s))) ||
+        nmBetween(L.latLng(spotAt(s)), L.latLng(c.at)) <= 2);
   });
   if (!entries.length) return 0;
   let added = 0;
@@ -7265,7 +7267,7 @@ function writeChoice(s, patch) {
   return changeChoices(rows => {
     if (!SP.spots.includes(original) || inOrder(rows.get(s.id)) !== inOrder(s.choice)) throw Error('Spot changed');
     const row = { id:s.id, original:original.n, base:spotAt(original), ...s.choice, ...patch };
-    for (const key of ['at','name','note','deleted']) if (!row[key]) delete row[key];
+    for (const key of ['at','name','note','deleted','accepted']) if (!row[key]) delete row[key];
     if (row.at || row.name || row.note || row.deleted) rows.set(s.id,row);
     else rows.delete(s.id);
   });
@@ -7320,10 +7322,15 @@ function spotDetails(r, s) {
   if (s.edited) {
     const info = document.createElement('div'); info.className = 'choiceNote';
     info.innerHTML = '<strong>Edited by you</strong>'+(s.choice.note ? '<p>'+esc(s.choice.note)+'</p>' : '');
-    if (s.choice.at && !samePoint(s.choice.base,spotAt(original))) {
+    if (s.choice.at && !samePoint(s.choice.accepted || s.choice.base,spotAt(original))) {
       info.insertAdjacentHTML('beforeend','<p>We corrected this spot since you moved it.</p><button class="btn" type="button">Use ours</button> <button class="btn" type="button">Keep mine</button>');
       const [ours,mine] = info.querySelectorAll('button');
-      const choose = at => writeChoice(s,{at,base:spotAt(original),original:original.n}).catch(()=>toast('Couldn’t update this position.'));
+      // Keep the reference that validated the user's move. A later catalog
+      // correction can itself be farther away than the two-mile edit limit.
+      const choose = at => writeChoice(s, at ?
+        {accepted:spotAt(original), original:original.n} :
+        {at:null, accepted:null, base:spotAt(original), original:original.n}
+      ).catch(()=>toast('Couldn’t update this position.'));
       ours.onclick = () => choose(null);
       mine.onclick = () => choose(s.choice.at);
     }
@@ -7403,7 +7410,7 @@ function editPlace(s) {
       error.textContent = 'Couldn’t save. Check storage or reopen this spot to see the latest changes.';
     } finally { save.disabled = del.disabled = reset.disabled = false; }
   }
-  reset.onclick = () => commit(()=>writeChoice(s,{name:null,at:null,note:null}));
+  reset.onclick = () => commit(()=>writeChoice(s,{name:null,at:null,accepted:null,note:null}));
   del.onclick = async () => {
     if (m && (inOrder(m)!==expected || !marks.includes(m))) { error.textContent = 'This spot changed. Reopen it.'; return; }
     box.close();
@@ -7447,7 +7454,8 @@ function editPlace(s) {
       return;
     }
     const moved = !samePoint(point,spotAt(original));
-    if (moved && nmBetween(L.latLng(point),L.latLng(spotAt(original))) > 2) {
+    const existingMove = moved && s.choice?.at && samePoint(point,s.choice.at);
+    if (moved && !existingMove && nmBetween(L.latLng(point),L.latLng(spotAt(original))) > 2) {
       if (!far) {
         far = true; error.textContent = 'Save it as your own spot instead?';
         save.textContent = 'Save as my spot'; return;
@@ -7456,13 +7464,15 @@ function editPlace(s) {
         ()=>box.open && !S.hide, saved=>{ if (!saved) return fail(); drawMarks(); ok(); })));
       return;
     }
-    commit(()=>writeChoice(s,{name:n===original.n ? null : n, note:memo, at:moved ? point : null, base:spotAt(original), original:original.n}));
+    const position = existingMove ? {} : {at:moved ? point : null, base:spotAt(original), accepted:null};
+    commit(()=>writeChoice(s,{name:n===original.n ? null : n, note:memo, original:original.n, ...position}));
   };
   document.body.append(box); box.showModal();
 }
 
 // Preserve an edited default if a subsequent catalog no longer lists it.
-// Write the mark first. Its id makes recovery idempotent after an interrupted write.
+// Write the mark first. Only reuse a matching conversion on recovery: a
+// returning catalog ID can acquire new edits before it is retired again.
 async function retiredSpots() {
   if (!CFG.defaultSpots || S.hide || !SP.spots.length || !spotChanges.size) return;
   const ids = new Set(SP.spots.map(x=>x.id));
@@ -7476,9 +7486,11 @@ async function retiredSpots() {
       for (const c of retired) {
         if (SP.spots.some(x=>x.id===c.id) || inOrder(c)!==inOrder(choices.get(c.id))) continue;
         const [lat,lon] = c.at || c.base;
-        const found = saved.find(x=>x.fromDefault === c.id);
+        const name = c.name || c.original;
+        const found = saved.some(x=>x.fromDefault === c.id && x.name === name &&
+          x.lat === lat && x.lon === lon && (x.note || '') === (c.note || ''));
         if (!found) {
-          const item = {name:c.name || c.original,lat,lon,type:'pin',t:new Date().toISOString(),fromDefault:c.id,...(c.note?{note:c.note}:{})};
+          const item = {name,lat,lon,type:'pin',t:new Date().toISOString(),fromDefault:c.id,...(c.note?{note:c.note}:{})};
           saved.push(item); giveIds('marks',saved);
           if (!store.set('marks',saved)) throw Error('No room');
           changedList('marks',item,'add');
