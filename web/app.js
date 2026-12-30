@@ -11520,6 +11520,8 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     wbUI();
   } else syncLoopRegion();
   syncPassRegion();
+  // A new full chart can supersede the live pass even when the region stayed the same.
+  if (southPass) passCheck();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
