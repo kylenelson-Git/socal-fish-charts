@@ -2294,7 +2294,7 @@ const Safety = (() => {
   return {overlap,windows,gaps,segments,staleFeed,relevance,routeMatch,tripTiming,possible,active,outdated,listState,seenFrom,reconcile,direct,nearby,crosses,score};
 })();
 
-function setCurrents(c) {
+function setCurrents(c, options = null) {
   if (!c || !Array.isArray(c.grids)) throw new Error('Missing current grids');
   const all = [];
   for (const g of c.grids) {
@@ -2322,6 +2322,8 @@ function setCurrents(c) {
     all.push({ ...g, NU, NV, DU, DV, hasNow: !!live, hasDay: !!day,
       end: radarTime(g.nowEnd), dayMs: radarTime(g.dayEnd) });
   }
+  // An empty list withdraws readings. A nonempty list must yield a recognized grid for the loader.
+  if (options?.requireRecognized && c.grids.length && !all.length) return false;
   C = { ...c, G: all.filter(g => !g.depthFt), D: all.filter(g => g.depthFt).sort((a, b) => a.depthFt - b.depthFt) };
   homeHook('draw');
 }
@@ -2520,7 +2522,10 @@ function bajaCurNote() {   // where the Baja arrows come from, and how far to tr
 // how the same forecast scored against the radar over the last two weeks, so the app never claims more than that.
 let FC = null, curRead = null, curSel = null;   // curSel: the time the map's arrows show, { k: 'past' or 'fc', t (ms) }, or null for now (what the radar measured last; with CFG.nowEst that hour carried to this one, unless curRead: the reading itself was asked for)
 function setFc(d) {
-  FC = null; if (!d || d.v !== 1 || !Array.isArray(d.grids) || !Array.isArray(d.per) || d.per.length !== 5) return;
+  FC = decodeFc(d) || null;
+}
+function decodeFc(d) {
+  if (!d || d.v !== 1 || !Array.isArray(d.grids) || !Array.isArray(d.per) || d.per.length !== 5) return;
   const dec = b64 => { const b = atob(b64), a = new Int8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
   try {
     if (!d.per.every(x => Number.isFinite(x) && x > 0) ||
@@ -2550,8 +2555,8 @@ function setFc(d) {
         G.push({ ...g, P, WG, GRP, W: w ? w.w : null, gq, ago });
       } catch { /* A damaged sibling must not disable a good grid. */ }
     }
-    FC = { ...d, G, om: d.per.map(x => 2 * Math.PI / x), memo: new Map() };
-  } catch (e) { FC = null; }
+    return { ...d, G, om: d.per.map(x => 2 * Math.PI / x), memo: new Map() };
+  } catch (e) { return; }
 }
 function forecastCovers(g,t,now) {
   const horizon=g?.hours??FC?.hours;
@@ -2881,15 +2886,35 @@ function bajaArrows(put, z, nw, se, cm, tMs, est) {
 }
 const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar; offshore, NOAA WCOFS model; Baja, U.S. Navy HYCOM model' });
 var curTried = false;
+// Radar can delay the forecast request. Order each file when its own fetch starts.
+let curRadarSeq = 0, curRadarCommit = 0;
+let curForecastSeq = 0, curForecastCommit = 0;
 async function loadCurrents() {
   try { await loadCurrentsNow(); } finally { curTried = true; }
 }
 async function loadCurrentsNow() {
-  try { const c = await sea('currents', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
-  catch (e) { refreshRadarAge(); }   // the forecast is its own file: it's still asked for, and shows without the readings
+  const radarSeq = ++curRadarSeq;
+  try {
+    const c = await sea('currents', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    if (radarSeq > curRadarCommit && setCurrents(c, { requireRecognized: true }) !== false) {
+      curRadarCommit = radarSeq;
+    }
+  } catch (e) { refreshRadarAge(); }   // the forecast is its own file: it's still asked for, and shows without the readings
   if (C) { $('#curBox').hidden = false; $('#curLayers').hidden = false; }
-  try { setFc(await sea('curfc', { cache: 'no-cache' }).then(r => { if (r.status >= 500) throw new Error(r.status); return r.ok ? r.json() : null; })); } catch (e) { /* no answer: what came before stays, as long as its hours last */ }
-  if (!FC && curSel && curSel.k === 'fc') curSel = curRead = null;
+  const forecastSeq = ++curForecastSeq;
+  try {
+    const r = await sea('curfc', { cache: 'no-cache' });
+    const next = r.ok ? decodeFc(await r.json()) : null;
+    // Held and stale grids still carry status. Check the start hour here without filtering by age.
+    const now = Date.now();
+    if (forecastSeq > curForecastCommit && (r.status === 404 ||
+        next?.G.some(g => Number.isFinite(g.t0h) && g.t0h > 0 && g.t0h * 36e5 <= now))) {
+      FC = next;
+      curForecastCommit = forecastSeq;
+      if (!FC && curSel && curSel.k === 'fc') curSel = curRead = null;
+    }
+  } catch (e) { /* no answer: keep the forecast and leave earlier pending replies eligible */ }
+  // A skipped forecast can still have a radar update to draw.
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
   legend(); wbUI(); shelfUI(); refreshTappedCurrent(); refreshPlanWarnings();
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
@@ -13033,6 +13058,7 @@ $('#navDashBtn').onclick = () => { if ($('#navDash').hidden && $('#rdAhead')) li
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
+let dayForecastSel = null;   // Forecast selection still visible when a day or pass took over.
 const dayAsks = new Set();   // when each past days' file on its way was asked for
 function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
 const loopRegion = () => bajaView() ? 'baja' : 'main';
@@ -13265,7 +13291,9 @@ async function setDay(k, pair = null) {   // k = index into HIST.days, or null f
   if (k !== PASS_K && PASS?.archived) { PASS = livePass; livePass = null; }
   change = pair;
   if (!pair) changeEdit = null;
-  dayIdx = k; const was = aSel; aheadLeave();
+  if (dayIdx !== k) dayForecastSel = k != null && curSel?.k === 'fc' ? curSel : null;
+  dayIdx = k;
+  const was = aSel; aheadLeave();
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
   else if (k === PASS_K) {
     lastColorView = '';   // Different crossings share the same day index and viewport.
@@ -13424,7 +13452,8 @@ function aheadBack() {   // today's map again, and the currents with it when the
 }
 function aheadUse(a) {   // a newer file: the map on screen is updated in place, or left when it's no longer there
   const was = aSel; AHEAD = a;
-  const day = CFG.hourBars && curSel && curSel.k === 'fc' && curShown() !== 'off' && tempsOn() && S.ov === 'temp' && curDayNow();
+  const priorHour = dayIdx != null && curSel === dayForecastSel;
+  const day = CFG.hourBars && !priorHour && curSel && curSel.k === 'fc' && curShown() !== 'off' && tempsOn() && S.ov === 'temp' && curDayNow();
   const part = day && aheadPart(day, hourOf(curSel.t));
   if (part) setAhead(day, part);
   else if (was && !setAhead(was.day, was.part)) aheadBack();
