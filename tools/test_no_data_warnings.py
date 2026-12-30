@@ -85,6 +85,15 @@ async def main():
         ctx, pg, errs, box = await phone(2, reply(alert(GALE, "PZZ740")), before=reply(), width=320); g = await pg.evaluate(TOLD)
         check("the_label_fits_the_smallest_phone", led(g, GALE) and g["second"] == FAIL and not g["cut"], g); await ctx.close()
 
+        # The original pair stays the same. A southern coastal warning applies only to the two nearest harbors.
+        for port in (0, 11, 9):
+            ctx, pg, errs, box = await phone(port, None, before=reply(alert(GALE, "PZZ740")), blocked=(APP, SPOTS))
+            g = await pg.evaluate(TOLD)
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWaters'))")
+            check(f"chartless_southern_inshore_{port}", saved == {"port": port, "z": ["PZZ655", "PZZ676"]} and
+                  (led(g, GALE) and GALE in g["home"] and GALE in g["plan"] and "offshore" not in g["said"].lower()
+                   if port in (0, 11) else unsaid(g, GALE)) and not errs, [g, saved, errs])
+            await ctx.close()
         # ---- nothing to warn of, or not known
         ctx, pg, errs, box = await phone(2, reply(), before=reply(alert(GALE, "PZZ740"))); g = await pg.evaluate(TOLD)
         check("a_warning_that_is_gone_goes", g["all"] == FAIL and g["said"].startswith(FAIL) and not g["home"] and not g["plan"] and not g["red"], g); await ctx.close()

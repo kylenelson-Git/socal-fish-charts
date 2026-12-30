@@ -74,6 +74,54 @@ async def main():
                   and "Offshore south: " + change.get("event", GALE) in g["home"] and not errs, [g, errs])
         await ctx.close()
 
+        # An undated message that has already ended leaves no active bulletin to rely on.
+        for tag, expiry in (("later", -2), ("past", 0.5)):
+            ended = warning("ended", GALE, IN, 4)
+            ended["properties"].update(ends=ago(1), expires=ago(expiry))
+            first = reply(ended)
+            del first["updated"]
+            ctx, errs, again, g = await phone(first)
+            check(f"undated_ended_{tag}_unverified", not g["at"] and not g["names"] and "couldn’t" in g["home"].lower()
+                  and "Incomplete" in g["plan"] and not errs, [g, errs])
+            await ctx.close()
+        active = reply(gale)
+        del active["updated"]
+        ctx, errs, again, g = await phone(active)
+        check("undated_active_still_warns", GALE in g["home"] and GALE in g["plan"] and not errs, [g, errs])
+        await ctx.close()
+
+        # Repeating a bulletin on one side must not change the comparison between the two timelines.
+        for repeat in ("same", "other"):
+            first = reply(warning("same", GALE, "PZZ676", 0.5), warning(repeat, GALE, "PZZ676", 0.5), gale)
+            ctx, errs, again, g = await phone(first, "localStorage.setItem('sfc.state', '{\"port\":0}');")
+            check(f"offshore_repeated_{repeat}_id", full(g) and g["home"].count(GALE) == 1 and "Offshore: " + GALE in g["home"]
+                  and "Outer waters" in g["plan"] and "10 to 60 nm" in g["plan"] and not errs, [g, errs])
+            await ctx.close()
+
+        # A standalone southern nearshore warning, and a bulletin crossing the two forecast offices.
+        for port in (0, 11, 9, 10, 8, 2):
+            init = f"localStorage.setItem('sfc.state', '{json.dumps(dict(port=port))}');"
+            ctx, errs, again, _ = await phone(reply(warning("south-inner", GALE, IN, 0.5)), init)
+            pg = ctx.pages[0]
+            await pg.wait_for_function("JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1", timeout=20000)
+            g = await pg.evaluate(TOLD)
+            stamp = await pg.locator("#stamp").get_attribute("aria-label") or ""
+            expect = port in (0, 11, 2)
+            check(f"south_near_{port}", full(g) and g["names"] == [GALE] and not errs and
+                  (GALE in g["home"]) == ("Inside 10 nm" in g["plan"]) == ("gale warning" in stamp.lower()) == expect
+                  and (not expect or "offshore" not in stamp.lower()), [g, stamp, errs])
+            if port in (0, 11, 9, 10):
+                both = warning("crossing", GALE, "PZZ655", 0.25)
+                both["properties"]["geocode"]["UGC"].append(OFF)
+                g = await again(reply(both))
+                await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
+                card = pg.locator("#hpage [data-card=warn] .hcsum")
+                await card.wait_for(state="visible", timeout=20000)
+                summary = await card.inner_text()
+                check(f"mixed_waters_{port}", full(g) and "Inshore and offshore waters" in summary
+                      and "Inner waters" in g["plan"] and "10 to 60 nm" in g["plan"] and not errs, [summary, g, errs])
+            await ctx.close()
+
         # A San Diego outer-waters warning alone. Redondo shares the same forecast
         # pair as the four affected ports, but should not pick up this warning.
         for port in (0, 11, 9, 10, 2, 5, 8):
