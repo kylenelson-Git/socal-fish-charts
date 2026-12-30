@@ -282,7 +282,7 @@ for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
   b.onclick = () => { t.hidden = true; clearTimeout(toast.h); undo(); }; t.append(' ', b); };
-const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); toastSpot(t); };
+const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
@@ -3306,20 +3306,33 @@ function startTrack() {
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
-    if (err.code !== 1) boatTrouble('lost'); else { boatTrouble('off'); stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    if (!rec) return;
+    if (navTo) navSignalLost(err.code === 1, true); else boatTrouble(err.code === 1 ? 'off' : 'lost');
+    if (err.code === 1) { stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   rec.tick = setInterval(trackUI, 1000); const r = rec, lit = wakeOn(); trackUI(); userMoved = 0;
+  boatUsers.add('track'); boatPaint();
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true, lastFix.t, false);   // the boat shows right away where it was last seen
   soon(lit, 1000).then(() => { if (rec === r) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
 }
 function onFix(p) {
   if (!rec) return;
   const c = p.coords, now = Date.now(), ll = L.latLng(c.latitude, c.longitude), kn = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
-  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, fixTime(p));   // the boat shows even while the fix is too rough to add to the line
+  clockCheck();
+  const t = fixTime(p), behind = boatReject(t, c.accuracy);
+  if (behind && c.accuracy > 60) return;
+  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
+  if (navTo && c.accuracy > 100) {
+    // Track can retire steering, but cannot restart a lost or refused Go To watch.
+    if (c.accuracy > 300) navSignalLost(false, true, t);   // too rough even to place on the map
+    else if (!navLost) onNavFix(p, t);
+    else if (t > navLostAt || boatAhead({ t: navLostAt })) navLostAt = t;
+  }
   if (c.accuracy > 60) { rec.rough = { acc: c.accuracy, up: performance.now() }; return; }
   if (p.timestamp !== rec.stamp) { rec.stamp = p.timestamp; rec.at = now; rec.up = performance.now(); }   // (the same one handed over again is no news)
   const last = rec.pts[rec.pts.length - 1], tsec = Math.round((now - rec.start) / 1000); rec.lastKn = kn;
   if (last) { const d = map.distance([last[0], last[1]], ll); if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
-  rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]); lastFix = { ll, t: fixTime(p) };
+  rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]);
+  if (!behind) lastFix = { ll, t };   // the track can trail Go To without rewinding the shared position
   rec.line.addLatLng(ll); rec.casing.addLatLng(ll);
   recSave(rec);
   trackUI();
@@ -3490,8 +3503,8 @@ $('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => 
 
 // ---------- your boat on the map ----------
 // One marker for everything that follows the GPS (the locate button, track recording, Go to): a red arrow with a white rim, like a
-// plotter's boat, big enough to pick out on a phone in the sun, with a slow pulse. It points the way the boat is moving; stopped
-// or drifting (under about 1 knot) it's a round dot. A faint ring shows how sure the GPS is. While it's being followed the map
+// plotter's boat, big enough to pick out on a phone in the sun, with a slow pulse. It points the way the boat is moving; Go To and
+// Track hold the last reliable direction when stopped. Locate alone still uses a dot. A faint ring shows how sure the GPS is. While it's being followed the map
 // keeps it on screen, unless the fisherman has just dragged the map somewhere else.
 const boatUsers = new Set();
 let boatM = null, boatAcc = null, boatPrev = null, userMoved = 0;
@@ -3510,10 +3523,49 @@ function clockCheck() {   // the phone's clock against the time the app has been
   const o = Date.now() - performance.now(); if (o < clockOff - 1000) for (const f of [boatAt, meC && meC.f]) if (f) f.bad = f.bad || 'clock'; if (o < clockOff - 1000) { gpsLag = 0; lagOf = null; } clockOff = o;
 }
 map.on('dragstart', () => { userMoved = Date.now(); });
+// Display only. Holding the last direction (north until the first one) must never
+// supply a course to the instruments or make a last-seen position look current.
+let boatWay = 0, boatRef = null;
+function boatCourse(fix, speed, course) {
+  const prev = boatRef;
+  if (!fix.sure || fix.bad || boatAhead(fix) || fix.acc > 100 || Date.now() - fix.t > 60000) { boatRef = null; return null; }
+  boatRef = fix;
+  if (speed == null || course == null) {
+    // A direction can also be measured between two good GPS fixes. Don't bridge a loss
+    // of signal, use redraw time, or count motion within the two accuracy circles.
+    if (!prev || prev.bad || (speed != null && speed < .8)) return null;
+    const dt = (fix.t - prev.t) / 1000, d = map.distance(prev.ll, fix.ll);
+    if (dt <= 0 || dt > 60) return null;
+    // Keep a single in-memory reference across frequent fixes until they show real motion.
+    if (dt <= 1 || d <= Math.max(10, prev.acc + fix.acc)) { boatRef = prev; return null; }
+    const kn = d / dt * 1.94384;
+    if (kn < .8 || kn > 60) return null;
+    speed ??= kn; course ??= bearing(prev.ll, fix.ll);
+  }
+  return speed >= .8 && speed <= 60 && course >= 0 && course < 360 ? Math.round(course) % 360 : null;
+}
+function boatPaint() {
+  const e = boatM && boatM.getElement(); if (!e || !boatAt) return;
+  const guiding = !!(navTo || rec), unsure = guiding && (!boatAt.sure || !!boatAt.bad || boatAhead(boatAt) || Date.now() - boatAt.t > 60000 || boatAt.acc > 100);
+  const cog = guiding ? (unsure ? null : boatAt.course) : boatAt.normal;
+  if (!guiding) boatWay = 0;
+  else if (cog != null) boatWay = cog;
+  e.classList.toggle('guiding', guiding); e.classList.toggle('uncertain', unsure);
+  e.classList.toggle('moving', cog != null); e.dataset.cog = cog ?? '';
+  if (guiding || cog != null) e.querySelector('svg').style.transform = `rotate(${cog ?? boatWay}deg)`;
+}
+// The two watches can deliver one measurement in either order. Doubt wins a tie.
+function boatReject(t, acc) {
+  const b = boatAt;
+  if (navLost && t <= navLostAt && !boatAhead({ t: navLostAt })) return true;
+  return b?.sure && !boatAhead(b) && (t < b.t || t === b.t && (b.bad || b.acc > 100 && acc <= 100));
+}
 function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true) {   // sog in knots, cog in degrees true; either may be unknown
-  clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll);
+  clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll) && !(acc > 100 && b.acc <= 100);
+  if ((navTo || rec) && boatReject(t, acc)) return;
   if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
+  if (!same) boatAt.course = boatCourse(boatAt, sog, cog);
   if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
   if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
@@ -3524,7 +3576,8 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.
       html: '<i class="pulse"></i><svg viewBox="-22 -22 44 44" aria-hidden="true"><path class="arrow" d="M0-18 12 14 0 7-12 14Z"/><circle class="dot" r="9"/></svg>' }) }).addTo(map); boatTaps();
   }
   boatM.setLatLng(ll); labBoat(ll); boatAcc.setLatLng(ll).setRadius(Math.max(1, Math.min(acc || 1, 2000)));
-  const el = boatM.getElement(); if (el) { el.classList.toggle('moving', moving); if (moving) el.querySelector('svg').style.transform = `rotate(${Math.round(cog)}deg)`; el.dataset.cog = moving ? Math.round(cog) : ''; }
+  boatAt.normal = moving ? Math.round(cog) : null;
+  boatPaint();
   if (follow && !placing && ($('#readout').hidden || meOpen()) && Date.now() - userMoved > 20000) boatKeep(ll);
   meFresh();
 }
@@ -3538,11 +3591,11 @@ function boatKeep(ll) {
   map.panBy([p.x + m.left - mid, y - (end - top > 48 ? (top + end) / 2 : m.top + size.y / 2)], { animate: true });
 }
 function boatDone(who) {
-  boatUsers.delete(who); if (boatUsers.size) return;
+  boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null;
   for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null;
 }
 function boatTrouble(bad) {   // the GPS answered with an error: the position on the map and on the card is no longer where the boat is now, until a new one comes
-  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; if (meOpen()) meDraw();
+  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; boatRef = null; boatPaint(); if (meOpen()) meDraw();
 }
 // ---------- copy the boat's position (Kyle, Dec 23: "I want to be able to easily copy my current coordinates") ----------
 // A tap on the boat copies where it is and opens a short card in the spot panel's place. The numbers on the card are the ones copied, so they hold
@@ -3636,8 +3689,8 @@ function meHere() {   // what a tap there opens without the boat on top: the spo
   if (boatM && map.distance(boatM.getLatLng(), ll) < 30) { const b = boatM.getElement().getBoundingClientRect(), u = boatUnder(b.left + b.width / 2, b.top + b.height / 2); if (u) { u.tap(); return; } }
   showReadout(ll);
 }
-setInterval(() => { clockCheck(); if (meOpen()) meDraw(); }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); if (meOpen()) meDraw(); });
+setInterval(() => { clockCheck(); if (rec || navTo) boatPaint(); if (meOpen()) meDraw(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); boatPaint(); if (meOpen()) meDraw(); });
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
 const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
@@ -10868,9 +10921,19 @@ $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.bloc
 
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
 let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false, navLost = false, navTick = null, navOld = null;   // navOld: the first of this watch's positions that came just as late as each other ({ t: its stamp, lag }). navTo.soft: the line's start came from a position that looked old, and the next sure one replaces it
+let navLostAt = 0;
+function navSignalLost(off, track = false, rejected = 0) {
+  // Freeze the newest real measurement at loss. Track may get the next fix first.
+  clockCheck();
+  navLostAt = Math.max(rejected, navLost && !boatAhead({ t: navLostAt }) ? navLostAt : 0,
+                       navFix && !navFix.seen && !boatAhead(navFix) ? navFix.t : 0,
+                       boatAt && boatAt.sure && !boatAhead(boatAt) ? boatAt.t : 0);
+  if (!track) navDenied = off;
+  navLost = true; boatTrouble(navDenied || off ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…');
+}
 function navWatchOn() {   // (a watch the phone refused is over: turning location on means starting a new one, which navRetry does)
   if (navWatch != null || !('geolocation' in navigator)) return; navOld = null;
-  navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navLost = true; boatTrouble(navDenied ? 'off' : 'lost'); navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  navWatch = navigator.geolocation.watchPosition(onNavFix, e => navSignalLost(e.code === 1), { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) { navLost = true; boatTrouble('lost'); } navDenied = false; navWatchOn(); navHud(); }
 const navSay = () => S.hide && marks.some(m => nmBetween(L.latLng(m.lat, m.lon), L.latLng(navTo.lat, navTo.lon)) < .005) ? 'Your spot' : navTo.name;   // Hide my stuff: guidance to a saved spot goes on, without its name
@@ -10882,6 +10945,7 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
+  boatUsers.add('nav'); boatPaint();
   navWatchOn(); wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
@@ -10923,11 +10987,12 @@ function navHide(hid) {
 }
 // Can the boat on the map be trusted? null when it can, else what's wrong: the button's short words, the words said aloud, and the panel's line. Both use this one check.
 function navDoubt() {
-  if (navDenied) return { short: 'Loc. off', aloud: 'Location is off', line: '' };
-  if (!navFix || navLost) return { short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
-  const age = (Date.now() - navFix.t) / 60000, n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
-  if (age > 1) return { short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
-  if (navFix.acc > 100) return { short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
+  if (navDenied) return { kind: 'denied', short: 'Loc. off', aloud: 'Location is off', line: '' };
+  const age = navFix && (Date.now() - (navFix.late ?? navFix.t)) / 60000;
+  if (!navFix || navLost || (navFix.seen && age <= 1)) return { kind: 'lost', short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
+  const n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
+  if (age > 1) return { kind: 'aged', short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
+  if (navFix.acc > 100) return { kind: 'rough', short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
   return null;
 }
 function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
@@ -10937,20 +11002,59 @@ function navBackSay() {   // the button's words: the distance left, or in yellow
   b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navSay()}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
   if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
+function navQuiet() {
+  if (navHead) { map.removeLayer(navHead); navHead = null; }
+  // Dismiss only this arrival, never a later warning or Undo.
+  if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
+}
 function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
-  if (!navTo) return; if (navHid()) { navBackSay(); return; }
-  const d = navDoubt(); if (!d || !d.line || !navFix) return; navDash(); if ($('#navSub').textContent !== d.line) $('#navSub').textContent = d.line;
+  if (!navTo) return;
+  const d = navDoubt(); if (d) navQuiet();
+  if (navHid()) { navBackSay(); return; }
+  if (!d || !d.line || !navFix) return;
+  // Expiry can happen without a GPS callback. Retire the estimate without replaying the fix.
+  navDash();
+  if ($('#navSub').textContent !== d.line) {
+    $('#navSub').textContent = d.line;
+    const eta = $('#navNums .nb:last-child');
+    if (eta) eta.innerHTML = '<b>—</b><small>ETA</small>';
+  }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navAge(); });
-function onNavFix(p) {
-  const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = fixTime(p);
+function onNavFix(p, now = fixTime(p)) {
+  const ll = L.latLng(p.coords.latitude, p.coords.longitude);
   let sog = p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 1.94384 : null, cog = p.coords.heading != null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null;
-  if (navFix && (sog == null || cog == null)) { const dts = (now - navFix.t) / 1000, d = map.distance(navFix.ll, ll);   // work it out from the last fix
-    if (dts > 1 && d > 4) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(navFix.ll, ll); } }
-  if (sog != null && sog > 60) { sog = navFix ? navFix.sog : null; cog = navFix ? navFix.cog : null; }   // a GPS jump, not a boat
-  if (navFix && navFix.sog != null && sog != null) sog = .6 * navFix.sog + .4 * sog;                      // steady the numbers
-  if (navFix && navFix.cog != null && cog != null && Math.abs((cog - navFix.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
-  navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = navLost = false;
+  // Only a later measurement can end a GPS outage, even if the coordinates changed.
+  if (navLost && now <= navLostAt && !boatAhead({ t: navLostAt })) return;
+  // A good Go To fix can advance steering while Track is slightly ahead. A delayed
+  // rough fix cannot invalidate a newer good position. Rough accuracy wins ties.
+  if (boatUsers.has('track') && (p.coords.accuracy > 100 || boatAt?.acc > 100) && boatReject(now, p.coords.accuracy)) return;
+  if (navFix && !navFix.seen && navFix.acc > 100 && now === navFix.t && p.coords.accuracy <= 100) return;
+  // Never rewind a measured position. Before an outage, a late, already stale
+  // delivery still reports its age until the next accepted measurement.
+  if (navFix && !navFix.seen && !boatAhead(navFix) && now < navFix.t) {
+    if (!navFix.recovered && Date.now() - now > 60000) { navFix.late = now; navAge(); }
+    return;
+  }
+  const rawSpeed = sog, rawHeading = cog;   // the boat icon must not inherit the panel's smoothed speed at a stop
+  // A measured stop overrides even a reported heading. Only infer or smooth
+  // motion across consecutive reliable positions, never across a GPS gap.
+  if (sog === 0) cog = null;
+  const prev = sog !== 0 && navFix && !navDoubt() && !boatAhead(navFix) ? navFix : null;
+  let motionFrom = null;
+  if (prev && (sog == null || cog == null) && p.coords.accuracy <= 100) {
+    // Keep one point across short steps, without retaining a chain of fixes.
+    const ref = prev.motionFrom && now - prev.motionFrom.t <= 60000 ? prev.motionFrom : prev;
+    const dt = (now - ref.t) / 1000, d = map.distance(ref.ll, ll);
+    if (dt > 1 && dt <= 60 && d > Math.max(10, ref.acc + p.coords.accuracy)) {
+      if (sog == null) sog = d / dt * 1.94384;
+      if (cog == null) cog = bearing(ref.ll, ll);
+    } else if (dt >= 0 && dt <= 60) motionFrom = { ll: ref.ll, t: ref.t, acc: ref.acc };
+  }
+  if (sog != null && sog > 60) { sog = prev ? prev.sog : null; cog = prev ? prev.cog : null; }   // a GPS jump, not a boat
+  if (prev && prev.sog > 0 && sog != null) sog = .6 * prev.sog + .4 * sog;                      // steady the numbers
+  if (prev && prev.cog != null && cog != null && Math.abs((cog - prev.cog + 540) % 360 - 180) < 120) { const r = Math.PI / 180, x = .6 * Math.cos(prev.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(prev.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
+  navFix = { ll, t: now, stamp: p.timestamp, sog, cog, rawSpeed, rawHeading, motionFrom, acc: p.coords.accuracy, recovered: navLost || !!navFix?.recovered }; navDenied = navLost = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   const lag = Date.now() - p.timestamp, alike = !!navOld && p.timestamp >= navOld.t && Math.abs(lag - navOld.lag) <= 1500, sure = Date.now() - now < 5000 || alike && p.timestamp - navOld.t >= 2500;   // (just as late as one 2.5 seconds before or more, as in lagLearn: a phone with a fast clock)
   if (navTo && (!navTo.from || navTo.soft && sure) && p.coords.accuracy <= 100 && (sure || Date.now() - now < 45e3)) { if (sure) delete navTo.soft; else navTo.soft = true; navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line. The first positions can be ones the phone had kept: 5 to 45 seconds old, one holds only until a sure one comes; older, it doesn't count
@@ -10980,21 +11084,24 @@ const navVmg = rel => rel == null ? null : navFix.sog * Math.cos(rel * Math.PI /
 const navCloses = rel => rel != null && +navVmg(rel).toFixed(1) > 0;
 const navNear = nm => nm < .1, navHere = nm => navNear(nm) && navFix.acc <= 100;   // N3 (Dec 24): "you're there" only from a position good to 100 m; a rough one whose middle lands on the spot says nothing of the kind
 function navHud(msg) {
-  if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
+  if (!navTo) return;
+  const doubt = navDoubt(), T = L.latLng(navTo.lat, navTo.lon);
+  if (doubt) { navQuiet(); msg = doubt.line; }
   $('#navName').textContent = navSay(); navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
-  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
+  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${doubt ? '—' : navHere(nm) ? 'Here' : navNear(nm) || moving && !navCloses(rel) ? '—' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd).replace(/^(\d+) h (\d+) min$/, '$1 <i>h</i> $2 <i>min</i>')}</b><small>${doubt || moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
     : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
-  boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false, navFix.t, !navFix.seen);
-  if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
+  boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
+  if (!doubt && moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
+  else if (navHead) { map.removeLayer(navHead); navHead = null; }
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
-  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { navArrived = true; toast(`🎯 You’re at ${navSay()}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+  if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt()) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = () => navAsk('End navigation?', 'Yes, end', stopNav, 'Keep going'); $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
@@ -11036,7 +11143,7 @@ function navDash(msg) {
   if (!navFix || navDenied) { E.steer.className = navDenied ? 'nd-steer idle denied' : 'nd-steer idle'; set(E.big, navDenied ? 'Location is off' : msg || 'Waiting for GPS…'); set(E.sub, navDenied ? 'The app can’t see the boat.' : '');
     E.msg.hidden = true; tiles(ND_TILES.map(() => ['—', ''])); set(E.more, ''); return; }
   const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
-  const moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
+  const moving = !msg && navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
   const vmg = navVmg(rel), here = navHere(nm), rough = navNear(nm) && !here, away = rough || moving && !navCloses(rel);
   let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
@@ -11045,18 +11152,21 @@ function navDash(msg) {
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
   E.steer.className = `nd-steer ${navNear(nm) || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
-  set(E.big, here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
-  set(E.sub, navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
+  set(E.big, msg ? '—' : here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  set(E.sub, msg || navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
   const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
-  tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
-    [`${brg3(brg)}°`, 'steer for this'],
+  const readings = [[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
+    [`${brg3(brg)}°`, msg ? 'bearing °T' : 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
     [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
     [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
     [eta ? eta.replace(/\s?[AP]M$/, '') : here ? 'Now' : '—', eta ? `${eta.slice(-2)}${moving ? '' : ` at ${S.speed} kn`}` : ''],
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? (navTo.again ? 'new start' : 'from your start') : Math.abs(xte) < .01 ? (navTo.again ? 'nm · new start' : 'nm · on it') : `nm ${xte > 0 ? 'right' : 'left'}`],
-    Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
+    Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']];
+  // Keep bearing, distance, offset and depth. No live motion or arrival on a doubtful fix.
+  if (msg) for (const i of [0, 2, 4, 5, 6]) readings[i] = ['—', ''];
+  tiles(readings);
   set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
