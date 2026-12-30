@@ -86,6 +86,12 @@ async def main():
             await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900); return ctx, pg
         T = lambda pg, s: pg.evaluate(TEXT, s)
         async def see(pg, la, lo, z, ms=1500): await pg.evaluate("([a, o, z]) => { sfcT.mapNow.stop().setView([a, o], z, { animate: false }); }", [la, lo, z]); await pg.wait_for_timeout(ms)
+        async def lines(pg, ms=20000):   # the depth lines once they're all drawn: on a slow machine none were yet after 2.5 seconds (GitHub, Dec 30, 2026)
+            a, was = await pg.evaluate(PENNED), -1
+            for _ in range(ms // 500):
+                if len(a) > 2 and len(a) == was: break
+                was = len(a); await pg.wait_for_timeout(500); a = await pg.evaluate(PENNED)
+            return a
         async def tap(pg, la, lo, ms=500): await pg.evaluate("([a, o]) => { sfcT.num.tap(a, o); }", [la, lo]); await pg.wait_for_timeout(ms); return await T(pg, "#rdDeep"), await pg.evaluate("(document.querySelector('#rdDepth') || {}).innerText || ''")
         async def shot(pg, n):
             if SHOTS: os.makedirs(SHOTS, exist_ok=True); await pg.screenshot(path=f"{SHOTS}/{n}.png")
@@ -123,7 +129,7 @@ async def main():
         check("9_with_no_signal_the_saved_close_up_still_opens", abs(ft_ - low) < 2 and "older saved copy" in d[1], [d, low]); check("9_and_is_brought_to_low_water", low < raw(at[1], 15) - 4.5, [low, raw(at[1], 15)]); r = await pg.evaluate(AT, [*at, 16]); check("9_at_the_closest_zoom_too", abs(r["ft"] - low) < 2 and r["own"], r)
         check("9_the_old_address_is_never_asked_for", pg.asked and all("?" in u for u in pg.asked), pg.asked[:4])
         pg.mode = "lerc"; await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(2500); d = await pg.evaluate("[document.querySelector('#rdDeep').innerText, " + card + "]"); r = [await pg.evaluate(PEEK, [*at, z]) for z in (15, 16)]; check("9_signal_back_the_open_card_follows", str(round(ft_)) not in d[0] and "older" not in d[1] and "ft" in d[1], d); check("9_and_the_map_at_every_zoom", all(x and not x[0] for x in r), r)
-        await ctx.close(); ctx, pg = await saved("no-new"); await see(pg, F43[0], -117.9745, 15, 2500); a = await pg.evaluate(PENNED); d = await tap(pg, *F43); hud = await T(pg, "#hud"); check("9_an_old_copy_of_the_43_gives_way_to_noaas", d[0] == "Depth 66 ft" and "NOAA depth survey" in d[1], [d, hud]); check("9_nor_along_its_lines", len(a) > 2 and not any(near(x[1], x[2]) for x in a), [len(a), [x for x in a if near(x[1], x[2])][:5]]); pg.mode = "lerc"
+        await ctx.close(); ctx, pg = await saved("no-new"); await see(pg, F43[0], -117.9745, 15, 2500); a = await lines(pg); d = await tap(pg, *F43); hud = await T(pg, "#hud"); check("9_an_old_copy_of_the_43_gives_way_to_noaas", d[0] == "Depth 66 ft" and "NOAA depth survey" in d[1], [d, hud]); check("9_nor_along_its_lines", len(a) > 2 and not any(near(x[1], x[2]) for x in a), [len(a), [x for x in a if near(x[1], x[2])][:5]]); pg.mode = "lerc"
         for _ in range(80):   # no "online" from the phone: it asks again by itself, every 30 seconds
             if "66" not in await T(pg, "#rdDeep"): break
             await pg.wait_for_timeout(500)
