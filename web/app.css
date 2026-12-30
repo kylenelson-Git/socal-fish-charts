@@ -2113,6 +2113,17 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf.withDays :is(h6, button, small) { line-height: 1.4; }
 #wbShelf.withDays button { row-gap: .08em; }
 #wbShelf .dayChoices { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+#wbShelf .passDates button { flex: 1 0 auto; min-height: 44px; min-width: 44px; font-size: 13px; }
+#wbShelf .passToday::after { content: " ·"; }
+#wbShelf .passHeading .dayPlay { font-size: 14px; min-width: 110px; }
+#wbShelf .passHeading ~ .dayChoices button { flex: 1 0 auto; padding-inline: 6px; }
+@media (max-width: 375px) {
+  #wbShelf .passHeading h6 { display: none; }
+  #wbShelf .passHeading .dayPlay { flex: auto; }
+  #wbShelf .passHeading ~ .dayChoices { gap: 3px; }
+  #wbShelf .passHeading ~ .dayChoices button { padding-inline: 2px; font-size: 12.5px; }
+  #wbShelf .passHeading ~ .dayChoices small { font-size: 11.5px; }
+}
 #wbShelf .dayChoices p { flex: 1; min-width: 86px; }
 
 /* The optional temperature scale opens below the key, clear of the top warning. */
