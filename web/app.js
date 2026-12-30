@@ -5393,7 +5393,8 @@ if (CFG.latLonGrid) {
   sync();
   button.onclick = () => { S.latLonGrid = S.latLonGrid !== true; sync(); save(); labelsSoon(); };
   map.on('movestart', () => { gridMoving = true; if (chartGrid) chartGrid.hidden = true; });
-  map.on('moveend', () => { gridMoving = false; labelsSoon(); });
+  // The shared moveend handler below fits the grid with all other labels.
+  map.on('moveend', () => { gridMoving = false; });
   if (window.ResizeObserver) {
     const obs = new ResizeObserver(() => { if (S.latLonGrid === true) labelsSoon(); });
     for (const el of document.querySelectorAll('#navbar,#navFull,#scaleNm,#views,#stamp,#low,#optPanel,#dayBar,#fcRow')) obs.observe(el);
