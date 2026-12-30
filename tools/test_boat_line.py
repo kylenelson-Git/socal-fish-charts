@@ -103,6 +103,72 @@ async def main():
             check('steering_page_clean', not errs, errs)
             await ctx.close()
 
+        async def instruments(p):
+            return await p.evaluate("""() => {
+              const q = s => document.querySelector(s);
+              return {dash:q('.nd-big').textContent, course:q('.nd-grid b').textContent,
+                      warning:q('.nd-msg').textContent, compact:q('#navSub').textContent,
+                      eta:q('#navNums .nb:last-child b').textContent,
+                      toast:q('#toast').hidden ? '' : q('#toast').textContent};
+            }""")
+
+        async def headings():
+            ctx, p, errs = await page()
+            await goto(p)
+            await p.locator("#navDashBtn").tap()
+            # Bare first fix, then stationary repeats so no direction can be inferred.
+            for h in ('-1', '360', 'Infinity', '0'):
+                await p.clock.fast_forward(2000)
+                await p.evaluate("""h => deliver({latitude:33.4, longitude:-117.692, accuracy:6, speed:5, heading:Number(h)})""", h)
+                s = await instruments(p)
+                if h == '0':
+                    check('north_is_valid', s['dash']=='On course' and 'On course' in s['compact'], s)
+                else:
+                    check(f'dash_unknown_heading_{h}', s['course']=='—' and s['dash'].startswith('Steer '), s)
+                    check(f'compact_unknown_heading_{h}', s['eta']=='—' and 'course' not in s['compact'] and 'Steer' not in s['compact'], s)
+            check('headings_clean', not errs, errs)
+            await ctx.close()
+
+        async def replay():
+            # Replaying a bad measurement with a plausible speed cannot announce arrival.
+            for track_first in (True, False):
+                ctx, p, errs = await page()
+                if track_first:
+                    await track(p)
+                await goto(p)
+                if not track_first:
+                    await track(p)
+                await p.locator("#navDashBtn").tap()
+                await p.clock.fast_forward(9000)
+                await p.evaluate("""() => {
+                  window.point = (meters, speed, heading, timestamp = Date.now()) => {
+                    const coords = {latitude:33.4115+(meters-400)/111200, longitude:-117.692, accuracy:6, speed, heading};
+                    for (const i of [0,1]) oneFix(i, {coords, timestamp});
+                    return timestamp;
+                  };
+                  point(0,5,0);
+                }""")
+                await p.clock.fast_forward(3000)
+                stamp = await p.evaluate("point(230,48,90)")
+                await p.clock.fast_forward(500)
+                await p.evaluate("t => point(230,5,0,t)", stamp)
+                s = await instruments(p)
+                check(f'dash_spike_tie_{track_first}', s['dash']=='—' and 'Rough GPS' in s['warning'], s)
+                check(f'compact_spike_tie_{track_first}', s['eta']=='—' and 'Rough GPS' in s['compact'] and 'You’re at' not in s['toast'], s)
+                red = await p.evaluate(LINE)
+                # The recorded track still has its own white casing.
+                check(f'no_line_on_replay_{track_first}', red['n']==0 and red['white']==1, red)
+                await p.clock.fast_forward(3000)
+                await p.evaluate("point(30,5,0)")
+                s = await instruments(p)
+                check(f'new_fix_recovers_{track_first}', s['dash']=='On course' and 'On course' in s['compact'], s)
+                await p.clock.fast_forward(40000)
+                await p.evaluate("point(230,5,0)")
+                s = await instruments(p)
+                check(f'new_fix_arrives_{track_first}', s['eta']=='Here' and 'You’re at' in s['toast'], s)
+                check(f'replay_clean_{track_first}', not errs, errs)
+                await ctx.close()
+
         async def origin():
             ctx,p,errs=await page()
             await goto(p)
@@ -127,6 +193,11 @@ async def main():
             await goto(p)
             start=await p.evaluate(get_from)
             check('jump_not_reused_as_new_trip_start',not start or start==[LAT,LON],start)
+            await p.clock.fast_forward(2000)
+            await fix(p,84,35,north=50)
+            await p.clock.fast_forward(2000)
+            await fix(p,6,None)
+            await gone(p, 'no_projected_course_from_spike')
             check('origin_page_clean', not errs, errs)
             await ctx.close()
 
@@ -236,7 +307,7 @@ async def main():
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
         # Eight simultaneous page loads can use up the navigation timeout before the first GPS fix.
-        for case in (goes, doubt, tracks, one_check, bare, last_seen, rough, delayed, steering, origin, shared_origin):
+        for case in (goes, doubt, tracks, one_check, bare, last_seen, rough, delayed, steering, origin, shared_origin, headings, replay):
             await run(case)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("\n".join(fails)); return bool(fails)
