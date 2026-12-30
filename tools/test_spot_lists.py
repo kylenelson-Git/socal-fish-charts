@@ -380,6 +380,228 @@ def volume(ctx, page, panel, errors):
     query(page, panel, "0999", "Test shoal 0999")
 
 
+def button(page, name):
+    return page.get_by_role('button', name=name, exact=True)
+
+
+def edit(page, panel, name):
+    panel.locator('button[data-spot]').filter(has_text=name).first.tap()
+    card = page.locator('#readout')
+    if not button(card, 'Edit').is_visible():
+        card.locator('#rdMore').tap()
+    button(card, 'Edit').tap()
+    field = page.get_by_role('textbox', name='Name', exact=True)
+    expect(field).to_have_value(name)
+    return field
+
+
+def deletion(ctx, page, panel, errors):
+    field = edit(page, panel, REEF)
+    field.fill(ALIAS)
+    page.get_by_role('textbox', name='Your note', exact=True).fill('Invented echo')
+    button(page, 'Save changes').tap()
+    expect(field).not_to_be_visible()
+    page.close()
+    page, panel = opening(ctx, errors, ALIAS)
+    edit(page, panel, ALIAS)
+    button(page, 'Delete').tap()
+    prompt = page.get_by_role('dialog', name='Delete ' + ALIAS + '?', exact=True)
+    expect(button(prompt, 'Delete')).to_be_disabled()
+    button(prompt, 'Delete').tap()
+    expect(prompt).not_to_be_visible()
+    page, panel = reopen(ctx, page, errors)
+    expect(panel.locator('[data-spot=cafe01]')).to_have_count(0)
+    button(panel, 'Bring back').first.tap()
+    expect(panel.locator('[data-spot=cafe01] .spn')).to_have_text(ALIAS)
+    edit(page, panel, ALIAS)
+    expect(page.get_by_role('textbox', name='Your note', exact=True)).to_have_value('Invented echo')
+
+
+def owned(ctx, page, panel, errors):
+    field = edit(page, panel, OWN)
+    field.fill('New pin')
+    button(page, 'Save changes').tap()
+    expect(field).not_to_be_visible()
+    saved = page.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))")
+    assert len(saved) == 1 and saved[0]['id'] == SEED['sfc.marks'][0]['id'] and (saved[0]['name'] == 'New pin'), saved
+    assert saved[0]['note'] == 'Invented'
+
+
+def conflict(ctx, page, panel, errors):
+    peer, peer_panel = opening(ctx, errors)
+    field = edit(peer, peer_panel, REEF)
+    field.fill('No resurrection')
+    page.bring_to_front()
+    edit(page, panel, REEF)
+    button(page, 'Delete').tap()
+    button(page.get_by_role('dialog', name='Delete ' + REEF + '?'), 'Delete').tap()
+    expect(page.get_by_role('dialog', name='Delete ' + REEF + '?')).not_to_be_visible()
+    peer.bring_to_front()
+    if field.is_visible():
+        button(peer, 'Save changes').tap()
+    expect(peer.locator('#placeEditor [role=alert]')).to_contain_text('reopen')
+    expect(peer_panel.locator('[data-spot=cafe01]')).to_have_count(0)
+    assert 'No resurrection' not in peer.evaluate("localStorage.getItem('sfc.spotChanges')||''")
+
+
+def invalid(ctx, page, panel, errors):
+    field = edit(page, panel, REEF)
+    field.fill('Do not store')
+    page.get_by_label('Latitude', exact=True).fill('33abc')
+    button(page, 'Save changes').tap()
+    expect(field).to_be_visible()
+    expect(page.get_by_role('dialog')).to_contain_text(re.compile('position|latitude', re.I))
+    assert 'Do not store' not in page.evaluate("localStorage.getItem('sfc.spotChanges')||''")
+
+
+def reopen(ctx, page, errors):
+    page.close()
+    page = ctx.new_page()
+    page.on('pageerror', lambda ex: errors.append(str(ex)))
+    page.clock.set_fixed_time(NOW)
+    page.goto(ORIGIN + '/index.html', wait_until='domcontentloaded')
+    return (page, enter(page))
+
+
+def remove(page, panel, name):
+    edit(page, panel, name)
+    button(page, 'Delete').tap()
+    prompt = page.get_by_role('dialog', name='Delete ' + name + '?', exact=True)
+    button(prompt, 'Delete').tap()
+    expect(prompt).not_to_be_visible()
+
+
+def restore_all(ctx, page, panel, errors):
+    for name in [BANK, REEF]:
+        remove(page, panel, name)
+        page, panel = reopen(ctx, page, errors)
+        expect(panel.locator(ROWS).filter(has_text=name)).to_have_count(0)
+    names(panel, OWN)
+    expect(button(panel, 'Bring back')).to_have_count(2)
+    button(panel, 'Bring both back').tap()
+    names(panel, *ALL)
+    page, panel = reopen(ctx, page, errors)
+    names(panel, *ALL)
+
+
+def personal(ctx, page, panel, errors):
+    remove(page, panel, OWN)
+    page, panel = reopen(ctx, page, errors)
+    names(panel, REEF, BANK)
+    choice(panel, 'My spots', 0).tap()
+    button(panel, 'Recently deleted').tap()
+    box = page.locator('#hlogRecent')
+    expect(box).to_be_visible()
+    expect(box).to_contain_text(OWN)
+    button(box, 'Bring back').tap()
+    page.wait_for_function("() => JSON.parse(localStorage.getItem('sfc.marks')||'[]').some(x=>x.id==='mpinon01')")
+    expect(box.locator('[data-bring]')).to_have_count(0)
+    page, panel = reopen(ctx, page, errors)
+    names(panel, *ALL)
+    assert page.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))") == SEED['sfc.marks']
+
+
+def round_trip(ctx, page, panel, errors):
+    field = edit(page, panel, REEF)
+    field.fill(ALIAS)
+    button(page, 'Save changes').tap()
+    expect(field).not_to_be_visible()
+    page, panel = reopen(ctx, page, errors)
+    remove(page, panel, BANK)
+    raw = page.evaluate('sfcT.links.backup()')
+    obj = json.loads(raw)
+    assert obj.get('spotChanges') and len(obj['spotChanges']) == 2, 'missing edits in export'
+    page.evaluate("localStorage.removeItem('sfc.spotChanges')")
+    page, panel = reopen(ctx, page, errors)
+    names(panel, *ALL)
+    page.evaluate('text => sfcT.imp.restore(text)', raw)
+    names(panel, ALIAS, OWN)
+    page, panel = reopen(ctx, page, errors)
+    names(panel, ALIAS, OWN)
+    x = next((z for z in obj['spotChanges'] if z['id'] == 'cafe01'))
+    x['name'] = 'Older edit'
+    obj['spotChanges'].append(dict(x, id='other'))
+    page.evaluate('text => sfcT.imp.restore(text)', json.dumps(obj))
+    names(panel, ALIAS, OWN)
+    assert sorted((x['id'] for x in page.evaluate("JSON.parse(localStorage.getItem('sfc.spotChanges'))"))) == ['amber02', 'cafe01']
+    del obj['spotChanges']
+    page.evaluate('text => sfcT.imp.restore(text)', json.dumps(obj))
+    names(panel, ALIAS, OWN)
+
+
+def bad_file(ctx, page, panel, errors):
+    obj = json.loads(page.evaluate('sfcT.links.backup()'))
+    row = dict(id='cafe01', original=REEF, base=[33.15, -118.35], name='Bad', at=[33.16, -118.35])
+    obj['spotChanges'] = [dict(row, at=[65, 51]), dict(row, id='amber02', base=[33.16, -118.35], at=[33.17, -118.35]), dict(row, id='unknown')]
+    page.evaluate('text => sfcT.imp.restore(text)', json.dumps(obj))
+    names(panel, *ALL)
+    assert not page.evaluate("JSON.parse(localStorage.getItem('sfc.spotChanges')||'[]')")
+    obj['spotChanges'] = [row]
+    page.evaluate('text => sfcT.imp.restore(text)', json.dumps(obj))
+    names(panel, 'Bad', BANK, OWN)
+
+
+def map_draft(ctx, page, panel, errors):
+    edit(page, panel, REEF)
+    button(page, 'Move it on the map').tap()
+    cross = page.locator('#placeCross')
+    expect(cross).to_be_visible()
+    page.mouse.move(184, 347)
+    page.mouse.down()
+    page.mouse.move(160, 320, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(500)
+    button(page, 'Use center').tap()
+    expect(cross).to_have_count(0)
+    latitude = page.get_by_role('textbox', name='Latitude', exact=True)
+    assert abs(float(latitude.input_value()) - 33.15) > 1e-05, latitude.input_value()
+    assert not page.evaluate("localStorage.getItem('sfc.spotChanges')")
+    button(page, 'Cancel').tap()
+    assert not page.evaluate("localStorage.getItem('sfc.spotChanges')")
+
+
+def storage(ctx, page, panel, errors):
+    edit(page, panel, BANK)
+    page.evaluate("() => {const saved=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='sfc.spotChanges')throw new DOMException('Full','QuotaExceededError'); return saved.call(this,k,v)}}")
+    button(page, 'Delete').tap()
+    prompt = page.get_by_role('dialog', name='Delete ' + BANK + '?', exact=True)
+    button(prompt, 'Delete').tap()
+    expect(prompt).not_to_be_visible()
+    expect(page.get_by_role('alert').filter(has_text='storage')).to_be_visible()
+    page, panel = reopen(ctx, page, errors)
+    names(panel, *ALL)
+
+
+def near_label(ctx, page, panel, errors):
+    name = edit(page, panel, REEF)
+    name.fill(ALIAS)
+    page.get_by_role('textbox', name='Latitude', exact=True).fill('33.16')
+    page.get_by_role('textbox', name='Your note', exact=True).fill('Private note sample')
+    button(page, 'Save changes').tap()
+    expect(name).not_to_be_visible()
+    report = page.evaluate('sfcT.num.cond(33.15,-118.35)')
+    assert report['spot'] == {'n': REEF, 'nm': 0}
+    assert ALIAS not in json.dumps(report, ensure_ascii=False)
+    assert 'Private note sample' not in json.dumps(report)
+    page.close()
+    page, panel = opening(ctx, errors, ALIAS)
+    for term in ['cafe', 'opal']:
+        query(page, panel, term, ALIAS)
+
+
+def warning(ctx, page, panel, errors):
+    edit(page, panel, REEF)
+    button(page, 'Delete').tap()
+    prompt = page.get_by_role('dialog', name='Delete ' + REEF + '?', exact=True)
+    expect(prompt).to_contain_text('Keep the boat clear')
+    expect(prompt).to_contain_text('goes with it')
+    button(prompt, 'Keep it').tap()
+    expect(prompt).not_to_be_visible()
+    expect(page.get_by_role('textbox', name='Name', exact=True)).to_be_visible()
+    page, panel = reopen(ctx, page, errors)
+    names(panel, *ALL)
+
+
 def main():
     web = Path(__file__).resolve().parents[1] / "web"
     with sync_playwright() as pw, patch.dict(DATA, {"data/currents.json": CURRENTS}):
@@ -393,6 +615,14 @@ def main():
                 with patch.dict(SEED, {"sfc.marks": marks}):
                     run(browser, web, check)
                 print("PASS", check.__name__, flush=True)
+            with patch.dict(SEED, {"sfc.test": 1}):
+                for check in (personal, deletion, restore_all, conflict, owned, invalid,
+                              storage, map_draft, near_label, round_trip, bad_file):
+                    run(browser, web, check)
+                    print("PASS", check.__name__, flush=True)
+                with patch.dict(DATA["data/spots.json"]["spots"][0], {"note": "Keep the boat clear of the test post."}):
+                    run(browser, web, warning)
+                    print("PASS warning", flush=True)
         finally:
             browser.close()
 
