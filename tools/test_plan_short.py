@@ -406,7 +406,7 @@ async def gale_arrives(b):
     await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=gale(DEC, ["PZZ740", "PZZ745", "PZZ655"], 2, 40), headers={"Access-Control-Allow-Origin": "*"}))
     await pg.clock.set_fixed_time(DEC + dt.timedelta(minutes=40))
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    await pg.wait_for_function("n => sfcT.plan.stamp() > n && !!document.querySelector('.planning-details')", arg=n, timeout=20000)   # the plan with the gale in it: on a slow machine one is drawn before the warnings' answer is in
     await pg.wait_for_timeout(200)
     r = await pg.evaluate("n => ({ on: document.activeElement.textContent.trim().slice(0, 30), tag: document.activeElement.tagName, kept: (%s)(n).open, shut: !document.querySelector('.planning-details').open })" % row_js, ROWS[0])
     check("SHORT a gale arrives: the keyboard moves to Planning details", r["tag"] == "SUMMARY" and r["on"].startswith("Planning details"), r)
