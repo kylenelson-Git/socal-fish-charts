@@ -80,6 +80,129 @@ NOTHING_SAFE = re.compile(r"\b(no-go|safe|safely|good to go)\b", re.I)
 row_js = """name => { const s = [...document.querySelectorAll('#planOut details > summary')].find(x => x.textContent.trim().startsWith(name)); return s ? s.parentElement : null; }"""
 
 
+async def printable(b):
+    # Local PDF only. Capture both outgoing actions without handing off to the OS.
+    pg = await open_plan(b, DEC)
+    await pg.evaluate("sfcT.plan.enablePrint?.()")
+    await pg.evaluate(choose("Halibut"))
+    await pg.wait_for_selector("#planShare", state="attached")
+    await pg.wait_for_timeout(600)
+    snapshot = "sfcT.plan.paper()"
+    sheet = await pg.evaluate(snapshot)
+    check("paper reads an open plan", bool(sheet and sheet["stops"]), sheet)
+    if sheet:
+        displayed = await pg.evaluate("""() => {
+          const lines = s => [...document.querySelectorAll('#planOut ' + s)].map(e => e.textContent.trim());
+          return {times:lines('.tripTimes > div > div'), stops:lines('.planspots .planplace .fine'),
+                  notes:lines('.planspots .plannote'), wx:lines('.plancond'), rule:lines('.planrule'),
+                  titles:lines('.plantitle'), tides:lines('[data-row=tides] .planrowin')};
+        }""")
+        check("paper takes every time and run as shown",
+              sheet['times'] == displayed['times'] and [x['run'] for x in sheet['stops']] == displayed['stops']
+              and all(x['course'] is None and x['arrival'] is None for x in sheet['stops']), sheet)
+        check("paper keeps conditions, titles, area notes and tide numbers",
+              sheet['tides'] == displayed['tides'] and sheet['titles'] == displayed['titles']
+              and all(x in sheet['conditions'] for x in displayed['wx'])
+              and sheet['rules'] == displayed['rule']
+              and [n for x in sheet['stops'] for n in x['notes']] == displayed['notes'], sheet)
+    source = await pg.locator('#planOut [data-row=about] h3 + p').all_text_contents()
+    check("paper keeps the plan sources and ages", source and sheet.get('sources') == source, sheet.get('sources'))
+    await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:false,configurable:true})")
+    offline = await pg.evaluate(snapshot)
+    check("paper never turns an incomplete check into no warnings",
+          offline and 'not checked' in offline['warning'] and 'none' not in offline['warning'].lower(), offline)
+    # A stale positive in the collapsed details must never contradict the
+    # warning header if zone coverage fails after the plan was drawn.
+    await pg.evaluate("""() => {
+        const el=document.createElement('p');
+        el.className='planchk';
+        el.textContent='Marine warnings checked Fri, Dec 11, 12:15 PM PT. Check all area rules.';
+        document.querySelector('#planOut').append(el);
+    }""")
+    stale = await pg.evaluate(snapshot)
+    check("unchecked warning never contradicted in public details",
+          'Marine warnings checked' not in json.dumps(stale) and
+          'Check all area rules.' in ' '.join(stale['notes']), stale['notes'])
+    check("print next to Share", await pg.locator('#planPrint').count() == 1)
+    if await pg.locator('#planPrint').count():
+        await pg.evaluate("""() => {
+            window.calls=[];
+            window.print=()=>calls.push('print');
+            Object.defineProperty(navigator,'canShare',{value:()=>true, configurable:true});
+            Object.defineProperty(navigator,'share',{value:async ({files})=>{
+              const f=files[0], data=await f.text();
+              calls.push([f.type,data.startsWith('%PDF-'),data.includes('/MediaBox [0 0 612 792]'),
+                          data.includes('/Count 1'),data.endsWith('%%EOF')]);
+            },configurable:true});
+        }""")
+        await pg.locator('#planPrint').click()
+        canvas = pg.locator('#tripPaper canvas')
+        await canvas.wait_for(timeout=6000)
+        check("Letter preview stays local", await canvas.evaluate("c=>c.width*11===c.height*8.5 && !calls.length"))
+        info = await canvas.get_attribute('aria-label')
+        check("paper canvas never contradicts its warning", "Marine warnings checked" not in " ".join(info.split()))
+        check("paper includes uncertainty and navigation limit",
+              "not checked" in info and "Not for navigation" in info and "Read time unavailable" in info,info)
+        await pg.locator('#paperShare').click()
+        await pg.wait_for_function("calls.length>0",timeout=5000)
+        check("one US Letter PDF", await pg.evaluate("calls[0]") == ["application/pdf", True, True, True, True])
+        await pg.locator('#paperPrint').click()
+        check("print only by tap", await pg.evaluate("calls[1]") == "print")
+        await pg.locator('#paperClose').click()
+    await pg.evaluate("document.querySelector('#planSpeed').value='27'")
+    check("paper refuses an edited plan", await pg.evaluate(snapshot) is None)
+    await pg.evaluate("document.querySelector('#planSpeed').value='20'")
+    for delta in (2, 8):
+        await pg.clock.set_fixed_time(DEC + dt.timedelta(days=delta))
+        check(f"paper refuses the past plan at +{delta} days", await pg.evaluate(snapshot) is None)
+    await pg.context.close()
+    pg = await open_plan(b, APR, only=["coronados"], port="Point Loma",
+                         marks=[dict(id="m", name="Private cove", type="pin", lat=32.40, lon=-117.24)])
+    await pg.evaluate(choose("Yellowtail"))
+    await pg.wait_for_selector("#planShare", state="attached")
+    await pg.wait_for_timeout(600)
+    sheet = await pg.evaluate(snapshot)
+    check("private stop present in test plan", 'Private cove' in await pg.locator('#planOut .planspots').text_content())
+    check("paper hides private stops, area, positions, runs and derived times",
+          sheet and sheet['hidden'] and not sheet['times'] and not sheet['conditions']
+          and not sheet['stops'] and 'Private cove' not in json.dumps(sheet) and '-117.24' not in json.dumps(sheet), sheet)
+    await pg.evaluate("Object.defineProperty(navigator,'onLine',{value:true, configurable:true})")
+    sheet = await pg.evaluate(snapshot)
+    check("private paper never claims checked coverage", "not checked" in sheet['warning']
+          and not any("warnings checked" in n for n in sheet['notes']), sheet['warning'])
+    await pg.context.close()
+
+
+async def paper_coverage(b):
+    """Check the actual rendered page with and without the zone file."""
+    for zones, alerts in [(True,None),(False,None),(False,gale(DEC, ["PZZ750","PZZ745"], 2, 40))]:
+        dated = dict(alerts or {"features":[]}, type="FeatureCollection", updated=DEC.isoformat())
+        pg=await open_plan(b, DEC, alerts=dated)
+        if not zones:
+            await pg.route("**/data/zones.json*",lambda r:r.abort())
+            await pg.reload(wait_until='domcontentloaded')
+            await pg.wait_for_selector("body[data-ready='1']",timeout=55000)
+            await T.to_plan(pg)
+            await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+            await pg.select_option('#planPort',label='Dana Point Harbor')
+        await pg.evaluate("sfcT.plan.enablePrint()")
+        await pg.evaluate(choose("Halibut"))
+        await pg.wait_for_selector("#planPrint",state="attached",timeout=25000)
+        await pg.wait_for_timeout(650)
+        await pg.evaluate("document.querySelector('#planPrint').click()")
+        info = await pg.locator('#tripPaper canvas').get_attribute('aria-label',timeout=5000)
+        text = ' '.join(info.split())
+        check('paper keeps the species separate from the harbor', 'Dana Point Harbor\n/ Halibut' in info, info[:180])
+        if not alerts:
+            check('paper times in a separate column', bool(re.search(r'First light\n\d+:\d\d AM',info)), info[:420])
+        check(f"paper single status with zones={zones}, advisory={bool(alerts)}",
+              text.count('Marine warnings checked') == int(zones)
+              and text.count('Marine warnings not checked') == int(not zones), text[:500])
+        if alerts:
+            check('paper retains active warning without zones', 'Gale Warning' in text, text[:500])
+        await pg.context.close()
+
+
 async def normal(b):
     pg = await open_plan(b, DEC)
     r = await plan(pg, "normal", choose("Yellowtail", "25"))
@@ -435,7 +558,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (printable, paper_coverage, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:

@@ -1518,3 +1518,32 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
   #tempColors .colorStep { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
   #tempColors output { grid-column: 1/-1; grid-row: 1; text-align: center; }
 }
+
+#planOut .planshare.withPaper { display:grid; grid-template-columns:.85fr 1.5fr; gap:8px }
+#planOut .withPaper .btn { display:flex; align-items:center;justify-content:center; gap:5px; min-height:50px; width:100%;padding:3px 2px;font-size:16px;white-space:normal }
+#tripPaper { inset:0; width:100%; max-width:none; height:100%; max-height:none; margin:0; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background:#e9e6df; color:#141414; border:0; text-align:center; font:16px Arial,sans-serif; overflow:auto; overscroll-behavior:contain }
+#tripPaper header {display:grid;grid-template-columns:60px 1fr 60px;align-items:center;min-height:64px;font-weight:700;background:#faf7ef;border-bottom:1px solid #aaa}
+#tripPaper button {font:700 17px Arial;color:#141414}
+#tripPaper #paperClose {border:0;background:none;font-size:28px;min-height:50px}
+#tripPaper main {margin:22px auto 12px;width:min(95%,620px);box-shadow:0 3px 16px #0003}
+#tripPaper canvas {display:block;width:100%;height:auto}
+#tripPaper p {margin:16px 8px;font-size:14px}
+#tripPaper p+p {margin-top:27px}
+#tripPaper > button {display:block;margin:12px auto;width:min(90%,480px);min-height:50px;border:2px solid #14212b;border-radius:28px;background:#faf7ef}
+#tripPaper #paperShare {background:#14212b;color:white}
+@media print {
+  @page {size:letter portrait;margin:0}
+  body:has(#tripPaper[open]) > :not(#tripPaper), #tripPaper > :not(main), #tripPaper::backdrop {display:none!important}
+  body:has(#tripPaper[open]), #tripPaper[open], #tripPaper main, #tripPaper canvas {position:static!important;display:block!important;width:8.5in!important;height:11in!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;box-shadow:none!important;overflow:visible!important}
+}
+
+
+    #seaOpt:not([hidden]) {display:flex; gap:10px; align-items:center; margin:6px 0; color:var(--ink); font-size:13px;line-height:1.28}
+    #seaOpt button {flex:none;display:grid;place-content:center;padding:4px 8px;min-height:48px;font:inherit;font-weight:700;background:var(--panel);color:var(--ink);border:1.5px solid var(--ink);border-radius:8px}
+    #seaOpt button.on{color:#0b1218;background:#d89a35}
+    #seaNote:not([hidden]) {display:grid;position:fixed;z-index:450;pointer-events:none;left:8px;right:8px; background:var(--panel); color:var(--ink); border:1.5px solid var(--ink);border-radius:8px; padding:5px 7px; font-size:13px; line-height:1.25}
+    #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
+
+.seaTurn { display:flex; gap:3px; align-items:center; justify-content:center; background:var(--panel);color:var(--ink);border:2px solid var(--ink);border-radius:9px;font-size:14px; }
+.seaTurn::before { content:"↻"; font-size:21px; font-weight:bold; }
+.seaTurn.low::before { content:"↺"; }
