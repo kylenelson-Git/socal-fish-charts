@@ -182,7 +182,12 @@ async def main():
             r = await started("obs"); check("6_a_new_catch_from_a_conditions_report_is_a_catch", r["title"] == 'Log a catch' and r["fast"] and r["n"] == '1', r); check("6_the_keyboard_isnt_lost", r["at"] == 'lfTitle', r)
             r = await started("bsb", lambda: pg.fill('#lfNotes', 'another')); check("6_a_protected_fish_starts_released", r["fish"] == 'Black sea bass' and r["kept"] == 'released', r)
             r = await started("rel", lambda: fish(pg, 'Halibut'), ask=True); check("6_the_old_ones_released_doesnt_come_along", r["fish"] == 'Halibut' and r["kept"] == 'kept', r)
-            up = lambda: tap(pg, '#lfStep [data-d="1"]'); r = await started("obs", lambda: fish(pg, 'Yellowtail'), up, up, up, ask=True); check("6_a_count_that_was_set_comes_along", r["fish"] == 'Yellowtail' and r["n"] == '3', r)
+            counts = []
+            async def up():
+                counts.append(await T(pg, '#lfCount'))
+                await tap(pg, '#lfStep [data-d="1"]')
+            r = await started("obs", lambda: fish(pg, 'Yellowtail'), up, up, up, ask=True)
+            check("6_a_count_that_was_set_comes_along", r["fish"] == 'Yellowtail' and counts == ['1', '2', '3'] and r["n"] == '4', [counts, r])
             r = await started("rel", lambda: tap(pg, '#lfUnit [data-u=in]')); check("6_the_unit_that_was_set_comes_along", r["unit"] == 'in', r)
             await started("rel", lambda: tap(pg, '#lfSpecies [data-other]')); await pg.tap('#lfSave'); await pg.wait_for_timeout(400); check("6_other_left_empty_is_never_saved_as_some_fish", await logs(pg) == before, await logs(pg))
             await edit(pg, "bare"); check("6_a_catch_with_no_fish_name_still_opens", await T(pg, '#lfTitle') == 'Edit catch' and 'your fish from' in await T(pg, '#lfOld'), await T(pg, '#lfOld'))
@@ -192,7 +197,7 @@ async def main():
             ctx, pg = await page(log=[entry("old")]); before = (await logs(pg))["old"]
             await pg.evaluate("(() => { const b0 = HTMLCanvasElement.prototype.toBlob; HTMLCanvasElement.prototype.toBlob = function (f, ...a) { b0.call(this, b => setTimeout(() => f(b), 900), ...a); }; })()")
             await edit(pg, "old"); await pg.set_input_files('#lfPhoto', files=[{"name": "a.png", "mimeType": "image/png", "buffer": await pg.screenshot()}]); await pg.wait_for_timeout(150); await tap(pg, '#lfNew'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(2000)
-            check("6_the_photo_comes_along", await pg.evaluate("!document.querySelector('#lfThumb').hidden") and 'read that photo' not in await T(pg, '#toast'), await T(pg, '#toast'))
+            check("6_the_photo_comes_along", await pg.evaluate("!document.querySelector('#lfThumb').hidden") and 'read that photo' not in await T(pg, '#toast') and 'Catch not saved.' not in await T(pg, '#toast'), await T(pg, '#toast'))
             await pg.tap('#lfSave'); await gone(pg); got = await logs(pg); n = next((e for i, e in got.items() if i != "old"), {}); check("6_it_is_saved_with_the_new_catch_only", bool(n.get("photo")) and got["old"] == before, got); await ctx.close()
 
         async def pick(pg, bad=False): await pg.set_input_files('#lfPhoto', files=[{"name": "a.png", "mimeType": "image/png", "buffer": b"not a picture" if bad else await pg.screenshot()}])
@@ -212,7 +217,7 @@ async def main():
             await pick(pg, bad=True); await tap(pg, '#lfSave'); waiting = await pg.evaluate("document.querySelector('#lfSave').disabled")
             said = False
             for _ in range(100):   # (asked again and again: the app's own rules stop wait_for_function)
-                said = 'read that photo' in await T(pg, '#toast')
+                said = 'Catch not saved. Choose another photo and tap Save again.' in await T(pg, '#toast')
                 if said: break
                 await pg.wait_for_timeout(100)
             await pg.wait_for_timeout(700)

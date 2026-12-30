@@ -139,7 +139,7 @@ async def run(browser, base):
         for changed in (False, True):
             case = label + (" changed position" if changed else " identical fix")
             await p.evaluate("changed => replayFix(changed)", changed)
-            check(case + " keeps the GPS warning", "Waiting for GPS" in await p.inner_text("#navSub"))
+            check(case + " keeps the GPS warning", "GPS lost. Wait for a current position before using these numbers." in await p.inner_text("#navSub"))
             check(case + " keeps the uncertain marker", live != await p.evaluate(APPEARANCE))
             await icon(case + " gives no new course", direction)
 
@@ -308,11 +308,11 @@ async def run(browser, base):
         live = await p.evaluate(APPEARANCE)
         await p.evaluate("deliver(null)")
         await icon("Go To GPS error", 90)
-        check("lost panel", "Waiting for GPS" in await p.inner_text("#navSub"))
+        check("lost panel", "GPS lost. Wait for a current position before using these numbers." in await p.inner_text("#navSub"))
         check("lost visually distinct from live", live != await p.evaluate(APPEARANCE))
         await replays("Go To alone", live, 90)
         await fix(5, 270, age=9000)
-        check("Older callback keeps the GPS warning", "Waiting for GPS" in await p.inner_text("#navSub"))
+        check("Older callback keeps the GPS warning", "GPS lost. Wait for a current position before using these numbers." in await p.inner_text("#navSub"))
         await icon("Old callback cannot turn the arrow", 90)
         await card("lost", "stopped answering", "GPS from", 90)
         await fix()
@@ -348,7 +348,7 @@ async def run(browser, base):
             await p.clock.fast_forward(1500)
             await fix()
             check(first + " ends first, fresh fix restores panel and marker",
-                  "Waiting for GPS" not in await p.inner_text("#navSub") and live == await p.evaluate(APPEARANCE))
+                  "Waiting for GPS" not in await p.inner_text("#navSub") and "GPS lost" not in await p.inner_text("#navSub") and live == await p.evaluate(APPEARANCE))
             # Track has a newer fix when both watches lose GPS. Go To must
             # not resume steering on a replay of that pre-loss measurement.
             nav = 0 if first == "Track" else 1
@@ -366,7 +366,7 @@ async def run(browser, base):
                 replay = dict(sample, coords=dict(sample["coords"], heading=270, latitude=LAT+.001)) if changed else sample
                 await send(nav, replay)
                 label = first + " ends first, staggered replay " + ("changed" if changed else "identical")
-                check(label + " keeps GPS warning", "Waiting for GPS" in await p.inner_text("#navSub"))
+                check(label + " keeps GPS warning", "GPS lost. Wait for a current position before using these numbers." in await p.inner_text("#navSub"))
                 await icon(label + " gives no course", 180)
             await p.clock.fast_forward(1500)
             # Track alone recovered, then both watches lost GPS again.
@@ -376,14 +376,14 @@ async def run(browser, base):
                 await send(index, None)
             await send(nav, second)
             check(first+" ends first, second loss blocks replay",
-                  "Waiting for GPS" in await p.inner_text("#navSub"))
+                  "GPS lost. Wait for a current position before using these numbers." in await p.inner_text("#navSub"))
             await icon(first+" ends first, second replay gives no course", 180)
             await p.clock.fast_forward(1500)
             fresh = dict(sample, timestamp=await p.evaluate("Date.now()"))
             for index in (1, 0):
                 await send(index, fresh)
             check(first+" ends first, same new fix reaches both watches",
-                  "Waiting for GPS" not in await p.inner_text("#navSub"))
+                  "Waiting for GPS" not in await p.inner_text("#navSub") and "GPS lost" not in await p.inner_text("#navSub"))
             await icon(first+" ends first, fresh course returns", 180, "180")
             await p.clock.fast_forward(1000)
             await fix()
@@ -456,7 +456,7 @@ async def run(browser, base):
         await p.evaluate("() => { window.olderFix = replayFix; }")
         check("A steers right", await sub.is_visible() and "right" in await sub.inner_text())
         await p.evaluate("deliver(null)")
-        check("A loses GPS", "Waiting for GPS" in await sub.inner_text())
+        check("A loses GPS", "GPS lost. Wait for a current position before using these numbers." in await sub.inner_text())
         await p.clock.fast_forward(1200)
         await fix(5, 270, north=6)
         recovered = await sub.inner_text()
@@ -487,19 +487,19 @@ async def run(browser, base):
         await p.locator("#navDashBtn").tap()
         await p.wait_for_selector("#navDash")
         text, arrow = await dash()
-        check("Dash live right turn", arrow and "° right" in text and "Waiting for GPS" not in text, text)
+        check("Dash live right turn", arrow and "° right" in text and "Waiting for GPS" not in text and "GPS lost" not in text, text)
         await p.evaluate("deliver(null)")
         for delay, stage in ((0, "immediate"), (5100, "after panel tick")):
             if delay:
                 await p.clock.fast_forward(delay)
             text, arrow = await dash()
-            check("Dash shows GPS loss " + stage, "Waiting for GPS" in text, text)
+            check("Dash shows GPS loss " + stage, "GPS lost. Wait for a current position before using these numbers." in text, text)
             check("Dash hides steering arrow " + stage, not arrow)
             check("Dash gives no steering command " + stage, not any(word in text.lower()
                   for word in ("steer", "right", "left", "on course", "you’re there", "you're there")), text)
         await fix(5, 270, north=6)
         text, arrow = await dash()
-        check("Dash fresh left turn", arrow and "° left" in text and "Waiting for GPS" not in text, text)
+        check("Dash fresh left turn", arrow and "° left" in text and "Waiting for GPS" not in text and "GPS lost" not in text, text)
 
         # No error callback. Let the last measurement expire on the normal timer.
         await p.clock.fast_forward(66000)
@@ -567,7 +567,7 @@ async def run(browser, base):
 
         await compact("compact has live ETA before loss")
         await p.evaluate("deliver(null)")
-        await compact("compact clears ETA on GPS loss", "Waiting for GPS")
+        await compact("compact clears ETA on GPS loss", "GPS lost. Wait for a current position before using these numbers.")
         await east()
         await compact("fresh fix restores compact ETA before expiry")
         # Stay compact. Cross the strict one-minute cutoff and a full age tick.
@@ -739,7 +739,7 @@ async def run(browser, base):
                 if heading is None:
                     muted = (all(v.get(k, "") in ("", "—") for k in instruments) if expanded
                              else all(not numeric(val) for k, val in v.items() if k.startswith("ETA")))
-                    ok = (("±175 m" in text or "Waiting for GPS" in text) and not arrow and muted
+                    ok = (("±175 m" in text or "GPS lost. Wait for a current position before using these numbers." in text) and not arrow and muted
                           and not any(w in text.lower() for w in ("steer", "course", "right", "left", " kn")))
                 elif expanded:
                     ok = (arrow and "° right" in text and v.get("COURSE") == f"{heading}°T"

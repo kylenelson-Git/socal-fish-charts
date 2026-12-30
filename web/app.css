@@ -59,6 +59,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 .sl .wrap { white-space: normal; overflow: visible; } @media (max-width: 359px) { .stamp { padding: 3px 10px; gap: 5px; font-size: 13px; } .stamp.two .sl small { font-size: 12px; } .stamp .sl .wrap { font-size: 12px; line-height: 16px; letter-spacing: -.25px; } }
 
 #map { position: fixed; inset: 0; top: var(--safe-t); background: #c9d2dc; }
+html[data-sd="nv"] #map { background: var(--sd-page, #000); }
 .leaflet-left { left: var(--safe-l); } .leaflet-right { right: var(--safe-r); }   /* zoom buttons, scale and credits clear of the cut-out too */
 .leaflet-container { font: inherit; }
 .leaflet-pane.gray img { filter: grayscale(1) contrast(var(--c, 1.4)) brightness(var(--b, 1.03)); }
@@ -1044,6 +1045,9 @@ html[data-sd="day"] #boatOutside { background: #fae8d5; color: #6d2c10; border-c
 .panel h3.chipgrp { font-size: 12px; font-weight: 700; color: var(--sub); margin: 10px 0 5px; letter-spacing: .3px; }
 .nokeep { margin: 6px 0 0; padding: 6px 9px; border-radius: 9px; font-size: 13px; background: #fde8ea; color: #7a0f22; border: 1px solid #f3b4bd; }
 .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; font-weight: 700; }
+html[data-sd="nv"] #driftBack.shut,
+html[data-sd="nv"] .alertbox .al,
+html[data-sd="nv"] .nokeep.warn { background: #000; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } } :where(html.night) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; }
 /* v0.9.6: the quick current-depth switch beside the current button; a compact warning pill on wide screens */
 .nw { white-space: nowrap; }

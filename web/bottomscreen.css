@@ -229,3 +229,11 @@
   #b3dPlace { font-size: 12px; letter-spacing: -.3px; }
   #b3dAreaHint, #b3dScale { font-size: 12px; letter-spacing: -.4px; padding-inline: 3px; }
 }
+
+/* Night vision ink is already red. Do not dim public place names a second time. */
+html.night.red[data-sd="nv"] #b3dLabels { filter: none; }
+html.night.red[data-sd="nv"] :is(#b3dAlong, #b3dNext, #b3dTripRed) { filter: brightness(.72); }
+html.night.red[data-sd="nv"] #b3dLabels > :not(.b3dLabel), html.night.red[data-sd="nv"] #b3dLabels :is(.b3dOwn, .b3dHigh) { filter: brightness(.72); }
+html.night.red[data-sd="nv"] :is(#b3dStatus, #b3dUncertain, #b3dAreaHint, #b3dAreaStatus, #b3dWarning, #b3dTempReason, #b3dFacts) {
+  background: #000; color: var(--sd-ink); filter: none;
+}
