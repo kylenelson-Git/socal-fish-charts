@@ -22,11 +22,11 @@ WARN = '#hpage [data-card=warn]'
 PLAN = '#tiles [data-go=plan]'
 
 
-async def visitor(ctx):
+async def visitor(ctx, zone="PZZ655"):
     p = await ctx.new_page()
     p.on("pageerror", lambda e: sim.check("page error", False, e))
     await p.clock.set_system_time(sim.NOW)
-    await p.add_init_script(INIT)
+    await p.add_init_script(INIT.replace("PZZ655", zone))
     await p.goto(sim.BASE + 'index.html', wait_until='domcontentloaded')
     await sim.until(p, "window.sfcHomeUp && window.sfcT?.wx")
     sim.check("no port picked on arrival", not await p.evaluate("sfcT.home.portSet()"))
@@ -65,6 +65,24 @@ async def pick_first(ctx):
               await p.evaluate("sfcT.home.portSet()") and await p.locator(WARN).is_visible())
 
 
+async def pick_other(ctx):
+    p = await visitor(ctx, "PZZ740")
+    await p.evaluate("net.event='Gale Warning'; net.ports()")
+    await p.locator('#portList button[data-i="2"]').click(timeout=5000)
+    sim.check("early Mission Bay pick saves the right port and waters before the chart",
+              await p.evaluate("""sfcT.home.portSet() && sfcT.wx.store.get('state').port === 2 &&
+                                  sfcT.wx.portZones()[0] === 'PZZ740' && !sfcT.wx.ports.length"""))
+    await p.evaluate("net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
+    await sim.until(p, "document.querySelector('#portBtn .hpn').textContent === 'Mission Bay'")
+    await p.locator(PLAN).click(timeout=5000)
+    await sim.until(p, "/Gale warning/i.test(document.querySelector('#hpage [data-card=warn]')?.innerText)")
+    text = await p.locator(WARN).inner_text()
+    sim.check("Mission Bay gale is still visible after the chart arrives",
+              await p.locator(WARN).is_visible() and "No marine warnings" not in text
+              and await p.evaluate("sfcT.wx.portZones()[0] === 'PZZ740'"), text)
+
+
 async def finger_down(ctx):
     p = await visitor(ctx)
     await p.locator(PLAN).dispatch_event("pointerdown", {"pointerId": 8, "pointerType": "touch"})
@@ -81,7 +99,7 @@ async def finger_down(ctx):
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
-        for case in (plan_first, pick_first, finger_down):
+        for case in (plan_first, pick_first, pick_other, finger_down):
             ctx = await browser.new_context(service_workers='block', timezone_id='America/Los_Angeles',
                                             viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
             await ctx.route("**/*", sim.route)
