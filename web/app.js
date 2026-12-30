@@ -315,18 +315,29 @@ const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, 
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
-  t.style.top = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
+  t.style.top = ''; t.style.maxWidth = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
   const h = t.offsetHeight, r = t.getBoundingClientRect(), H = innerHeight, gap = 6, on = []; t.style.visibility = 'hidden';   // (while measuring, so its own Undo button hides nothing under it)
   for (const e of document.querySelectorAll('h1, h2, button, a[href], select, input, textarea, summary, label, [role=button]')) {
     if (t.contains(e)) continue; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2 || b.bottom <= 0 || b.top >= H || b.right <= r.left || b.left >= r.right) continue;
     const x = Math.min(Math.max((b.left + b.right) / 2, 1), innerWidth - 2), y = Math.min(Math.max((b.top + b.bottom) / 2, 1), H - 2), hit = document.elementFromPoint(x, y);
-    if (hit && (e.contains(hit) || hit.contains(e) && hit.tagName === 'LABEL')) on.push([b.top - gap, b.bottom + gap, /^H/.test(e.tagName) || /close|back/i.test(e.id + (e.getAttribute('aria-label') || '')) ? 20 : b.height > 100 ? .2 : 1]); }   // (a tall card that is one big button can lose a strip: taps go through a note)
+    if (hit && (e.contains(hit) || hit.contains(e) && hit.tagName === 'LABEL')) on.push([b.top - gap, b.bottom + gap, /^H/.test(e.tagName) || /close|back/i.test(e.id + (e.getAttribute('aria-label') || '')) ? 20 : b.height > 100 ? .2 : 1, b.left, b.right]); }   // (a tall card that is one big button can lose a strip: taps go through a note)
   t.style.visibility = '';
   const cost = y => on.reduce((n, [a, b, w]) => n + Math.max(0, Math.min(y + h, b) - Math.max(y, a)) * w, 0), vv = window.visualViewport, kb = vv && vv.scale < 1.01 && vv.offsetTop + vv.height < H - 80 ? vv.offsetTop + vv.height : 0,   // (the phone's keyboard is over the bottom of the page)
     top = Math.max(parseFloat(getComputedStyle(t).top) || gap, kb ? vv.offsetTop + gap : 0),   // (and an iPhone slides the page up under it)
     low = (kb || H - (parseFloat(getComputedStyle(t).scrollMarginBottom) || 0)) - h - gap;   // (scroll-margin-bottom only carries --safe-b here, worked out in pixels)
   let best = top, least = Infinity;
   for (const y of [low, ...on.map(o => o[0] - h), ...on.map(o => o[1]), top].filter(y => y >= top && y <= low).sort((a, b) => b - a)) { const c = cost(y); if (c < least - .5) { least = c; best = y; } }
+  // A packed Settings page can have room beside a switch but no full-width gap.
+  // Try a narrower centered note there only if it clears every control, including after Undo wraps.
+  if (least > 0 && document.body.dataset.sec === 'settings') {
+    const mid = (r.left + r.right) / 2;
+    const width = Math.floor(2 * (Math.min(...on.filter(([a, b]) => best < b && best + h > a).map(([, , , l, right]) => Math.max(l - mid, mid - right))) - gap));
+    if (width >= 180 && width < r.width) {
+      t.style.maxWidth = width + 'px';
+      const box = t.getBoundingClientRect();
+      if (best + box.height > low + h || on.some(([a, b, , l, right]) => best < b && best + box.height > a && box.left < right && box.right > l)) t.style.maxWidth = '';
+    }
+  }
   t.style.top = best + 'px';
 };
 // what is free changes while a note shows: an Undo button added to it, a turn of the phone, the keyboard, another section, a form or card opening or closing
