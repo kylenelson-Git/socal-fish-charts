@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.2';
 const CFG = {
+  bajaColorDays: false,         // dated southern estimates from the local color archive
   colorRange: false,             // log-scale water color controls
   colorDays: false,              // archived water color, only loaded from the day picker
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
@@ -875,9 +876,28 @@ function copyYears() {
 // Keep just one decoded frame. A build, a layer change or a newer tap invalidates
 // pending reads without changing the day already visible on the map.
 let colorFrame = null, colorIndex = null, colorJob = 0, colorTimer = 0, colorPlaying = false, colorMessage = '';
-const colorBase = 'data/temp-loop/color/';
-const colorData = () => colorFrame ? colorFrame.chl : D?.chl;
-const colorField = () => colorFrame ? colorFrame.f : chlNow;
+const bajaColorGrid = {lat0:21.9375, lon0:-118.77083333333334, res:1/24, nx:237, ny:241};
+const bajaCredit = 'Generated using E.U. Copernicus Marine Service Information. Generated using CMEMS Products, production centre ACRI-ST. https://doi.org/10.48670/moi-00279';
+let southColor = false, latestSouth = null;
+const colorArea = () => southColor ? 'color-baja' : 'color';
+const colorBase = () => 'data/temp-loop/' + colorArea() + '/';
+const colorData = () => colorFrame ? colorFrame.chl : southColor ? latestSouth?.chl : D?.chl;
+const colorField = () => colorFrame ? colorFrame.f : southColor ? latestSouth?.f : chlNow;
+const estimateDay = () => (colorFrame || latestSouth)?.day;
+function onSouthColorMap() {
+  if (!CFG.bajaColorDays || !CFG.colorDays || !D || !G) return false;
+  const {lat,lng} = map.getCenter();
+  return !inChartGrid(lat,lng) && lat >= 21.9 && lat <= 31.95 && lng >= -118.8 && lng <= -108.9;
+}
+function syncColorArea() {
+  const south = S.ov === 'chl' && tempsOn() && onSouthColorMap();
+  if (south === southColor) return;
+  resetColor();
+  southColor = south;
+  // Until the new map is verified, remove the other region's pixels and date.
+  drawColorDay(null);
+  if (south || colorShelfOn()) openColorShelf();
+}
 const mapColorDay = i => {
   const c = colorData();
   return c.days[i] + (c.est?.[i] ? ' (' + c.est[i] + ', estimated calibration)' : '');
@@ -888,23 +908,23 @@ function stopColor() {
   colorJob++; clearTimeout(colorTimer); colorPlaying = false;
 }
 function resetColor() {
-  stopColor(); colorFrame = colorIndex = null; colorMessage = '';
+  stopColor(); colorFrame = colorIndex = latestSouth = null; southColor = false; colorMessage = '';
 }
 async function colorCache(name) {
-  try { return await window.caches?.match(colorBase + name); } catch { return null; }
+  try { return await window.caches?.match(colorBase() + name); } catch { return null; }
 }
 async function openColorShelf() {
   stopColor();
   const job = colorJob, today = laDay(new Date());
   colorMessage = 'Loading water color…'; colorShelf();
   try {
-    const url = colorBase + 'index.json';
+    const url = colorBase() + 'index.json';
     let r;
     try { if (navigator.onLine !== false) r = await fetch(url, { cache:'no-cache' }); } catch {}
     if (!r?.ok) r = await colorCache('index.json');
     if (r?.ok) {
       const j = await r.json();
-      if (j.v !== 1 || j.region !== 'color' || !Array.isArray(j.days) || j.days.length > 20) throw Error();
+      if (j.v !== 1 || j.region !== colorArea() || !Array.isArray(j.days) || j.days.length > 20) throw Error();
       const days = j.days.filter((row, i) => {
         if (!/^\d{4}-\d\d-\d\d$/.test(row.day) || dayFrom(row.day,0) !== row.day ||
             (i && j.days[i-1].day >= row.day) || !/^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(row.file) ||
@@ -917,6 +937,15 @@ async function openColorShelf() {
     if (!colorIndex) throw Error();
     await Promise.all(colorIndex.map(async row => { row.saved = !!(await colorCache(row.file))?.ok; }));
     if (job !== colorJob) return;
+    if (southColor && !colorFrame && colorIndex.length) {
+      const row = colorIndex.at(-1);
+      if (latestSouth?.file !== row.file) {
+        const newest = await readColorDay(row);
+        if (job !== colorJob) return;
+        latestSouth = newest;
+        drawColorDay(null);
+      }
+    }
     colorMessage = colorIndex.length ? '' : 'No saved color maps yet.';
   } catch { if (job !== colorJob) return; colorIndex = null; colorMessage = 'Water color days unavailable.'; }
   colorShelf();
@@ -929,13 +958,13 @@ function colorShelf() {
   const active = document.activeElement, key = active?.dataset?.colorDay;
   const focus = key ? '[data-color-day="'+key+'"]' : active?.hasAttribute('data-color-play') ? '[data-color-play]' : active?.hasAttribute('data-color-back') ? '[data-color-back]' : null;
   const scroll = el.querySelector('.colorDates')?.scrollLeft;
-  const picked = colorFrame?.day;
+  const picked = southColor ? estimateDay() : colorFrame?.day;
   const count = colorPlaying ? (navigator.onLine === false || saved === rows.length ? 'Playing '+saved+' saved days.' : 'Playing '+rows.length+' days.') : saved+' of 20 days saved on this phone.';
-  el.innerHTML = '<div class="colorActions"><b>Water color</b><button data-color-back>Back to today</button><button data-color-play'+
+  el.innerHTML = '<div class="colorActions"><b>Water color</b><button data-color-back>'+(southColor ? 'Latest' : 'Back to today')+'</button><button data-color-play'+
     ((navigator.onLine === false ? saved : rows.length) < 2 && !colorPlaying ? ' disabled' : '')+'>'+(colorPlaying ? '■ Stop' : '▶︎ Play')+'</button></div>'+
     '<div class="colorDates">'+rows.map(row => '<button data-color-day="'+row.day+'" aria-pressed="'+(row.day === picked)+'" class="'+(row.day === picked ? 'on' : '')+'"'+
       (!row.saved && navigator.onLine === false ? ' disabled' : '')+'>'+dayWord(row.day)+'<small>'+lab(row.day)+'</small></button>').join('')+'</div>'+
-    '<b>'+(picked ? colorDate(picked) : 'Latest')+'</b><p>Newest clear view per spot. Tap for its date.</p><p role="status">'+esc(colorMessage || count)+'</p>';
+    '<b>'+(picked ? colorDate(picked) : 'Latest')+'</b><p>'+(southColor ? 'Baja · daily estimate. Gaps stay blank.' : 'Newest clear view per spot. Tap for its date.')+'</p><p role="status">'+esc(colorMessage || count)+'</p>';
   const rail = el.querySelector('.colorDates');
   rail.scrollLeft = scroll ?? rail.scrollWidth;
   const chosen = rail.querySelector('.on');
@@ -946,9 +975,10 @@ function colorShelf() {
   if (focus) el.querySelector(focus)?.focus({preventScroll:true});
 }
 async function readColorDay(row) {
+  const region = colorArea(), base = colorBase();
   const cached = await colorCache(row.file);
   if (!cached && navigator.onLine === false) throw Error();
-  const r = cached || await fetch(colorBase + row.file);
+  const r = cached || await fetch(base + row.file);
   if (!r.ok) throw Error();
   const raw = await r.arrayBuffer();
   if (raw.byteLength !== row.bytes) throw Error();
@@ -956,8 +986,18 @@ async function readColorDay(row) {
   const id = [...new Uint8Array(sum,0,8)].map(x=>x.toString(16).padStart(2,'0')).join('');
   if (row.file !== row.day+'.'+id+'.json') throw Error();
   const j = JSON.parse(new TextDecoder().decode(raw)), c = j.chl;
-  if (j.v !== 1 || j.region !== 'color' || row.day !== j.day ||
-      !['lat0','lon0','res','nx','ny'].every(k=>j.grid?.[k] === G[k]) ||
+  if (region !== colorArea() || j.region !== region || j.v !== 1 || row.day !== j.day) throw Error();
+  if (region === 'color-baja') {
+    if (j.estimate !== true || j.credit !== bajaCredit || !Object.keys(bajaColorGrid).every(k=>j.grid?.[k] === bajaColorGrid[k]) ||
+        typeof c !== 'string' || !c.startsWith('c8:')) throw Error();
+    const cells = atob(c.slice(3));
+    if (cells.length !== j.grid.nx*j.grid.ny || !/[^\xff]/.test(cells) || /[\xf1-\xfe]/.test(cells)) throw Error();
+    // Use the actual cell mask even close to the coast. A hole is not a nearby reading.
+    const f = sampler(unpack(c),1000,-9000,j.grid,true);
+    row.saved = !!(await colorCache(row.file))?.ok;
+    return {day:j.day, file:row.file, f, chl:{days:[lab(j.day)],range:[-1.3,.3]}};
+  }
+  if (!['lat0','lon0','res','nx','ny'].every(k=>j.grid?.[k] === G[k]) ||
       !Array.isArray(c?.days) || !c.days.length || c.days.length>7 || c.days.at(-1)!==lab(j.day) ||
       !c.days.every(s=>/^[A-Z][a-z]{2} [1-9]\d?$/.test(s)) || !Array.isArray(c.range) ||
       c.range.length!==2 || !c.range.every(x=>Number.isFinite(x) && x>=-2 && x<=2.25) || c.range[0]>=c.range[1] ||
@@ -1047,7 +1087,7 @@ function colorLook() {
 }
 // Today's water color, when it is mostly one satellite pass (PACE, around noon): when that was and its share of the map. Only a whole, sensible answer from the build, of today and not ahead of the clock
 function colorPass() {
-  const c = colorLook(), p = c && !colorFrame && c.days === 0 && D.chl.pass, t = p && typeof p.t === 'string' ? Date.parse(p.t) : NaN;
+  const c = colorLook(), p = c && !southColor && !colorFrame && c.days === 0 && D.chl.pass, t = p && typeof p.t === 'string' ? Date.parse(p.t) : NaN;
   return Number.isFinite(t) && t <= Date.now() && laDay(new Date(t)) === laDay(new Date()) && Number.isFinite(p.pct) && p.pct > 0 && p.pct <= 100 ? { t, pct: Math.round(p.pct), part: p.pct < 50 } : null;
 }
 // How much of the colored water on the map is from the newest day, in percent (counted once for each chart)
@@ -1254,7 +1294,7 @@ const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, maxNative
 relief.on('tileload tileerror', e => { const t = map.hasLayer(water) && (water._tiles || {})[water._tileCoordsToKey(e.coords)]; if (t) setTimeout(() => { if (!t.el.width) return; const pic = bottomPic(e.coords); if (!pic) { if (t.el.lit) waterFlat(t.el, t.coords); } else if (!(t.el.lit && t.el.litBy === pic)) waterLit(t.el, t.coords, pic); }); });
 // the sharp map came from NASA's archive while NOAA's server was down (pipeline/l3s_nasa.py): the map's credit says so
 function creditWater() {
-  const a = waterCredit(colorFrame ? {...D, chl:colorData()} : D), c = map.attributionControl; if (a === water.options.attribution) return;
+  const a = southColor ? bajaCredit : waterCredit(colorFrame ? {...D, chl:colorData()} : D), c = map.attributionControl; if (a === water.options.attribution) return;
   if (map.hasLayer(water)) { c.removeAttribution(water.options.attribution); c.addAttribution(a); }
   water.options.attribution = a; creditsUI();   // the one line at the bottom names the same satellites
 }
@@ -2751,7 +2791,7 @@ addEventListener('resize',chlControls);
 function legend() {
   const el = $('#legend'), parts = []; let strip = null;   // strip: the folded key in one thin row { name, lo, hi, css, note }, or { name, html }
   if (S.mode === 'wind' && W && !tempsOn()) { const V = WXV[S.wxv] || WXV.wind, t = V.ticks; parts.push(wxLegend()); strip = { name: { s: 'Wind', g: 'Gusts', w: 'Seas', r: 'Rain' }[V.k], lo: t[0][1], hi: t[t.length - 1][1] + ({ w: ' ft', r: '' }[V.k] ?? ' kn'), css: V.css }; }
-  if (D && D.chl && tempsOn() && S.ov === 'chl') { const [a, b] = chlBounds();
+  if (D && colorData() && tempsOn() && S.ov === 'chl') { const [a, b] = chlBounds();
     strip = manualChl() ? { name:'Custom', say:'Water color, mg/m³', lo:S.chlRange[0]+' or less', hi:S.chlRange[1]+' or more', css:cssRamp(CHL) } : { name: 'Water color', lo: 'clear', hi: 'green', css: cssRamp(CHL) }; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
   else if (D && tempsOn() && S.ov === 'temp') { strip = { name: dayIdx === PASS_K ? dayTag(PASS) : 'Water temp', say: 'Water temp', lo: range[0].toFixed(1), hi: `${range[1].toFixed(1)}°F`, css: cssRamp(SST) }; parts.push(`<div class="sc"><div class="lt">Water temp, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayOn() ? ` · <b class="nb">${dayTag(dayOn())}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`); }
   if (D && tempsOn() && S.ov === 'temp' && dayIdx === PASS_K) parts.push('<div class="lg cld"><i></i>Cloud, not seen</div>');   // (stays when the key is folded)
@@ -2830,6 +2870,7 @@ map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 // ---------- apply settings ----------
 let botWas = false, depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
 function apply() {
+  if (CFG.bajaColorDays) syncColorArea();
   if (CFG.colorDays && (S.ov !== 'chl' || !tempsOn()) && (colorFrame || colorIndex || colorPlaying)) {
     resetColor(); if (shelfOf === 'temps') shelf(null);
     paintStamp(); creditWater();
@@ -3248,7 +3289,7 @@ function rdFresh() {   // the three numbers again: the forecast arrived, or its 
   const t = tempBy(ll), html = rdNums(ll, t), old = rdOldNote(ll, t);
   if (html !== rdHtml) el.innerHTML = rdHtml = html; if (old !== rdOldHtml) $('#rdOld').innerHTML = rdOldHtml = old;
   const w = $('#rdWater'), more = rdWaterOf(ll, t); if (w && more !== rdWatHtml) w.innerHTML = rdWatHtml = more;
-  const o = $('#rdColor'), col = rdColorOf(ll); if (o && col !== rdColHtml) { o.innerHTML = rdColHtml = col; const no = col === 'cloud or no reading'; o.classList.toggle('xr', no); o.previousElementSibling.classList.toggle('xr', no); }
+  const o = $('#rdColor'), col = rdColorOf(ll); if (o && col !== rdColHtml) { o.innerHTML = rdColHtml = col; const no = col === 'cloud or no reading' || col === 'No reading'; o.classList.toggle('xr', no); o.previousElementSibling.classList.toggle('xr', no); }
 }
 setInterval(() => { if (!$('#readout').hidden) { rdDist(); rdFresh(); } }, 15000);
 const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // the forecast saved on this phone doesn't reach now, whatever hour is picked
@@ -3276,6 +3317,11 @@ function rdWaterOf(ll, t) {   // the water's line under More: the number, its da
   return `<span class="big">${t != null ? t.toFixed(1) + '°F' : cloudAt(ll) ? 'Cloud, not seen' : '—'}</span>${t != null || cloudAt(ll) ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx === PASS_K ? `one NOAA-20 satellite pass, top-quality readings only${t != null && passPM() ? `. ${PM_WORDS}` : ''}` : dayOn() ? `on the ${esc(lab(dayOn().day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
 }
 function rdColorOf(ll) {   // the water color's line under More, with the day it was seen
+  if (southColor) {
+    const value = colorField()?.(ll.lat,ll.lng);
+    return rdSure || value == null ? 'No reading' :
+      '<strong>'+(10 ** value).toFixed(2)+' mg/m³</strong> · Baja estimate · '+lab(estimateDay());
+  }
   if (rdSure) return '<span class="mut">on land</span>'; const [c, near] = paintedAt(colorField(), 'chl', ll), age = c != null && chlAge ? chlAgeAt(ll) : -1; if (c == null) return 'cloud or no reading';
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
   return `<strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(mapColorDay(age))}` : ''}</span>`;
@@ -4786,7 +4832,7 @@ function setOv(v) {
     ? (from === 'temp' ? dayOn()?.day : colorFrame?.day) : null;
   if (CFG.colorDays && from !== v) { dayPick++; stopColor(); }
   ovBack = false;
-  S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
+  S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl) && !onSouthColorMap()) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
   if (S.ov === 'chl' && dayIdx != null) setDay(null);
   tempsSet(S.ov !== 'none'); apply(); if (D) { computeRange(); water.redraw(); legend(); }
   if (day && S.ov === v) followWaterDate(day,v);
@@ -8277,8 +8323,8 @@ function paintStamp() {
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = !one && dayOn() ? dayOn().day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (colorFrame ? `Color ${lab(colorFrame.day)} · ${daysOld(daysSince(colorFrame.day))}` : one ? `Temps ${one}` : past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : colorFrame || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : colorFrame ? map+'.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : colorFrame ? `Color ${lab(colorFrame.day)} · ${daysOld(daysSince(colorFrame.day))}` : one ? `Temps ${one}` : past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || colorFrame || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : southColor || colorFrame ? map+'.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -8287,7 +8333,7 @@ function paintStamp() {
   else if (hs) { const kt = hs.kt != null ? ` · ${hs.kt} kt` : ''; stampSay(el, 'storm', [named + kt, named], age, said); el.setAttribute('aria-label', `${stormsSay}${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (unsure) { stampSay(el, 'alert', ['Warnings not checked'], age, said); el.setAttribute('aria-label', `Marine warnings couldn’t be checked. ${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
-  else if (past || one || colorFrame) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
+  else if (past || one || colorFrame || southColor) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
   else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
   renderHeads(); homeHook('draw');
@@ -10740,7 +10786,7 @@ function mexNote() {
   toast(baseView() === 'sat' ? 'The aerial photos stop at the border: down here the Satellite view has the seafloor relief only.' : 'NOAA’s charts stop at the border: down here you see the seafloor relief, not a nautical chart. Navigate with your plotter’s Mexican charts.', 7000, 'under');
 }
 let tbBaja = false;
-map.on('moveend', () => { if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+map.on('moveend', () => { if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
@@ -11710,7 +11756,9 @@ function dayUI() {
   $$('#srcPick button').forEach(b => b.classList.toggle('on', !one && b.dataset.src === (sat ? 'sat' : 'best')));
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
   const st = D.stats || {}, h = D.headline || {}; let warn = false;
-  if (chl) {
+  if (chl && southColor) {
+    $('#tbNote').textContent = estimateDay() ? 'Baja · '+lab(estimateDay())+' · Copernicus daily estimate. No reading in blank cells.' : 'Baja color unavailable.';
+  } else if (chl) {
     const days = colorData()?.days || [], c = colorLook(), one = colorPass();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
     const alone = colorData()?.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
     $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : mapColorDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ${one ? `Today ${fmtClock.format(one.t)}: ${one.pct}% of the map. ` : c.days === 0 && chlShare() < 50 ? `Today: ${chlShare()}% of the map. ` : ''}` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
@@ -13906,7 +13954,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
     if (a) {
       drew = true; base = CH; setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D)); chlNow = chlAge = null;
       if (c && c.at) chartOkAt = c.at;
-      if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
+      if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl' && !onSouthColorMap()) { S.ov = 'temp'; ovBack = kept; }   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     }
     loadBad = false; lastRefresh = Date.now(); setHarbors(b);
     labHold = true; try { if (CH) buildLines(); buildMarkers(); if (D) buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); if (D) renderToday(); else paintStamp(); planFormUI(); computeRange(); apply(); } finally { labHold = false; labelsSoon(); }   // the labels are placed once, by drawBorder, not after each of these
