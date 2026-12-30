@@ -22,8 +22,10 @@ WARN = '#hpage [data-card=warn]'
 PLAN = '#tiles [data-go=plan]'
 
 
-async def visitor(ctx, zone="PZZ655"):
+async def visitor(ctx, zone="PZZ655", viewport=None):
     p = await ctx.new_page()
+    if viewport:
+        await p.set_viewport_size(viewport)
     p.on("pageerror", lambda e: sim.check("page error", False, e))
     await p.clock.set_system_time(sim.NOW)
     await p.add_init_script(INIT.replace("PZZ655", zone))
@@ -105,10 +107,39 @@ async def finger_down(ctx):
     sim.check("the question still appears after release", await p.locator("#portsTitle").is_visible())
 
 
+async def scroll_hold(ctx):
+    p = await visitor(ctx, viewport={"width": 320, "height": 568})
+    cdp = await ctx.new_cdp_session(p)
+    await p.evaluate("""() => {
+        window.eventsSeen = [];
+        for (const type of ['pointerdown', 'pointercancel', 'touchstart', 'touchend', 'touchcancel'])
+            window.addEventListener(type, () => eventsSeen.push(type), {capture: true, passive: true});
+    }""")
+    for kind, y in (("touchStart", 410), ("touchMove", 350), ("touchMove", 260)):
+        await cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": 215, "y": y}]})
+    await sim.until(p, "eventsSeen.includes('pointercancel')")
+    await p.evaluate("net.ports(); net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1'")
+    await p.wait_for_timeout(1250)
+    events = await p.evaluate("eventsSeen")
+    sim.check("scroll cancels the pointer while the touch is still held",
+              "touchstart" in events and "pointercancel" in events
+              and "touchend" not in events and "touchcancel" not in events, events)
+    sim.check("scrolling cannot open the picker before touchend",
+              await p.evaluate("document.querySelector('#ports').hidden && !document.querySelector('#home').inert"))
+    await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    await p.wait_for_selector("#ports:not([hidden])", timeout=5000)
+    sim.check("the picker is available after the scrolling finger lifts",
+              await p.evaluate("eventsSeen.includes('touchend')") and await p.locator("#portsTitle").is_visible())
+
+
+CASES = (plan_first, pick_first, pick_other, finger_down, scroll_hold)
+
+
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
-        for case in (plan_first, pick_first, pick_other, finger_down):
+        for case in CASES:
             ctx = await browser.new_context(service_workers='block', timezone_id='America/Los_Angeles',
                                             viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
             await ctx.route("**/*", sim.route)
