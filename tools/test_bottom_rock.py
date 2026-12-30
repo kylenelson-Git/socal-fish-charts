@@ -100,9 +100,11 @@ async def uncertain_stays(browser, base):
 async def after_a_turn(browser, base):
     # a place that was tapped stays that place: turned to its side while the rock loads, an uncertain depth never becomes a number
     async with opened(browser, base, FLAT, rock=KINDS, doubt=[[32.664, -118.606, 32.676, -118.594]]) as page:
-        await drawn(page); words = await tap(page, 700, -100); assert words.startswith("Depth uncertain"), words
+        await drawn(page); await page.evaluate("() => { trial.told = []; for (const k of ['pick', 'about']) { const real = trial.mounted[k]; trial.mounted[k] = (...a) => { const hit = real(...a); trial.told.push([k, hit.at.x, hit.at.y]); return hit; }; } }")
+        words = await tap(page, 700, -100); assert words.startswith("Depth uncertain"), words
         await page.evaluate("() => { trial.rockWait = new Promise(r => { trial.go = r; }); }"); await page.locator("#b3dRock").click(); await page.wait_for_timeout(200); await page.set_viewport_size({"width": 844, "height": 390}); await page.wait_for_timeout(500)
         await page.evaluate("() => { trial.go(); trial.rockWait = null; }"); await until(page, "document.querySelector('#b3dKey').checkVisibility()"); await page.wait_for_timeout(300); words = await says(page, "#b3dPick"); assert words.startswith("Depth uncertain") and words.endswith("Sand or mud on the state’s map"), words
+        told = await page.evaluate("trial.told"); assert told[0][0] == "pick" and len(told) > 1 and all(q == ["about", *told[0][1:]] for q in told[1:]), ("the very same place, not another in the same stripes", told)
 
 
 async def missing_stays_said(browser, base):
