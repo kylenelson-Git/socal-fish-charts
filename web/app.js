@@ -11510,6 +11510,8 @@ function loadBaja(force = false) {
   return bjP;
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
+  // Retire a superseded pass before deciding whether Latest needs a new day list.
+  if (southPass && bajaView()) passCheck();
   // New Baja data can arrive without a new northern chart. Keep a selected
   // past map in place, but renew the open Latest row and its dated index.
   if (CFG.twentyDays && loopArea === 'baja' && bajaView() && dayIdx == null) {
@@ -11520,8 +11522,6 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     wbUI();
   } else syncLoopRegion();
   syncPassRegion();
-  // A new full chart can supersede the live pass even when the region stayed the same.
-  if (southPass) passCheck();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();

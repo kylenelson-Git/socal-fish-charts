@@ -530,6 +530,12 @@ async def main():
                 sample["pass"].update(grid=dict(lat0=21.89, lon0=-118.81, res=.02, nx=497, ny=504),
                                       t16="t16:" + base64.b64encode(bytes([150]) * (497 * 504)).decode())
                 try:
+                    # The open day row should follow Latest when the full map replaces the live pass.
+                    date = "2026-12-08"
+                    async def archive(route):
+                        row = dict(day=date, file=date + ".0123456789abcdef.json", bytes=77)
+                        await route.fulfill(json=dict(v=1, region="baja", days=[row], missing=[]))
+                    await pg.route("**/data/temp-loop/baja/index.json*", archive)
                     await pg.route("**/data/daypass-baja.json", lambda r: r.fulfill(json=sample))
                     await pg.evaluate("sfcT.layers.enableBajaPass()")
                     await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
@@ -557,11 +563,16 @@ async def main():
                     await pg.route("**/data/daypass-baja.json", crossing)
                     await pg.route("**/data/baja.json*", full)
                     for day, built in [("2026-12-10", "2026-12-11T23:06Z"), ("2026-12-11", "2026-12-11T23:07Z")]:
+                        if day == "2026-12-11": date = "2026-12-09"
                         received = asyncio.Event()
                         await pg.evaluate("sfcT.layers.refresh()")
                         actual = await state()
                         expected = selected if day == "2026-12-10" else [day, None, 77.32]
                         check(f"baja_{first}_first_{day}", received.is_set() and actual == expected, actual)
+                        button = pg.locator(f"#wbShelf .dayRow [data-day='{date}']")
+                        await button.wait_for(state="visible", timeout=5000)
+                        hist = await pg.evaluate("sfcT.chart().hist")
+                        check(f"baja_{first}_open_days_{day}", hist == [date], hist)
                 finally:
                     await close(ctx, f"baja_{first}_first", errs)
 
