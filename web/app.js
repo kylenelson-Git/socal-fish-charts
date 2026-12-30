@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.98';
 const CFG = {
+  seaHeight: false,
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -10304,7 +10305,8 @@ function loadBaja(force = false) {
     .catch(() => { bjP = null; bjFail = Date.now(); return BJ; });   // offline or not built: try again in a few minutes
   return bjP;
 }
-function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
+function bajaRedraw() {
+  refreshHeight?.();   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
@@ -13766,7 +13768,7 @@ if (navTo) { const was = navTo; if (was.soft || !navFromOk(was.from)) { delete w
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 driftOn();
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() { return bkMax; }, set bkMax(n) { bkMax = n; }, net: () => ({ ...NET }), say: (...a) => toast(...a), sayUndo: (...a) => toastUndo(...a), get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), pipesShown: () => map.hasLayer(pipeL) && pipeDrawn.length > 0, parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
-  plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
+  landDist, plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1, n = crews.length) => liveStart(crews.slice(0, n), h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: full => crewPoll(full), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
@@ -13778,6 +13780,161 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
   crew: { poll: () => crewPoll(true), send: (i, body) => crewSend(crews.find(c => c.i === i), body), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, season: (name, iso) => seasonIssue(name, new Date(iso)), fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
+// Optional daily absolute dynamic topography, drawn independently of temperatures.
+function initSeaHeight() {
+  const control = $('#seaOpt'), button = $('#seaOpt button'), note = $('#seaNote');
+  const layer = L.layerGroup(), credit = 'Generated using E.U. Copernicus Marine Service Information';
+  let enabled = false, loading = false, unavailable = false, latest = null, grid = null, geometry = null;
+  control.hidden = false;
+  function valid(j) {
+    const shape = { both: [21.9375,-120.5625,94,101], main: [30.3125,-120.5625,39,34],
+      baja: [21.9375,-118.6875,79,81] }[j?.region];
+    return j?.v === 1 && Array.isArray(shape) && j.credit === credit && j.res === .125 &&
+      shape.every((n,i) => n === [j.lat0, j.lon0, j.nx, j.ny][i]) &&
+      typeof j.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(j.day) && dayFrom(j.day,0) === j.day &&
+      j.day <= new Date().toISOString().slice(0,10) && Array.isArray(j.mm) && j.mm.length === j.nx*j.ny &&
+      j.mm.some(Number.isFinite) && j.mm.every(n => n == null || (Number.isInteger(n) && Math.abs(n) <= 1500));
+  }
+  function retain(j) {
+    if (!valid(j)) return false;
+    if (!latest || latest.day <= j.day) {
+      let prior = null;
+      if (valid(j.prior) && j.prior.region === j.region && j.prior.day < j.day) prior = j.prior;
+      for (const other of [latest, latest?.prior]) {
+        if (other && other.region === j.region && other.day < j.day && (!prior || prior.day < other.day))
+          prior = other;
+      }
+      latest = {...j, prior:prior && {...prior, prior:null}};
+    }
+    return true;
+  }
+  async function request() {
+    loading = true; unavailable = false;
+    try { if (!latest) retain(JSON.parse(localStorage.getItem('sfc.seaHeight'))); } catch {}
+    draw();
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const r = await fetch('data/sea-height.json', { cache: 'no-cache', signal: ctl.signal });
+      if (!r.ok || !retain(await r.json())) throw new Error('height unavailable');
+      try { localStorage.setItem('sfc.seaHeight', JSON.stringify(latest)); } catch {}
+    } catch { unavailable = true; }
+    finally { clearTimeout(timer); loading = false; draw(); }
+  }
+  // Mark entire cells within 15 nm of any coastline segment. The cell center
+  // can be another 5.31 nm away from a corner. Use the smallest longitude
+  // distance in this area so the exclusion is conservative at every latitude.
+  function offshore(g) {
+    const blocked = new Uint8Array(g.mm.length), step = g.res, pad = 21;
+    function exclude(ring) {
+      for (let k=0; k<ring.length; k++) {
+        const [x,y] = ring[k], [u,v] = ring[(k+1)%ring.length];
+        const left = Math.max(0, Math.floor((Math.min(x,u)-g.lon0-.5)/step));
+        const right = Math.min(g.nx-2, Math.ceil((Math.max(x,u)-g.lon0+.5)/step));
+        const bottom = Math.max(0, Math.floor((Math.min(y,v)-g.lat0-.4)/step));
+        const top = Math.min(g.ny-2, Math.ceil((Math.max(y,v)-g.lat0+.4)/step));
+        const dx=(u-x)*49, dy=(v-y)*60;
+        for (let j=bottom; j<=top; j++) for (let i=left; i<=right; i++) {
+          const a=(g.lon0+(i+.5)*step-x)*49, b=(g.lat0+(j+.5)*step-y)*60;
+          const t=Math.max(0,Math.min(1,(a*dx+b*dy)/(dx*dx+dy*dy || 1)));
+          if ((a-t*dx)**2+(b-t*dy)**2 <= pad*pad) blocked[j*g.nx+i]=1;
+        }
+      }
+    }
+    exclude(CH.land);
+    for (const r of CH.rings || []) exclude(r);
+    for (const {r} of BT?.rings || []) exclude(r);
+    return blocked;
+  }
+  function contours(g) {
+    const blocked = offshore(g), lines = [], centers = [], n = g.nx;
+    const at = (i,j) => [g.lat0+j*g.res, g.lon0+i*g.res];
+    for (let j=0; j<g.ny-1; j++) for (let i=0; i<n-1; i++) {
+      const k=j*n+i, [lat,lon]=at(i+.5,j+.5);
+      if (blocked[k] || onLand(lat,lon)) continue;
+      if (!inChartGrid(lat,lon) && (!BT?.rings?.length || lat<BT.lat0 || lat>BT.top || lon<BT.lon0 || lon>BT.east ||
+          BT.rings.some(({r,bb}) => lat>=bb[0] && lat<=bb[1] && lon>=bb[2] && lon<=bb[3] && ringLL(r,lat,lon)))) continue;
+      const z=[k,k+1,k+n+1,k+n].map(m => g.mm[m]);
+      if (!z.every(Number.isFinite)) continue;
+      const corners=[at(i,j), at(i+1,j), at(i+1,j+1), at(i,j+1)];
+      // March a 5 cm contour through a cell. Leave ambiguous saddle cells
+      // open instead of guessing how two water masses connect.
+      for (let level=Math.ceil(Math.min(...z)/50)*50; level<Math.max(...z); level+=50) {
+        const pair=[];
+        for (let a=0; a<4; a++) {
+          const b=(a+1)%4;
+          if ((z[a]>level) === (z[b]>level)) continue;
+          const t=(level-z[a])/(z[b]-z[a]);
+          pair.push(corners[a].map((x,m) => x+t*(corners[b][m]-x)));
+        }
+        if (pair.length===2) lines.push(pair);
+      }
+      if (i<2 || j<2 || i>=n-2 || j>=g.ny-2) continue;
+      const near=[-n-1,-n,-n+1,-1,1,n-1,n,n+1].map(o=>g.mm[k+o]);
+      if (!near.every(Number.isFinite)) continue;
+      const high=near.every(v=>v<=z[0]), low=near.every(v=>v>=z[0]);
+      if (high===low) continue;
+      const prominence = Math.max(...near.map(v=>Math.abs(v-z[0])));
+      if (prominence>=10) centers.push({point:corners[0], high, prominence});
+    }
+    return {lines, centers:centers.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
+  }
+  function draw() {
+    layer.clearLayers();
+    note.hidden = !enabled;
+    if (!enabled) return;
+    const today = laDay(new Date());
+    const visible = [latest,latest?.prior].find(g => g && g.day <= today);
+    if (visible !== grid) { grid = visible; geometry = null; }
+    const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
+    const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
+    note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
+    const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height unavailable. No saved map.') :
+      age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
+      age<0 ? 'Sea height hidden · Check the phone date.' :
+      badArea ? 'Sea height · '+date+' · No readings for this area.' :
+      'Sea height · '+date+(age>4?' · OLD · '+age+' days':' · offshore eddies')+(unavailable?' · saved':'');
+    note.replaceChildren();
+    const label = document.createElement('b'); label.textContent = text; note.append(label);
+    if (!grid || !CH || badArea || age<0 || age>7) return;
+    const by = document.createElement('small'); by.textContent = credit; note.append(by);
+    if (!geometry || geometry.coast!==CH || geometry.south!==BT) geometry=contours(grid);
+    if (!map.hasLayer(layer)) layer.addTo(map);
+    for (const [color, weight] of [['#fff',4],['#152b40',1.6]]) {
+      L.polyline(geometry.lines,{pane:'lines',className:'seaContour',color,weight,interactive:false,
+        smoothFactor:0,opacity:.96}).addTo(layer);
+    }
+    const used=[];
+    for (const c of geometry.centers) {
+      if (!map.getBounds().contains(c.point)) continue;
+      const pos=map.latLngToContainerPoint(c.point);
+      if (used.some(p=>p.distanceTo(pos)<80)) continue;
+      const word=c.high?'High':'Low', turn=c.high?'clockwise':'counterclockwise';
+      const icon=L.divIcon({className:'seaTurn '+(c.high?'high':'low'),iconSize:[62,34],
+        html:'<b aria-label="'+word+', '+turn+'">'+word+'</b>'});
+      L.marker(c.point,{pane:'lines',icon,keyboard:false,interactive:false}).addTo(layer);
+      used.push(pos);
+    }
+  }
+  button.onclick = () => {
+    enabled = !enabled;
+    button.classList.toggle('on',enabled);
+    button.setAttribute('aria-pressed',String(enabled));
+    button.querySelector('small').textContent = enabled?'On':'Off';
+    if (enabled && !loading) request(); else draw();
+  };
+  let lastDay = 0;
+  const refresh = () => { if (enabled) draw(); };
+  map.on('moveend resize',refresh);
+  new ResizeObserver(refresh).observe($('#views'));
+  document.addEventListener('visibilitychange',refresh);
+  setInterval(() => {
+    const day=laDay(new Date());
+    if (lastDay!==day) { lastDay=day; refresh(); }
+  },30000);
+  return refresh;
+}
+const refreshHeight = CFG.seaHeight ? initSeaHeight() : null;
+
 apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {

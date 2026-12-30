@@ -1482,3 +1482,14 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* ... and five, with 3-D between them where it has room (b3dFit) */
 #readout.brief .row.snug:has(#goIt) { gap: 5px; flex-wrap: wrap; } #readout.brief .row.snug:has(#goIt) .btn { flex: 1 1 auto; padding: 0 5px; } #readout.brief .row.snug:has(#goIt) #goIt .ic { display: none; }   /* larger text */
 #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) { gap: 6px; } #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) .btn { flex: 1 1 auto; padding: 0 5px; } @media (max-width: 419px) { #readout.brief .row:has(#driftIt):has(#b3dReadout:not(.xb, [hidden])) #goIt .ic { display: none; } }
+
+
+    #seaOpt:not([hidden]) {display:flex; gap:10px; align-items:center; margin:6px 0; color:var(--ink); font-size:13px;line-height:1.28}
+    #seaOpt button {flex:none;display:grid;place-content:center;padding:4px 8px;min-height:48px;font:inherit;font-weight:700;background:var(--panel);color:var(--ink);border:1.5px solid var(--ink);border-radius:8px}
+    #seaOpt button.on{color:#0b1218;background:#d89a35}
+    #seaNote:not([hidden]) {display:grid;position:fixed;z-index:450;pointer-events:none;left:8px;right:8px; background:var(--panel); color:var(--ink); border:1.5px solid var(--ink);border-radius:8px; padding:5px 7px; font-size:13px; line-height:1.25}
+    #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
+
+.seaTurn { display:flex; gap:3px; align-items:center; justify-content:center; background:var(--panel);color:var(--ink);border:2px solid var(--ink);border-radius:9px;font-size:14px; }
+.seaTurn::before { content:"↻"; font-size:21px; font-weight:bold; }
+.seaTurn.low::before { content:"↺"; }

@@ -86,6 +86,7 @@
   <button type="button" role="tab" data-mode="sat" aria-label="Satellite: aerial photos"><i class="ic ic-satellite" aria-hidden="true"></i><span>Satellite</span></button>
   <button type="button" role="tab" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
 </div>
+<div id="seaNote" hidden role="status"></div>
 <div id="legend" tabindex="0" hidden></div>
 </div>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
@@ -141,6 +142,11 @@
     <span id="dayLabel"></span>
   </div>
     <p id="tbNote" role="button" tabindex="0" aria-label="Where this map comes from. Tap to read it all."></p>
+  </div>
+  <div id="seaOpt" hidden>
+    <button type="button" aria-pressed="false">Sea height<small>Off</small></button>
+    <div>Big offshore eddies. Lines stop at least 15 nm from shore and islands. That’s our limit.
+    <a href="https://doi.org/10.48670/moi-00149" target="_blank" rel="noopener">Source</a></div>
   </div>
   <div id="botBar" hidden>
     <h6>How the bottom is drawn</h6><div class="optrow scrolls" id="botStyle" role="group" aria-label="Bottom map style">
