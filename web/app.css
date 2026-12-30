@@ -1543,6 +1543,15 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
 #wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
 #wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
+/* Give each control room for its longest word, then divide the spare space.
+   Long labels can wrap within the button before the row has to break. */
+#wbShelf .dayHeading.withBack:has(> [data-compare="start"]) { gap: 4px; }
+#wbShelf .dayHeading.withBack:has(> [data-compare="start"]) > h6 {
+  flex: 2 0 min-content; max-width: max-content; white-space: normal;
+}
+#wbShelf .dayHeading.withBack:has(> [data-compare="start"]) > button {
+  flex: 1 0 min-content; min-width: 44px; padding-inline: 1px; white-space: normal;
+}
 @media (max-width: 359px) {   /* Back to today and Play share the line */
   #wbShelf .dayHeading.withBack > :is(h6,span) { display: none; }
 }
