@@ -157,7 +157,13 @@ async def main():
         async def second():   # what the second fresh review found
             # text made larger while the app is open
             for k in ("320", "side"):
-                ctx, pg, errs = await page(SIZES[k], alerts=[GALE]); await st(pg); await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '150%'"); s = await st(pg, 700); await shot(pg, f"{k}-larger-later"); check(f"{k}_larger_text_while_open_is_not_cut", not s["cut"], why(s)); await close(ctx, f"{k}_larger_later", errs)
+                ctx, pg, errs = await page(SIZES[k], alerts=[GALE]); await st(pg); await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '150%'"); s = await st(pg, 700); await shot(pg, f"{k}-larger-later"); check(f"{k}_larger_text_while_open_is_not_cut", not s["cut"], why(s))
+                widths = await pg.evaluate("""() => {
+                  const row = document.querySelector('#modes');
+                  return [row.clientWidth, row.scrollWidth];
+                }""")
+                check(f"{k}_larger_view_buttons_fit_row", widths[0] > 0 and widths[1] <= widths[0] + 1, widths)
+                await close(ctx, f"{k}_larger_later", errs)
             # the folded key's name says what the strip shows
             ctx, pg, errs = await page(alerts=[], state={"cur": "now"}); await pg.click("#btnTemps"); await pg.click("#modes [data-mode=chart]"); await st(pg, 700); n = await pg.evaluate("document.querySelector('#legend').getAttribute('aria-label')"); check("the_key_says_the_arrow_colors_aloud", "blue under half a knot" in n and "Tap to open" in n, n)
             # (the note is set and read in one step: a map picture that lands in between sets its own, as on a slow machine)
