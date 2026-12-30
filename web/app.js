@@ -291,7 +291,7 @@ async function holdUpdate(write) {
 const toastUndo = (msg, undo, ms = 7000) => {
   const t = $('#toast'), row = document.createElement('div'), b = document.createElement('button');
   if (t.hidden || !t.classList.contains('saveError')) {
-    t.replaceChildren(); t.classList.remove('under', 'saveError'); clearTimeout(toast.h);
+    t.replaceChildren(); t.classList.remove('under', 'saveError'); clearTimeout(toast.h); clearTimeout(toast.errorTimer);
   }
   t.querySelector('.undoLine')?.remove();
   row.className = 'undoLine'; setIc(row, msg);
@@ -302,16 +302,27 @@ const toastUndo = (msg, undo, ms = 7000) => {
   row.append(' ', b); t.prepend(row); t.hidden = false; toastSpot(t);
 };
 const toast = (msg, ms = 2600, kind = '') => {
-  const t = $('#toast'), note = document.createElement('div');
-  if (t.hidden) t.replaceChildren();
+  const t = $('#toast'), note = document.createElement('div'), error = kind === 'saveError';
+  // A waiting app update watches saveError. Only another save error may
+  // replace its text or restart its timer while the warning is on screen.
+  if (t.hidden || error) {
+    clearTimeout(toast.errorTimer);
+    if (t.hidden) t.replaceChildren(); else t.querySelector('.toastError')?.remove();
+    t.classList.toggle('saveError', error);
+  }
+  clearTimeout(toast.h);
   t.querySelector('.toastNote')?.remove();
-  note.className = 'toastNote'; setIc(note, msg); t.append(note);
-  t.classList.toggle('under', kind === 'under'); t.classList.toggle('saveError', kind === 'saveError');
-  t.hidden = false; clearTimeout(toast.h);
-  if (ms) toast.h = setTimeout(() => {
-    note.remove(); t.classList.remove('under', 'saveError');
+  note.className = error ? 'toastError' : 'toastNote'; setIc(note, msg); t.append(note);
+  t.classList.toggle('under', kind === 'under');
+  t.hidden = false;
+  const close = () => {
+    note.remove(); t.classList.remove(error ? 'saveError' : 'under');
     if (!t.hasChildNodes()) t.hidden = true;
-  }, ms);
+  };
+  if (ms) {
+    if (error) toast.errorTimer = setTimeout(close, ms);
+    else toast.h = setTimeout(close, ms);
+  }
   toastSpot(t);
 };
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
