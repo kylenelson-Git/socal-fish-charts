@@ -15,7 +15,7 @@ The file: { v: 1, built, tried, failed, st: { station: [from, to, first, [t, h, 
   t, h       whole minutes since the one before (the first: since from), and thousandths of a foot, as NOAA gives them
 """
 import datetime as dt, json, os, sys, time, urllib.error, urllib.request
-import polite
+import lanes, polite   # (lanes.live_base(): where the last published copy is read)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT, KEPT = os.path.join(HERE, "..", "web", "data", "tides.json"), os.path.join(HERE, "in", "tides.json")
@@ -98,9 +98,8 @@ def ask_noaa(u):
 def live_copy():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
-    owner, name = repo.split("/", 1)
     try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/tides.json", timeout=60) as r: return r.read()
+        with urllib.request.urlopen(lanes.live_base() + "data/tides.json", timeout=60) as r: return r.read()
     except Exception: return None  # noqa: BLE001
 
 

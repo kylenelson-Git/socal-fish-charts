@@ -28,6 +28,8 @@ files are public the branches and the cache go on as now, and a build takes whic
 | `lanes.py carry`, `stamp` | the files a quick or hourly build doesn't make | the pulled copy |
 | `daily.yml`: accuracy scores, past days | branches `accuracy-log`, `past-days` | `private_copy.py kept` |
 | `daily.yml`: kelp | GitHub's build cache | `private_copy.py kept` |
+| `daily.yml`: sea height (new in 0.37.7) | the site's `sea-height.json`, then the build cache | the pulled copy (`SFC_LIVE_BASE`): not written yet |
+| `daily.yml`: 20 days with Play (new in 0.37.x) | the site's `temp-loop/carry.zip`, then the build cache | the pulled copy (`SFC_LIVE_BASE`): not written yet |
 | `accuracy.yml`: the log, the daily check | the live app | the same app served on that machine, with the pulled copy and the kept past days |
 | `past.yml` (off by hand since Dec 24), or what follows it | its own branch | the job is off while closed (it pushes to a public branch); what follows it uses `kept`, then `keep` |
 | `kelp.yml` | nothing; keeps its result in the cache | `keep` |

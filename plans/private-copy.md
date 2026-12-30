@@ -19,8 +19,8 @@ State: built and tested here with made-up storage. **Not connected**: nothing ru
 
 ## Connecting it (changes for the release, two of them in workflows)
 
-All of it as one ready patch, made and tested on Dec 28 on this branch joined with the paid app's connection points (0733d13a): the project's folder
-`one-app/handover/private-copy-release.patch`. The connection points have to be in main first. What it holds:
+One ready patch was made and tested on Dec 28 on this branch joined with the paid app's connection points (0733d13a): the project's folder
+`one-app/handover/private-copy-release.patch`. Since then 0.37.8 was joined in here (Dec 30), so the patch is made again before the release. What it holds:
 
 1. `daily.yml`: the job in `plans/private-copy-job.yml`, just before `deploy:`.
 2. `daily.yml`, build job: `if: steps.pages.outputs.on == 'true'` goes out of the step with `id: manifest` and of the `actions/upload-pages-artifact`
@@ -29,7 +29,10 @@ All of it as one ready patch, made and tested on Dec 28 on this branch joined wi
    `SFC_PRIVATE_COPY: ${{ vars.SFC_PRIVATE_COPY }}` beside `CMD`: while saving is on and the builds can't be read, the check ends red once a day.
 4. `tools/suites.json`: `test_private_copy.py` and `test_closing.py` in the gate list. A test file in no list stops the whole run.
 5. `tools/test_gated_commit.py` pins the workflow word for word in two places, and `tools/test_polite_fetch.py` the list of jobs. They change with it, staying exact.
-6. `pipeline/tides.py` (new with the connection points): its last copy from `lanes.live_base()`, like every other script, and `tools/test_closing.py` looks at it too.
+6. Done on this branch, Dec 30: `pipeline/tides.py` takes its last copy from `lanes.live_base()`, like every other script, and `tools/test_closing.py` looks at it too.
+7. Done on this branch, Dec 30: the files 0.37.x added are saved too (`tools/private_copy.py`, NAMES): the 20 days with Play and the build's own pack of them
+   (`data/temp-loop/`), the finer grids (`data/fine/`), a satellite pass and sea height. `tools/sealed.py` counts them as closed after the free app's last day.
+   A new kind of folder in `data/` needs its name here, in `tools/sealed.py`, and in the paid server's list.
 
 `plans/closing-workflows.patch` no longer fits the build files (0.36.86 and the connection points changed them). It is for the free app's last day only: write it anew once both releases are in main.
 

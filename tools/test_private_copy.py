@@ -13,7 +13,7 @@
   J. the job in daily.yml (before it's connected: the planned one, plans/private-copy-job.yml)
 Made-up files and a made-up storage on this machine: no network.        python3 tools/test_private_copy.py
 """
-import contextlib, datetime as dt, gzip, hashlib, http.server, io, json, os, re, shutil, sys, tempfile, threading, time, urllib.parse
+import contextlib, datetime as dt, gzip, hashlib, http.server, io, json, os, re, shutil, sys, tempfile, threading, time, urllib.parse, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -101,6 +101,13 @@ fresh(); d = build(**{"data/past/2026/2026 01 03.json.gz": gzip.compress(b"{}")}
 check("D14. a file whose name is new here is left out and named; the rest is saved", rc == 0 and "2026 01 03" in out and "::warning::" in out and same(lambda: len(held()) == 8), out)
 fresh(); d = build(**{"data/Usgs.v2.json": b"{}"}); rc, out = save(d); check("D14b. a new kind of name in the data folder doesn't stop the saves", rc == 0 and same(lambda: held() == of(d)), out)
 fresh(); d = build(**{"data/a b.json": b"{}", "data/caf\u00e9.json": b"{}"}); rc, out = save(d); check("D14d. nor does a name with a space or an accent: it's left out and named", rc == 0 and "a b.json" in out and same(lambda: len(held()) == 8), out)
+LOOP, ZIP = "data/temp-loop/main/2026-12-29.3e96cd76ea639932.json", io.BytesIO()
+with zipfile.ZipFile(ZIP, "w") as z: z.writestr("main/index.json", b'{"v":1}' * 40)
+MORE = {LOOP: b'{"v":1}', "data/temp-loop/main/index.json": b'{"v":1}', "data/temp-loop/color-baja/index.json": b'{"v":1}', "data/temp-loop/carry.zip": ZIP.getvalue(), "data/fine/main.json": b'{"v":1}', "data/fine/baja-0-1.json": b'{"v":1}',
+        "data/daypass.json": b'{"v":1,"pass":null}', "data/daypass-baja.json": b'{"v":1,"pass":null}', "data/sea-height.json": b'{"v":1}'}
+fresh(); d = build(**MORE); rc, out = save(d); check("D14e. the 20 days with Play and the build's pack of them, the finer grids, a satellite pass and sea height are saved", rc == 0 and "::warning::" not in out and same(lambda: held() == of(d) and set(MORE) <= set(held())), out)
+refused("D14f. a day of the 20 cut off in the middle", {LOOP: b'{"v":1,"te'})
+refused("D14g. their pack cut off in the middle", {"data/temp-loop/carry.zip": ZIP.getvalue()[:-30]})
 check("D14c. every data file in the repository has a name it takes", all(PC.NAMES.fullmatch(f"data/{p.name}") for p in (ROOT / "web" / "data").iterdir() if p.is_file()))
 fresh(); rc, out = save(Path(tempfile.mkdtemp())); check("D15. an empty folder", rc == 1 and not S.items, out)
 fresh(); d = build(); e = {"PRIVATE_SECRET": ""}; rc, out = save(d, env=e); check("D16. no key saved: says so, touches nothing", rc == 1 and not S.seen and "PRIVATE_SECRET" in out, out)

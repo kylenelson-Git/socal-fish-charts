@@ -32,10 +32,10 @@ the paid app reads the last build. Files that neither this list nor the one befo
 Python's own parts only: nothing installed runs where the key is. Only the storage is asked, never a data source or our own site.
 Tested by tools/test_private_copy.py
 """
-import concurrent.futures, datetime as dt, gzip, hashlib, hmac, io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, datetime as dt, gzip, hashlib, hmac, io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 import xml.etree.ElementTree as ET
 
-NAMES = re.compile(r"data/[A-Za-z0-9._-]+\.json|data/past/index\.json|data/past/(\d{4})/\1-\d\d-\d\d\.json\.gz|tiles/kelp/14/\d{1,5}/\d{1,5}\.png")
+NAMES = re.compile(r"data/[A-Za-z0-9._-]+\.json|data/past/index\.json|data/past/(\d{4})/\1-\d\d-\d\d\.json\.gz|data/temp-loop/(?:carry\.zip|(?:main|baja|color|color-baja)/(?:index|\d{4}-\d\d-\d\d\.[0-9a-f]{16})\.json)|data/fine/(?:main|baja-\d+-\d+)\.json|tiles/kelp/14/\d{1,5}/\d{1,5}\.png")
 CORE = ("data/app.json", "data/now.json")   # a build without its chart or its buoys isn't one
 OURS = re.compile(r"f/[0-9a-f]{64}")
 ADDRESS = re.compile(r"https://[a-z0-9]+(\.[a-z]+)?\.r2\.cloudflarestorage\.com/[a-z0-9][a-z0-9-]+/?|http://127\.0\.0\.1:\d+/[a-z]+")   # (the second: the tests' made-up storage)
@@ -138,12 +138,14 @@ def when(s):
 
 
 def readable(p, b):
-    """A picture from its first byte to its last, JSON (packed or not), or a log with one JSON value a line."""
+    """A picture from its first byte to its last, JSON (packed or not), a log with one JSON value a line, or a pack whose every file is whole."""
     try:
         if p.endswith(".png"): return b[:8] == b"\x89PNG\r\n\x1a\n" and b.endswith(PNG_END)
+        if p.endswith(".zip"):
+            with zipfile.ZipFile(io.BytesIO(b)) as z: return bool(z.namelist()) and z.testzip() is None
         if p.endswith(".jsonl"): return b.endswith(b"\n") and all(isinstance(json.loads(x), dict) for x in b.splitlines())
         return isinstance(json.loads(gzip.decompress(b) if p.endswith(".gz") else b), (dict, list))
-    except (ValueError, OSError, EOFError, __import__("zlib").error): return False
+    except (ValueError, OSError, EOFError, zipfile.BadZipFile, __import__("zlib").error): return False
 
 
 def collect(site, expect):

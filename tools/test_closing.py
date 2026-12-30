@@ -59,7 +59,7 @@ S.fault = lambda m, k, b: 503; rc, out = tool(PC, "pull", d); S.fault = None; ch
 
 # ---------- B ----------
 SITE_ENV = {"GITHUB_REPOSITORY": "someone/some-app"}
-NAMES = {"bait": "bait.json", "baja": "baja.json", "check": None, "currents": "currents.json", "forecast_currents": "curfc.json", "landings": "landings.json", "now": "now.json", "storms": "storms.json", "wind": "wind.json"}
+NAMES = {"bait": "bait.json", "baja": "baja.json", "check": None, "currents": "currents.json", "forecast_currents": "curfc.json", "landings": "landings.json", "now": "now.json", "storms": "storms.json", "tides": "tides.json", "wind": "wind.json"}
 check("B1. no setting: the live site, whoever's repository it is", lanes.live_base(SITE_ENV) == "https://someone.github.io/some-app/")
 src = {n: (ROOT / "pipeline" / f"{n}.py").read_text() for n in NAMES}
 check("B2. one place builds that address: no script has one of its own", not [n for n, t in src.items() if re.search(r"\.github\.io/\{", t)], [n for n, t in src.items() if re.search(r"\.github\.io/\{", t)])
@@ -80,7 +80,7 @@ def run(code, base, cwd=None, env=None):
     p = subprocess.run([sys.executable, "-c", BLOCK + "sys.path.insert(0, %r)\n" % str(ROOT / "pipeline") + code], capture_output=True, text=True, timeout=100, cwd=cwd or ROOT / "pipeline",
                        env={**{k: v for k, v in os.environ.items() if k not in ("SFC_LIVE_BASE",)}, **SITE_ENV, **({"SFC_LIVE_BASE": base} if base else {}), "GITHUB_ACTIONS": "", **(env or {})})
     return p
-CALL = {"bait": "bait.live_copy()", "baja": "json.dumps(baja.live())", "check": "check.live_copy('app.json')", "currents": "json.dumps(currents.live_copy())", "landings": "landings.live_copy()", "wind": "wind.live_copy()"}
+CALL = {"bait": "bait.live_copy()", "baja": "json.dumps(baja.live())", "check": "check.live_copy('app.json')", "currents": "json.dumps(currents.live_copy())", "landings": "landings.live_copy()", "wind": "wind.live_copy()", "tides": "tides.live_copy()"}
 jobs = {}
 with __import__("concurrent.futures").futures.ThreadPoolExecutor(3) as pool:
     for n, c in CALL.items():
@@ -134,17 +134,20 @@ p = run("import lanes\nlanes.get = lambda u, **k: (None, b'')\nlanes.main(['age'
 committed = {p.name for p in (ROOT / "web" / "data").glob("*.json") if subprocess.run(["git", "ls-files", "--error-unmatch", str(p)], cwd=ROOT, capture_output=True).returncode == 0} if (ROOT / ".git").exists() else None
 check("D1b. the tide file is free too: a phone without it would ask NOAA itself, 26 requests a day", "tides.json" in sealed.PUBLIC and "tides.json" not in sealed.BUILT)
 if committed: check("D1. every committed data file is decided on: the list, or paid (the day's chart)", committed - {"app.json"} <= sealed.PUBLIC, sorted(committed - {"app.json"} - sealed.PUBLIC))
-LIVE = {"app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status"}   # what the jobs build (scb's server/data.ts, LIVE, and the feeds' status)
+LIVE = {"app", "currents", "curfc", "pastcur", "now", "history", "wind", "bait", "landings", "kelp", "baja", "storms", "accuracy", "status", "sea-height", "daypass", "daypass-baja"}   # what the jobs build (scb's server/data.ts, LIVE, and the feeds' status)
 check("D2. nothing the jobs build is on it but the time file", not {f"{n}.json" for n in LIVE} & sealed.PUBLIC and "stamps.json" in sealed.PUBLIC, sealed.PUBLIC)
+pack = io.BytesIO()
+with __import__("zipfile").ZipFile(pack, "w") as z: z.writestr("main/index.json", b"{}")
+CARRY = pack.getvalue()
 def whole_site():
     w = Path(tempfile.mkdtemp(prefix="web-", dir=TMP)); shutil.copytree(last / "data", w / "data"); shutil.copy2(ROOT / "web" / "data" / "mpa.json", w / "data" / "mpa.json")
     for n, b in {"index.html": b"<html>", "app.js": b"//", "data/past/index.json": b'{"v":1}', "data/past/2026/2026-01-01.json.gz": gzip.compress(b'{"d":1}'), "tiles/kelp/14/2700/6513.png": PNG, "tiles/rock/9/84/1.png": PNG,
-                 "data/newthing.json": b"{}", "data/deep/er.json": b"{}", "data/chart.json": b"{}", "data/kelp.json": b"{}"}.items(): (w / n).parent.mkdir(parents=True, exist_ok=True); (w / n).write_bytes(b)
+                 "data/newthing.json": b"{}", "data/deep/er.json": b"{}", "data/temp-loop/main/index.json": b"{}", "data/temp-loop/carry.zip": CARRY, "data/fine/main.json": b"{}", "data/sea-height.json": b"{}", "data/daypass.json": b"{}", "data/daypass-baja.json": b"{}", "data/chart.json": b"{}", "data/kelp.json": b"{}"}.items(): (w / n).parent.mkdir(parents=True, exist_ok=True); (w / n).write_bytes(b)
     return w
 w = whole_site(); rc, out = tool(sealed, "public", w); left = set(files_in(w))
 check("D3. what is left to publish: the app, the charts and the time file", rc == 0 and {"index.html", "app.js", "tiles/rock/9/84/1.png", "data/mpa.json", "data/stamps.json", "data/chart.json"} <= left, left)
 check("D4. ... no past days, no kelp, no data file of the day, and none that nobody has decided on", not [f for f in left if f.startswith("tiles/kelp") or f.startswith("data/") and f[5:] not in sealed.PUBLIC], left)
-check("D5. what nobody has decided on is named", "newthing.json" in out and "::warning::" in out and "wind.json" not in out.split("::warning::")[1], out)
+check("D5. what nobody has decided on is named", "newthing.json" in out and "::warning::" in out and not re.search("temp-loop|fine|sea-height|daypass", out.split("::warning::")[1]) and "wind.json" not in out.split("::warning::")[1], out)
 w = whole_site(); shutil.rmtree(w / "data"); (w / "data").symlink_to(last / "data"); rc, out = tool(sealed, "public", w); check("D6. a data folder that is a link is refused: nothing outside is deleted, and nothing is published", rc == 1 and (last / "data" / "wind.json").exists(), out)
 log = new("said.txt"); log.write_text("coolest 61.2 at 32.70, -117.40\n::warning::No wind forecast this run\nwarmest 66.0\n  ::error::not at the start of a line\n::error::The build stopped\n::add-mask::x\n"); rc, out = tool(sealed, "said", log)
 check("D7. of what a closed build says, the public log gets the warnings and how many lines there were", rc == 0 and "::warning::No wind forecast this run" in out and "::error::The build stopped" in out and "61.2" not in out and "66.0" not in out and "mask" not in out and "6 lines" in out, out)
