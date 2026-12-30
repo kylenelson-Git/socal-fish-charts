@@ -282,6 +282,25 @@ def choose(folder, st, now, rows, last_full, area=MAIN):
     return None
 
 
+def publish_pass(base, now, result):
+    """Replace the public pass only after a complete, readable sibling is ready."""
+    os.makedirs(DATA, exist_ok=True)
+    data = {"v": 1, "built": stamp(now), "pass": result}
+    if base == "daypass-baja":
+        data["region"] = "baja"
+    pending = tempfile.NamedTemporaryFile(mode="w", dir=DATA, prefix="."+base+"-", suffix=".tmp", delete=False)
+    try:
+        with pending as f:
+            json.dump(data, f, separators=(",", ":"))
+        os.chmod(pending.name, 0o644)
+        os.replace(pending.name, os.path.join(DATA, base+".json"))
+    finally:
+        try:
+            os.unlink(pending.name)
+        except FileNotFoundError:
+            pass
+
+
 def run(now=None, env=None, http=None, budget=BUDGET_S, region="main"):
     """One region per run. A failed feed produces a null pass for that region."""
     env = os.environ if env is None else env; now = now or dt.datetime.now(UTC); got = None
@@ -290,6 +309,10 @@ def run(now=None, env=None, http=None, budget=BUDGET_S, region="main"):
     baja = region == "baja"
     base = "daypass-baja" if baja else "daypass"
     switch = "SFC_BAJA_PASS" if baja else SWITCH
+    if baja:
+        # Invalidate a carried result before any slow work. A retry can
+        # still use the independently checked grids in in/daypass-baja.
+        publish_pass(base, now, None)
     try:
         if env.get(switch, "0") != "1": print(f"daypass: off ({switch} is not 1)")
         else:
@@ -305,12 +328,8 @@ def run(now=None, env=None, http=None, budget=BUDGET_S, region="main"):
             print(f"daypass: {got['t']}, {got['seen']}% of the water, {got['buoys']['mid']:+.1f} F from {got['buoys']['n']} buoys" if got else "daypass: no pass to show this build")
     except Exception as e:  # noqa: BLE001 - one extra choice on the map never costs the build
         got = None; print(f"::warning::Same-day pass: left out this build ({type(e).__name__})")
-    os.makedirs(DATA, exist_ok=True)
-    data = {"v": 1, "built": stamp(now), "pass": got}
-    if baja:
-        data["region"] = region
-    with open(os.path.join(DATA,base+".json"),"w") as f:
-        json.dump(data, f, separators=(",",":"))
+    if not baja or got is not None:
+        publish_pass(base, now, got)
     return 0
 
 

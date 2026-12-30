@@ -2,6 +2,7 @@
 "Same-day temperature passes: the requirement", approved by Kyle Dec 22, 2026). No network: made-up files as NASA's catalog describes
 them and a fake NASA.   python3 tools/test_day_pass.py"""
 import base64, contextlib, datetime as dt, io, json, os, pathlib, re, shutil, sys, tempfile, urllib.error, urllib.parse
+from unittest.mock import patch
 import h5py, numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"; sys.path.insert(0, str(PIPE))
 work = pathlib.Path(tempfile.mkdtemp()); os.environ.update(SFC_REQ_LOG=str(work / "req.log")); os.makedirs(work / "in"); os.makedirs(work / "data")
@@ -120,6 +121,40 @@ def baja_pass():
     data=json.loads(dest.read_bytes())
     t("Baja uses its own file and never writes the main pass", data.get("region")=="baja" and
       data["pass"]==result and OUT.read_text()=='main stays' and not n.log)
+    # The outer timeout can stop the job before collection or during publication.
+    # Only a complete null pass for this attempt may stand in for missing output.
+    dump = json.dump
+    def cut_output(obj, handle, **kw):
+        if obj.get("region")=="baja" and obj.get("pass") is not None:
+            handle.write('{"v":1,')
+            raise KeyboardInterrupt
+        return dump(obj,handle,**kw)
+    later = NOW + dt.timedelta(minutes=1)
+    for label, stop in [("collection",patch.object(P,"collect",side_effect=KeyboardInterrupt)),
+                        ("publication",patch.object(json,"dump",new=cut_output))]:
+        dest.write_text(json.dumps(data))
+        interrupted = False
+        with stop:
+            try:
+                P.run(now=later,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+            except KeyboardInterrupt:
+                interrupted = True
+        try:
+            after = json.loads(dest.read_bytes())
+        except (OSError, ValueError):
+            after = None
+        t("Baja stopped during "+label+" leaves a fresh complete null pass", interrupted and
+          after==dict(v=1,region="baja",built=P.stamp(later),**{"pass":None}) and OUT.read_text()=='main stays')
+    with patch.object(P.os, "replace", wraps=os.replace) as replace:
+        old_mask = os.umask(0o077)
+        try:
+            P.run(now=later,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+        finally:
+            os.umask(old_mask)
+    moves = [(pathlib.Path(a), pathlib.Path(b)) for (a,b),_ in replace.call_args_list if pathlib.Path(b)==dest]
+    t("Baja publishes beside its destination", len(moves)==2 and all(a.parent==b.parent for a,b in moves))
+    t("Baja remains readable after replacing the file", dest.stat().st_mode & 0o777 == 0o644)
+    t("Baja retry still has the checked pass", json.loads(dest.read_bytes())["pass"]==result)
     # A new posting can replace the file before full_day or status.json
     # completes. The next runner may have only two readings for this grid.
     status = folder/'status.json'
@@ -144,6 +179,18 @@ def baja_pass():
         t("Baja missing revision evidence is not a match", P.choose(folder,legacy,NOW,newer[:2],"",area) is None)
     finally:
         P.buoy_rows = original
+    original_main = OUT.read_bytes()
+    def cut_main(obj, handle, **kw):
+        if "pass" in obj:
+            handle.write('{"v":1,')
+            raise KeyboardInterrupt
+        return dump(obj,handle,**kw)
+    with patch.object(json,"dump",new=cut_main):
+        try:
+            P.run(now=later,env={},http=n)
+        except KeyboardInterrupt:
+            pass
+    t("Main pass interruption leaves previous bytes intact", OUT.read_bytes()==original_main)
     dest.unlink()
     (work/'data'/'baja.json').unlink()
 baja_pass()
