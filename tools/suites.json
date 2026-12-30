@@ -188,6 +188,7 @@
     "test_drift_resume.py"
    ],
   "server": [
+    "height_layer.py",
    "test_crew_server.mjs"
   ],
   "audit": [],
