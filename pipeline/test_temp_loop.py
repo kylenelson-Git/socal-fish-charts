@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from zipfile import ZipFile
 
 import temp_loop
 
@@ -147,6 +148,41 @@ class TemperatureLoopTest(unittest.TestCase):
         self.main_maps([frame(20, t="t16:???")], built="2026-12-21T02:00Z")
         self.run_writer()
         self.assertEqual(self.index()["days"][1], revised)
+
+    def damaged_archive(self, name):
+        broken = self.data.parent / "damaged.zip"
+        with ZipFile(self.out / "carry.zip") as src, ZipFile(broken, "w") as dst:
+            for path in src.namelist():
+                dst.writestr(path, b"broken" if path == name else src.read(path))
+        return broken
+
+    def test_equal_source_repairs_only_the_indexed_file(self):
+        self.main_maps([frame(19, clear=90)])
+        self.run_writer()
+        row = self.index()["days"][0]
+        broken = self.damaged_archive("main/" + row["file"])
+        temp_loop.write(self.data, self.carry, TODAY, previous=broken)
+        self.assertEqual(self.index()["days"], [row])
+        for stamp in (BUILD, "2026-12-20T14:00Z"):
+            self.main_maps([frame(19, clear=10)], built=stamp)
+            temp_loop.write(self.data, self.carry, TODAY, previous=broken)
+            self.assertEqual(self.dates(), [])
+            self.assertEqual(self.index()["missing"], [frame(19)["day"]])
+            broken = self.out / "carry.zip"
+        self.main_maps([frame(19, clear=90)])
+        temp_loop.write(self.data, self.carry, TODAY, previous=broken)
+        self.assertEqual(self.index()["days"], [row])
+
+    def test_reseed_only_region_with_corrupted_index(self):
+        self.main_maps([frame(18)])
+        self.baja_map(19)
+        self.run_writer()
+        damaged = self.damaged_archive("main/index.json")
+        self.main_maps([frame(20)])
+        self.baja_map(20)
+        self.assertEqual(temp_loop.write(self.data, self.carry, TODAY, previous=damaged), [])
+        self.assertEqual(self.dates(), [frame(20)["day"]])
+        self.assertEqual(self.dates("baja"), [frame(i)["day"] for i in (19,20)])
 
     def test_quick_build_uses_published_correction_with_old_or_empty_cache(self):
         self.main_maps([frame(17), frame(19, clear=60)])

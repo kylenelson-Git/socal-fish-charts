@@ -187,12 +187,15 @@ def carry_maps(read, region, window, published):
     if (index.get("v") != VERSION or index.get("region") != region
             or not isinstance(index.get("days"), list)):
         if published:
-            raise ValueError("published index is missing or damaged")
+            print(f"Temperature history ({region}): reseeding a damaged index", file=sys.stderr)
         return kept, known, newest
     if isinstance(index.get("missing"), list):
         known.update(calendar_day(day) for day in index["missing"])
         known.intersection_update(window)
-    for row in index["days"]:
+    # A missing file still has an identity. Keep it across publishes so an
+    # older build cannot replace it and the exact same build can repair it.
+    repair = index.get("repair")
+    for row in index["days"] + (repair if isinstance(repair, list) else []):
         if not isinstance(row, dict):
             continue
         day = calendar_day(row.get("day"))
@@ -202,7 +205,9 @@ def carry_maps(read, region, window, published):
         name, built = row.get("file"), timestamp(row.get("sourceBuilt"))
         if not isinstance(name, str) or not SHARD.fullmatch(name) or built is None:
             continue
-        newest[day] = built
+        if not name.startswith(str(day) + ".") or not isinstance(row.get("bytes"), int):
+            continue
+        newest[day] = built, row
         raw = read(name)
         candidate = MapFile(raw, built)
         if candidate.row(day) != row:
@@ -252,9 +257,15 @@ def write_region(data, carry, today, region, previous, seed):
             continue
         known.add(day)
         frame.update(v=VERSION, region=region)
-        if valid_frame(frame, region) and (day not in newest or built > newest[day]):
-            held[day] = MapFile(json_bytes(frame), built)
-            newest[day] = built
+        if not valid_frame(frame, region):
+            continue
+        candidate = MapFile(json_bytes(frame), built)
+        if day in newest:
+            stamp, row = newest[day]
+            if built < stamp or (built == stamp and candidate.row(day) != row):
+                continue
+        held[day] = candidate
+        newest[day] = built, candidate.row(day)
 
     days = sorted(held)[-KEEP_DAYS:]
     missing = []
@@ -263,6 +274,9 @@ def write_region(data, carry, today, region, previous, seed):
         last = max(known)
         missing = [str(day) for day in sorted(window) if first <= day <= last and day not in held]
     index = {"v": VERSION, "region": region, "days": [held[day].row(day) for day in days], "missing": missing}
+    repair = [row for day, (_, row) in sorted(newest.items()) if str(day) in missing]
+    if repair:
+        index["repair"] = repair
     shards = {held[day].name(day): held[day].raw for day in days}
     index = json_bytes(index)
     for folder in (carry, data / "temp-loop" / region):
