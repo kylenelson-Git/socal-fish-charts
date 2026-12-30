@@ -884,6 +884,21 @@ def partial_archive(browser, width, height):
     play.tap()
     card.locator('.backToday').tap()
     assert page.evaluate("historyTrial.sample().temperature") == 65
+    # An undated slot gives us no day to list as missing or to request.
+    days[1] = None
+    days[2] = dict(days[2], day="2026-02-30")
+    page.evaluate("historyTrial.reopen()")
+    assert row.locator('[data-day="2026-12-16"]').count() and row.locator('[data-day="2026-12-24"]').count(), card.inner_text()
+    assert "Missing: Dec 23" in card.inner_text() and "Dec 17" not in card.inner_text()
+    requests.clear()
+    row.locator('[data-day="2026-12-24"]').tap()
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-24'")
+    assert requests == [24], requests
+    card.locator('.backToday').tap()
+    # An undated gap must never allow the same date twice.
+    days[3] = days[0]
+    page.evaluate("historyTrial.reopen()")
+    assert not row.locator('[data-day="2026-12-16"]').count()
     assert not errors, errors
     print("Partial archive passed", width, height, flush=True)
     page.close()
