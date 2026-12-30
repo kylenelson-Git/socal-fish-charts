@@ -6072,7 +6072,7 @@ function dayPicker(index, selected, latest, button) {
   const days = keptDays(index);
   if (changeEdit && index?.region === 'main') return changePicker(days, button);
   const compare = CFG.dayChange && index?.region === 'main' && days.length >= 2 && !(navTo && !navHid()) ?
-    '<button type="button" class="backToday" data-compare="start">Compare days</button>' : '';
+    '<button type="button" class="backToday" data-compare="start" aria-label="Compare days">' + (selected || single ? 'Compare' : 'Compare days') + '</button>' : '';   // (beside Back to today the short word keeps one line)
   const missing = index?.missing.filter(inWindow) || [];
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
