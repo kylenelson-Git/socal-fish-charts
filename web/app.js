@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.2';
 const CFG = {
+  latLonGrid: false,  // Optional Layers switch, grid starts off.
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -4576,6 +4577,69 @@ let labBusy = false, labRaf = 0, labMs = 0, labDown = false, labLate = false, la
 const labOn = new Map();   // the marks on the map now: only what changed is touched
 const okAt = x => !!x && Number.isFinite(x.lat) && Number.isFinite(x.lon);   // one bad record never takes the others with it
 const labelsSoon = () => { if (!labRaf) labRaf = requestAnimationFrame(() => { labRaf = 0; fitLabels(); }); };
+// Chart coordinates use the same occupied rectangles as the other chart labels.
+let chartGrid = null, gridMoving = false;
+if (CFG.latLonGrid) {
+  $('#optPanel .ophead').insertAdjacentHTML('afterend', `<div class="gridChoice">
+    <button id="gridToggle" type="button" role="switch" aria-label="Lat / lon grid" aria-describedby="gridHint">
+      Lat / lon grid <span aria-hidden="true"></span></button>
+    <div id="gridHint">Show latitude and longitude along the edges of the map.</div></div>`);
+  const button = $('#gridToggle'), sync = () => {
+    button.setAttribute('aria-checked', String(S.latLonGrid === true));
+    button.querySelector('span').textContent = S.latLonGrid === true ? 'On' : 'Off';
+  };
+  sync();
+  button.onclick = () => { S.latLonGrid = S.latLonGrid !== true; sync(); save(); labelsSoon(); };
+  map.on('movestart', () => { gridMoving = true; if (chartGrid) chartGrid.hidden = true; });
+  map.on('moveend', () => { gridMoving = false; labelsSoon(); });
+  if (window.ResizeObserver) {
+    const obs = new ResizeObserver(() => { if (S.latLonGrid === true) labelsSoon(); });
+    for (const el of document.querySelectorAll('#navbar,#navFull,#scaleNm,#views,#stamp,#low,#optPanel,#dayBar,#fcRow')) obs.observe(el);
+  }
+}
+function fitGrid(z, box, free, take) {
+  if (S.latLonGrid !== true) {
+    if (chartGrid) { chartGrid.remove(); chartGrid = null; }
+    return;
+  }
+  if (gridMoving) return;
+  if (!chartGrid) {
+    chartGrid = L.DomUtil.create('div', 'chartGrid', map.getContainer());
+    chartGrid.setAttribute('aria-hidden','true');
+  }
+  const bounds = map.getBounds(), center = map.getCenter(), items = [], labels = [];
+  // Minute multiples aligned to the equator and Greenwich, never the viewport.
+  const minPx = z <= 6 ? 150 : z <= 7 ? 120 : 85;
+  const step = [.01,.02,.05,.1,.2,.5,1,2,5,7.5,10,15,30,60,120,180,300,600].find(m => m*map.options.crs.scale(z)/21600 >= minPx);
+  const top = Math.ceil(Math.max(0, ...['#stamp','#views','#navbar','#navFull'].map(sel => {
+    const r = $(sel).getBoundingClientRect();
+    return r.height && !$('#optPanel').contains($(sel)) ? r.bottom - box.top : 0;
+  }))) + 6;
+  const precision = step < .1 ? 2 : step%1 ? 1 : 0;
+  for (const lon of [true,false]) {
+    const min = lon ? bounds.getWest() : bounds.getSouth(), max = lon ? bounds.getEast() : bounds.getNorth();
+    for (let i=Math.ceil(min*60/step); i<=Math.floor(max*60/step); i++) {
+      const deg = i*step/60;
+      const pos = lon ? map.latLngToContainerPoint([center.lat,deg]).x : map.latLngToContainerPoint([deg,center.lng]).y;
+      const rule = document.createElement('i');
+      rule.className = lon ? 'meridian' : 'parallel';
+      rule.style[lon ? 'left' : 'top'] = pos+'px';
+      items.push(rule);
+      const m = Math.round(Math.abs(i)*step*100), suffix = lon ? (i<0?'W':'E') : (i<0?'S':'N');
+      const minutes = (m%6000/100).toFixed(precision).padStart(precision ? 3+precision : 2,'0');
+      const width = (lon ? 70 : 62) + (precision ? 8*(precision+1) : 0);
+      const left = lon ? Math.round(pos-width/2) : 4, y = lon ? top : pos-10;
+      if (!free(left,y,width,20)) continue;
+      take(left,y,width,20);
+      const tag = document.createElement('span');
+      tag.style.cssText = `left:${left}px;top:${y}px;width:${width}px`;
+      tag.textContent = Math.floor(m/6000)+'°'+minutes+'′'+suffix;
+      labels.push(tag);
+    }
+  }
+  chartGrid.replaceChildren(...items,...labels);
+  chartGrid.hidden = false;
+}
 function fitLabels() {
   if (!CH || !SP || labBusy || labHold) return; if (labDown || map._animatingZoom) { labLate = true; return; } labLate = false; const t0 = performance.now(), z = map.getZoom(), size = map.getSize(), W = size.x, H = size.y, at = (a, b) => map.latLngToContainerPoint([a, b]), box0 = map.getContainer().getBoundingClientRect();
   const near = (p, m = 200) => p.x > -m && p.x < W + m && p.y > -m && p.y < H + m, out = [], taken = [], lines = new Set(), C4 = 4;
@@ -4594,6 +4658,7 @@ function fitLabels() {
   for (const e of map.getPane('marks').querySelectorAll('.mk, .ck, .wxm, .boat, .stormtag, .livem, .cwm, .placepin, .anicon, .stk, .hs, .leg, .rpt')) { const r = e.getBoundingClientRect(); if (r.width && r.right > -200 && r.left < innerWidth + 200 && r.bottom > -200 && r.top < innerHeight + 200) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   if (tipWait.size) tipsPlace(); for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
+  if (CFG.latLonGrid) fitGrid(z, box0, free, take);
   const stays = taken.length;
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
   let ring = null; part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); ring = taken[taken.length - 1]; } });   // where Go To is headed
