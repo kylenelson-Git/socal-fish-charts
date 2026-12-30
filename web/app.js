@@ -7071,7 +7071,11 @@ function planPaper() {
   const lines = (selector, node = root) => [...node.querySelectorAll(selector)].map(e => e.textContent.trim()).filter(Boolean);
   const advisories = hidden ? shareAdvisories(P, now) : P.advs;
   const warnings = warningGroups(advisories).flatMap(([heading, group]) => [heading, ...group.map(a => advTxt(a, P.port))]);
-  const checked = !hidden && !!ZONES && alertsCurrent(now) && !advisories.unknown && !advisories.beyond?.length;
+  // The warnings release supplies the shared check. Older charts still need
+  // to protect hidden stops, missing zones and trips beyond the US feed.
+  const checked = typeof planWarningsChecked === 'function' ? planWarningsChecked(advisories, now, hidden)
+    : !hidden && !!ZONES && Object.keys(ZONES).length > 0 && alertsCurrent(now) &&
+      !advisories.unknown && !advisories.beyond?.length && !P.port.mx && !P.spots.some(s=>inMexico(s.ll));
   const warning = checked ? 'Marine warnings checked ' + fmtStamp.format(alertsAt) + ' PT.'
     : 'Marine warnings not checked. Check NWS before leaving.';
   // No runs, start times, matched zones, map pins or conditions derived from
@@ -7087,8 +7091,10 @@ function planPaper() {
   ] : warnings;
   // A fresh feed alone cannot confirm coverage. Keep the adjacent caution
   // on both the public page and the redacted version.
+  const withoutHeadline = t => checked ? t : t.replace(
+    /(?:⚠️?\s*)?Marine warnings not checked(?: for this trip)?\.(?: Check NWS before leaving\.)?/gi, '').trim();
   const paperNotes = notes => notes.map(t => {
-    const note = t.replace(/Marine warnings checked [^.]*? PT\./gi, '');
+    const note = withoutHeadline(t).replace(/Marine warnings checked [^.]*? PT\.(?: This time is for the regional bulletin list only\.)?/gi, '');
     return (checked ? note : note.replace(/Checked forecast zones, not an exact route\./gi, '')).trim();
   }).filter(Boolean);
   const paper = { hidden, warning, warnings, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
@@ -7104,6 +7110,7 @@ function planPaper() {
   if (places.length !== P.spots.length) return null;
   paper.cautions = [...new Set([...lines('.planseason, .planverdict.rough:not(.planlead):not(.planmore)'),
     ...planNotice(P,now).filter(t=>t.startsWith('⚠'))])];
+  paper.cautions = paper.cautions.map(withoutHeadline).filter(Boolean);
   paper.titles = lines('.plantitle');
   paper.conditions = lines('.planverdict, .planmiss');
   paper.times = lines('.tripTimes > div > div');
@@ -7207,11 +7214,14 @@ function tripSheet(p) {
   }
   c.lineWidth=3; c.strokeRect(38,110,740,y-99); c.fillRect(38,110,9,y-99); y+=27;
   const tide=p.tides.join(' ').match(/Tides at ([^:]+): (.*?[AP]M)(?=\.|$)/);
-  const windowNote=p.notes.find(t=>t.startsWith('Marine alert window'));
+  // One plan paragraph can contain both time windows and cancellations.
+  // Only shorten the window itself. Keep every other sentence intact below.
+  const windowPattern = /Marine alert window · ([^.]+? PT\.)/g;
+  const windows = p.notes.flatMap(note => [...note.matchAll(windowPattern)].map(m => m[1]));
   const weather=p.weather.replace(', seas to ','|Seas to ').split('|');
   const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
-    ...(windowNote ? [[windowNote.split(' · ').pop().replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]] : []),
+    ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
     ['Read time unavailable'],[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),['Read time unavailable']];
   const height=Math.max(351,side.length*19+37);
@@ -7249,7 +7259,7 @@ function tripSheet(p) {
   const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
   const details=[
     ...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
-    p.notes.filter(n=>!/^Moving water|^Marine alert window/.test(n))
+    p.notes.map(n=>n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
       .map(n=>n.replace('Times are one way at cruising speed. ','')
         .replace(/^Places above were checked against this app’s reserve and groundfish closure lists only\. That isn’t a full rules check\./,'Check all area rules.')).join(' '),
     ...sources.map(t=>t.replace(/^Water temperatures are from .*?trip-day water temperatures\.\s*/,'')
