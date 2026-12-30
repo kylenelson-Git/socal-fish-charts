@@ -147,7 +147,7 @@ async function check(region) {
   }
   // Prior workers could leave an older answer in the installed shell.
   // A background update is too late for the first connected opening.
-  const paths = [root + 'color/index.json', 'data/sea-height.json', 'data/daypass-baja.json',
+  const paths = [root + 'color/index.json', root + 'color-baja/index.json', 'data/sea-height.json', 'data/daypass-baja.json',
     'data/fine/main.json', ...['0-0','0-1','1-0','1-1'].map(id => 'data/fine/baja-' + id + '.json')];
   const shell = await caches.open(SOURCE.match(/sfc-shell-v\d+/)[0]);
   await shell.put(new URL('sfc-set.json', location), json({n:1, at:1, ok:1}));
@@ -172,12 +172,35 @@ async function check(region) {
     } catch (error) { console.error('FAIL', path, error); process.exitCode = 1; }
   }
   // A dated file still answers immediately from the cache.
-  for (const region of ['main', 'baja', 'color']) {
+  for (const region of ['main', 'baja', 'color', 'color-baja']) {
     const url = new URL(root + region + '/' + index(region, 10).days[0].file, location).href;
     await shell.put(url, json({from:'cache'}));
     const dated = await request(url, () => json({from:'network'}));
     assert.deepEqual(await dated.json(), {from:'cache'}, 'changed dated file routing: ' + region);
     console.log('PASS', region, 'dated file stays cache-first');
+  }
+  // A private chart may stay on this phone. A no-store reply may never replace a saved list or day.
+  const policy = (value, control) => () => Response.json(value, {headers:{'Cache-Control':control}});
+  for (const region of ['main', 'baja', 'color', 'color-baja']) {
+    const dir = new URL(root + region + '/', location);
+    const list = new URL('index.json', dir).href;
+    const file = day => new URL(index(region, day).days[0].file, dir).href;
+    try {
+      await request(list, policy(index(region, 14), 'private'));
+      assert.deepEqual(await (await request(list, policy(index(region, 15), 'private, No-Store'))).json(), index(region, 15));
+      assert.deepEqual(await (await request(list, down)).json(), index(region, 14), 'no-store list replaced the saved one');
+      await request(file(14), policy({day:14}, 'private'));
+      assert.deepEqual(await (await request(file(14), down)).json(), {day:14}, 'lost private day');
+      await request(file(15), policy({day:15}, 'private, no-store'));
+      assert.equal(await caches.match(file(15)), undefined, 'stored a no-store day');
+      assert.equal((await request(file(15), down)).ok, false);
+      console.log('PASS', region, 'private and no-store');
+    } catch (error) { console.error('FAIL', region, error); process.exitCode = 1; }
+  }
+  for (const path of ['data/other.json', root + 'main/other.json', root + 'other/' + index('main', 14).days[0].file]) {
+    const url = new URL(path, location).href;
+    await request(url, policy({day:14}, 'private'));
+    assert.equal(await caches.match(url), undefined, 'saved an unrelated private reply');
   }
   // Without a shell the current file must still survive loss of signal.
   stores.clear();

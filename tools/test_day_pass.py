@@ -68,6 +68,49 @@ def run(nasa, now=NOW, on="1", login=True, keep=False, budget=60, archive=False)
     return j["pass"]
 def cells(p): return np.frombuffer(base64.b64decode(p["t16"][4:]), "u1").reshape(p["grid"]["ny"], p["grid"]["nx"])
 
+def publish_baja(data):
+    # Exercise the publish loop with only invented files, including its fallback.
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+    with tempfile.TemporaryDirectory() as folder, patch.object(check, "DATA", folder), \
+            patch.object(sys, "argv", ["check.py"]), patch.object(check, "restore_wind", return_value=None), \
+            patch.object(check, "live_copy", return_value=None) as live, patch.object(dt, "datetime", Clock), \
+            contextlib.redirect_stdout(io.StringIO()):
+        main = pathlib.Path(folder) / "daypass.json"
+        main.write_text('{"v":1,"pass":null}')
+        path = main.with_name("daypass-baja.json")
+        check.main()
+        t("Baja missing is optional", not path.exists() and not live.called)
+        for title, obj in [("empty", {"v":1,"pass":None}), ("checked", data)]:
+            path.write_text(json.dumps(obj))
+            check.main()
+            t("Baja publish accepts "+title, path.exists() and not live.called)
+        p = data["pass"]
+        for title, changes in [
+                ("wrong region", {"region":"main"}), ("missing region", {"region":None}),
+                ("shifted grid", {"pass":dict(p, grid=dict(p["grid"], lat0=21.91))}),
+                ("wrong size", {"pass":dict(p, grid=dict(p["grid"], nx=496))}),
+                ("wrong day", {"pass":dict(p, day="2026-12-23")}),
+                ("24 hours old", {"pass":dict(p, t=P.stamp(NOW-dt.timedelta(days=1)), day="2026-12-21")}),
+                ("future", {"pass":dict(p, t=P.stamp(NOW+dt.timedelta(minutes=1)))}),
+                ("short grid", {"pass":dict(p, t16="t16:AA==")}),
+                ("two buoys", {"pass":dict(p, buoys=dict(p["buoys"], n=2))}),
+                ("too little water", {"pass":dict(p, seen=19)})]:
+            path.write_text(json.dumps(dict(data, **changes)))
+            check.main()
+            t("publish drops only Baja: "+title, not path.exists() and main.read_text()=='{"v":1,"pass":null}')
+        live.return_value = json.dumps(data).encode()
+        path.write_text("{")
+        check.main()
+        t("publish restores checked Baja copy", path.read_bytes()==live.return_value)
+        live.return_value = json.dumps(dict(data, region="main")).encode()
+        path.write_text("{")
+        check.main()
+        t("publish refuses a mislabeled backup", not path.exists())
+
+
 # Region 183. The public chart and its pass stay untouched when Baja runs.
 def baja_pass():
     fresh()
@@ -122,6 +165,7 @@ def baja_pass():
     data=json.loads(dest.read_bytes())
     t("Baja uses its own file and never writes the main pass", data.get("region")=="baja" and
       data["pass"]==result and OUT.read_text()=='main stays' and not n.log)
+    publish_baja(data)
     # The outer timeout can stop the job before collection or during publication.
     # Only a complete null pass for this attempt may stand in for missing output.
     dump = json.dump

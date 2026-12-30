@@ -7,6 +7,18 @@ from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv)>1 else "http://127.0.0.1:8796/"
 HOOK = """;window.testGrid = {
+  // A settled pan fits all labels synchronously on moveend. The grid must not
+  // also enqueue a second fit for the following frame.
+  pan:async()=>{
+    for(let i=0;i<20;i++){
+      await new Promise(requestAnimationFrame);
+      if(!labRaf){
+        map.panBy([15,0],{animate:false});
+        return !labRaf;
+      }
+    }
+    throw Error('Chart did not settle before pan');
+  },
   zoom:z=>void map.setView([32.4,-118.2],z,{animate:false}),
   nav:dash=>{
     navTo={name:'Example',lat:32.43,lon:-118.11,from:[32.4,-118.2]};
@@ -67,6 +79,7 @@ def check(browser, width, height, enabled, screen):
         page.close()
         return
     assert toggle.is_visible() and toggle.get_attribute("aria-checked")=="false", errors
+    assert page.evaluate("testGrid.pan()"), 'grid off queued a second label pass'
     def shot(tag):
         if os.environ.get("GRID_SHOTS"):
             page.screenshot(path=f"{os.environ['GRID_SHOTS']}/{tag}-{width}-{screen}.png")
@@ -83,6 +96,7 @@ def check(browser, width, height, enabled, screen):
     toggle.tap()
     assert toggle.get_attribute("aria-checked")=="true"
     page.locator('#setClose').tap()
+    assert page.evaluate("testGrid.pan()"), 'grid on queued a second label pass'
     counts=[]
     for zoom in (6,8,10):
         page.evaluate('z=>testGrid.zoom(z)',zoom)

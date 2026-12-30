@@ -188,6 +188,14 @@ def combined(browser, w, h):
     raw = json.dumps(dict(day=day, region='main', grid=g, temp=temp, v=1, brk=[], clear=68)).encode()
     name = day + '.' + hashlib.sha256(raw).hexdigest()[:16] + '.json'
     index = dict(v=1, region='main', days=[dict(day=day,file=name,bytes=len(raw))], missing=[])
+    # A selected pass adds the time row and a cloud key above the nautical scale.
+    at = "2026-12-11T19:00Z"
+    reading = dict(t=at, day=at[:10], sat="NOAA-20", seen=42, credit="Example", grid=g,
+                   buoys=dict(n=5, mid=.1), t16="t16:" + base64.b64encode(bytes([135]) * (g["nx"] * g["ny"])).decode())
+    body = json.dumps({"v":1, "pass":reading}).encode()
+    file = at[:10] + "." + hashlib.sha256(body).hexdigest()[:16] + ".json"
+    index.update(passDays=[at[:10]], passes=[dict(t=at, day=at[:10], seen=42, file=file, bytes=len(body))])
+    page.route('**/data/temp-loop/main/' + file, lambda r: r.fulfill(body=body, content_type='application/json'))
     page.route('**/data/temp-loop/main/index.json*', lambda r: r.fulfill(json=index))
     page.route('**/data/temp-loop/main/' + name, lambda r: r.fulfill(body=raw, content_type='application/json'))
     page.wait_for_function("() => layersTrial.sources().slice(0,2).every(Boolean)")
@@ -224,6 +232,12 @@ def combined(browser, w, h):
                         b.bottom > a.top && b.right > a.left) hits.push([el.innerText, other.id || other.className]);
                 }
             }
+            const note=document.querySelector('#seaNote').getBoundingClientRect();
+            for (const id of ['scaleNm','navBack']) {
+                const box=document.getElementById(id).getBoundingClientRect();
+                if (box.width && box.height && box.left<note.right && box.right>note.left &&
+                    box.top<note.bottom && box.bottom>note.top) hits.push(['seaNote',id]);
+            }
             return hits;
         }""")
         if overlaps:
@@ -233,10 +247,24 @@ def combined(browser, w, h):
 
     inspect('height')
     page.evaluate("layersTrial.shelf('temps')")
+    page.locator('#wbShelf [data-pass]').first.evaluate("b=>b.click()")
+    page.locator('#wbShelf [data-pass][aria-pressed=true]').wait_for()
+    inspect('pass')
     page.evaluate("layersTrial.pickDay('temps','2026-12-08')")
     inspect('days')
     assert "Dec 8" in page.locator('#stamp').inner_text()
     page.evaluate("layersTrial.shelf(null);document.querySelector('#btnCur').click()")
+    # On moveend new eddy labels replace the fitted ones. Until the next
+    # placement pass they must not cover the border or another fixed label.
+    early = page.evaluate("""() => {
+        sfcT.map.panBy([1,0], {animate:false});
+        const turns = [...document.querySelectorAll('.seaTurn')];
+        return [turns.length, turns.filter(el => getComputedStyle(el).visibility !== 'hidden')
+            .map(el => el.innerText)];
+    }""")
+    assert early[0] and not early[1], ('unplaced eddies', early)
+    page.wait_for_function("""() => [...document.querySelectorAll('.seaTurn')].some(el =>
+        el.offsetWidth && getComputedStyle(el).visibility === 'visible')""")
     inspect('currents')
     assert page.evaluate("layersTrial.sources()[2]") == day
     page.evaluate("document.querySelector('[data-mode=wind]').click()")
