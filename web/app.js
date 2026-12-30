@@ -2,8 +2,9 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.97';
+const VERSION = '0.36.98';
 const CFG = {
+  targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
   paywall: false,                 // turn on when paid passes go live
@@ -793,9 +794,10 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const HASH_AT_START = location.hash;          // read before the share-link code below clears it: Home (home.js) opens the map for a link, as always
 const VER_BEFORE = store.get('ver', null);   // the version this phone ran last, before it's updated below (null: never): Home's one-time port question (home.js)
-const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
+const stateDefaults = { screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 };
+const S = { ...stateDefaults, ...store.get('state', {}) };
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
 let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
 function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
@@ -2723,13 +2725,67 @@ const PRESETS = {
   chart: { mode: 'chart', dBand: false, dShallow: false, cur: 'off', tBand: false },
   rocks: { mode: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
 };
-if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) { S.tMin = 58; S.tMax = 68; save(); }   // a phone left on the Bluefin view keeps its saved range: move it, so the map matches the tip
+// A fish changes the saved map view. Set it aside before the first apply(), the old Bluefin
+// migration or any landing labels. The copy travels in the same state write as the current view.
+const targetIds = new Set($$('#targetSpecies [data-preset]').map(b => b.dataset.preset));
+const targetKeys = [...new Set(['under', 'temps', 'mq', ...[...targetIds].flatMap(id => Object.keys(PRESETS[id]))])];
+const targetMap = () => Object.fromEntries(targetKeys.map(k => [k, S[k] ?? null]));
+function undoTarget() {
+  const preset = S.preset, fish = { ...PRESETS[preset] }, on = targetMap(), before = S.beforeTarget || stateDefaults;
+  // Older phones kept only the final settings. With an active fish, undo exact preset values
+  // only. A coincidentally identical manual value is indistinguishable, so keep it for re-enable.
+  if (fish.dBand) {
+    fish.under = fish.mode;
+    if (!S.mq && before.mq) S.mq = before.mq;   // setPreset clears water picks even for depth views
+    if (['rockfish', 'vermilion', 'bocaccio', 'lingcod'].includes(preset) && S.dMin === 300) fish.dMin = 300;
+    if (S.dMin !== fish.dMin || S.dMax !== fish.dMax) { delete fish.dMin; delete fish.dMax; delete fish.dBand; }
+  }
+  if (fish.tBand) {
+    const oldBlue = preset === 'bluefin' && S.tMin === 61 && S.tMax === 67;
+    const matches = (a, b) => a === fish.tMin && b === fish.tMax || oldBlue && a === 61 && b === 67;
+    if (matches(S.mq?.t?.[0], S.mq?.t?.[1])) {
+      const q = { ...S.mq }; delete q.t;
+      S.mq = Object.keys(q).length ? { ...before.mq, ...q } : before.mq || null;
+    }
+    if (!matches(S.tMin, S.tMax)) { delete fish.tMin; delete fish.tMax; delete fish.tBand; }
+  }
+  for (const [k, v] of Object.entries(fish)) if (S[k] === v) S[k] = before[k];
+  if (S.mode === 'wind' && S.beforeTarget) S.temps = before.temps;   // Wind alone keeps the previous view's temperature switch
+  S.preset = null;
+  return { preset, on, off: targetMap() };
+}
+if (CFG.targetSpecies) {
+  $('#targetSpecies').hidden = false;
+  if (S.pausedTarget) {
+    const { preset, on, off } = S.pausedTarget;
+    // A newer view, manual band or water pick wins. Restoring an old tBand would overwrite mq.t in mqUI().
+    const unchanged = k => JSON.stringify(S[k] ?? null) === JSON.stringify(off[k]);
+    if (!S.preset && targetIds.has(preset) && on && off &&
+        ['mode', 'under', 'ov', 'dMin', 'dMax', 'dBand', 'dShallow', 'dCont', 'tMin', 'tMax', 'tBand', 'mq'].every(unchanged)) {
+      S.preset = preset;
+      for (const k of targetKeys) if (unchanged(k)) S[k] = on[k];
+    }
+    delete S.pausedTarget;
+  }
+} else if (targetIds.has(S.preset)) S.pausedTarget = undoTarget();
+if (S.preset === 'bluefin' && S.tMin === 61 && S.tMax === 67) {   // a phone left on the old Bluefin view, including its converted water pick
+  S.tMin = 58; S.tMax = 68;
+  if (S.mq?.t?.[0] === 61 && S.mq.t[1] === 67) S.mq = { ...S.mq, t: [58, 68] };
+  save();
+}
 // RULES-1 (Dec 24): a fish that's closed today says so as it's picked: its season words are further down the panel, out of sight, and the map had none. The app's own words, from the Plan's season check
 function shutToday(p) {
   const n = PRESET_SP[p], s = n && seasonIssue(n, new Date()); if (!s) return '';
   return `⚠️ ${n}: ${s.k !== 'closed' ? s.txt : `${NO_KEEP[n] ? '' : 'closed today. '}${s.txt.match(/^.*?\.(?= |$)/)[0]}`}`;
 }
 function setPreset(p) {
+  if (targetIds.has(p)) {
+    if (!CFG.targetSpecies) return;
+    // Remove the previous fish first. Depth presets leave currents alone and temperature
+    // presets leave the depth limits alone, so either could otherwise inherit the other's picks.
+    if (targetIds.has(S.preset)) undoTarget();
+    S.beforeTarget = targetMap();
+  } else { delete S.beforeTarget; delete S.pausedTarget; }
   ovBack = false;
   S.mq = null; Object.assign(S, PRESETS[p], { preset: p });   // a view is a whole look of its own: the picks of the last one go with it (water that matches)
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
@@ -4040,7 +4096,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.97', ['Marine warnings are checked again when your signal comes back. Until that check is done, the app says so and never shows “no warnings” from an earlier one.', 'A buoy’s seas now show how old that reading is. It’s often older than the buoy’s wind.']],
+  const NEWS = [['0.36.98', ['A trip plan left open past midnight drops its places when that fish’s season has closed, and can’t be shared.', 'Home’s tiles are simpler: the numbers are gone.', 'Target species is out of Layers. Your other map settings stay.']],
+    ['0.36.97', ['Marine warnings are checked again when your signal comes back. Until that check is done, the app says so and never shows “no warnings” from an earlier one.', 'A buoy’s seas now show how old that reading is. It’s often older than the buoy’s wind.']],
     ['0.36.96', ['See your boat live over the bottom in 3-D. During a drift, tap 3-D on the drift card: it shows the depth under the boat, up to 15 minutes of your drift ahead, and where the bottom rises or drops along it.', 'Closed waters on your drift line stay marked in red there, with the same notes as the drift planner.']],
     ['0.36.95', ['The bottom in 3-D now opens right on your spot, with depth lines, the highest places and their depths, and your own spots. Tap it for the depth and how fast it drops.', 'It shows the surface current too: arrows with the speed, and pink on the steep sides that face it.', 'Open it from the new 3-D picture beside Relief, in Bottom’s menu.']],
     ['0.36.94', ['See the bottom in 3-D. Tap the map, then 3-D, or open Bottom’s menu. Drag to turn it, pinch to zoom.', 'Water that matches, in Layers: pick a temperature, depth, water color or nearby break. Water that fits keeps its color, the rest turns gray.', 'Plan a drift for halibut or rockfish: tap the map, then Drift, to see where wind and current should take you and the bottom you’ll cross. After 3 minutes in neutral the line corrects itself from your boat’s real drift.', 'Depths at the 14 Mile, 209, 181, 182, 43, 60 Mile and Osborn now come from ship sonar, so the banks show closer to their real shape. Small places that still don’t agree say Depth uncertain.', 'Clearer rules: a giant sea bass caught by accident goes back where it was caught, and what a boat or kayak that divers use may carry in the closed season for rockfish and sheephead.']],
@@ -6859,10 +6916,20 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
   const n = /^Charted /.test(best.c.n) ? `a ${best.c.n.toLowerCase().replace(/^charted /, 'charted ')}${best.c.dep ? ` in ${best.c.dep}` : ''}` : best.c.n;
   return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to your first stop${inMexico(L.latLng(best.c.lat, best.c.lon)) ? MX_NOTE : ''}. Not a promise they’re there.` };
 }
+// A late boat can keep yesterday’s plan until 3 AM. Its recommendations end
+// when the fish closes, even before the next forecast or warning arrives.
+let seasonTimer;
+function planClosedToday(P) {
+  const now = new Date();
+  if (P.dayStr >= laDay(now)) return null;
+  const issue = seasonIssue(P.pick, now);
+  return issue?.k === 'closed' ? issue : null;
+}
 function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
-  const P = lastPlan;
-  if (!P || !$('#planShare')) return;
+  if (!lastPlan || !$('#planShare')) return;
+  // Still check the original route for marine warnings, even after the season closes.
+  const P = lastPlan.warningStops ? { ...lastPlan, spots: lastPlan.warningStops } : lastPlan;
   if (P.dayStr < laDay(new Date())) planDaysUI();   // its day has passed: the plan goes once its return has too, as at any other look at the days
   if (!lastPlan) { homeHook('draw'); return; }
   if (P.dayStr !== planDay || departurePort() !== P.port) {
@@ -6877,7 +6944,7 @@ function refreshPlanWarnings() {
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
   const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice(next, Date.now()), planFcOld(next), news]);
-  if (P.warningState !== state) { renderPlan(next, true); homeHook('draw'); }
+  if (P.warningState !== state || (!P.warningStops && planClosedToday(P))) { renderPlan(next, true); homeHook('draw'); }
 }
 // The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this lists every
 // warning loaded. The ones for the harbor's own zones and the public stops say so; whether any other is near is judged from the harbor and the run picked alone.
@@ -6983,6 +7050,7 @@ function laterSpotCautions(P, sharing, note = reserveNote) {
     positions.length === 1 ? text : `Spots ${positions.join(' and ')} · ${text}`);
 }
 function shareEditMessage(P) {
+  if (P.warningStops) return P.season.txt;
   if (P.port !== departurePort()) return 'Rebuild the plan for your departure harbor before sharing.';
   const speed = $('#planSpeed'), back = $('#backTime');
   if ((speed && (!speed.validity.valid || speed.valueAsNumber !== P.speed)) || P.speed !== (S.speed || 20))
@@ -7014,13 +7082,24 @@ function coverageLines(P) {
 // The rule line. The size is the latest of the day planned, the day the trip ends and, for a plan still on the screen after its day, today: that's what the catch aboard has to meet.
 function planRuleRow(P) {
   const F = P.ctx.F, now = dayNoon(laDay(new Date())), home = [P.day, P.ctx.endDay, now].reduce((a, d) => d > a ? d : a);
-  if (!F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
+  if (P.warningStops || !F.rule || P.season?.k === 'unconfirmed' || P.season?.late) return `<p class="fine planrule">${esc(CHECK)}</p>`;
   const shut = !P.season && now > P.day && seasonIssue(P.pick, now);   // still on the screen after its day, and the season closed meanwhile
   const rt = shut ? `It’s now ${lab(laDay(now))}. ${shut.txt}` : F.rule(P.day, home);
   return `<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`;
 }
 function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer warnings, not a new plan
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
+  clearTimeout(seasonTimer);
+  const closed = planClosedToday(P);
+  if (closed) {
+    P = { ...P, season: closed, warningStops: P.warningStops || P.spots,
+      all: [], backups: [], skipped: [], alts: [], withFish: null, baitLine: null, lead: null };
+  } else {
+    const tomorrow = dayAdd(P.dayStr, 1);
+    const wait = laInputMs(tomorrow + 'T00:00') - Date.now();
+    if (wait > 0 && wait < 2147483647 && seasonIssue(P.pick, dayNoon(tomorrow))?.k === 'closed')
+      seasonTimer = setTimeout(refreshPlanWarnings, wait);
+  }
   planStamp++;
   const priorityAlert = P.advs.find(a => a.rank >= 3 && (a.covers || a.possible))
     || P.advs.find(a=>a.rank>=3&&!a.otherTime);
@@ -7109,6 +7188,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const gea = GEA_TARGETS.has(P.pick) ? 'Groundfish Exclusion Areas screened at spot coordinates only. Check the whole drift and current rules with CDFW.' : '';
   if (priorityAlert && gea) h.push(`<p class="fine planchk">${gea}</p>`);
   if (priorityAlert) h.push('<details class="planrow planning-details" data-row="details"><summary><b>Planning details</b> <span>times, places, backups</span></summary>');
+  if (P.warningStops) P.spots = [];   // the warning rows above still cover every original stop
   const noTides = P.tides.none === 'light' ? (P.entry ? 'No daylight fishing time with this return time.' : 'No daylight fishing time left on this day.') : P.tides.none === 'turn' ? 'No high or low tide in this plan’s daylight hours.' : navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.';
   const timeCells = [
     [P.isToday ? 'From now' : P.spots[0] && !P.spots[0].inBay ? 'Calc. start' : 'Check from', P.from],
@@ -7233,14 +7313,21 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
   }
   if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
-  $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
-  $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  $$('[data-plan-bk], [data-plan-spot], [data-plan-skip]').forEach(b => b.onclick = () => {
+    if (!b.isConnected || lastPlan !== P) return;
+    if (planClosedToday(P)) { refreshPlanWarnings(); return; }   // a tap can beat the midnight timer
+    const { planBk, planSpot, planSkip } = b.dataset;
+    const x = planBk != null ? P.backups?.find(q => q.k === planBk)?.s
+      : planSpot != null ? P.spots[+planSpot] : P.skipped[+planSkip];
+    if (!x) return;
+    setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot);
+  });
   $('#planChange').onclick = openPlanForm;
   if ($('#planAgain')) $('#planAgain').onclick = () => makeAndShow();
   if (wxOn) $('#planWxBtn').onclick = () => { setSheet('closed'); windAt(P.from); };
   $('#planShare').onclick = () => {
     refreshPlanWarnings();
+    if (lastPlan?.warningStops) return;
     if (planStatus || lastPlan !== P) { toast('Plan updated. Review the latest warnings before sharing.'); return; }   // names only: no coordinates leave unless the fisherman adds them
     const edit = shareEditMessage(P);
     if (edit) { updatePlanShare(); toast(edit); return; }

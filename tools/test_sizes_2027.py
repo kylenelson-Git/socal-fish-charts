@@ -10,6 +10,7 @@ import re
 import sys
 
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 import patient   # waits count the page's own time
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -75,6 +76,7 @@ async def open_app(b, now, zone="America/Los_Angeles", running=False, state=None
     await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"features": []}, headers={"Access-Control-Allow-Origin": "*"}))
     await pg.add_init_script("""localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));
         if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', '%s');""" % (state or '{"port":2}'))
+    await enable_targets(pg)
     await ready(pg)
     return pg
 
@@ -221,8 +223,9 @@ async def plan_left_open(b):
     for f, says in (("Rockfish", "is closed Jan 1 through Mar 31"), ("Lingcod", "is closed Jan 1 through Mar 31"), ("Sheephead", "is closed Jan 1 through the last day of February")):   # a season that closes at midnight
         pg = await open_app(b, dt.datetime(2026, 12, 31, 22, tzinfo=UTC), running=True)
         t = await plan(pg, f, "2026-12-31"); check(f"{f}: an afternoon plan for Dec 31 doesn't say it's closed", "It’s now" not in t and t.strip(), t)
-        await pg.clock.fast_forward((10 * 60 + 2) * 60000); t = await pg.evaluate(line)
-        check(f"{f}: still open past midnight, the plan says the season closed", "It’s now Jan 1. " in t and says in t, t)
+        await pg.clock.fast_forward((10 * 60 + 2) * 60000); t = await pg.evaluate("document.querySelector('#planOut .planseason')?.textContent || ''")   # since 0.36.98 in the red box, with no places left
+        n = await pg.evaluate("document.querySelectorAll('#planOut [data-plan-spot], #planOut [data-plan-bk]').length")
+        check(f"{f}: still open past midnight, the plan says the season closed", says in t and "No spots suggested" in t and n == 0, [n, t])
         await pg.context.close()
 
 

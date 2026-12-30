@@ -15,6 +15,7 @@ import asyncio, datetime as dt, json, sys, pathlib
 from zoneinfo import ZoneInfo
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
+from target_species import enable_targets
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 out, fails = {}, []
 def check(name, ok, detail=""):
@@ -54,6 +55,7 @@ async def run():
         await ctx.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(SAMPLE)))
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        await enable_targets(pg)
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         await pg.wait_for_function("document.querySelectorAll('.landicon').length > 0", timeout=20000)
 
