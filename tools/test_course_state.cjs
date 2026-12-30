@@ -42,7 +42,7 @@ function phone(saved = null) {
       L: { latLng: ll, circleMarker: () => ({ addTo: noop }) },
       map: { distance: (a, b) => Math.abs(ll(a).lat - ll(b).lat) * 100000, removeLayer: noop, setView: noop, getZoom: () => 12 },
       $: k => k === '#navAsk.undo:not([hidden])' ? null : (nodes[k] ||= { hidden: true, getAttribute: noop, setAttribute: noop }),
-      rdAside: noop, sheet: noop, optShow: noop, navShow: noop, navWatchOn: noop, wakeOn: noop, wakeOff: noop,
+      aheadBack: noop, shelfUI: noop, rdAside: noop, sheet: noop, optShow: noop, navShow: noop, navWatchOn: noop, wakeOn: noop, wakeOff: noop,
       boatUsers: new Set(), boatPaint: noop, boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
     return Function(...Object.keys(env), [
       'let tapMarker, lastFix, undo, resume; const navAsk = (q,y,fn) => undo=fn, setTimeout = fn => resume=fn;',
@@ -359,9 +359,11 @@ function paired(dash) {
     set(html) { eta.innerHTML = html.split('<span class="nb">').pop(); }
   });
   Object.defineProperty($('#navSub'), 'innerHTML', {set(html) { this.textContent = html; }});
-  const marker = node(), layer = () => ({
-    addTo() { return this; }, setLatLng() { return this; }, setRadius:noop,
-    addLatLng:noop, setLatLngs:noop, getElement:()=>marker
+  const marker = node(), drawn = new Set();
+  const layer = (points, options) => ({
+    options, addTo() { drawn.add(this); return this; }, setLatLng() { return this; }, setRadius:noop,
+    getLatLngs:()=>points, setLatLngs:next=>{ points=next; }, bringToBack:noop,
+    addLatLng:noop, getElement:()=>marker
   });
   const ll = (lat,lng) => Array.isArray(lat) ? ll(...lat) : typeof lat === 'object' ? lat :
     {lat,lng, equals:p=>lat === p.lat && lng === p.lng};
@@ -373,24 +375,27 @@ function paired(dash) {
     navigator:{geolocation:{watchPosition(fn) { return callbacks.push(fn); }}},
     store:{get:()=>({lat:33.4115,lon:-117.692,from:[33.4445,-117.699],name:'Trial'})},
     L:{latLng:ll,polyline:layer,circle:layer,marker:layer,divIcon:noop},
-    map:{on:noop, removeLayer:noop, distance:(a,b)=>Math.abs(ll(a).lat-ll(b).lat)*111200},
+    map:{on:noop, removeLayer:l=>drawn.delete(l),
+      project:p=>({add:([x,y])=>ll(p.lat-y/1e4, p.lng+x/1e4)}), unproject:p=>p,
+      distance:(a,b)=>Math.abs(ll(a).lat-ll(b).lat)*111200},
     document:{body:node()}, CFG:{bearingChoice:false}, S:{navDash:dash,speed:20}, C:null, placing:false, meC:null,
     setInterval:noop, wakeOn:noop, soon:()=>({then:noop}), trackUI:noop,
     recSave:r=>{ recorded = {points:r.pts.map(p=>p[0]), metres:r.dist*1852}; },
     labBoat:noop, meFresh:noop, boatKeep:noop, boatTaps:noop, meOpen:()=>false,
-    lineProgress:noop, lineNote:noop, wxUI:noop, navDashMore:noop, todayTemp:noop,
+    lineProgress:noop, lineNote:noop, wxUI:noop, navDashMore:noop, todayTemp:noop, curThere:()=>false,
     navDepthFt:()=>null, fmtClock:{format:()=> '1:00 PM'}, icon:()=>'', esc:s=>s
   };
   const read = Function(...Object.keys(env), watches + '\n' +
     'let rec, lastFix; startTrack(); navFitted=true; boatUsers.add("nav"); navWatchOn();' +
-    'return () => ({doubt:navDoubt()?.kind, head:!!navHead, navStamp:navFix?.stamp, boatTime:boatAt?.t});')(...Object.values(env));
+    'return () => ({doubt:navDoubt()?.kind, navStamp:navFix?.stamp, boatTime:boatAt?.t});')(...Object.values(env));
   assert.equal(callbacks.length, 2);
   return (who, stamp, accuracy=6, heading=120, north=0) => {
     now = Math.max(now+10, start+stamp+100);
     callbacks[who]({timestamp:start+stamp, coords:{
       latitude:33.4445+north/111200,longitude:-117.699,speed:5,heading,accuracy
     }});
-    return {...read(), recorded, cog:String(marker.dataset.cog), uncertain:marker.classList.contains('uncertain'),
+    const head = [...drawn].some(l=>l.options?.color === '#e8112d' && l.options.pane === 'trk');
+    return {...read(), head, recorded, cog:String(marker.dataset.cog), uncertain:marker.classList.contains('uncertain'),
       turn:dash ? el.big.textContent : $('#navSub').textContent,
       notice:dash ? (el.msg.hidden ? '' : el.msg.textContent) : $('#navSub').textContent,
       motion:dash ? [0,2,4,5,6].map(i=>el.tiles[i].b.textContent) : [eta.innerHTML]};
