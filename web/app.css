@@ -1493,6 +1493,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
 #wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
 #wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
+@media (max-width: 359px) { #wbShelf .dayHeading.withBack h6 { display: none; } }   /* Back to today and Play share the line */
 #wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
 #wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }
 #wbShelf .dayChoices { flex-wrap: wrap; }

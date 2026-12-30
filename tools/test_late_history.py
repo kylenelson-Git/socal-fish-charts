@@ -48,7 +48,6 @@ def serve(route):
         js, _ = file.read_text().rsplit('})();', 1)
         js += """
         ;window.historyTrial = {
-          enableRow: () => { CFG.twentyDays = true; },
           unpacked: () => HIST.days.filter(d => d.f).length,
           currents: on => { setCurrents({grids:[]}); S.cur = on ? 'now' : 'off'; },
           panel: visible => {
@@ -66,7 +65,7 @@ def serve(route):
           reopen: () => { shelf(null); daysDrop(); return shelf('temps'); },
           loadHist, loadPast, refreshData, pickDay, curPickDay, setDay, dayUI, shelf,
           sample: () => ({
-            day: dayOn()?.day || null, label: document.querySelector('#tbDays').hidden ? '' : document.querySelector('#dayLabel').textContent,   // (away on the newest water)
+            day: dayOn()?.day || null, label: document.querySelector('#tempsDay').textContent.replace('▴', ''),   // the day button's own words
             temperature: temp(33, -118),
             hour: curSel?.t, currentDay: curDayNow(),
             east: curSel && pastGrids(curSel.t)['2 km']?.NU[12],
@@ -76,7 +75,7 @@ def serve(route):
           holders: () => [histP, pastP],
         };
       window.colorsTrial = {
-        enable: () => { CFG.tempColors = true; legend(); },
+        enable: () => legend(),
         read: () => ({display: mapTempsRange(), auto: range, temp: temp(33,-118), breaks: D.brk}),
         valid: v=>validColors(v), outside: (n,t)=>outsideColors(n,t),
         set: value => { S.tempColors = value; computeRange(); legend(); },
@@ -91,7 +90,7 @@ def serve(route):
           finally { water.redraw = redraw; }
         },
         fish: preset => { S.preset = preset; computeRange(); legend(); },
-        older: () => { HIST={days:[{day:'2026-12-24',f:()=>62,brk:[]}]}; return setDay(0); },
+        older: () => { HIST={region:'main',missing:[],passDays:[],passes:[],repairDays:[],days:[{day:'2026-12-24',f:()=>62,brk:[]}]}; return setDay(0); },
         latest: () => setDay(null),
       };
         })();
@@ -100,14 +99,15 @@ def serve(route):
     return route.fulfill(path=file)
 
 
-TRIAL = """async ({old, fresh, broken, fail, withPicker}) => {
+TRIAL = """async ({old, fresh, loop, broken, fail, withPicker}) => {
     const h = historyTrial, real = window.fetch;
     const data = j => new Response(JSON.stringify(j), {status:200});
     let release, stale = true;
     const stopped = new Promise(ok => release = ok);
     window.fetch = async (input, opts) => {
         const name = String(input).split('/').pop();
-        if (name === 'history.json' || name === 'pastcur.json') {
+        if (loop[name]) return new Response(loop[name], {status:200});   // one day's file
+        if (name === 'index.json' || name === 'pastcur.json') {
             if (!stale) return data(fresh[name]);
             await stopped;
             if (fail) throw new Error('Older chart offline');
@@ -134,14 +134,24 @@ TRIAL = """async ({old, fresh, broken, fail, withPicker}) => {
 }"""
 
 
+LOOP = {}   # one day's file by its name, for whoever asks
+
+
+def loop_day(day, value):
+    raw = json.dumps(dict(v=1, region='main', day=day, grid=chart()['grid'], temp=packed('t8', value), brk=[], clear=74, note='Invented daily map'))
+    name = f"{day}.{hashlib.sha256(raw.encode()).hexdigest()[:16]}.json"
+    LOOP[name] = raw
+    return dict(day=day, file=name, bytes=len(raw))
+
+
 def payload(fresh):
     day = '2026-12-24' if fresh else '2026-12-23'
     grid = dict(name='2 km', lat0=32, lon0=-119, dlat=.5, dlon=.5, nx=5, ny=5,
                 h=[int(DAY.timestamp() // 3600) - 24], u=[packed('i8', 40 if fresh else 10)],
                 v=[packed('i8', 20)])
     # the newer file has an older day first: a late answer that picks by place in the list lands on the wrong day
-    days = ([dict(day='2026-12-22', t=packed('t8', 30))] if fresh else []) + [dict(day=day, t=packed('t8', 120 if fresh else 50))]
-    return {'history.json': dict(days=days),
+    days = ([loop_day('2026-12-22', 30)] if fresh else []) + [loop_day(day, 120 if fresh else 50)]
+    return {'index.json': dict(v=1, region='main', days=days, missing=[]),
             'pastcur.json': dict(v=1, step=3, grids=[grid]),
             'app.json': dict(chart(), built='2026-12-25T20:01:00Z')}
 
@@ -152,8 +162,9 @@ def two_asks(browser):   # the page with two asks for the first chart out, and e
     def slow(route):
         name = urlsplit(route.request.url).path.split('/')[-1]
         if name == 'app.json': held.append(route)
-        elif name in ('history.json', 'pastcur.json') and None in held: route.fulfill(json=payload(True)[name])
-        elif name in ('history.json', 'pastcur.json'): days.append((route, name))
+        elif name in LOOP: route.fulfill(body=LOOP[name], content_type='application/json')
+        elif name in ('index.json', 'pastcur.json') and None in held: route.fulfill(json=payload(True)[name])
+        elif name in ('index.json', 'pastcur.json'): days.append((route, name))
         else: serve(route)
     page.route('**/*', slow)
     page.clock.set_fixed_time(DAY)
@@ -229,7 +240,6 @@ def day_row(browser, width, height, night):
     page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
     page.locator('body[data-ready="1"]').wait_for()
     page.evaluate("document.querySelector('#mapTile').click()")
-    page.evaluate("historyTrial.enableRow()")
     assert not requests
     page.evaluate("historyTrial.shelf('temps')")
     assert requests == ["index.json"], requests
@@ -577,7 +587,6 @@ def baja_replace(browser):
             page.goto(BASE + "index.html#map", wait_until="domcontentloaded")
             page.locator('body[data-ready="1"]').wait_for()
             page.evaluate("document.querySelector('#mapTile').click()")
-            page.evaluate("historyTrial.enableRow()")
             page.evaluate("b => historyTrial.south(b)", frame(18, sequence[0]))
             page.wait_for_timeout(400)  # finish the initial moveend debounce before setting Custom
             page.evaluate("colorsTrial.enable()")
@@ -709,6 +718,65 @@ def temperature_colors(browser, width, height):
     page.close()
 
 
+def first_days(browser, width, height):
+    """The first builds: one saved day, no satellite passes kept yet. Nothing on the shelf may offer what isn't there."""
+    page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
+                            timezone_id="America/Los_Angeles", has_touch=True, is_mobile=True)
+    page.emulate_media(reduced_motion="reduce")
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    files, days = {}, []
+    for number in range(17, 25):
+        day = f"2026-12-{number}"
+        raw = json.dumps(dict(v=1, region="main", day=day, grid=chart()["grid"], temp=packed("t8", number),
+                              brk=[], clear=74, note="Invented daily map")).encode()
+        name = f"{day}.{hashlib.sha256(raw).hexdigest()[:16]}.json"
+        days.append(dict(day=day, file=name, bytes=len(raw)))
+        files[name] = raw
+    index = dict(v=1, region="main", days=days[-1:], missing=[], passDays=[], passes=[], passRepair=[])
+    page.route("**/data/temp-loop/**", lambda r: r.fulfill(json=index) if r.request.url.split("?")[0].endswith("index.json")
+               else r.fulfill(body=files[urlsplit(r.request.url).path.split("/")[-1]], content_type="application/json"))
+    page.add_init_script("""
+        localStorage.setItem('sfc.test','1'); localStorage.setItem('sfc.portSet','1'); localStorage.setItem('sfc.tipsSeen','1');
+        localStorage.setItem('sfc.ver','"9.9.9"');
+        localStorage.setItem('sfc.state',JSON.stringify({mode:'temps',ov:'temp',cur:'off',port:0}));
+    """)
+    page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.shelf('temps')")
+    shelf, older, play = page.locator("#wbShelf"), page.locator("#wbShelf .dayHeading span"), page.locator("#wbShelf .dayPlay")
+    page.locator('#wbShelf [data-day="2026-12-24"]').first.wait_for(timeout=5000)
+    text = shelf.inner_text()
+    found = [f"{width}: {why}" for why, bad in (
+        ("one saved day speaks of passes, which were never on", "asses" in text or "clear pass" in text),
+        ("one saved day points to older ones", older.count() and older.is_visible()),
+        ("one saved day offers Play", play.count() and play.is_visible()),
+        ("the count of saved days is missing", "1 of 20 days kept" not in text)) if bad]
+    index["days"] = days
+    page.evaluate("historyTrial.reopen()")
+    found += [f"{width}: {why}" for why, bad in (
+        ("a full row doesn't point to older days", not older.is_visible()),
+        ("a full row has no Play", not play.is_visible())) if bad]
+    page.locator('#wbShelf [data-day="2026-12-23"]').click()
+    shelf.get_by_text("74% clear", exact=False).wait_for(timeout=6000)
+    head = page.locator("#wbShelf .dayHeading").evaluate("""h => { const k = [...h.children].filter(c => c.offsetWidth > 1).map(c => c.getBoundingClientRect()),
+        b = document.querySelector('#wbShelf .dayChoices button').getBoundingClientRect(), s = document.querySelector('#wbShelf').getBoundingClientRect();
+        return [Math.max(...k.map(r => r.top)) < Math.min(...k.map(r => r.bottom)), b.bottom <= s.bottom]; }""")
+    if not head[0]: found.append(f"{width}: Back to today and Play are not on one line")
+    if not head[1]: found.append(f"{width}: Best guess is cut off by the bottom of the shelf")
+    # A build that did keep passes says so for a day without one
+    index.update(passDays=["2026-12-22"])
+    page.evaluate("historyTrial.reopen()")
+    page.evaluate("historyTrial.pickDay('temps', '2026-12-22')")
+    if "No clear pass" not in shelf.inner_text(): found.append(f"{width}: a checked day without a pass doesn't say so")
+    page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
+    if "Passes weren\u2019t kept." not in shelf.inner_text(): found.append(f"{width}: a day before passes were kept doesn't say so")
+    print("First days", width, height, found or "passed", flush=True)
+    page.close()
+    return found
+
+
 def main():
     failures = []
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
@@ -717,6 +785,7 @@ def main():
         baja_replace(browser)
         temperature_colors(browser, 390, 844)
         temperature_colors(browser, 320, 568)
+        failures += first_days(browser, 390, 844) + first_days(browser, 320, 568)
         day_row(browser, 390, 844, False)
         day_row(browser, 320, 568, True)
         for kind in ('loaded', 'failed', 'malformed', 'waiting for selection'):
@@ -731,13 +800,13 @@ def main():
             """)
             page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
             page.locator('body[data-ready="1"]').wait_for()
-            result = page.evaluate(TRIAL, dict(old=payload(False), fresh=payload(True),
+            result = page.evaluate(TRIAL, dict(old=payload(False), fresh=payload(True), loop=LOOP,
                                               broken=kind == 'malformed', fail=kind == 'failed',
                                               withPicker=kind == 'waiting for selection'))
             before = result['before']
             print(kind, result['after'], flush=True)
             assert before['day'] == before['currentDay'] == '2026-12-24'
-            assert before['label'] == 'Dec 24' and before['hour'] == fresh_hour
+            assert before['label'] == 'Best guessDec 24' and before['hour'] == fresh_hour
             assert before['temperature'] == 67 and before['east'] == 40 and before['cell'] == .4
             page.close()
             if result['settled'] != before or before != result['after'] or not result['same']:
@@ -753,14 +822,14 @@ def main():
             for route, name in days: route.fulfill(json=payload(False)[name])
             page.wait_for_timeout(300)
             picked = page.evaluate('() => historyTrial.sample()')
-            assert picked['day'] == '2026-12-23' and picked['temperature'] == 60, picked
+            assert picked['day'] == '2026-12-23' and picked['temperature'] == 60 and 'Dec 23' in picked['label'], picked
             held[1].fulfill(json=dict(chart(), built=built, temp=packed('t8', 100 if built == chart()['built'] else 140)))
             page.wait_for_timeout(700)
             now = page.evaluate('() => historyTrial.sample()')
             page.evaluate('() => historyTrial.setDay(null)')
             latest = page.evaluate('() => historyTrial.sample()')
             print('a day picked between two first charts', now, latest, flush=True)
-            if newer and (now['day'] is not None or now['label'] or now['temperature'] != latest['temperature'] or latest['temperature'] <= 67): failures.append('a day between two first charts ' + built)
+            if newer and (now['day'] is not None or now['label'] != latest['label'] or 'Dec 23' in now['label'] or now['temperature'] != latest['temperature'] or latest['temperature'] <= 67): failures.append('a day between two first charts ' + built)
             if not newer and (now != picked or latest['day'] is not None or latest['temperature'] != 65): failures.append('a day between two first charts ' + built)
             page.close()
         # Weak signal: Refresh is tapped before the first chart is in, so two asks for it are out. The days are asked for once the first answers.

@@ -2,10 +2,10 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.2';
+const VERSION = '0.37.3';
 const CFG = {
-  tempColors: false,             // optional custom temperature scale
-  twentyDays: false,              // indexed daily maps and the swipeable day row
+  tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
+  twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -4355,7 +4355,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.2', ['The map is ready to show one satellite pass from today as a choice under Temps, with its time. Water under cloud is striped gray and never guessed. It’s switched off for now.']],
+  const NEWS = [['0.37.3', ['Swipe back through the last days of water temperature: on the map tap Forecast, then the day beside Temps. It starts with about a week and keeps up to 20 days as they add up. Each day shows its date.', 'Play shows the saved days one after another on the same colors.', 'Set your own temperature colors: tap the color scale on the map, then Custom. Auto brings the usual colors back.']],
+    ['0.37.2', ['The map is ready to show one satellite pass from today as a choice under Temps, with its time. Water under cloud is striped gray and never guessed. It’s switched off for now.']],
     ['0.37.1', ['Water color says when it was seen: the time of the satellite pass, or its day. If only part of the map is from today, it says so.', 'The map is ready for same-day water color from a NASA satellite that passes around noon.']],
     ['0.37.0', ['Rock and sand in 3-D: tap Rock to color the bottom from the state’s seafloor map. Gray means the state hasn’t mapped it.', 'The surface current by the hour in 3-D: slide from now to 24 hours ahead and watch the arrows and the steep sides that face the current change. It’s a forecast, and its times are often 2 to 4 hours off.']],
     ['0.36.99', ['When GPS is lost, rough or too old, Go To shows no turn, speed or arrival time until a good new position comes in.', 'Your boat stays an arrow on the map while Go To or Track runs.']],
@@ -5011,6 +5012,7 @@ function loopChoices(index) {
 function playButton(index) {
   if (!index || (navTo && !navHid())) return '';
   const rows = loopChoices(index), offline = navigator.onLine === false;
+  if (!dayLoop && rows.length < 2) return '';   // the first build: one day is nothing to play
   const label = dayLoop ? '■ Stop' : offline ? '▶︎ Play saved' : '▶︎ Play';
   const disabled = !dayLoop && (offline ? rows.filter(d => d.saved || d.day === laDay(new Date())).length : rows.length) < 2;
   return '<button type="button" class="dayPlay"' + (disabled ? ' disabled' : '') + '>' + label + '</button>';
@@ -5060,23 +5062,26 @@ addEventListener('online', loopConnection);
 addEventListener('offline', loopConnection);
 document.addEventListener('visibilitychange', () => { if (document.hidden && dayLoop) loopConnection(); });
 
+// The newest pass is still the freshest look the morning after, when its day has no map of its own yet and so no place in the row: then it stands under Today, with its day before the time.
+const passAlone = (index, p) => !!p && !p.archived && p.day < laDay(new Date()) && !keptDays(index).some(d => d.day === p.day);
 function passesFor(index, day) {
-  if (!index || index.region !== 'main') return [];
-  const choices = index.passes.filter(p => p.day === day && passInWindow(p));
+  if (index ? index.region !== 'main' : bajaView()) return [];
+  const choices = index ? index.passes.filter(p => p.day === day && passInWindow(p)) : [];
   const live = PASS?.archived ? livePass : passNow();
-  if (live && live.day === day && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
+  if (live && (live.day === day || day === laDay(new Date()) && passAlone(index, live)) && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
   return choices.sort((a, b) => b.t - a.t);
 }
 function passButtons(index, day) {
-  if (!index || index.region !== 'main') return '';
   const choices = passesFor(index, day);
+  if (!choices.length && index?.region !== 'main') return '';
   // A missing file is not evidence of cloud cover.
   if (!choices.length && index.repairDays.includes(day)) return '<p>Pass data unavailable.</p>';
+  if (!choices.length && !index.passDays.length && !index.passes.length && !index.repairDays.length) return '';   // no build has kept passes yet: nothing to say about them
   if (!choices.length) return index.passDays.includes(day) ? '<p>No clear pass</p>' : '<p>Passes weren’t kept.</p>';
   return choices.map(p => {
     const on = dayIdx === PASS_K && PASS?.t === p.t;
     return '<button type="button" data-pass="' + p.t + '" aria-pressed="' + on + '" class="' + (on ? 'on' : '') +
-      '">' + esc(fmtClock.format(p.t)) + '<small>' + p.seen + '% seen</small></button>';
+      '">' + esc((passAlone(index, p) ? dayWord(p.day) + ' ' : '') + fmtClock.format(p.t)) + '<small>' + p.seen + '% seen</small></button>';
   }).join('');
 }
 async function pickPass(t) {
@@ -5088,7 +5093,7 @@ async function pickPass(t) {
   try {
     const pass = row.file ? passFrom(await dayFile(historyJSON(row))) : row;
     if (late()) return;
-    if (!pass || pass.day !== day || pass.t !== t || pass.seen !== row.seen || !passInWindow(pass)) throw new Error('wrong pass');
+    if (!pass || pass.day !== row.day || pass.t !== t || pass.seen !== row.seen || !passInWindow(pass)) throw new Error('wrong pass');
     if (!PASS?.archived) livePass = PASS;
     PASS = row.file ? { ...pass, archived: true } : pass;
     await pickDay('temps', 'pass');
@@ -5100,16 +5105,16 @@ async function pickPass(t) {
 }
 
 function dayPicker(index, selected, latest, button) {
-  const single = dayIdx === PASS_K;
-  if (single && selected?.day === laDay(new Date())) selected = null;
+  const single = dayIdx === PASS_K, alone = single && passAlone(index, selected) ? selected : null;
+  if (alone || (single && selected?.day === laDay(new Date()))) selected = null;
   const today = laDay(new Date()), first = dayFrom(today, -20);
   const inWindow = day => day >= first && day <= today;
   const days = keptDays(index);
   const missing = index?.missing.filter(inWindow) || [];
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
-  chips.push(button('', 'Today', !selected, lab(today)));
-  const title = selected ? new Date(selected.day + 'T12:00:00Z').toLocaleDateString('en-US',
+  chips.push(button('', 'Today', !selected && !alone, lab(today)));
+  const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
     latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
   const notes = [];
@@ -5123,7 +5128,7 @@ function dayPicker(index, selected, latest, button) {
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
   if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
   const back = selected || single ? '<button type="button" data-day="" class="backToday">Back to today ›</button>' : '';
-  return '<div class="dayHeading"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + '</div>' +
+  return '<div class="dayHeading' + (back ? ' withBack' : '') + '"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + '</div>' +
     '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
     '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single, selected ? 'that day' : 'newest data') +
     passButtons(index, selected?.day || today) + '</div>' +
@@ -5158,11 +5163,12 @@ function shelfUI() {
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
   const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.classList.contains('dayPlay') ? '.dayPlay' : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
   if (withDays) {
-    const row = el.querySelector('.dayRow'), on = row.querySelector('.on');
+    const row = el.querySelector('.dayRow'), on = row.querySelector('.on') || row.lastElementChild;
     if (on) {
       const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
       row.scrollLeft += offset - (row.clientWidth - on.offsetWidth) / 2;
     }
+    const older = el.querySelector('.dayHeading span'); if (older) older.hidden = row.scrollWidth <= row.clientWidth + 1;   // every day already shows
   }
 }
 const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : laDay(new Date()); };

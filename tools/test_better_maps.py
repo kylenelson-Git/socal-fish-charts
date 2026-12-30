@@ -223,8 +223,8 @@ async def main():
             check("no_sharp_map_no_breaks", await pg.evaluate("sfcT.maps.breaks().length === 0 && !document.querySelector('.brkt')")); await close(ctx, pg, "blend")
         async def fresh():   # what shows is always the map that is chosen, over the picture that is there
             ctx, pg = await page(pic="mid"); await at(pg, OFFSHORE, 9)
-            await pg.evaluate("sfcT.layers.day(0)"); await pg.wait_for_timeout(800); await until(pg, "sfcT.maps.settled()")   # (the days' file is here)
-            r = await pg.evaluate("() => { sfcT.layers.day(3); return sfcT.maps.colors(); }"); check("a_new_day_is_there_at_once", r["n"] > 5000 and r["p99"] <= 8, r)
+            await pg.evaluate("sfcT.layers.day(0)"); await pg.wait_for_timeout(800); await until(pg, "sfcT.maps.settled()")   # (each day is a file of its own: the map changes in the same step its file is read)
+            r = await pg.evaluate("async () => { await sfcT.layers.day(3); return sfcT.maps.colors(); }"); check("a_new_day_is_there_at_once", r["n"] > 5000 and r["p99"] <= 8, r)
             await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); await pg.evaluate("sfcT.layers.S.ov = 'chl'; sfcT.layers.apply(); sfcT.maps.redraw()"); await pg.wait_for_timeout(400); await until(pg, "sfcT.maps.settled()")
             r = await pg.evaluate("() => { sfcT.layers.S.ov = 'temp'; sfcT.layers.apply(); sfcT.maps.redraw(); return sfcT.maps.colors(); }"); check("back_to_temperature_at_once", r["n"] > 5000 and r["p99"] <= 8, r)
             for d in (2, 4, 2): await pg.evaluate(f"sfcT.layers.day({d})"); await pg.wait_for_timeout(500); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(500)

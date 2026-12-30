@@ -76,12 +76,12 @@ async def main():
 
         async def s_do():   # what they do: the same as the map's own two buttons
             ctx, pg = await page(); s = await st(pg); check("1_both_buttons_on_the_big_screen", both(s) and s["dash"], [s["shown"], s["dash"]])
-            await pg.tap('#ndCatch'); await pg.wait_for_timeout(900); check("1_log_catch_opens_the_form", await see(pg, '#logForm') and await see(pg, '#lfMore') and not await see(pg, '#ndAct')); before = s
+            await pg.tap('#ndCatch'); await drawn(pg); check("1_log_catch_opens_the_form", await see(pg, '#logForm') and await see(pg, '#lfMore') and not await see(pg, '#ndAct')); before = s
             await pg.tap('#lfClose'); s = await st(pg); check("1_closing_it_is_the_same_screen", both(s) and s["boxes"] == before["boxes"] and s["nav"] == before["nav"] and "navdash" in s["cls"] and await pg.evaluate(LOGS) == 0, [s["boxes"], before["boxes"]])
-            await pg.tap('#ndCatch'); await pg.wait_for_timeout(900); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]'); await until(pg, "document.querySelector('#logForm').hidden && !document.querySelector('#savedCard').hidden"); s = await st(pg)
+            await pg.tap('#ndCatch'); await drawn(pg); await pg.tap('#lfSpecies .lfgrp:not([data-g=recent]) button[data-s="Yellowtail"]'); await until(pg, "document.querySelector('#logForm').hidden && !document.querySelector('#savedCard').hidden"); s = await st(pg)
             check("1_a_fish_is_saved_with_go_to_running", await pg.evaluate(LOGS) == 1 and s["dash"] and await see(pg, '#savedCard')); check("1_they_step_aside_for_the_saved_card", not s["shown"], s["shown"])
             await pg.wait_for_timeout(700); await pg.tap('#svClose'); s = await st(pg); check("1_and_come_back_after_it", both(s) and s["boxes"] == before["boxes"], s["shown"])
-            await pg.tap('#ndSpot'); await pg.wait_for_timeout(500); t = await pg.evaluate("document.querySelector('#sfPos').textContent"); s = await st(pg); check("1_save_spot_opens_its_card_at_the_boat", await see(pg, '#spotForm') and "33° 26.670′ N" in t and "GPS" in t, t); check("1_they_step_aside_for_a_card", not s["shown"], s["shown"])
+            await pg.tap('#ndSpot'); await drawn(pg); t = await pg.evaluate("document.querySelector('#sfPos').textContent"); s = await st(pg); check("1_save_spot_opens_its_card_at_the_boat", await see(pg, '#spotForm') and "33° 26.670′ N" in t and "GPS" in t, t); check("1_they_step_aside_for_a_card", not s["shown"], s["shown"])
             await pg.tap('#sfClose'); s = await st(pg); check("1_back_from_the_spot_card", both(s) and "navdash" in s["cls"], s["shown"]); check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_habit():   # Undo never lies where Log catch or Save spot was: a second tap from habit took the fish away (second bug hunt, Dec 25)
