@@ -861,6 +861,16 @@ window.sfcHomeStart = A => {
   const onHome = (ev, f) => { const h = $('#home'), g = guard(f), o = { capture: true, passive: ev !== 'click' }; h.addEventListener(ev, g, o); undo.push(() => h.removeEventListener(ev, g, o)); };
   // Warnings may redraw after two seconds, but the first question must never take over a tap.
   const fingers = new Set();
+  // Scrolling cancels the pointer, not the finger still resting on the screen.
+  let touches = 0;
+  const askAfterLift = () => {
+    if (!touches && !fingers.size && cur === 'home' && !portSet()) setTimeout(askIfNoPort, 400);
+  };
+  const countTouches = guard(e => { touches = e.touches.length; if (!touches) askAfterLift(); });
+  for (const ev of ['touchstart', 'touchend', 'touchcancel']) {
+    window.addEventListener(ev, countTouches, { capture: true, passive: true });
+    undo.push(() => window.removeEventListener(ev, countTouches, true));
+  }
   onHome('pointerdown', e => {
     fingers.add(e.pointerId);
     if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
@@ -869,7 +879,7 @@ window.sfcHomeStart = A => {
   });
   for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, e => {
     if (downAt) { downAt = 0; upAt = performance.now(); }
-    if (fingers.delete(e.pointerId) && !fingers.size && !portSet()) setTimeout(askIfNoPort, 400);
+    if (fingers.delete(e.pointerId)) askAfterLift();
   });
   onHome('click', e => {
     const a = aim; aim = null; if (!a || !a.k || a.moves === moves || performance.now() - upAt > 1000 || tapKey(e.target) === a.k) return;
@@ -890,7 +900,7 @@ window.sfcHomeStart = A => {
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------
   let closeOpen = null;
-  function askIfNoPort() { if (!dead && cur === 'home' && !fingers.size && performance.now() - upAt >= 400 && choices()?.length && !portSet() && !closeOpen) pickPort(true); }
+  function askIfNoPort() { if (!dead && cur === 'home' && !touches && !fingers.size && performance.now() - upAt >= 400 && choices()?.length && !portSet() && !closeOpen) pickPort(true); }
   function pickPort(first) {
     const ports = choices(); if (!ports?.length || dead) return;   // never an empty list
     const el = $('#ports'), list = $('#portList');
