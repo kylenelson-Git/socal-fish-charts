@@ -592,7 +592,7 @@ function attach(A) {
   // Where the planner itself last saw the boat. stale: it no longer takes the GPS's word for it (lost, or rough), or the app was opened again and has none yet.
   const place = () => { const W = D?.watch, p = W && W.now[W.now.length - 1], st = p && W.state(now()).st; return p ? { lat: p.lat, lng: p.lon, t: W.seen, stale: st === 'lost' || st === 'rough' } : null; };
   resume(A.kept());
-  return { place, on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show, seen };
+  return { place, close, on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show, seen };
 }
 
 window.SFCDrift = { guess, sure, start, move, side, fan, Watch, way, next, runs, shut, within, enters, fanTouch, southOf, offer, barred, DANA, attach };

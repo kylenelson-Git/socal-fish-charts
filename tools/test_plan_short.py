@@ -74,7 +74,7 @@ def keeps(tag, r, wanted):
         check(f"KEEP {tag}: {what} is still in the plan", re.search(rx, r["plan"], re.I), r["plan"][:1500])
 
 
-CHECKED = {"when warnings were checked": r"marine warnings checked .*\d:\d\d [AP]M", "that zones aren't the route": r"not an exact route"}
+CHECKED = {"when warnings were checked": r"marine warnings (found for [^.]*, )?checked .*\d:\d\d [AP]M", "that zones aren't the route": r"not an exact route"}
 LISTS = {"that it isn't a full rules check": r"(isn.t|not) a full rules check", "the check-CDFW line": r"check CDFW"}
 NOTHING_SAFE = re.compile(r"\b(no-go|safe|safely|good to go)\b", re.I)
 row_js = """name => { const s = [...document.querySelectorAll('#planOut details > summary')].find(x => x.textContent.trim().startsWith(name)); return s ? s.parentElement : null; }"""

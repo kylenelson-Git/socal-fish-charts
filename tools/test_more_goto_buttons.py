@@ -89,7 +89,7 @@ async def dashboard(page):
         check(icon["height"] >= 28, f"{text} icon is too short, got {icon}")
 
     headings = ["COURSE", "TO SPOT", "SPEED", "DISTANCE", "TIME TO GO",
-                "ARRIVE", "CLOSING", "OFF LINE", "DEPTH"]
+                "ARRIVE", "CLOSING", "OFF LINE", "CHART DEPTH"]
     for i, heading in enumerate(headings, 1):
         await visible(page, f"#navDash .nd:nth-child({i}) small", heading)
 
