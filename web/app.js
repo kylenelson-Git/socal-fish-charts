@@ -6806,10 +6806,17 @@ const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16] +
 // 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
 const OBS_OLD_MS = 12 * 36e5;   // a reading older than this isn't shown as the sea right now: Home, Plan and the Wind view (requirement W6)
 // a reading dated over 10 minutes ahead has a wrong clock behind it: nobody knows when it was read, so it isn't used
-const OBS_AHEAD_MS = 10 * 60e3, OBS_T = { windKn: 'windT', waveFt: 'waveT', waterF: 'waterT' }, obsAhead = t => !!t && Date.parse(t.replace('Z', ':00Z')) - Date.now() > OBS_AHEAD_MS;
+const OBS_AHEAD_MS = 10 * 60e3, OBS_T = { windKn: 'windT', waveFt: 'waveT', waterF: 'waterT' };
+// A station can send minutes, seconds or fractional seconds. Never append a second time field.
+function obsMillis(t) {
+  if (typeof t !== 'string' || !validReportDay(t.slice(0, 10)) ||
+      !/^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(t.slice(10))) return NaN;
+  return Date.parse(t);
+}
+const obsAhead = t => obsMillis(t) - Date.now() > OBS_AHEAD_MS;
 const liveOk = o => Date.now() - o.t <= OBS_OLD_MS && o.t - Date.now() <= OBS_AHEAD_MS;
-const obsAgeH = t => t && !obsAhead(t) ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
-const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
+const obsAgeH = t => { const age = Date.now() - obsMillis(t); return age >= -OBS_AHEAD_MS ? age / 36e5 : Infinity; };
+const obsTime = t => { const at = obsMillis(t); if (!Number.isFinite(at)) return ''; const d = new Date(at), h = (Date.now() - d) / 36e5;
   return `${laDay(d) !== laDay(new Date()) ? wkd(+d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
 // Record the accepted build once. A later adjustment to the phone clock
 // must not demote a known file below a cached copy from an earlier hour.
@@ -10116,7 +10123,7 @@ function drawWx() {
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
     if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT }); continue; }
     if (s.windKn == null && (s.waveFt == null || map.getZoom() < 10)) continue;   // wave-only buoys crowd the coast when zoomed out
-    const t = Date.parse(String((s.windKn != null ? s.windT : s.waveT) || '').replace('Z', ':00Z'));
+    const t = obsMillis(s.windKn != null ? s.windT : s.waveT);
     pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, noWind: q.windKn != null, waveFt: s.waveFt, waveS: s.waveS, waveT: s.waveT, waveDir: s.waveDir });
   }
   // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
@@ -10130,7 +10137,7 @@ function drawWx() {
     m.on('click', e => { L.DomEvent.stopPropagation(e);
       const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
       const seas = p.waveFt != null && young(p.waveT)
-        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(Date.parse(p.waveT.replace('Z', ':00Z')))}` : '';
+        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(obsMillis(p.waveT))}` : '';
       toast(`${p.name}: ${wind}${seas}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
   }
@@ -11000,9 +11007,9 @@ async function captureConditions(ll, when, read = {}) {   // read.raw: the readi
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     Object.assign(c, chartReads(ll)); if (chartDue) early.push({ at: Date.now(), ll, when, was: chartHad(c) });
     const c0 = (C || BC) && !bayAt(ll.lat, ll.lng) ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
-    const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
-    const wd = nearestObs(ll, 'windKn', 35, 'windT'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
-    const bw = nearestObs(ll, 'waterF', 35, 'waterT'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
+    const wv = nearestObs(ll, 'waveFt', 35, 'waveT'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0), observed: wv.waveT };
+    const wd = nearestObs(ll, 'windKn', 35, 'windT'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0), observed: wd.windT };
+    const bw = nearestObs(ll, 'waterF', 35, 'waterT'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0), observed: bw.waterT };
   }
   const ft = depthAt(ll), deep = v => v != null && !depthDoubt(ll, v) ? { depthFt: Math.round(v) } : {};   // everything above is on the phone already; from here on each may wait for the signal
   if (ft !== undefined) Object.assign(c, deep(ft)); const jobs = [blocks, ...(ft === undefined ? [fetchDepth(ll, true).then(deep)] : []), tideAt(ll.lat, ll.lng, when).then(td => td !== undefined ? { tide: td } : {})].map(p => p.catch(() => ({})));   // (offline: no tide)
@@ -11029,25 +11036,33 @@ function wasText(w, when) {
   const got = condRows({ ...w, was: undefined, live: true }, w.t ? +new Date(w.t) : when).map(([a, b]) => `${a} ${b}`).join(' · ');
   return `${got}. Read ${w.nm >= .1 ? `${w.nm.toFixed(1)} nm from here` : 'here'}${w.t ? `, ${(year ? fmtStampY : fmtStamp).format(new Date(w.t))}` : ''}, before you changed this catch. Not counted for this place and time.`;
 }
+// Compare elapsed time with the catch itself, even after reopening it or crossing a clock change.
+function catchReadingTime(reading, when) {
+  const at = obsMillis(reading.observed);
+  if (!Number.isFinite(at) || !Number.isFinite(when) || Math.abs(at - when) <= 2 * 36e5) return '';
+  const day = laDay(at), caught = laDay(when);
+  const date = day === caught ? '' : ' on ' + fmtMonDay.format(at) + (day.slice(0, 4) === caught.slice(0, 4) ? '' : ', ' + day.slice(0, 4));
+  return ' at ' + fmtClock.format(at).replace(':00', '') + date;
+}
 function condRows(c, when, ll = null, noPosition = false) {   // [name, words, the small line under them (where a filled-in reading came from) or '']
   if (!c) return [];
   const r = [];
   if (c.depthFt != null) r.push(['Depth', c.depthFt > 0 ? `${c.depthFt} ft · ${(c.depthFt / 6).toFixed(c.depthFt < 60 ? 1 : 0)} fm` : 'land or dry']);
   if (c.sst && c.sst.src === 'mur') r.push(['Water', `A${sstTxt(c, when).slice(1)}`]);
-  else if (c.sst) r.push(['Water', `${sstTxt(c, when)}${c.sst.src === 'blend' ? ' (NASA’s blend: no sharp map that day)' : ''}${c.buoy ? ` (buoy ${c.buoy.at}: ${c.buoy.f.toFixed(1)}°F)` : ''}`]);
+  else if (c.sst) r.push(['Water', `${sstTxt(c, when)}${c.sst.src === 'blend' ? ' (NASA’s blend: no sharp map that day)' : ''}${c.buoy ? ` (buoy ${c.buoy.at}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)})` : ''}`]);
   if (c.cur) r.push(['Current', `${c.cur.word === 'Slack' ? 'Slack' : `${c.cur.word} · ${c.cur.kn.toFixed(1)} kn toward ${c.cur.comp || fromDir(c.cur.dir)}`}`]);
   if (c.tide) r.push(['Tide', `${tideText(c.tide)} · ${c.tide.station}`]);
   if (c.sun) r.push(['Light', c.sun.txt]);
   if (c.moon) r.push(['Moon', `${MOON_ICON[c.moon.name] || ''} ${c.moon.name}, ${c.moon.lit}% lit`.trim()]);
-  if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''} (${c.waves.at})`]);
-  if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''} (${c.wind.at})`]);
+  if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''}${catchReadingTime(c.waves, when)} (${c.waves.at})`]);
+  if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''}${catchReadingTime(c.wind, when)} (${c.wind.at})`]);
   if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
   if (c.spot) r.push(['Near', `${c.spot.n} (${c.spot.nm.toFixed(1)} nm)`]);
   if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${catchBearing(c.port,when,ll)} from ${c.port.n}`]);
   if (c.block) r.push(['CDFW block', String(c.block)]);
   if (c.was && !READ_KEYS.some(k => c[k])) r.push(['First readings', wasText(c.was, when)]);   // (a catch with its own readings doesn't show the ones set aside)
   if (!c.live && (pastOn() || !c.was) && !(c.past && Object.keys(c.past).length) && PAST_KEYS.some(k => !c[k])) { const n = pastNote(noPosition && pastOn() ? NaN : when); if (n) r.push(['Note', n]); }
-  return r.map(([a, b]) => [a, b, filledText(c, ROW_KEY[a])]);
+  return r.map(([a, b]) => [a, b, filledText(c, ROW_KEY[a], when)]);
 }
 // v0.36.0 (Log book slice 6): a catch missing its moon or light gets them worked out from its time and position, and a missing tide from
 // a table already saved on the phone (no request). Saved into the record and marked in cond.filled; a saved reading is never replaced.
@@ -11142,12 +11157,13 @@ function sstChart(c, when) {
 const sstTxt = (c, when) => (c.sst.src === 'mur' ? `about ${Math.round(c.sst.f)}°F` : `${c.sst.f.toFixed(1)}°F`) + sstChart(c, when);
 const nmTxt = nm => nm < 1 ? 'under 1 nm away' : `${Math.round(nm)} nm away`;
 const hourText = (a, b) => { const f = t => { const p = fmtClock.formatToParts(new Date(t)), g = k => (p.find(x => x.type === k) || {}).value || ''; return [g('hour'), g('dayPeriod')]; }, [h1, m1] = f(a), [h2, m2] = f(b); return m1 === m2 ? `${h1} to ${h2} ${m2}` : `${h1} ${m1} to ${h2} ${m2}`; };
-function filledText(c, k) {   // the small line under a filled-in reading: where it came from
+function filledText(c, k, when) {   // the small line under a filled-in reading: where it came from
   if (!k || !c || !c[k]) return ''; const m = c.filled && c.filled[k]; if (!m) return '';
   if (!pastFilled(c, k)) return 'Worked out from the time and place';
-  if (k === 'sst') return `Filled in later · NASA’s satellite map${/^\d{4}-\d\d-\d\d$/.test(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F` : ''}`;
-  if (k === 'cur') return `Filled in later · shore radar${m.a && m.b ? `, ${hourText(m.a, m.b)}` : ''}`;
-  return `Filled in later · ${nmTxt(c[k].nm)}${m.t ? `, ${fmtClock.format(new Date(m.t))}` : ''}`;
+  if (k === 'sst') return `Filled in later · NASA’s satellite map${validReportDay(m.day) ? ` for ${fmtMonDay.format(new Date(m.day + 'T20:00:00Z'))}` : ''}${c.buoy ? `. ${c.buoy.at}, ${nmTxt(c.buoy.nm)}: ${c.buoy.f.toFixed(1)}°F${catchReadingTime(c.buoy, when)}` : ''}`;
+  if (k === 'cur') return `Filled in later · shore radar${Number.isFinite(obsMillis(m.a)) && Number.isFinite(obsMillis(m.b)) ? `, ${hourText(m.a, m.b)}` : ''}`;
+  const at = obsMillis(m.t);
+  return `Filled in later · ${nmTxt(c[k].nm)}${Number.isFinite(at) ? `, ${fmtClock.format(at)}` : ''}`;
 }
 function pastNote(when) {   // said on a catch logged too late to read live
   if (!pastOn()) return 'Logged later: water temperature, current, waves and wind are only saved for catches logged within 6 hours.';
