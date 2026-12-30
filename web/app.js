@@ -1170,7 +1170,7 @@ function colorShelf() {
   const scroll = el.querySelector('.colorDates')?.scrollLeft;
   const picked = southColor ? estimateDay() : colorFrame?.day;
   const count = colorPlaying ? (navigator.onLine === false || saved === rows.length ? 'Playing '+saved+' saved days.' : 'Playing '+rows.length+' days.') : saved+' of 20 days saved on this phone.';
-  el.innerHTML = '<div class="colorActions"><b>Water color</b><button data-color-back>'+(southColor ? 'Latest' : 'Back to today')+'</button><button data-color-play'+
+  el.innerHTML = '<div class="colorActions"><b>Water color</b><button data-color-back>Latest</button><button data-color-play'+
     ((navigator.onLine === false ? saved : rows.length) < 2 && !colorPlaying ? ' disabled' : '')+'>'+(colorPlaying ? '■ Stop' : '▶︎ Play')+'</button></div>'+
     '<div class="colorDates">'+rows.map(row => '<button data-color-day="'+row.day+'" aria-pressed="'+(row.day === picked)+'" class="'+(row.day === picked ? 'on' : '')+'"'+
       (!row.saved && navigator.onLine === false ? ' disabled' : '')+'>'+dayWord(row.day)+'<small>'+lab(row.day)+'</small></button>').join('')+'</div>'+
@@ -9826,13 +9826,15 @@ const alertsDue = () => alertsTried || loadBad || navigator.onLine === false || 
 const warnUnchecked = () => alertsDue() && !homeMx() && (watersLost() || !alertsCurrent(Date.now()));
 function paintStamp() {
   // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, with the storm on its own line under it
-  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = south || tempsLook(), old = !hit && !hs && !!t && t.late;
+  // A color map can have a newer or older source than the temperature map.
+  const shownColor = colorFrame || (CFG.colorDays && !southColor && S.ov === 'chl' && tempsOn() && colorLook());
+  const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, south = southLook(), t = shownColor ? colorLook() : south || tempsLook(), old = !hit && !hs && !!t && t.late;
   stSouth = southSaid(south);
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = !one && dayOn() ? dayOn().day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : colorFrame ? `Color ${lab(colorFrame.day)}` + (daysSince(colorFrame.day)<0 ? '' : ' · '+daysOld(daysSince(colorFrame.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || colorFrame || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad.replace('…', '')}.` : southColor || colorFrame ? map+'.' : change ? 'Water temperature change, ' + changeDates() + '.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : southColor || shownColor ? map+'.' : change ? 'Water temperature change, ' + changeDates() + '.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -9841,7 +9843,7 @@ function paintStamp() {
   else if (hs) { const kt = hs.kt != null ? ` · ${hs.kt} kt` : ''; stampSay(el, 'storm', [named + kt, named], age, said); el.setAttribute('aria-label', `${stormsSay}${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (unsure) { stampSay(el, 'alert', ['Warnings not checked'], age, said); el.setAttribute('aria-label', `Marine warnings couldn’t be checked. ${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
-  else if (past || one || colorFrame || southColor) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
+  else if (past || one || shownColor || southColor) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
   else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
   renderHeads(); homeHook('draw');

@@ -310,6 +310,9 @@ def baja(browser, width, height, fault=None):
                     page.evaluate("chlTest.shelf('temps')")
                     page.locator('[data-color-day="2026-12-09"]').tap()
                     button.filter(has_text='Dec 9').wait_for(state='attached')
+                    label = page.locator('[data-color-back]').inner_text()
+                    if label != 'Latest':
+                        problems.append((south, day, label))
                     page.evaluate('chlTest.shelf(null)')
                 value = page.evaluate('p=>sfcT.colorReading(...p)', point)
                 assert value is not None
@@ -322,6 +325,7 @@ def baja(browser, width, height, fault=None):
                           document.querySelector('#stamp').textContent];
                     }""", point)
                     if (got[:3] != [f'2026-12-{day:02}', value, f'Dec {day}'] or
+                            (not south and f'Color Dec {day}' not in got[3]) or
                             (age < 0 and day == 9 and 'today' in got[3].lower())):
                         problems.append((south, day, age, got))
                 page.clock.set_system_time(CLOCK)
