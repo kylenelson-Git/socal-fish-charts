@@ -7,6 +7,7 @@ const CFG = {
   printTrip: true,
   seaHeight: true,
   safeDeletes: false,
+  defaultSpots: false,
   tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
   twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
   bajaColorDays: true,         // dated southern estimates from the local color archive
@@ -3752,7 +3753,7 @@ const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
-  const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // a built-in spot that's closed or unconfirmed gets no directions
+  const shut = () => (CFG.defaultSpots && spot?.mine && spot.hazard) || (!!(spot?.id || (CFG.defaultSpots && spot?.mine)) && (!MPAS || !!areaIssue(ll, areaFish()))), pinOff = shut();
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(colorField(), 'chl', ll);
@@ -4372,6 +4373,7 @@ function drawMarks() {
     marksL.addLayer(mk);
   });
   drawCatches(); renderMine(); asFresh(); refreshBoatCoverage();
+  if (CFG.defaultSpots && SP && $('#spotFind')) renderSpots();
 }
 // Hide my stuff: what may name, count or use a saved spot or a catch asks these two, so Trip Plan, the catch form and Go To's name keep to it as well as the lists
 function ownMarks() { return S.hide ? [] : marks; }
@@ -7157,28 +7159,73 @@ function spotCurrent(s) {
   const cd = curDesc(curAt(s.lat, s.lon, 'now'));
   return cd ? `Current ${curShort(cd)}` : '';
 }
+// The catalog stays unchanged for forecasts, exports and catch labels.
+const spotSearch = { group: 'all', text: '', items: new Map(), hidden: false };
+const spotKey = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+function spotRows() {
+  const app = visibleSpots();
+  if (!CFG.defaultSpots) return app;
+  const mine = ownMarks().map(m => ({ ...markSpot(m), mark: m, lat: m.lat, lon: m.lon, id: 'own:' + m.id }));
+  let box = $('#spotFind');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'spotFind';
+    box.innerHTML = '<input type="search" aria-label="Find a spot" placeholder="Find a spot" autocomplete="off" spellcheck="false">' +
+      '<div role="group" aria-label="Spot lists"><button type="button" data-group="all"></button><button type="button" data-group="app"></button><button type="button" data-group="mine"></button></div>';
+    $('#spotsNote').before(box);
+    box.querySelector('input').oninput = e => { spotSearch.text = spotKey(e.target.value); renderSpots(); };
+    box.onclick = e => {
+      const tab = e.target.closest('[data-group]');
+      if (!tab || tab.hidden) return;
+      spotSearch.group = tab.dataset.group; renderSpots();
+    };
+  }
+  if (S.hide && !spotSearch.hidden) {
+    spotSearch.group = 'all'; spotSearch.text = ''; box.querySelector('input').value = '';
+  }
+  spotSearch.hidden = !!S.hide;
+  const tabs = { all: 'All ' + (app.length + mine.length), app: 'App spots ' + app.length, mine: 'My spots ' + mine.length };
+  for (const tab of box.querySelectorAll('[data-group]')) {
+    const k = tab.dataset.group;
+    tab.hidden = k === 'mine' && !!S.hide;
+    tab.textContent = tab.hidden ? '' : tabs[k];
+    tab.setAttribute('aria-pressed', String(k === spotSearch.group));
+  }
+  const source = spotSearch.group === 'all' ? app.concat(mine) : spotSearch.group === 'mine' ? mine : app;
+  const query = spotSearch.text;
+  const list = query ? source.filter(s => spotKey(s.n).includes(query)) : source;
+  spotSearch.items = new Map(list.map(s => [s.id, s]));
+  return list;
+}
 function renderSpots() {
   const focused = document.activeElement?.closest('#spotList button');
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
-  const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, ll: L.latLng(s.lat, s.lon), t: tt ? tt(s.lat, s.lon) : null })).map(r => ({ ...r, d: pp ? nmBetween(pp, r.ll) : 0 })).sort((a, b) => a.d - b.d);
+  const tt = todayTemp(), rows = spotRows().map(s => ({ s, ll: L.latLng(s.lat, s.lon), t: tt ? tt(s.lat, s.lon) : null })).map(r => ({ ...r, d: pp ? nmBetween(pp, r.ll) : 0 })).sort((a, b) => a.d - b.d);
   spotCurrents.clear();
   $('#spotList').innerHTML = rows.map(({ s, ll, d, t }) => { const o = areaIssue(ll, areaFish()), dep = spotDep(s), far = bayAt(s.lat, s.lon) ? ' · by water it’s farther' : '';
     const current = spotCurrent(s);
     spotCurrents.set(s, current);
-    const lines = [pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
-    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o || !MPAS ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
+    const lines = [s.mine && (s.hazard ? 'Your spot · Hazard' : 'Your spot'), pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
+    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o || s.hazard || !MPAS ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
+  if (CFG.defaultSpots && !rows.length) {
+    const empty = spotSearch.group === 'mine' && !ownMarks().length;
+    $('#spotList').innerHTML = '<li class="spotEmpty">' + (empty ? 'Tap the map and choose Mark it to save a spot.' : 'No spot has that name.') + '</li>';
+  }
   spotsNote(rows.length);
   if (focused) (document.getElementById(focused.id) || document.getElementById('spot-view-' + focused.dataset.nav))?.focus();
 }
-function spotsNote(n = visibleSpots().length) {
+function spotsNote(n = CFG.defaultSpots ? spotSearch.items.size : visibleSpots().length) {
   const port = SP.ports[S.port], t = tempsLook();
   $('#spotsNote').textContent = port ? `${n} spots, nearest first from ${port.n}. Tap one to see it on the map.${t ? ` ${BT ? 'Main chart temperatures' : 'Temperatures'} are from ${t.words}.` : noSea() ? ` ${noSea()}.` : ''} Run times are at ${S.speed || 20} kn in a straight line.${MPAS ? '' : ' The reserve map hasn’t loaded, so these spots aren’t checked against the reserves.'}` : '';
 }
-$('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'), b = n || e.target.closest('button[data-spot]'), s = b && SP.spots.find(x => x.id === (n ? n.dataset.nav : b.dataset.spot)); if (!s) return;
+$('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'), b = n || e.target.closest('button[data-spot]'), id = b && (n ? n.dataset.nav : b.dataset.spot);
+  const s = CFG.defaultSpots ? spotSearch.items.get(id) : SP.spots.find(x => x.id === id);
+  if (!b || !s) return;
+  if (s.mine && (S.hide || !marks.includes(s.mark) || s.lat !== s.mark.lat || s.lon !== s.mark.lon || (n && s.mark.type === 'hazard'))) { renderSpots(); return; }
   if (n && (!MPAS || areaIssue(L.latLng(s.lat, s.lon), areaFish()))) { renderSpots(); return; }
   homeHook('show', 'map');   // a step of its own, so Back returns to the list
   if (n) { startNav(L.latLng(s.lat, s.lon), s.s); return; }
-  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s); sheet(false); });
+  const card = s.mine ? { ...markSpot(s.mark), mark: s.mark } : s;
+  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), card); sheet(false); });
 
 // ---------- today: tides, sun and moon ----------
 function sunTimes(day, lat, lon) {   // standard solar formulas; returns UTC Dates for civil dawn, sunrise, sunset, civil dusk
@@ -12004,7 +12051,7 @@ function markActions(r, m) {
   const fish = entries.filter(e => !e.obs).length, obs = entries.length - fish;
   const label = [fish && nOf(fish, 'catch', 'catches'), obs && nOf(obs, 'report')].filter(Boolean).join(' · ');
   r.querySelector('#markIt').classList.add('xb');
-  r.querySelector('#goIt').insertAdjacentHTML('afterend', '<button class="btn ghost" type="button" id="shareMark"><i class="ic ic-share" aria-hidden="true"></i> Share</button>');
+  (r.querySelector('#goIt') || r.querySelector('#markIt')).insertAdjacentHTML('afterend', '<button class="btn ghost" type="button" id="shareMark"><i class="ic ic-share" aria-hidden="true"></i> Share</button>');
   r.querySelector('#shareMark').onclick = () => shareSpots([m], m.name);
   r.querySelector('#rdNums').insertAdjacentHTML('beforebegin', `<button type="button" id="rdHere"><i class="ic ic-${fish ? 'catch' : 'eye'}" aria-hidden="true"></i>${label} here</button>`);
   const b = r.querySelector('#rdHere');
@@ -13333,6 +13380,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) {
   S.hide = v;
+  if (CFG.defaultSpots) renderSpots();
   // Redact the open card in place so Undo keeps its original guard and deadline.
   if (v && $('#navAsk.undo:not([hidden])')) $('#navAskQ').textContent = 'Destination changed';
   refreshBoatCoverage(); apply(); renderMine(); renderLog(); asFresh(); planInit(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } if (navTo) navHud(); planHide(v); if (!$('#plotBox').hidden) plotterUI(); if (v && rdArgs && rdArgs[1] && rdArgs[1].mine && !$('#readout').hidden) { $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } } toast(v ? 'Your spots, routes, tracks and catches are hidden. The Log book has Show my stuff.' : 'Showing your stuff again.'); }

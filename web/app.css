@@ -1704,3 +1704,16 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #deleteAsk button[disabled] { opacity: .75; }
 #deleteAsk button:last-child { background: #fff; color: #101c22; }
 #deleteAsk button:focus-visible { outline: 3px solid #ffc772; outline-offset: 2px; }
+
+/* The controls stay mounted when the list redraws. */
+#spotFind { margin: 0 0 12px; }
+#spotFind input, #spotFind button {
+  min-width: 0; min-height: 48px; border: 1px solid var(--pg-line, var(--line));
+  border-radius: 9px; color: inherit; background: transparent; font: inherit;
+}
+#spotFind input { width: 100%; padding: 10px 13px; font-size: 17px; }
+#spotFind input::placeholder { color: inherit; opacity: .85; }
+#spotFind [role=group] { display: flex; gap: 6px; margin-top: 8px; }
+#spotFind button { flex: 1 1 auto; font-size: 15px; font-weight: 650; padding: 6px; }
+#spotFind button[aria-pressed=true] { background: var(--pg-accent, var(--navy)); color: var(--pg-on-accent, white); }
+#spotList .spotEmpty { padding: 14px 0; }
