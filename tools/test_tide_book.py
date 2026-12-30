@@ -33,7 +33,7 @@ def pacific(st, day0, days=4, move=0):   # [[day and time in Pacific, feet, high
         d = (dt.datetime.strptime(t, "%Y-%m-%d %H:%M") + dt.timedelta(days=move)).replace(tzinfo=UTC).astimezone(LA)
         if day0 <= d.date() < day0 + dt.timedelta(days=days): o.append([d.strftime("%Y-%m-%d %H:%M"), float(v), k == "H"])
     return o
-async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra=""):
+async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra="", harbor_first=False):
     ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2 if SHOTS else 1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
     ctx.file, ctx.noaa, ctx.asked, ctx.files, ctx.says = file, noaa, [], [], {}
     st = {"sfc.state": {"mode": "gray", "cur": "off", "port": port}, "sfc.ver": "9.9.9", "sfc.tipsSeen": 1, "sfc.portSet": 1}
@@ -51,7 +51,10 @@ async def phone(b, file=FILE, noaa=True, port=0, keep=None, extra=""):
         d0 = dt.datetime.strptime(q["begin_date"], "%Y%m%d")   # not the file's heights, so which one is on the screen shows
         await route.fulfill(headers={"Access-Control-Allow-Origin": "*"}, json={"predictions": [{"t": (d0 + dt.timedelta(days=d, hours=h)).strftime("%Y-%m-%d %H:%M"), "v": str(v), "type": k} for d in range(4) for h, v, k in ((2.2, 9.9, "H"), (8.1, 8.8, "L"), (13.6, 9.9, "H"), (20.6, 8.8, "L"))]})
     async def patient_app(route):   # the app waits 5 seconds for the file before it asks NOAA, and a slow machine can need more than that just to open the page: a minute here, but for the check of the 5 seconds themselves
-        t, n = re.subn(r"\bbookFrom ?\+ ?(BOOK_WAIT|5e3)\b", "bookFrom+6e4", await (await route.fetch()).text()); assert n == 1, n; await route.fulfill(body=t, content_type="text/javascript")
+        t, n = re.subn(r"\bbookFrom ?\+ ?(BOOK_WAIT|5e3)\b", "bookFrom+6e4", await (await route.fetch()).text()); assert n == 1, n
+        if harbor_first:   # the tables that can wait start 12 seconds after the app opens. Here those 12 seconds begin when the harbor's own request is out: on a slow machine it came after them (seen on GitHub, Dec 29, 2026)
+            t, n = re.subn(r"setTimeout\(tidePrefetch, ?(12000|12e3)\)", "(function w(){setTimeout(asks.length?tidePrefetch:w,asks.length?12e3:200)})()", t); assert n == 1, n
+        await route.fulfill(body=t, content_type="text/javascript")
     if file != "never": await ctx.route(re.compile(r"/app\.js(\?|$)"), patient_app)
     await ctx.route("**/data/tides.json*", own); await ctx.route("https://api.tidesandcurrents.noaa.gov/**", noaa_); await ctx.route("https://api.weather.gov/**", lambda r: r.abort())
     return ctx
@@ -170,7 +173,7 @@ CORS = {"Access-Control-Allow-Origin": "*"}
 async def refused(b):   # NOAA says no, or answers with nothing in it
     # the harbor's own request is the first one out: told to wait there, the tables that can wait aren't asked for, nor when the app is opened again
     for no in (403, 429):
-        ctx = await phone(b, file=None, extra=ASKS); own = []; await ctx.route(re.compile(r"tidesandcurrents.*time_zone=lst_ldt"), lambda r: (own.append(1), asyncio.ensure_future(r.fulfill(status=no, headers=CORS, body="")))[1])
+        ctx = await phone(b, file=None, extra=ASKS, harbor_first=True); own = []; await ctx.route(re.compile(r"tidesandcurrents.*time_zone=lst_ldt"), lambda r: (own.append(1), asyncio.ensure_future(r.fulfill(status=no, headers=CORS, body="")))[1])
         pg = await tab(ctx, wait=21000); a = await pg.evaluate("asks"); check(f"a_{no}_for_the_harbor_stops_the_rest", own and a and a[0][0] and not any(told for _, told in a) and len(ctx.asked) < 12, [len(own), a, ctx.asked]); await pg.close(); ctx.asked.clear()
         pg = await tab(ctx, NOW + dt.timedelta(hours=1), wait=21000); check(f"a_{no}_for_the_harbor_an_hour_later_too", not ctx.asked, ctx.asked); await ctx.close()
     # an answer with no tides in it is no answer: what the phone has is used
