@@ -4,7 +4,9 @@ After the publish gate, --data contains the matched app.json/history.json and
 baja.json. Pass --previous twice (published archive first, cached copy
 second). For every date the newest source build wins. Without --previous,
 --carry supplies local history. The command does not use the network.
-With no --enable, it writes nothing.
+With no --enable, it writes nothing. Add --color to retain the main chart's
+water color composite as published, with the source dates for individual taps.
+One composite is one day. Its older source dates do not create extra maps.
 """
 import argparse
 import base64
@@ -84,6 +86,8 @@ def valid_breaks(lines):
 def valid_frame(frame, region):
     if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
         return False
+    if region == "color":
+        return valid_color(frame)
     grid, temp, clear = (frame.get(k) for k in ("grid", "temp", "clear"))
     if not isinstance(temp, str) or "clear" not in frame or (clear is not None and not number_in(clear, 0, 100)):
         return False
@@ -180,7 +184,91 @@ def read_baja(data):
         }
 
 
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def source_dates(labels, today):
+    """Expand the product's 'Dec 31' dates, including charts spanning January."""
+    if not isinstance(labels, list) or not 1 <= len(labels) <= 7:
+        return []
+    dates = []
+    for label in labels:
+        if not isinstance(label,str) or not re.fullmatch(r"[A-Z][a-z]{2} [1-9]\d?",label):
+            return []
+        month, day = label.split()
+        if month not in MONTHS:
+            return []
+        m, d = MONTHS.index(month)+1, int(day)
+        year = today.year - int((m,d) > (today.month,today.day))
+        try:
+            value = date(year,m,d)
+        except ValueError:
+            return []
+        if (today-value).days > 60 or (dates and dates[-1] >= value):
+            return []
+        dates.append(value)
+    return dates
+
+
+def valid_color(frame):
+    """Retain the exact composite, including the date index of every cell."""
+    color = frame.get("chl")
+    day = calendar_day(frame.get("day"))
+    if not day or not isinstance(color, dict):
+        return False
+    labels = source_dates(color.get("days"),day)
+    if not labels or labels[-1] != day:
+        return False
+    count = frame["grid"]["nx"] * frame["grid"]["ny"]
+    def decode(name, prefix):
+        packed = color.get(name)
+        if not isinstance(packed,str) or not packed.startswith(prefix) or len(packed)!=3+4*((count+2)//3):
+            return b""
+        try:
+            return base64.b64decode(packed[3:], validate=True)
+        except binascii.Error:
+            return b""
+    cells, age = decode("now","c8:"), decode("age","i8:")
+    if len(cells)!=count or len(age)!=count or len(labels)-1 not in age:
+        return False
+    if any((a==255)!=(v==255) or (a!=255 and a>=len(labels)) for a,v in zip(age,cells)):
+        return False
+    est = color.get("est")
+    if est is not None and (not isinstance(est,list) or len(est)!=len(labels)
+                            or not all(x is None or isinstance(x,str) for x in est)):
+        return False
+    crossing = color.get("pass")
+    if crossing is not None:
+        if not isinstance(crossing,dict):
+            return False
+        when = timestamp(crossing.get("t"))
+        if not when or pacific_day(when)!=day or not number_in(crossing.get("pct"),1,100):
+            return False
+    limits = color.get("range")
+    return (isinstance(limits,list) and len(limits)==2 and all(number_in(x,-2,2.25) for x in limits)
+            and limits[0]<limits[1] and valid_breaks(color.get("cbrk",[]))
+            and all(type(color.get(k,False)) is bool for k in ("s3","pm"))
+            and (color.get("pmBy") is None or isinstance(color["pmBy"],str)))
+
+
+def read_color(data):
+    app = read_object(read_bytes(data/"app.json"))
+    grid, color = app.get("grid"), app.get("chl")
+    built = timestamp(app.get("built"))
+    if app.get("v")!=1 or not built or not valid_grid(grid) or not isinstance(color,dict):
+        return
+    dates = source_dates(color.get("days"),pacific_day(built))
+    crossing = color.get("pass")
+    if crossing is not None:
+        when = timestamp(crossing.get("t")) if isinstance(crossing,dict) else None
+        if not when or when>built:
+            return
+    if dates:
+        yield app["built"], dict(day=str(dates[-1]), grid={k:grid[k] for k in GRID_FIELDS}, chl=color)
+
+
 READERS = {"main": read_main, "baja": read_baja}
+
 
 
 def carry_maps(read, region, window, published):
@@ -267,7 +355,8 @@ def write_region(data, carry, today, region, previous):
                     held[day] = candidates[day]
         if not newest:
             print(f"Temperature history ({region}): no prior dates, seeding from current maps", file=sys.stderr)
-    for raw_stamp, frame in READERS[region](data):
+    reader = read_color if region == "color" else READERS[region]
+    for raw_stamp, frame in reader(data):
         day, built = calendar_day(frame.get("day")), timestamp(raw_stamp)
         if day not in window or built is None:
             continue
@@ -300,7 +389,9 @@ def write_region(data, carry, today, region, previous):
     return {**shards, "index.json": index}
 
 
-def write(data, carry, today, regions=tuple(READERS), previous=None):
+def write(data, carry, today, regions=tuple(READERS), previous=None, color=False):
+    if color and "main" in regions:
+        regions = (*regions, "color")
     failed, buffer = [], BytesIO()
     with ExitStack() as stack:
         archives = None
@@ -338,11 +429,12 @@ def main():
     parser.add_argument("--previous", type=Path, action="append", help="repeat for published carry.zip then cached carry.zip")
     parser.add_argument("--region", action="append", choices=READERS)
     parser.add_argument("--enable", action="store_true")
+    parser.add_argument("--color", action="store_true", help="retain dated main-chart water color, off by default")
     args = parser.parse_args()
     if not args.enable:
         return 0
     return int(bool(write(args.data, args.carry, pacific_day(datetime.now(timezone.utc)),
-                          args.region or READERS, previous=args.previous)))
+                          args.region or READERS, previous=args.previous, color=args.color)))
 
 
 if __name__ == "__main__":
