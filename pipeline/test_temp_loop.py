@@ -172,6 +172,25 @@ class TemperatureLoopTest(unittest.TestCase):
             day = json.loads((directory / actual["days"][-1]["file"]).read_bytes())
             self.assertEqual(day["clear"], 95)
 
+    def test_failed_download_seeds_next_publish_from_matched_maps_only(self):
+        self.main_maps([frame(15), frame(18, clear=44)])
+        self.run_writer()
+        previous = self.out / "carry.zip"
+        self.assertTrue(previous.exists())
+        for stage, day, expected in [("outage", 19, [19]), ("restored", 20, [19, 20])]:
+            self.data = Path(self.temp.name) / stage
+            self.data.mkdir()
+            self.main_maps([frame(day)])
+            if stage == "outage":
+                previous = Path(self.temp.name) / "no-download.zip"
+            self.assertEqual(temp_loop.write(self.data, self.carry, TODAY, previous=previous), [])
+            self.out = self.data / "temp-loop"
+            self.assertEqual(self.dates(), [frame(i)["day"] for i in expected])
+            previous = self.out / "carry.zip"
+            self.assertTrue(previous.exists())
+            for row in self.index()["days"]:
+                self.assertTrue(self.day_file(row).exists())
+
     def test_pacific_midnight_and_future_readings(self):
         self.assertEqual(temp_loop.pacific_day(datetime.fromisoformat("2026-12-21T07:59:59+00:00")),
                          date(2026, 12, 20))

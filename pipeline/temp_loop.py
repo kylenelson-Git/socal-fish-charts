@@ -2,7 +2,8 @@
 
 After the publish gate, --data contains the matched app.json/history.json and
 baja.json. --previous accepts the last published carry.zip so builds with an
-older or empty runner cache keep the published maps. --carry is a separate
+older or empty runner cache keep the published maps. If the download fails,
+the next archive starts with just the matched maps from this run. --carry is a separate
 local directory and can seed the first publication. The command does not use
 the network. With no --enable, it writes nothing.
 """
@@ -232,11 +233,13 @@ def export(folder, shards, index):
             path.unlink(missing_ok=True)
 
 
-def write_region(data, carry, today, region, previous):
+def write_region(data, carry, today, region, previous, seed):
     # Include the current day if a chart exists. A region one day behind can
     # still fill all 20 slots. No chart can be more than 20 calendar days old.
     window = {today - timedelta(days=age) for age in range(KEEP_DAYS + 1)}
     def read(name):
+        if seed:
+            return b""
         if previous is None:
             return read_bytes(carry / name)
         return archive_read(previous, region, name)
@@ -271,14 +274,15 @@ def write(data, carry, today, regions=tuple(READERS), previous=None):
     try:
         prior = ZipFile(previous) if previous is not None else None
     except (OSError, BadZipFile) as error:
-        print(f"Temperature history: cannot open published archive: {error}", file=sys.stderr)
-        return list(regions)
+        print(f"Temperature history: seeding from current maps only ({error})", file=sys.stderr)
+        prior = None
+    seed = previous is not None and prior is None
     failed, buffer = [], BytesIO()
     try:
         with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
             for region in regions:
                 try:
-                    files = write_region(data, carry / region, today, region, prior)
+                    files = write_region(data, carry / region, today, region, prior, seed)
                 except (OSError, ValueError) as error:
                     print(f"Temperature history ({region}): {error}", file=sys.stderr)
                     failed.append(region)
