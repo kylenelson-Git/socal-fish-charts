@@ -507,6 +507,7 @@ pub = re.findall(r'uses: actions/deploy-pages@v5\n(.*\n.*\n)', dj)
 check('each attempt\'s upload has its own name, and both publishing steps ask for the one the build made ("Re-run all jobs" after a red gate would find two)',
       pub == ['        with:\n          artifact_name: ${{ needs.build.outputs.site }}\n'] * 2 and re.search(r'^      site: github-pages-\$\{\{ github\.run_attempt \}\}(?: |$)', build, re.M) is not None, pub)
 check('one deploy at a time, and none is cut off', '\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n' in wf, '')
+check('and a waiting run keeps its place when another arrives (queue: max): on Dec 29, 2026 the ten-minute timer threw a release\'s waiting publish out of the one waiting place', '\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n  queue: max' in wf, '')
 check('the minifier is asked for twice', 'run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }' in pj and 'run: npx --yes esbuild@0.25.0 --version || sleep 15' in build, '')
 check('no other shell anywhere: without -e a step would go on after a line that failed', not re.search(r'\bdefaults:|\bshell:', re.sub(r'#.*', '', wf)), '')
 check('a build that fails is never excused (only the fetch of the picked commit may fail)', build.count('continue-on-error') == 1 and 'continue-on-error: true' in co and 'continue-on-error: true\n' in dj and dj.count('continue-on-error') == 1 and '- id: live\n        continue-on-error: true' in dj, '')
