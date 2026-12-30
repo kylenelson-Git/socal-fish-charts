@@ -15,10 +15,19 @@ def spot(name, type, sec, lat=32.81, **k): return {"name": name, "lat": lat, "lo
 REEF, HAZARD = spot("Gull Rock", "reef", 1), spot("Gull Rock", "hazard", 9, note="Awash at low tide")
 no = lambda m, *ks: {k: v for k, v in m.items() if k not in ks}
 key = lambda l: sorted((m["name"], m["type"], m["t"]) for m in l)
-CASES = [   # what's on the phone, what's in the file, what's there after it
+PHONE = dict(REEF, id="m0123456789a")
+DANGER = dict(HAZARD, t=PHONE["t"], id="m0123456789ax2")
+CASES = [
+    ("partial_nearby", [PHONE], [dict(DANGER, lat=32.810001)], [PHONE, dict(DANGER, lat=32.810001)]),
+    ("partial_reef", [PHONE], [DANGER], [PHONE, DANGER]),
+    ("partial_hazard", [DANGER], [PHONE], [DANGER, PHONE]),
+    ("partial_renamed", [dict(PHONE, name="Cove")], [DANGER], [dict(PHONE, name="Cove"), DANGER]),
+    ("edited_same_id", [dict(PHONE, type="wreck")], [PHONE], [dict(PHONE, type="wreck")]),   # what's on the phone, what's in the file, what's there after it
     ("an_empty_phone_gets_both", [], [REEF, HAZARD], [REEF, HAZARD]),
     ("in_either_order", [], [HAZARD, REEF], [REEF, HAZARD]),
     ("the_one_that_is_missing_comes_back", [REEF], [REEF, HAZARD], [REEF, HAZARD]),
+    ("undated_hazard_beside_dated_reef", [REEF], [no(HAZARD, "t")], [REEF, {**HAZARD, "t": ""}]),
+    ("undated_reef_matches_dated_reef", [REEF], [no(REEF, "t")], [REEF]),
     ("also_when_the_file_holds_only_that_one", [REEF], [HAZARD], [REEF, HAZARD]),
     ("both_there_already", [REEF, HAZARD], [HAZARD, REEF], [REEF, HAZARD]),
     ("renamed_since", [{**REEF, "name": "Cormorant"}], [REEF], [{**REEF, "name": "Cormorant"}]),
@@ -64,6 +73,12 @@ async def main():
             n = len(want) - len(have); check(f"{name}_and_the_message_counts_them", f"Restored {n} mark" in said or (n == 0 and "0 marks" in said), said)
             if any(m.get("note") for m in want): check(f"{name}_with_its_note", any(m.get("note") == HAZARD["note"] for m in got), got)
             again = await restore(file); check(f"{name}_and_nothing_is_doubled_the_second_time", key(again) == key(got), key(again))
+            if name.startswith("partial_"):
+                check(f"{name}_second_restore_counts_zero", "0 marks" in await pg.locator("#toast").inner_text())
+                need = {m["id"]: (m["type"], m.get("note"), m["lat"], m["lon"]) for m in want}
+                for stage, rows in (("first", got), ("again", again)):
+                    check(f"{name}_{stage}_ids_and_note", len(rows) == len(need) and
+                          {m.get("id"): (m["type"], m.get("note"), m["lat"], m["lon"]) for m in rows} == need, rows)
         # Undo in one window, a backup restored in another meanwhile: Undo asks whether the deleted spot itself is back, not one like it
         for name, have, file, want in UNDO:
             await pg.evaluate("m => { for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.gone.')) localStorage.removeItem(k); localStorage.setItem('sfc.marks', JSON.stringify(m)); }", have)

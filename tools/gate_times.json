@@ -1,5 +1,13 @@
 {"_about": "About how many seconds each gate file takes on GitHub (the slowest of four green Tests runs on Dec 29, 2026: 52584139471, 52616931938, 52632333471, 52655795141; older times stay for files those runs didn't have). Only used to share the files evenly between machines (tools/run_gate.py --part): a file that is missing here counts as a usual one, and nothing here decides what runs. To refresh: the last job of a Tests run prints every file with its time.",
  "secs": {
+  "test_catch_day.py": 9,
+  "test_clock_change.py": 24,
+  "test_csv_columns.py": 5,
+  "test_feedback_post.py": 43,
+  "test_first_visit_retry.py": 20,
+  "test_offline_spot_coverage.py": 34,
+  "test_spot_and_catch.py": 36,
+  "test_update_undo.py": 45,
   "test_temp_loop_worker.py": 3,
   "test_map_bars.py": 1183,
   "test_groups_privacy.py": 922,

@@ -74,13 +74,13 @@ async def main():
         # ---- O3: what was really stored. FULL: the phone takes n tiles and refuses the rest
         FULL = "window.__room = 1e9; { const put = Cache.prototype.put; Cache.prototype.put = function (q, r) { if (window.__room-- <= 0) return Promise.reject(new DOMException('full', 'QuotaExceededError')); return put.call(this, q, r); }; }"
         ctx, pg = await page(FULL)
-        KEPT = "k => caches.open(k).then(c => c.keys()).then(k => k.length)"; CARDTXT = "[...document.querySelectorAll('.hcard, [data-card], button')].map(e => e.innerText.replace(/\\s+/g, ' ')).find(t => /Map (saved|partly|not)/.test(t)) || ''"
+        KEPT = "k => caches.open(k).then(c => c.keys()).then(k => k.length)"; CARDTXT = "[...document.querySelectorAll('.hcard, [data-card], button')].map(e => e.innerText.replace(/\\s+/g, ' ')).find(t => /Map (partly|not)|nm around .+ saved/.test(t)) || ''"
         async def boat(room, bad=lambda u: False):
             pg.bad = bad; await pg.evaluate("n => { __room = n; for (const k of ['sfc.boat']) localStorage.removeItem(k); return caches.delete('sfc-keep'); }", room); await pg.evaluate("document.querySelector('#toast').textContent = ''; document.querySelector('#boatGo').click()"); await pg.wait_for_timeout(400)
             assert await until(pg, "!document.querySelector('#boatGo').disabled", 60); await pg.wait_for_timeout(300)
             return {"toast": await pg.evaluate("document.querySelector('#toast').textContent"), "line": await pg.evaluate("document.querySelector('#boatList li').innerText"), "mark": await pg.evaluate("document.querySelector('#boatList li').className"), "btn": await pg.evaluate("document.querySelector('#boatGo').textContent"), "rec": await pg.evaluate("JSON.parse(localStorage.getItem('sfc.boat'))"), "kept": await pg.evaluate(KEPT, 'sfc-keep'), "card": await pg.evaluate(CARDTXT)}
         await until(pg, "document.querySelector('#tiles [data-go=plan]')"); await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await pg.wait_for_timeout(700)
-        g = await boat(1e9); n = g["rec"]["n"]; check("o3_everything_stored_says_ready", n > 50 and g["kept"] == n and g["rec"]["failed"] == 0 and g["toast"].startswith("Ready for the boat") and "missing" not in g["toast"] and g["mark"] == "ok" and "Map saved" in g["card"], g)
+        g = await boat(1e9); n = g["rec"]["n"]; check("o3_everything_stored_names_saved_area", n > 50 and g["kept"] == n and g["rec"]["failed"] == 0 and g["toast"].startswith("Offline: " + str(g["rec"]["nm"]) + " nm around " + g["rec"]["port"] + " saved") and "missing" not in g["toast"] and g["mark"] == "ok" and f"{g['rec']['nm']} nm around {g['rec']['port']} saved" in g["card"], g)
         g = await boat(12); check("o3_a_full_phone_says_so_and_how_much_is_saved", g["kept"] == 12 and "This phone is full: only 12 of" in g["toast"] and g["rec"]["failed"] == n - 12, g)
         check("o3_a_full_phone_gets_no_tick_and_no_map_saved", g["mark"] == "old" and "only 12 of" in g["line"] and g["btn"] == "Save for offline" and "Map partly saved" in g["card"], g)
         k = [0]

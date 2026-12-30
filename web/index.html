@@ -391,11 +391,14 @@
   <div class="panel" id="p-today" hidden>
     <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
     <section class="curbox boatbox" id="boatBox">
-      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Ready for the boat</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
+      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Offline</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
+      <div id="boatOutside" hidden><span id="boatCount"></span></div>
       <ul class="boatlist" id="boatList"></ul>
-      <p class="fine"><b>Save for offline</b> saves the map around your harbor out to your trip range (Plan for › trip length), plus the latest chart, wind, currents and tides, so the app works with no signal. Do it on Wi-Fi the night before.</p>
+      <p id="boatRange" class="fine" hidden></p>
+      <p class="fine"><b>Save for offline</b> uses the distance in Trip plan › <b>Run up to</b>. Save on Wi-Fi the night before.</p>
+      <p class="fine" id="wholeOffer" hidden></p>
       <div class="wholerow"><button type="button" class="btn ghost" id="wholeGo"><i class="ic ic-chart" aria-hidden="true"></i> Save the whole map</button><button type="button" class="linkbtn" id="wholeDel" hidden>Remove</button></div>
-      <p class="fine">The whole map: every area from the Santa Barbara Channel to Isla San Martín and out to the banks, sharper over the coast, islands and banks. It’s a big download (a couple hundred MB): use Wi-Fi. You can stop it and finish later.</p>
+      <p class="fine" id="wholeInfo">The whole map: every area from the Santa Barbara Channel to Isla San Martín and out to the banks, sharper over the coast, islands and banks. It’s a big download (a couple hundred MB): use Wi-Fi. You can stop it and finish later.</p>
     </section>
     <section class="curbox anchorbox" id="anchorBox">
       <div class="boathead"><h2><i class="ic ic-spot" aria-hidden="true"></i> Anchor watch</h2><button type="button" class="btn ghost" id="anStop2" hidden>Stop</button></div>
@@ -575,7 +578,7 @@
     <p class="fine">A track’s line stays on the map until you delete the track or tap Hide. Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
     <p class="fine" id="grpMoved" hidden><i class="ic ic-groups" aria-hidden="true"></i> Code groups have their own place now: <button type="button" class="linkbtn" data-grp>open Groups</button></p>
     <h2>Backup</h2>
-    <p class="fine"><button type="button" class="linkbtn" data-set><i class="ic ic-settings" aria-hidden="true"></i> Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Ready for the boat.</p>
+    <p class="fine"><button type="button" class="linkbtn" data-set><i class="ic ic-settings" aria-hidden="true"></i> Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Offline.</p>
     <p class="fine"><b id="bkLast"></b></p>
     <p class="fine" id="backupNote">Back up now and then to Google Drive, iCloud Drive or Files: Safari can clear a website’s saved data if you don’t use it for a while, and a backup is how you move to a new phone or computer (Restore a backup there). Backups contain your exact spots, so keep them private.</p>
   </div>
