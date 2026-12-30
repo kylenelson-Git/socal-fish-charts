@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.36.98';
 const CFG = {
+  twentyDays: false,              // indexed daily maps and the swipeable day row
   targetSpecies: false,           // Layers only. Quick views, Trip plan and Log a catch keep their own controls.
   bottom3d: true,                 // the bottom turned in 3-D (spec: Better maps than the rivals, part 5). false = no way into it
   match: true,                    // water that matches (spec: Better maps than the rivals). false = nothing of it on the page
@@ -432,7 +433,7 @@ function chartTemp(a) {
 let BJ = null, BT = null, BC = null, bjP = null;
 // today's temperature anywhere: the chart's own map wherever it reaches, else the Baja map (south of it, and the Sea of Cortez to
 // its east), the two blended across a strip along the chart's south edge (30.30-30.45° N) so the colors run on with no seam.
-// History days stay the chart's own (Baja has today only).
+// Each history day stays on its own region’s grid.
 const SEAM = .15;
 function withBaja(f) {
   const both = (lat, lon) => {
@@ -2419,6 +2420,11 @@ const visibleSpots = () => SP.spots.filter(s => CFG.showPrivateSpots || !s.priva
 // ---------- stretch the color scale to what's on screen ----------
 function computeRange() {
   if (!D) return;
+  if (dayLoop) { range = dayLoop.range; return; }
+  if (dayIdx != null && dayIdx !== PASS_K && HIST?.region === 'baja') {
+    range = HIST.days[dayIdx].range.slice();
+    return;
+  }
   const b = map.getBounds(), gE = G.lon0 + G.res * (G.nx - 1), bj = !!BT && dayIdx == null && (b.getSouth() < G.lat0 || b.getEast() > gE) && b.getSouth() < BT.top && b.getNorth() > BT.lat0 && b.getWest() < BT.east && b.getEast() > BT.lon0;   // Baja on screen
   const lo0 = bj ? Math.min(D.range[0], BT.range[0]) : D.range[0], hi0 = bj ? Math.max(D.range[1], BT.range[1]) : D.range[1];
   if (!S.stretch) { range = [Math.floor(lo0), Math.ceil(hi0)]; return; }
@@ -2593,7 +2599,7 @@ function apply() {
 }
 // The app left open past midnight in San Diego: the fish tip, the deep-reef depths and an open plan's rule line go by the date, so they're drawn again on the new day
 let ruleDay = laDay(new Date());
-const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
+const newRuleDay = () => { const d = laDay(new Date()); if (d !== ruleDay) { ruleDay = d; apply(); if (CFG.twentyDays && shelfOf === 'temps') shelfUI(); const row = $('#planOut .planrule'); if (row && lastPlan) row.outerHTML = planRuleRow(lastPlan); } };
 setInterval(newRuleDay, 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') newRuleDay(); });
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
@@ -4701,7 +4707,7 @@ function curPickDay(iso, passTime = null) {   // iso: a day, or null for now; ke
   curSel = { k: iso < laDay(new Date()) ? 'past' : 'fc', t }; S.curDepth = 0; return true;   // (nothing keeps or forecasts the water below)
 }
 function curTick() { if (curSel && ((curSel.k === 'fc' && curSel.t <= Date.now()) || (curSel.k === 'past' && !PAST))) { curSel = null; apply(); shelfUI(); } }   // the hour has come: the radar has it now
-const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayOn()) return dayOn().day; const t = tempsLook(); return t ? t.day : null; };
+const tempsDayNow = () => { if (S.ov === 'chl') { const c = colorLook(); return c ? dayFrom(laDay(new Date()), -c.days) : null; } if (dayOn()) return dayOn().day; if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : null; };
 const tagsOn = () => S.buoys && S.mode !== 'wind' && (dayIdx == null || (dayIdx === PASS_K && dayOn().day === laDay(new Date())));   // the buoys' tags are live readings: not on a past day
 function tempsBack() { const t = tempsLook(); return HIST && t ? HIST.days.map((d, k) => ({ day: d.day, k })).filter(d => d.day < t.day).slice(-2) : []; }
 function curBack() {   // two days back; a day the temperatures moved the currents to takes the oldest one's place
@@ -4716,7 +4722,8 @@ async function pickDay(of, iso) {   // iso: null for Latest or Now
     if (cur) { const p = dayOn(), back = p && p.day < laDay(new Date()); if (back) { await loadPast(); if (late()) return; curSel = null; curPickDay(p.day, p.t); } else curPickDay(null); }   // today's pass goes with the currents now, yesterday's with that hour's
   } else if (of === 'temps') {
     ovBack = false; const h = iso ? HIST || await loadHist() : null, k = h ? h.days.findIndex(d => d.day === iso) : -1; if (late() || (iso && k < 0)) return;
-    await setDay(iso ? k : null); if (late()) return;
+    const picked = await setDay(iso ? k : null); if (picked === false || late()) return;
+    if (cur && CFG.twentyDays && shelfOf === 'temps') shelfUI();
     if (cur) { if (iso) await loadPast(); if (late()) return; curPickDay(iso); }
   } else {
     if (!curPickDay(iso)) return;
@@ -4745,7 +4752,7 @@ $('#btnCur').onclick = () => {
 $('#tempsDay').onclick = () => shelf(shelfOf === 'temps' ? null : 'temps');
 $('#curDay').onclick = () => shelf(shelfOf === 'cur' ? null : 'cur');
 async function shelf(of) {   // one at a time; the days that need a file show once it's here
-  if (shelfOf === of) return; const was = shelfOf, build = buildNo; shelfOf = of; shelfSays = ''; if (of) { fcShow(true); optShow(false); credShow(false); } if (S.mode === 'wind') wxUI();
+  if (shelfOf === of) return; stopDayLoop(); const was = shelfOf, build = buildNo; shelfOf = of; shelfSays = ''; if (of) { fcShow(true); optShow(false); credShow(false); } if (S.mode === 'wind') wxUI();
   if (of === 'temps' && S.ov === 'temp' && !HIST) { shelfSays = 'Loading the days before…'; shelfUI(); const h = await loadHist(); if (build !== buildNo || shelfOf !== of) return; shelfSays = h ? '' : orNo('history', 'The days before aren’t available right now.'); }
   if (of === 'cur' && !PAST && !pastBad) { shelfSays = 'Loading the days before…'; shelfUI(); await loadPast(); if (build !== buildNo || shelfOf !== of) return; shelfSays = ''; }
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
@@ -4758,12 +4765,158 @@ function curNowIs() {
   return { word: !day || day === laDay(new Date()) ? 'Now' : 'Latest', two: day ? lab(day) : 'No radar', day };
 }
 function hourRow() { const today = laDay(new Date()), at = curDayNow() || today, hs = at === today ? [null, ...curHours(today)] : curHours(at); return [hs, hs.indexOf(curSel ? curSel.t : null)]; }   // null: Now
+let dayLoop = null;
+const keptDays = index => {
+  const today = laDay(new Date()), first = dayFrom(today, -20);
+  return index?.days.filter(d => d.day >= first && d.day <= today) || [];
+};
+function loopChoices(index) {
+  const today = laDay(new Date());
+  return keptDays(index).filter(d => d.day < today || tempsDayLatest() === today);
+}
+function playButton(index) {
+  if (!index || (navTo && !navHid())) return '';
+  const rows = loopChoices(index), offline = navigator.onLine === false;
+  const bytes = rows.reduce((n, d) => n + (d.saved || d.day === laDay(new Date()) ? 0 : d.bytes), 0);
+  const count = rows.filter(d => d.saved || d.day === laDay(new Date())).length;
+  const size = bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : Math.ceil(bytes / 1000) + ' KB';
+  const label = dayLoop ? '■ Stop' : offline ? '▶︎ Play saved' : '▶︎ Play';
+  const hint = dayLoop ? '' : offline ? count + ' on phone' : bytes ? 'about ' + size : 'on phone';
+  const disabled = !dayLoop && (offline ? count : rows.length) < 2;
+  return '<button type="button" class="dayPlay"' + (disabled ? ' disabled' : '') + '>' + label +
+    (hint ? '<small>' + hint + '</small>' : '') + '</button>';
+}
+function stopDayLoop() {
+  if (!dayLoop) return;
+  clearTimeout(dayLoop.timer);
+  dayLoop = null;
+  dayPick++;   // discard a map still being fetched
+}
+function startDayLoop() {
+  if (!HIST || dayLoop || (navTo && !navHid())) return;
+  const today = laDay(new Date()), rows = loopChoices(HIST).filter(d => navigator.onLine !== false || d.saved || d.day === today);
+  if (rows.length < 2) return;
+  const run = dayLoop = { range: [...range], failed: new Set() };
+  let next = dayIdx == null ? 0 : rows.indexOf(HIST.days[dayIdx]) + 1;
+  async function step() {
+    if (dayLoop !== run) return;
+    if (today !== laDay(new Date()) || document.hidden || !tempsOn() || S.ov !== 'temp' || shelfOf !== 'temps') {
+      stopDayLoop();
+      shelfUI();
+      return;
+    }
+    const row = rows[next++ % rows.length];
+    if (run.failed.has(row.day)) { run.timer = setTimeout(step, 0); return; }
+    const iso = row.day === today ? null : row.day;
+    await pickDay('temps', iso);
+    if (dayLoop !== run) return;
+    if ((dayOn()?.day || null) !== iso) {
+      run.failed.add(row.day);
+      shelfSays = 'Skipped ' + [...run.failed].map(lab).join(', ') + '.';
+      if (rows.length - run.failed.size < 2) stopDayLoop();
+    }
+    shelfUI();
+    if (dayLoop === run) run.timer = setTimeout(step, run.failed.has(row.day) ? 0 : 1400);
+  }
+  shelfSays = '';
+  shelfUI();
+  step();
+}
+function loopConnection() {
+  if (!CFG.twentyDays || shelfOf !== 'temps') return;
+  stopDayLoop();
+  shelfUI();
+}
+addEventListener('online', loopConnection);
+addEventListener('offline', loopConnection);
+document.addEventListener('visibilitychange', () => { if (document.hidden && dayLoop) loopConnection(); });
+
+function passesFor(index, day) {
+  if (!index || index.region !== 'main') return [];
+  const choices = index.passes.filter(p => p.day === day && passInWindow(p));
+  const live = PASS?.archived ? livePass : passNow();
+  if (live && live.day === day && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
+  return choices.sort((a, b) => b.t - a.t);
+}
+function passButtons(index, day) {
+  if (!index || index.region !== 'main') return '';
+  const choices = passesFor(index, day);
+  if (!choices.length) return index.passDays.includes(day) ? '<p>No clear pass</p>' : '<p>Passes weren’t kept.</p>';
+  return choices.map(p => {
+    const on = dayIdx === PASS_K && PASS?.t === p.t;
+    return '<button type="button" data-pass="' + p.t + '" aria-pressed="' + on + '" class="' + (on ? 'on' : '') +
+      '">' + esc(fmtClock.format(p.t)) + '<small>' + p.seen + '% seen</small></button>';
+  }).join('');
+}
+async function pickPass(t) {
+  const index = HIST, current = ++dayPick;
+  const day = dayOn()?.day || laDay(new Date()), row = passesFor(index, day).find(p => p.t === t);
+  if (!row || (navTo && !navHid())) return;
+  const late = () => current !== dayPick || index !== HIST || !tempsOn() || S.ov !== 'temp' ||
+    shelfOf !== 'temps' || !!(navTo && !navHid());
+  try {
+    const pass = row.file ? passFrom(await dayFile(historyJSON(row))) : row;
+    if (late()) return;
+    if (!pass || pass.day !== day || pass.t !== t || pass.seen !== row.seen || !passInWindow(pass)) throw new Error('wrong pass');
+    if (!PASS?.archived) livePass = PASS;
+    PASS = row.file ? { ...pass, archived: true } : pass;
+    await pickDay('temps', 'pass');
+  } catch {
+    if (late()) return;
+    shelfSays = fmtClock.format(t) + (navigator.onLine === false ? ' needs signal.' : ' couldn’t be loaded.');
+    shelfUI();
+  }
+}
+
+function dayPicker(index, selected, latest, button) {
+  const single = dayIdx === PASS_K;
+  if (single && selected?.day === laDay(new Date())) selected = null;
+  const today = laDay(new Date()), first = dayFrom(today, -20);
+  const inWindow = day => day >= first && day <= today;
+  const days = keptDays(index);
+  const missing = index?.missing.filter(inWindow) || [];
+  const prior = days.filter(d => d.day < today);
+  const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
+  chips.push(button('', 'Today', !selected, lab(today)));
+  const title = selected ? new Date(selected.day + 'T12:00:00Z').toLocaleDateString('en-US',
+    { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
+    latest === today ? 'Today' : 'Today · latest map from ' + lab(latest);
+  const notes = [];
+  if (index?.region === 'baja') {
+    const age = daysSince(selected?.day || latest);
+    notes.push('Baja · ' + (age === 1 ? 'a day behind' : daysOld(age)) + '. No buoys here to check it.');
+  }
+  if (single) notes.push('Stripes show clouds. No temperatures filled in.');
+  if (selected && selected.clear != null) notes.push(selected.clear + '% clear, clouds filled with that day’s blend.');
+  if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
+  if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
+  if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
+  const back = selected || single ? '<button type="button" data-day="" class="backToday">Back to today ›</button>' : '';
+  return '<div class="dayHeading"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + '</div>' +
+    '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
+    '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single, selected ? 'that day' : 'newest data') +
+    passButtons(index, selected?.day || today) + '</div>' +
+    (notes.length ? '<p>' + esc(notes.join(' ')) + '</p>' : '');
+}
+
 function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
   el.dataset.of = of; el.setAttribute('aria-label', of === 'temps' ? 'Pick the day for water temperature' : 'Pick the day and hour for currents');
   const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || lab(iso || tempsDayLatest()))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
   let html;
-  if (of === 'temps') {
+  const withDays = CFG.twentyDays && of === 'temps' && S.ov === 'temp';
+  el.classList.toggle('withDays', withDays);
+  if (withDays) {
+    const selected = dayOn();
+    if (selected && (dayIdx === PASS_K ? !passInWindow(selected) : !keptDays(HIST).includes(selected))) {
+      stopDayLoop();
+      dayPick++;
+      if (curDayNow() === selected.day) curPickDay(null);
+      setDay(null);
+      shelfSays = lab(selected.day) + ' is outside the saved days. Showing the latest map.';
+    }
+    html = dayPicker(HIST, dayOn(), tempsDayLatest(), btn);
+  } else if (of === 'temps') {
     const chl = S.ov === 'chl', p = chl ? null : passNow(), at = chl || !dayOn() ? null : dayIdx === PASS_K ? 'pass' : dayOn().day, back = chl ? [] : tempsBack().map(d => d.day); if (at && at !== 'pass' && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
     html = row(chl ? 'Water color' : 'From satellites', [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at), ...(p ? [btn('pass', passDay(p), at === 'pass', fmtClock.format(p.t))] : [])], p ? 'four' : '');
   } else {
@@ -4772,13 +4925,33 @@ function shelfUI() {
       + (hs.length > 1 ? `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
-  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
+  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.classList.contains('dayPlay') ? '.dayPlay' : f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
+  if (withDays) {
+    const row = el.querySelector('.dayRow'), on = row.querySelector('.on');
+    if (on) {
+      const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
+      row.scrollLeft += offset - (row.clientWidth - on.offsetWidth) / 2;
+    }
+  }
 }
-const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); const t = tempsLook(); return t ? t.day : laDay(new Date()); };
+const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); if (CFG.twentyDays && bajaView()) return BT.day; const t = tempsLook(); return t ? t.day : laDay(new Date()); };
 $('#wbShelf').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return; const of = shelfOf;
   if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
-  const iso = b.dataset.day || null; if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
+  if (b.classList.contains('dayPlay')) {
+    if (dayLoop) { stopDayLoop(); shelfUI(); } else startDayLoop();
+    return;
+  }
+  stopDayLoop();
+  const iso = b.dataset.day || null;
+  if (CFG.twentyDays && of === 'temps' && S.ov === 'temp') {
+    shelfSays = '';
+    if (b.dataset.pass) return pickPass(Number(b.dataset.pass));
+    if (iso && navTo && !navHid()) { shelfSays = 'Open Full map for earlier days.'; shelfUI(); return; }
+    await pickDay(of, iso);
+    return;
+  }
+  if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
   await pickDay(of, iso);
 };
 function wbUI() {   // the two buttons, and the tag that says their days differ
@@ -4786,7 +4959,7 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
   const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box === '#wbT' ? '#tempsDay' : '#curDay'); $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); d.hidden = !on;
     if (on) { const h = `${b.firstElementChild.outerHTML}<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = S.ov === 'temp' ? dayOn() : null, one = back && dayIdx === PASS_K; $('#wbT').classList.toggle('pass', !!one);   // (its time is longer than a date: set a little closer on the smallest phone)
-  set('#wbT', t, td, one ? passDay(back) : back ? dayWord(td) : 'Latest', one ? fmtClock.format(back.t) : td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
+  set('#wbT', t, td, one ? passDay(back) : CFG.twentyDays && S.ov === 'temp' ? 'Best guess' : back ? dayWord(td) : 'Latest', one ? fmtClock.format(back.t) : td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
   const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   fcUI();
@@ -4859,7 +5032,7 @@ function fcShow(on) {
 }
 $('#btnFc').onclick = () => fcShow(!fcOpen);
 $('#fcNow').onclick = async () => {   // everything the map shows, back to now
-  wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
+  stopDayLoop(); wxStop(); if (wxF != null && W) setWxF(wxNowIdx()); if (curSel) { curSel = null; refreshTappedCurrent(); }
   if (dayIdx != null) await pickDay('temps', null); else { dayPick++; apply(); hud(); } $('#btnFc').focus({ preventScroll: true });
 };
 $('#fcWind').onclick = () => { $('#modes [data-mode=wind]').click(); $($('#wxBar').hidden ? '#btnFc' : '#wxPlay').focus({ preventScroll: true }); };   // (each button here goes away as it is pressed: the keyboard goes on to what it opened)
@@ -7892,7 +8065,7 @@ function paintStamp() {
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = !one && dayOn() ? dayOn().day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (one ? `Temps ${one}` : past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = bad || (one ? `Temps ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : south ? south.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
   const ageSaid = bad ? `${bad.replace('…', '')}.` : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `${south ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
@@ -10336,12 +10509,26 @@ const bajaWanted = () => { const b = map.getBounds(); return b.getSouth() < 31.3
 let bjFail = 0;
 function loadBaja(force = false) {
   if (bjP && !force) return bjP;
-  bjP = sea('baja', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(b => { if (b && (!BJ || b.built !== BJ.built)) { setBaja(b); bajaRedraw(); } return BJ; })
-    .catch(() => { bjP = null; bjFail = Date.now(); return BJ; });   // offline or not built: try again in a few minutes
+  const request = bjP = sea('baja', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(b => {
+      if (request !== bjP || !b || b.v !== 1 || (BJ && b.built === BJ.built)) return BJ;
+      if (BJ && (Date.parse(b.built) < Date.parse(BJ.built) || (BT?.day && b.t?.day < BT.day))) return BJ;
+      setBaja(b); bajaRedraw();
+      return BJ;
+    })
+    .catch(() => { if (request === bjP) { bjP = null; bjFail = Date.now(); } return BJ; });   // offline or not built: try again in a few minutes
   return bjP;
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
+  // New Baja data can arrive without a new northern chart. Keep a selected
+  // past map in place, but renew the open Latest row and its dated index.
+  if (CFG.twentyDays && loopArea === 'baja' && bajaView() && dayIdx == null) {
+    stopDayLoop();
+    dayPick++;
+    HIST = histP = null;
+    if (shelfOf === 'temps') shelfAgain();
+    wbUI();
+  } else syncLoopRegion();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
   if (S.mode === 'wind' && W) windL.repaint(); legend(); hud();
@@ -10356,6 +10543,7 @@ function mexNote() {
 }
 let tbBaja = false;
 map.on('moveend', () => { if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+  syncLoopRegion();
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
@@ -11036,6 +11224,12 @@ function stopNav() {
 const navHid = () => !!(navTo && navTo.hid);
 function navShow() {   // what shows: the panel, the one button that brings it back, or neither
   const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; navAsk(); document.body.classList.toggle('navigating', !!navTo && !hid);
+  if (CFG.twentyDays && navTo && !hid) {
+    stopDayLoop();
+    dayPick++;
+    if (dayIdx != null) setDay(null);
+    if (shelfOf === 'temps') shelf(null);
+  }
   if (!navTo || hid) { document.body.classList.remove('navdash'); $('#navDash').hidden = true; }
   clearInterval(navTick); navTick = navTo ? setInterval(navAge, 5000) : null; if (!hid) navSaid('');   // the last position grows old without any news from the GPS
   viewsPlace(); wbUI(); wxUI(); if (dayIdx === PASS_K) paintStamp();
@@ -11189,8 +11383,99 @@ $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); opt
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
 const dayAsks = new Set();   // when each past days' file on its way was asked for
 function dayFile(p) { const at = { t: Date.now() }; dayAsks.add(at); const done = () => { dayAsks.delete(at); }; p.then(done, done); return p; }
+const loopRegion = () => bajaView() ? 'baja' : 'main';
+let loopArea = 'main';
+function syncLoopRegion() {
+  if (!CFG.twentyDays || loopArea === loopRegion()) return;
+  stopDayLoop();
+  dayPick++;
+  loopArea = loopRegion();
+  if (dayIdx != null) setDay(null);
+  HIST = histP = null;
+  if (shelfOf === 'temps') shelfAgain();
+  wbUI();
+}
+const loopPath = region => 'data/temp-loop/' + region + '/';
+const loopDate = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && dayFrom(value, 0) === value;
+
+async function historyIndex(region) {
+  const response = await sea('history', { cache: 'no-cache' }, loopPath(region) + 'index.json');
+  if (!response.ok) throw new Error('history index');
+  const index = await response.json();
+  if (index.v !== 1 || index.region !== region || !Array.isArray(index.days) || index.days.length > 20 ||
+      !Array.isArray(index.missing) || !index.missing.every(loopDate)) throw new Error('history index');
+  const days = index.days.map((row, i) => {
+    if (!loopDate(row.day) || (i && row.day <= index.days[i - 1].day) ||
+        typeof row.file !== 'string' || !row.file.startsWith(row.day + '.') ||
+        !/^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(row.file) ||
+        !Number.isSafeInteger(row.bytes) || row.bytes < 1) throw new Error('history day');
+    return { region, day: row.day, file: row.file, bytes: row.bytes };
+  });
+  // Look up immutable day names without reading any grids into memory.
+  if (window.caches) await Promise.all(days.map(async row => {
+    try { row.saved = !!(await caches.match(loopPath(region) + row.file)); } catch { row.saved = false; }
+  }));
+  const passes = (Array.isArray(index.passes) ? index.passes : []).filter(p =>
+    p && loopDate(p.day) && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) &&
+    Number.isFinite(Date.parse(p.t)) && laDay(new Date(p.t)) === p.day &&
+    Number.isFinite(p.seen) && p.seen >= 20 && p.seen <= 100 &&
+    typeof p.file === 'string' && p.file.startsWith(p.day + '.') && /^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(p.file) &&
+    Number.isSafeInteger(p.bytes) && p.bytes > 0
+  ).map(p => ({ region, day: p.day, t: Date.parse(p.t), file: p.file, seen: p.seen, bytes: p.bytes }));
+  const passDays = Array.isArray(index.passDays) ? index.passDays.filter(loopDate) : [];
+  return { region, days, missing: index.missing, passes, passDays };
+}
+
+async function historyJSON(row) {
+  const path = loopPath(row.region) + row.file;
+  const response = await sea('history', {}, path, async () => {
+    const cached = window.caches && await caches.match(path).catch(() => null);
+    if (cached) return cached;
+    if (navigator.onLine === false) throw new Error('needs signal');
+    return fetch(path);
+  });
+  if (!response.ok) throw new Error('daily map');
+  const raw = await response.arrayBuffer();
+  if (raw.byteLength !== row.bytes) throw new Error('daily map size');
+  const sum = await crypto.subtle.digest('SHA-256', raw);
+  const id = Array.from(new Uint8Array(sum, 0, 8), n => n.toString(16).padStart(2, '0')).join('');
+  if (row.file !== row.day + '.' + id + '.json') throw new Error('daily map content');
+  return JSON.parse(new TextDecoder().decode(raw));
+}
+async function historyFrame(row) {
+  const path = loopPath(row.region) + row.file;
+  const frame = await historyJSON(row);
+  const south = row.region === 'baja', grid = south ? BT : G;
+  if (south && (!Array.isArray(frame.range) || frame.range.length !== 2 ||
+      !frame.range.every(Number.isFinite) || frame.range[0] > frame.range[1] ||
+      typeof frame.source !== 'string' || !frame.source)) throw new Error('Baja source');
+  if (frame.v !== 1 || frame.region !== row.region || frame.day !== row.day ||
+      !['lat0', 'lon0', 'res', 'nx', 'ny'].every(key => frame.grid?.[key] === grid[key]) ||
+      !(south ? /^t15:/ : /^t(8|16):/).test(frame.temp) || !Array.isArray(frame.brk) ||
+      !(frame.clear === null || (Number.isFinite(frame.clear) && frame.clear >= 0 && frame.clear <= 100))) throw new Error('daily map grid');
+  const values = unpack(frame.temp);
+  if (values.length !== grid.nx * grid.ny) throw new Error('daily map cells');
+  if (window.caches) row.saved = !!(await caches.match(path).catch(() => null));
+  return { f: sampler(values, 100, -9000, south ? frame.grid : null), brk: frame.brk,
+    clear: frame.clear, range: frame.range, source: frame.source };
+}
+
 function loadHist() {   // (an answer that a newer chart has already replaced isn't used: whoever waits gets the newer one)
   if (histP) return histP;
+  if (CFG.twentyDays) {
+    loopArea = loopRegion();
+    const pending = histP = dayFile(historyIndex(loopArea).then(index => {
+      if (histP !== pending) return histP;
+      HIST = index;
+      return index;
+    }).catch(() => {
+      if (histP !== pending) return histP;
+      histP = null;
+      return null;
+    }));
+    return pending;
+  }
   const me = histP = dayFile(sea('history', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(h => { if (!h || !Array.isArray(h.days) || !h.days.length || !h.days.every(d => d && /^\d{4}-\d\d-\d\d$/.test(d.day) && d.t && [d.t, d.t16 || d.t].every(s => unpack(s).length === G.nx * G.ny))) throw new Error('history'); if (me !== histP) return histP; HIST = h; return h; }).catch(() => { if (me !== histP) return histP; histP = null; return null; }));
   return me;
@@ -11199,6 +11484,8 @@ function loadHist() {   // (an answer that a newer chart has already replaced is
 // The last choice in the temperature days ("Today 1:40 PM"); dayIdx is PASS_K while it's on the map. Clouds leave holes: they are striped, never filled in.
 // A file that is not exactly as expected leaves the choice out, and so does a full map of that day or a later one.
 const PASS_K = -1, PASS_MS = 864e5, PM_WORDS = 'Surface, afternoon: on calm, sunny days it can be warmer than a boat’s gauge';
+let livePass = null;
+const passInWindow = p => p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
 let PASS = null, passWhy = '';   // passWhy: why the one on the map went (a refresh by hand says it with its own news)
 function passFrom(j) {
   const p = j && j.v === 1 && j.pass, g = p && p.grid, t = p && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) ? Date.parse(p.t) : NaN;
@@ -11208,14 +11495,15 @@ function passFrom(j) {
   if (g.lat0 > G.lat0 + g.res || g.lon0 > G.lon0 + g.res || g.lat0 + g.res * (g.ny - 1) < G.lat0 + G.res * (G.ny - 1) - g.res || g.lon0 + g.res * (g.nx - 1) < G.lon0 + G.res * (G.nx - 1) - g.res) return null;
   try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { t, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g, true) } : null; } catch (e) { return null; }
 }
-const passNow = () => { if (!PASS || !D) return null; const age = Date.now() - PASS.t, full = (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
+const passNow = () => { if (!PASS || !D) return null; if (PASS.archived) return passInWindow(PASS) ? PASS : null; const age = Date.now() - PASS.t, full = (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
 const dayOn = () => dayIdx === PASS_K ? PASS : dayIdx != null && HIST ? HIST.days[dayIdx] : null;   // the day or pass on the map; null: Latest
-const passDay = p => p.day === laDay(new Date()) ? 'Today' : dayWord(p.day), dayTag = d => d === PASS ? `${passDay(d)} ${fmtClock.format(d.t)}` : lab(d.day);
+const passDay = p => p.archived ? lab(p.day) : p.day === laDay(new Date()) ? 'Today' : dayWord(p.day), dayTag = d => d === PASS ? `${passDay(d)} ${fmtClock.format(d.t)}` : lab(d.day);
 const passPM = () => { if (dayIdx !== PASS_K) return false; const h = hourOf(PASS.t); return h >= 12 && h < 18; };
 const cloudAt = ll => dayIdx === PASS_K && inChartGrid(ll.lat, ll.lng) && PASS.f(ll.lat, ll.lng) == null && (todayTemp().chart || todayTemp())(ll.lat, ll.lng) != null && !onLand(ll.lat, ll.lng);   // water the pass's satellite could not see
 function passCheck() {   // its time is up, or that day's full map is here
   if (PASS && !passNow() && dayIdx !== PASS_K) { PASS = null; shelfUI(); }
   if (dayIdx !== PASS_K || passNow()) return;
+  if (PASS?.archived) { dayPick++; setDay(null); shelfSays = 'Pass outside saved days. Showing latest map.'; shelfUI(); return; }
   dayPick++; setDay(null); passGone();
 }
 function passGone(why) { passWhy = `${why || (Date.now() - PASS.t >= PASS_MS ? 'That satellite pass is 24 hours old.' : 'That satellite pass isn’t the newest look any more.')} Showing Latest.`; PASS = null; hud(); shelfUI(); toast(passWhy, 5000); }
@@ -11226,6 +11514,7 @@ async function loadPass() {
   let j; try { const r = await fetch('data/daypass.json', { cache: 'no-cache', signal: ctl.signal }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
   finally { clearTimeout(timer); }
   if (!D || request !== passRequest) return; const was = PASS, p = passFrom(j), on = dayIdx === PASS_K; if (!p && !was) return;
+  if (on && PASS?.archived) { livePass = p; passCheck(); shelfUI(); return; }
   if (p) {
     // Keep the selected sampler and its cloud mask together across an unchanged refresh.
     const same = was && p.t === was.t && p.raw === was.raw && p.seen === was.seen && p.credit === was.credit
@@ -11242,10 +11531,33 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
   if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
   if (k === PASS_K) { if (!passNow()) k = null; }
   else if (k != null) {
-    const build = buildNo, h = HIST || await loadHist();
+    const build = buildNo, selection = dayPick, h = HIST || await loadHist();
     if (build !== buildNo) return;
+    if (CFG.twentyDays) {
+      const row = h?.days[k];
+      const late = () => build !== buildNo || selection !== dayPick || h !== HIST || h?.region !== loopRegion() || (navTo && !navHid()) || !tempsOn() || S.ov !== 'temp';
+      if (late() || !row) return false;
+      if (!row.f) {
+        try {
+          const frame = await dayFile(historyFrame(row));
+          if (late()) return false;
+          Object.assign(row, frame);
+        } catch {
+          if (late()) return;
+          shelfSays = orNo('history', lab(row.day) + (navigator.onLine === false ? ' needs signal.' : ' couldn’t be loaded.'));
+          shelfUI();
+          return false;
+        }
+      }
+    }
     if (!h || !h.days[k]) { toast(orNo('history', 'The 6-day history isn’t available right now.')); k = null; }
   }
+  if (CFG.twentyDays && dayIdx != null && dayIdx !== PASS_K && dayIdx !== k) {
+    const previous = HIST.days[dayIdx];
+    delete previous.f;
+    delete previous.brk;
+  }
+  if (k !== PASS_K && PASS?.archived) { PASS = livePass; livePass = null; }
   dayIdx = k;
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
   else if (k === PASS_K) { temp = PASS.f; D.brk = []; D.iso = []; }   // no break lines: a cloud's edge can look like one
@@ -11261,7 +11573,7 @@ function dayUI() {
   const chl = S.ov === 'chl', one = !chl && dayIdx === PASS_K, sat = !chl && !one && dayIdx != null && HIST;
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#srcPick button').forEach(b => b.classList.toggle('on', !one && b.dataset.src === (sat ? 'sat' : 'best')));
-  $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
+  $('#tbSrc').hidden = chl || CFG.twentyDays; $('#tbDays').hidden = !sat || CFG.twentyDays;
   const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {
     const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
@@ -11273,7 +11585,10 @@ function dayUI() {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
-    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
+    if (HIST.region === 'baja') {
+      const age = daysSince(d.day);
+      $('#tbNote').textContent = `Baja · ${d.source} for ${lab(d.day)}, ${age === 1 ? 'a day behind' : daysOld(age)}. No buoys here to check it.`;
+    } else $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
     const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
@@ -13499,7 +13814,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
-const dayOpen = () => (dayIdx != null && dayIdx !== PASS_K) || !!playT || (!!curSel && curSel.k === 'past' && curShown() !== 'off') || [...dayAsks].some(at => Date.now() - at.t < 15000);   // a past day is on the map, or was just tapped and its file is on the way (15 seconds at the most)
+const dayOpen = () => !!dayLoop || (dayIdx != null && dayIdx !== PASS_K) || !!playT || (!!curSel && curSel.k === 'past' && curShown() !== 'off') || [...dayAsks].some(at => Date.now() - at.t < 15000);   // a past day is on the map, or was just tapped and its file is on the way (15 seconds at the most)
 function chartAsked(also) { if (!chartAsking && !also) return; chartAsking = false; dayUI(); spotsNote(); renderHeads(); homeHook('draw'); }   // from now on a line may say it couldn't be checked
 // The phone's copy answered, or nothing did: asked again after half a minute and after two more, unless something else has asked meanwhile. (Then the half-hour check goes on.)
 function chartLater(n, tries) {
@@ -13529,7 +13844,7 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
   await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   return { fresh, ok, warnings: await warnings, forecast: await forecast };
 }
-function daysDrop() { if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; buildNo++; if (curSel && curSel.k === 'past') curSel = null; }   // a new build: back to today, history reloads on demand
+function daysDrop() { stopDayLoop(); if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; buildNo++; if (curSel && curSel.k === 'past') curSel = null; }   // a new build: back to today, history reloads on demand
 function shelfAgain() { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
 function chartDraw(a, keepPass) {
   setChart(a); D = a; creditWater(); copyYears(); temp = withBaja(chartTemp(D));
