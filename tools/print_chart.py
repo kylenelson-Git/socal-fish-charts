@@ -105,7 +105,7 @@ async def main():
           const oldFetch=window.fetch;
           window.fetch = () => { throw Error('network during print'); };
           try {
-            for(const [kind,title] of [['temp','Temperature'],['chl','Water color'],['bottom','Bottom']]) {
+            for(const [kind,title] of [['temp','Water temperature'],['chl','Water color'],['bottom','Bottom']]) {
               for (const ink of [false,true]) {
                 const f = {...base,kind,ink};
                 if(kind==='chl') Object.assign(f,{field:(a,b)=>field(a,b)-65,range:[-3,3]});
@@ -113,7 +113,7 @@ async def main():
                 const el=plan.chart(f,true);
                 check(el && el.width===1632 && el.height===2112 && !el.isConnected,'one detached Letter page');
                 const text=el.getAttribute('aria-label');
-                for(const label of [title,'2026-12-08','No data','nm','°N','°W','1 of 1','Not for navigation','NOAA','CDFW'])
+                for(const label of [title,'Tue, Dec 8','No data','nm','′N','′W','1 of 1','Not for navigation','NOAA','CDFW'])
                   check(text.includes(label),kind+' missing '+label);
                 const box=el.chartBox, ctx=el.getContext('2d');
                 const sample=(u,v)=>Array.from(ctx.getImageData(Math.round(2*(box.x+box.w*u)),Math.round(2*(box.y+box.h*v)),1,1).data).slice(0,3);
@@ -123,6 +123,20 @@ async def main():
                 check(sample(.12,.43).join()==='255,255,255','no data stays blank');
               }
             }
+            const example={...base,field:()=>65,bounds:[-118.45,32.9,-117.95,33.2],range:[61,68],day:'2026-12-11'};
+            const page=plan.chart(example,true).getAttribute('aria-label');
+            for (const name of ['Chart day','Fri, Dec 11','One-way runs from','Bearings true','0','5 nm'])
+              check(page.includes(name),'missing '+name);
+            const labels=page.split('\\n');
+            for (const mark of ['118°12′W','33°06′N'])
+              check(labels.filter(s=>s===mark).length===2,'two edges '+mark+' in '+labels.filter(v=>v.includes('′')));
+            for(let n=61;n<=68;n++) check(labels.includes(String(n)),'degree '+n);
+            const old=sfcT.S.magnetic;
+            sfcT.S.magnetic=true;
+            const magnetic=plan.chart(example,true).getAttribute('aria-label');
+            sfcT.S.magnetic=old;
+            check(magnetic.includes('Bearings magnetic') && magnetic.includes('Course °M'),'magnetic course');
+            check(!magnetic.includes('Course °T') && !magnetic.includes('Drift areas /'),'one course setting');
             const wide=plan.chart({...base,bounds:[-118,32.7,-117,33.3]},true);
             check(wide.chartBox.w>390 && wide.chartBox.h>280,'wide view should fill the page');
             check(wide.getAttribute('aria-label').includes('Course °T'),'explicit true bearings');
@@ -159,7 +173,7 @@ async def main():
           const get=window.fetch;
           window.fetch=()=>{ throw Error('remote lookup'); };
           try {
-            for (const [mode,ov,label] of [['temps','temp','Temperature'],['gray','none','Bottom']]) {
+            for (const [mode,ov,label] of [['temps','temp','Water temperature'],['gray','none','Bottom']]) {
               S.mode=mode; S.ov=ov;
               const out=plan.chart(null,true);
               if (!out || !out.getAttribute('aria-label').includes(label)) throw Error('local '+label);
@@ -175,12 +189,12 @@ async def main():
         mismatches = []
         async def heading():
             return await page.evaluate("""() => sfcT.plan.chart(null,true)?.getAttribute('aria-label')
-                .split('\\n').find(t=>/^(Temperature|Water color)/.test(t)) || 'missing chart'""")
+                .split('\\n').find(t=>/^(Water temperature|Water color)/.test(t)) || 'missing chart'""")
         for lat, zoom, main, baja in [(33,10,True,False), (29,10,False,True), (30.5,9,True,True),
                                        (30.2,9,True,True), (30.375,14,True,True)]:
             await page.evaluate("([lat,z])=>void sfcT.map.setView([lat,-117.5],z,{animate:false})", [lat,zoom])
             result = await heading()
-            if (('2026-12-10' in result) != main or ('2026-12-08' in result) != baja or
+            if (('Thu, Dec 10' in result) != main or ('Tue, Dec 8' in result) != baja or
                     (main and baja and ('Main' not in result or 'Baja' not in result))):
                 mismatches.append((lat, result))
         # The newest Baja estimate is still a dated file after the phone's clock changes.
@@ -200,7 +214,7 @@ async def main():
         for ago in (0,2,4):
             await page.clock.set_fixed_time(DEC - datetime.timedelta(days=ago))
             result = await heading()
-            if day not in result:
+            if 'Thu, Dec 10' not in result:
                 mismatches.append(('Baja color clock -'+str(ago), result))
         assert not mismatches, mismatches
         print('PASS single regions, both map centers, seam and saved color after clock rollback')

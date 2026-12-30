@@ -8871,10 +8871,10 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   const bottom=f.kind==='bottom', chl=f.kind==='chl';
   const font=getComputedStyle(document.body).fontFamily;
   const mid=(north+south)/2, cos=Math.cos(mid*Math.PI/180);
-  const scale=Math.min((width-88)/((east-west)*cos),(height-102)/(north-south));
+  const scale=Math.min((width-88)/((east-west)*cos),(height-116)/(north-south));
   const w=Math.floor((east-west)*cos*scale), h=Math.floor((north-south)*scale);
   if (w<85 || h<85) return false;
-  const x=Math.round(left+(width-w)/2),y=Math.round(top+47+(height-102-h)/2);
+  const x=Math.round(left+(width-w)/2),y=Math.round(top+47+(height-116-h)/2);
   const px=lon=>x+(lon-west)*w/(east-west), py=lat=>y+(north-lat)*h/(north-south);
   const W=w*2,H=h*2;
   const lat=Array.from({length:H},(_,j)=>north-(j+.5)*(north-south)/H);
@@ -8925,18 +8925,42 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     c.fillStyle='#151515'; c.font=(bold?'bold ':'')+size+'px '+font;
     c.fillText(s,X,Y,max); copy.push(s);
   };
-  const title=bottom?'Bottom depth':chl?'Water color':'Temperature';
-  const stamp=[date,f.time].filter(Boolean).join('   ·   ');
+  const title=bottom?'Bottom depth':chl?'Water color':'Water temperature';
+  const dayName=new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:TZ});
+  const stamp=[date?.replace(/\d{4}-\d{2}-\d{2}/g,d=>dayName.format(new Date(d+'T12:00Z'))),f.time].filter(Boolean).join('   ·   ');
   c.textAlign='left';
   word(title,left,top+12,19,width*.4,true);
   if (stamp) {
     c.textAlign='right';
     word('Chart day   '+stamp,left+width,top+12,15,width*.59,true);
-    copy.splice(-2,2,title+'   ·   '+stamp);
+    copy.splice(-2,2,title+'   ·   Chart day   '+stamp);
   }
   c.textAlign='center';
   c.save(); c.beginPath(); c.rect(x,y,w,h); c.clip();
   if (!chl) chartLines(c,data,W,H,x,y,low,high,bottom,copy,font);
+  // Pick exact minute intersections first, then project the same values
+  // for the grid and both edges. Never round a pixel's arbitrary position.
+  function ticks(lo,hi,project,span,latitude) {
+    const count=Math.max(2,Math.floor(span/76));
+    const minutes=60*(hi-lo);
+    const step=[1,2,3,6,12,15,20,30,60,120,180,300,600,900,1800,3600,7200,10800]
+      .find(n=>n*count>=minutes-1e-7);
+    const marks=[];
+    for (let m=Math.ceil(lo*60/step)*step;m<=hi*60;m+=step) {
+      const at=project(m/60);
+      if (Math.min(Math.abs(at-project(lo)),Math.abs(at-project(hi)))<28) continue;
+      const label=Math.floor(Math.abs(m)/60)+'°'+String(Math.abs(m)%60).padStart(2,'0')+'′'+
+        (latitude?(m<0?'S':'N'):(m<0?'W':'E'));
+      marks.push([at,label]);
+    }
+    return marks;
+  }
+  const meridians=ticks(west,east,px,w,false), parallels=ticks(south,north,py,h,true);
+  c.save(); c.strokeStyle='#1117'; c.lineWidth=.7; c.setLineDash([3,4]);
+  c.beginPath();
+  for (const [X] of meridians) { c.moveTo(X,y); c.lineTo(X,y+h); }
+  for (const [Y] of parallels) { c.moveTo(x,Y); c.lineTo(x+w,Y); }
+  c.stroke(); c.restore();
   // Independent fills keep overlapping regional outlines from cancelling.
   for (const rings of [f.land,f.bajaLand || []]) {
     c.beginPath();
@@ -8948,12 +8972,6 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     }
     c.fillStyle='#ddd'; c.fill('evenodd'); c.strokeStyle='#222'; c.lineWidth=.8; c.stroke();
   }
-  c.save(); c.strokeStyle='#1117'; c.lineWidth=.7; c.setLineDash([3,4]);
-  for (const t of [.17,.5,.83]) {
-    c.beginPath(); c.moveTo(x+w*t,y); c.lineTo(x+w*t,y+h);
-    c.moveTo(x,y+h*t); c.lineTo(x+w,y+h*t); c.stroke();
-  }
-  c.restore();
   // The trip table lists one-way runs from the port. Do not connect stops
   // into an invented voyage. Only the already redacted paper plan is used.
   if (!p.hidden && p.port) {
@@ -8984,20 +9002,32 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     c.fillStyle='#151515'; c.strokeStyle='#fff'; c.lineWidth=2;
     c.beginPath(); c.arc(X,Y,4,0,2*Math.PI); c.fill(); c.stroke();
   }
-  c.fillStyle='#fff'; c.fillRect(x+w-23,y,23,34);
-  word('N',x+w-11,y+9,13,17,true); word('▲',x+w-11,y+24,12,17);
+  const arrow=x+w-24;
+  c.fillStyle='#fffe'; c.fillRect(arrow-17,y+5,34,52);
+  word('N',arrow,y+15,13,19,true);
+  c.strokeStyle=c.fillStyle='#111'; c.lineWidth=1.7;
+  c.beginPath(); c.moveTo(arrow,y+24); c.lineTo(arrow+10,y+51);
+  c.lineTo(arrow,y+43); c.lineTo(arrow-10,y+51); c.closePath(); c.stroke();
+  c.beginPath(); c.moveTo(arrow,y+24); c.lineTo(arrow,y+43); c.lineTo(arrow-10,y+51); c.fill();
   const target=w/scale*60*.36, mag=10**Math.floor(Math.log10(target));
   const miles=Number(([5,2,1].find(n=>n*mag<=target)*mag).toPrecision(3)), bar=scale*miles/60;
-  c.fillStyle='#fff'; c.fillRect(x,y+h-26,Math.max(53,bar+12),26);
-  word(miles+' nm',x+Math.max(26,bar/2+6),y+h-17,11,Math.max(50,bar+8),true);
-  c.fillRect(x+6,y+h-8,bar,3);
+  const divisions=miles/mag>4 ? 5 : 2, start=x+15;
+  c.fillStyle='#fff'; c.fillRect(x+5,y+h-38,Math.max(80,bar+38),32);
+  word('0',start,y+h-28,11,10,true);
+  word(miles+' nm',start+Math.max(34,bar),y+h-28,11,47,true);
+  c.lineWidth=1;
+  for (let i=0;i<divisions;i++) {
+    const X=start+i*bar/divisions;
+    c.fillStyle=i%2?'white':'#111'; c.fillRect(X,y+h-22,bar/divisions,7);
+    c.strokeRect(X,y+h-22,bar/divisions,7);
+  }
   c.restore(); c.strokeStyle='#151515'; c.lineWidth=1; c.strokeRect(x,y,w,h);
-  const edge=(v,axis,span)=>Math.abs(v).toFixed(span<.01?5:span<.1?4:3)+'°'+axis;
-  for (const t of [.17,.5,.83]) {
-    const lo=west+t*(east-west),la=north-t*(north-south);
-    word(edge(lo,lo<0?'W':'E',east-west),px(lo),y-10,11,w*.32);
-    c.save(); c.translate(x-11,py(la)); c.rotate(-Math.PI/2);
-    word(edge(la,la<0?'S':'N',north-south),0,0,11,h*.32); c.restore();
+  for (const [X,label] of meridians) {
+    word(label,X,y-10,11,62); word(label,X,y+h+10,11,62);
+  }
+  for (const [Y,label] of parallels) for (const X of [x-11,x+w+11]) {
+    c.save(); c.translate(X,Y); c.rotate(-Math.PI/2);
+    word(label,0,0,11,62); c.restore();
   }
   const K=left+50, L=width-100, base=top+height-44;
   for(let i=0;i<256;i++){
@@ -9006,8 +9036,11 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   }
   c.strokeRect(K,base,L,9);
   word(bottom?'ft':chl?'mg/m³':'°F',left+23,base+5,11,44,true);
-  for (const t of [0,.25,.5,.75,1]) {
-    const v=low+t*(high-low);
+  const degrees=f.kind==='temp' && high-low>=2 && high-low<=L/34;
+  const labels=degrees ? Array.from({length:Math.floor(high)-Math.ceil(low)+1},(_,i)=>Math.ceil(low)+i)
+    : [0,.25,.5,.75,1].map(t=>low+t*(high-low));
+  for (const v of labels) {
+    const t=(v-low)/(high-low);
     word(String(Number(chl?(10**v).toPrecision(3):v.toFixed(bottom?0:1))),K+t*L,base+18,11,L/4);
   }
   word((cloudy?'Cloud = stripes   ·   ':'')+'No data = white   ·   Land = gray',left+width/2,base+35,12,width);
@@ -9055,7 +9088,7 @@ function tripSheet(p, chart=null) {
   rule(56);
   text(p.harbor,38,67,30,true,493);
   const speciesX=48+Math.min(493,c.measureText(p.harbor).width);
-  text('/ '+p.fish,speciesX,67,30,false,778-speciesX);
+  text('/ '+p.fish,speciesX,67,30,!!chart,778-speciesX);
   let y=121;
   if (chart && !chart.ink) {
     c.fillStyle='#fff3d7'; c.fillRect(38,110,740,45);
@@ -9134,18 +9167,28 @@ function tripSheet(p, chart=null) {
   }
   y+=height+23+areaHeight+bottom;
   const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
-  text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
+  const origin=p.port && {lat:p.port.lat,lng:p.port.lon};
+  const when=Date.parse(p.day+'T12:00Z');
+  const offset=chart && CFG.bearingChoice && S.magnetic ? bearingOffset(origin,when) : null;
+  const magnetic=offset && !offset.reason;
+  if (chart) {
+    text('One-way runs from '+p.harbor,38,y,18,true,443);
+    c.textAlign='right';
+    const setting=magnetic?'magnetic':offset?'true ('+offset.reason+')':'true';
+    text([speed,'Bearings '+setting].filter(Boolean).join('   ·   '),778,y+2,15,true,286);
+    c.textAlign='left';
+  } else text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
   y+=27; rule(y);
   const location=(v,lat)=>{
     const m=Math.round(Math.abs(v)*600);
     return Math.floor(m/600)+'° '+((m%600)/10).toFixed(1)+'′'+(lat?(v<0?'S':'N'):(v<0?'W':'E'));
   };
   const columns=chart ? [43,72,274,396,530,619,711,782] : [45,83,526,664,782];
-  const entries=[chart ? ['#','Place','Latitude','Longitude','Course °T','Distance','Run'] :
+  const entries=[chart ? ['#','Place','Latitude','Longitude',magnetic?'Course °M':'Course °T','Distance','Run'] :
     ['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
     const [distance,run]=s.run?.split(' · ')||[];
     const point=chart ? [location(s.lat,true),location(s.lon,false),
-      brg3(bearing({lat:p.port.lat,lng:p.port.lon},{lat:s.lat,lng:s.lon}))+'°T'] : [];
+      displayBearing(bearing(origin,{lat:s.lat,lng:s.lon}),origin,when).split(' ')[0]] : [];
     return [String(i+1),s.name,...point,distance,run?.replace(/ run$/,'')];
   })];
   for (const [i,row] of entries.entries()) {
