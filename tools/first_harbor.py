@@ -46,7 +46,12 @@ async def plan_first(ctx):
     text = (await warn.text_content()).strip()
     sim.check("fresh empty feed gives no all-clear before a choice",
               "No marine warnings" not in text and not await p.evaluate("sfcT.home.portSet()"), text)
-    await p.evaluate("net.event='Gale Warning'; sfcT.wx.loadAlerts()")
+    await p.evaluate("net.partial=true; sfcT.wx.loadAlerts()")
+    await sim.until(p, "document.querySelector('#hpage [data-card=warn]').innerText.includes('couldn’t be checked')")
+    text = await warn.inner_text()
+    sim.check("incomplete regional list gives no all-clear",
+              "Last complete check" in text and "No marine warnings" not in text, text)
+    await p.evaluate("net.partial=false; net.event='Gale Warning'; sfcT.wx.loadAlerts()")
     await sim.until(p, "/Gale warning/i.test(document.querySelector('#hpage [data-card=warn]').innerText)")
     text = await warn.inner_text()
     sim.check("unpicked harbor keeps the active warning and names its actual area",
@@ -133,7 +138,78 @@ async def scroll_hold(ctx):
               await p.evaluate("eventsSeen.includes('touchend')") and await p.locator("#portsTitle").is_visible())
 
 
-CASES = (plan_first, pick_first, pick_other, finger_down, scroll_hold)
+async def old_check(ctx):
+    p = await visitor(ctx)
+    await p.locator(PLAN).click(timeout=5000)
+    await sim.until(p, "sfcT.home.cur === 'plan'")
+    await p.evaluate("net.ports(); net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
+    await p.evaluate("net.hold=['alerts']")
+    await p.clock.set_system_time(sim.NOW.replace(minute=46))
+    await p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await sim.until(p, "document.querySelector('#hpage [data-card=warn]')?.innerText.includes('Last complete check')")
+    text = await p.locator(WARN).inner_text()
+    sim.check("a 31-minute-old empty list is unverified before a harbor is chosen",
+              "couldn’t be checked" in text and "No marine warnings" not in text, text)
+
+
+async def regional(ctx):
+    p = await visitor(ctx, "PZZ740")
+    await p.locator(PLAN).click(timeout=5000)
+    await sim.until(p, "sfcT.home.cur === 'plan'")
+    await p.evaluate("net.ports(); net.chart()")
+    await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
+    await sim.until(p, "document.querySelector('#hpage [data-card=now]')?.innerText.includes('Pick your home port')")
+    # One active gale away from the default harbor, four advisories, one stronger storm due later.
+    await p.evaluate("""async () => {
+        const local = window.fetch;
+        window.fetch = async (input, opts) => {
+            const r = await local(input, opts);
+            if (!String(input.url || input).includes('/alerts/active')) return r;
+            const data = await r.json(), a = data.features[0].properties;
+            for (const z of ['PZZ655','PZZ676','PZZ745','PZZ650','PZZ673']) {
+                const future = z === 'PZZ673';
+                data.features.push({properties: {...a, id:'sim-'+z, geocode:{UGC:[z]},
+                    onset:future ? new Date(Date.now()+36e5).toISOString() : a.onset,
+                    event:future ? 'Storm Warning' : 'Small Craft Advisory'}});
+            }
+            return new Response(JSON.stringify(data), {headers:r.headers});
+        };
+        net.event = 'Gale Warning';
+        await sfcT.wx.loadAlerts();
+    }""")
+    warn = p.locator(WARN)
+    await sim.until(p, "document.querySelector('#hpage [data-card=warn]')?.innerText.includes('Scheduled to end')")
+    title = (await warn.locator(".hclab").inner_text()).lower()
+    summary = await warn.inner_text()
+    sim.check("strongest active warning leads with its real area before a choice",
+              "gale warning" in title and "offshore" not in title and "San Mateo Point to Mexico" in summary
+              and "No marine warnings" not in summary and not await p.evaluate("sfcT.home.portSet()"), summary)
+    await warn.locator(".hcbtn").click(timeout=5000)
+    areas = p.locator("#alertBox .where")
+    names = await areas.all_inner_texts()
+    sim.check("opened details identify all six zones including the later storm",
+              await areas.first.is_visible() and len(names) == 6 and "Storm Warning" in await p.locator("#alertBox").inner_text()
+              and all(any(part in name for name in names) for part in
+                      ("Point Mugu", "Santa Cruz Island to San Clemente", "San Mateo Point to Mexico",
+                       "San Diego County", "East Santa Barbara", "Point Sal")), names)
+    await p.evaluate("document.querySelector('#hbar [data-bar=home]').click()")
+    await p.locator('#portList button[data-i="0"]').click(timeout=5000)
+    await sim.until(p, "sfcT.home.portSet()")
+    await p.wait_for_timeout(500)
+    await p.locator(PLAN).click(timeout=5000)
+    await sim.until(p, "sfcT.home.cur === 'plan'")
+    await sim.until(p, "/small craft advisory/i.test(document.querySelector('#hpage [data-card=warn] .hclab')?.innerText)")
+    if await warn.locator(".hcbtn").get_attribute("aria-expanded") != "true":
+        await warn.locator(".hcbtn").click(timeout=5000)
+    names = await areas.all_inner_texts()
+    sim.check("choosing even the default harbor filters the summary and details to its two zones",
+              len(names) == 2 and any("Point Mugu" in n for n in names)
+              and any("Santa Cruz Island to San Clemente" in n for n in names)
+              and "gale warning" not in (await warn.inner_text()).lower(), names)
+
+
+CASES = (plan_first, pick_first, pick_other, finger_down, scroll_hold, old_check, regional)
 
 
 async def main():
