@@ -1346,6 +1346,8 @@ body.spot-open #hud { display: none; }
 #wbShelf.withDays { grid-template-columns: minmax(0, 1fr); max-height: 34vh; max-height: 34dvh; overflow-y: auto; }
 #wbShelf .dayHeading, #wbShelf .dayChoices, #wbShelf .dayRow { display: flex; align-items: center; gap: 6px; }
 #wbShelf .dayHeading { flex-wrap: wrap; justify-content: space-between; font-size: 12px; }
+#wbShelf .dayHeading .dayPlay { min-height: 44px; height: auto; padding: 4px 8px; background: var(--ink); color: var(--panel); }
+#wbShelf .dayHeading .dayPlay:disabled { opacity: .6; }
 #wbShelf .dayHeading .backToday { height: auto; min-height: 44px; padding: 3px 7px; font-size: 13px; }
 #wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
 #wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }

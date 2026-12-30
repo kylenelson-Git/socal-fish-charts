@@ -2,7 +2,7 @@
 import base64
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -54,6 +54,9 @@ def serve(route):
             navTo = visible ? {name: 'Test', lat: 33, lon: -118} : null;
             navShow();
           },
+          scale: () => [...range],
+          arrive: j => chartNew({j, saved: false}),
+          holding: () => dayOpen(),
           readingDay: () => tapDay({lat:33, lng:-118}),
           reopen: () => { shelf(null); daysDrop(); return shelf('temps'); },
           loadHist, loadPast, refreshData, pickDay, curPickDay, setDay, dayUI, shelf,
@@ -148,6 +151,7 @@ def day_row(browser, width, height, night):
     """Open the optional row with an invented directory, then pick a map and come back."""
     page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
                             timezone_id="America/Los_Angeles", has_touch=True, is_mobile=True)
+    page.emulate_media(reduced_motion="reduce")
     page.clock.set_fixed_time(DAY)
     page.route("**/*", serve)
     files = {}
@@ -251,6 +255,65 @@ def day_row(browser, width, height, night):
     assert page.evaluate("historyTrial.sample().day") is None
     assert len(requests) == before
     page.evaluate("historyTrial.panel(false)")
+    # Three playable dates around a damaged day, with a gap in the index.
+    index.update(days=[d for d in days if d["day"][-2:] in ("19", "20", "22", "23")],
+                 missing=["2026-12-21"])
+    page.evaluate("historyTrial.reopen()")
+    play = page.locator("#wbShelf .dayPlay")
+    assert play.count() == 1
+    assert "about" in play.inner_text() and "Play" in play.inner_text()
+    assert page.evaluate("historyTrial.sample().day") is None
+    scale = page.evaluate("historyTrial.scale()")
+    play.click()
+    for number in (19, 22, 23, 19):
+        page.wait_for_function("day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6500)
+        assert "Stop" in play.inner_text()
+        assert f"Dec {number}" in page.locator("#stamp").get_attribute("aria-label")
+        assert page.evaluate("historyTrial.scale()") == scale
+        assert page.evaluate("historyTrial.unpacked()") == 1
+    assert "Dec 20" in page.locator("#wbShelf").inner_text()
+    play.click()
+    assert "Play" in play.inner_text()
+    page.locator('#wbShelf .backToday').click()
+    # Only two immutable files are on this phone. Offline playback must not ask for the others.
+    saved = {d['file']: files[d['file']].decode() for d in days if d['day'][-2:] in ("22", "23")}
+    page.evaluate("""async files => {
+        const c = await caches.open('trial');
+        for (const [file, body] of Object.entries(files)) await c.put('data/temp-loop/main/' + file, new Response(body));
+        Object.defineProperty(navigator, 'onLine', {value: false, configurable: true});
+    }""", saved)
+    page.evaluate("historyTrial.reopen()")
+    before = len(requests)
+    assert "Play saved" in play.inner_text() and "need signal" in page.locator("#wbShelf").inner_text()
+    play.click()
+    for number in (22, 23, 22):
+        page.wait_for_function("day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6000)
+    assert len(requests) == before
+    page.evaluate("historyTrial.panel(true)")
+    assert page.evaluate("historyTrial.sample().day") is None
+    page.evaluate("historyTrial.panel(false)")
+    page.evaluate("delete navigator.onLine")
+    page.evaluate("historyTrial.reopen()")
+    play.click()
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
+    assert page.evaluate("historyTrial.holding()")
+    replacement = dict(chart(), built=(DAY + timedelta(hours=1)).isoformat(), temp=packed("t8", 110))
+    assert page.evaluate("j => historyTrial.arrive(j).fresh", replacement)
+    play.filter(has_text="Play").wait_for(timeout=4000)
+    assert page.evaluate("historyTrial.sample().temperature") == 66
+    play.click()
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
+    page.clock.set_fixed_time(DAY + timedelta(hours=12))  # midnight Pacific
+    play.filter(has_text="Play").wait_for(timeout=4500)
+    assert "Dec 26" in row.inner_text()
+    page.locator('#wbShelf .backToday').click()
+    for age in (2, 8):
+        page.clock.set_fixed_time(DAY + timedelta(days=age))
+        page.evaluate("historyTrial.reopen()")
+        page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
+        page.locator('#wbShelf .backToday').click()
+        stamp = page.locator("#stamp").inner_text()
+        assert f"{age} days old" in stamp and "Dec 25" in stamp, stamp
     index.update(region="baja")
     page.evaluate("historyTrial.reopen()")
     assert "0 of 20" not in page.locator("#wbShelf").inner_text()
