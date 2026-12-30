@@ -5365,7 +5365,7 @@ const labelsSoon = () => { if (!labRaf) labRaf = requestAnimationFrame(() => { l
 // Chart coordinates use the same occupied rectangles as the other chart labels.
 let chartGrid = null, gridMoving = false;
 if (CFG.latLonGrid) {
-  $('#optPanel .ophead').insertAdjacentHTML('afterend', `<div class="gridChoice">
+  $('#setDash').closest('label').insertAdjacentHTML('afterend', `<div class="gridChoice">
     <button id="gridToggle" type="button" role="switch" aria-label="Lat / lon grid" aria-describedby="gridHint">
       Lat / lon grid <span aria-hidden="true"></span></button>
     <div id="gridHint">Show latitude and longitude along the edges of the map.</div></div>`);
