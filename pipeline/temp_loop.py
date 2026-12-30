@@ -1,8 +1,10 @@
 """Write opt-in temperature history files from the build's already published inputs.
 
 After the publish gate, --data contains the matched app.json/history.json and
-baja.json. --carry is a separate directory restored by the build's feed cache.
-There are no network calls. With no --enable, the command writes nothing.
+baja.json. --previous accepts the last published carry.zip so builds with an
+older or empty runner cache keep the published maps. --carry is a separate
+local directory and can seed the first publication. The command does not use
+the network. With no --enable, it writes nothing.
 """
 import argparse
 import base64
@@ -10,12 +12,14 @@ import binascii
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 import sys
 from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from zoneinfo import ZoneInfo
 
 
@@ -176,16 +180,17 @@ def read_baja(data):
 READERS = {"main": read_main, "baja": read_baja}
 
 
-def carry_maps(folder, region, window):
-    index = read_object(read_bytes(folder / "index.json"))
-    kept, known = {}, set()
-    if index.get("v") != VERSION or index.get("region") != region:
-        return kept, known
+def carry_maps(read, region, window, published):
+    index = read_object(read("index.json"))
+    kept, known, newest = {}, set(), {}
+    if (index.get("v") != VERSION or index.get("region") != region
+            or not isinstance(index.get("days"), list)):
+        if published:
+            raise ValueError("published index is missing or damaged")
+        return kept, known, newest
     if isinstance(index.get("missing"), list):
         known.update(calendar_day(day) for day in index["missing"])
         known.intersection_update(window)
-    if not isinstance(index.get("days"), list):
-        return kept, known
     for row in index["days"]:
         if not isinstance(row, dict):
             continue
@@ -196,14 +201,22 @@ def carry_maps(folder, region, window):
         name, built = row.get("file"), timestamp(row.get("sourceBuilt"))
         if not isinstance(name, str) or not SHARD.fullmatch(name) or built is None:
             continue
-        raw = read_bytes(folder / name)
+        newest[day] = built
+        raw = read(name)
         candidate = MapFile(raw, built)
         if candidate.row(day) != row:
             continue
         frame = read_object(raw)
         if calendar_day(frame.get("day")) == day and valid_frame(frame, region):
             kept[day] = candidate
-    return kept, known
+    return kept, known, newest
+
+
+def archive_read(archive, region, name):
+    try:
+        return archive.read(f"{region}/{name}")
+    except (KeyError, BadZipFile):
+        return b""
 
 
 def export(folder, shards, index):
@@ -219,19 +232,26 @@ def export(folder, shards, index):
             path.unlink(missing_ok=True)
 
 
-def write_region(data, carry, today, region):
+def write_region(data, carry, today, region, previous):
     # Include the current day if a chart exists. A region one day behind can
     # still fill all 20 slots. No chart can be more than 20 calendar days old.
     window = {today - timedelta(days=age) for age in range(KEEP_DAYS + 1)}
-    held, known = carry_maps(carry, region, window)
+    def read(name):
+        if previous is None:
+            return read_bytes(carry / name)
+        return archive_read(previous, region, name)
+
+    published = previous is not None and f"{region}/index.json" in previous.namelist()
+    held, known, newest = carry_maps(read, region, window, published=published)
     for raw_stamp, frame in READERS[region](data):
         day, built = calendar_day(frame.get("day")), timestamp(raw_stamp)
         if day not in window or built is None:
             continue
         known.add(day)
         frame.update(v=VERSION, region=region)
-        if valid_frame(frame, region) and (day not in held or built > held[day].source_built):
+        if valid_frame(frame, region) and (day not in newest or built > newest[day]):
             held[day] = MapFile(json_bytes(frame), built)
+            newest[day] = built
 
     days = sorted(held)[-KEEP_DAYS:]
     missing = []
@@ -241,18 +261,35 @@ def write_region(data, carry, today, region):
         missing = [str(day) for day in sorted(window) if first <= day <= last and day not in held]
     index = {"v": VERSION, "region": region, "days": [held[day].row(day) for day in days], "missing": missing}
     shards = {held[day].name(day): held[day].raw for day in days}
+    index = json_bytes(index)
     for folder in (carry, data / "temp-loop" / region):
-        export(folder, shards, json_bytes(index))
+        export(folder, shards, index)
+    return {**shards, "index.json": index}
 
 
-def write(data, carry, today, regions=tuple(READERS)):
-    failed = []
-    for region in regions:
-        try:
-            write_region(data, carry / region, today, region)
-        except OSError as error:
-            print(f"Temperature history ({region}): {error}", file=sys.stderr)
-            failed.append(region)
+def write(data, carry, today, regions=tuple(READERS), previous=None):
+    try:
+        prior = ZipFile(previous) if previous is not None else None
+    except (OSError, BadZipFile) as error:
+        print(f"Temperature history: cannot open published archive: {error}", file=sys.stderr)
+        return list(regions)
+    failed, buffer = [], BytesIO()
+    try:
+        with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+            for region in regions:
+                try:
+                    files = write_region(data, carry / region, today, region, prior)
+                except (OSError, ValueError) as error:
+                    print(f"Temperature history ({region}): {error}", file=sys.stderr)
+                    failed.append(region)
+                    continue
+                for name, raw in files.items():
+                    archive.writestr(f"{region}/{name}", raw)
+    finally:
+        if prior is not None:
+            prior.close()
+    if len(failed) < len(regions):
+        write_atomic(data / "temp-loop" / "carry.zip", buffer.getvalue())
     return failed
 
 
@@ -260,13 +297,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--carry", type=Path, required=True)
+    parser.add_argument("--previous", type=Path, help="the last published carry.zip, downloaded by the runner")
     parser.add_argument("--region", action="append", choices=READERS)
     parser.add_argument("--enable", action="store_true")
     args = parser.parse_args()
     if not args.enable:
         return 0
     return int(bool(write(args.data, args.carry, pacific_day(datetime.now(timezone.utc)),
-                          args.region or READERS)))
+                          args.region or READERS, previous=args.previous)))
 
 
 if __name__ == "__main__":

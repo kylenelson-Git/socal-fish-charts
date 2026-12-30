@@ -3,6 +3,7 @@ import base64
 from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -146,6 +147,30 @@ class TemperatureLoopTest(unittest.TestCase):
         self.main_maps([frame(20, t="t16:???")], built="2026-12-21T02:00Z")
         self.run_writer()
         self.assertEqual(self.index()["days"][1], revised)
+
+    def test_quick_build_uses_published_correction_with_old_or_empty_cache(self):
+        self.main_maps([frame(17), frame(19, clear=60)])
+        self.run_writer()
+        stale = self.data.parent / "stale"
+        shutil.copytree(self.carry, stale)
+        self.main_maps([frame(19, clear=95)], built="2026-12-21T01:00Z")
+        self.run_writer()
+        published = self.out / "carry.zip"
+        expected = self.index()
+        self.main_maps([frame(19, clear=60)], built=BUILD)
+        for i, carry in enumerate((stale, self.data.parent / "empty")):
+            quick = self.data.parent / f"quick-{i}"
+            quick.mkdir()
+            for name in ("app.json", "history.json"):
+                shutil.copy(self.data / name, quick / name)
+            self.assertEqual(temp_loop.write(quick, carry, TODAY, previous=published), [])
+            directory = quick / "temp-loop" / "main"
+            actual = json.loads((directory / "index.json").read_bytes())
+            self.assertEqual(actual, expected)
+            for row in actual["days"]:
+                self.assertEqual((directory / row["file"]).stat().st_size, row["bytes"])
+            day = json.loads((directory / actual["days"][-1]["file"]).read_bytes())
+            self.assertEqual(day["clear"], 95)
 
     def test_pacific_midnight_and_future_readings(self):
         self.assertEqual(temp_loop.pacific_day(datetime.fromisoformat("2026-12-21T07:59:59+00:00")),
