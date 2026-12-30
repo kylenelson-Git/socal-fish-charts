@@ -13,7 +13,7 @@ from threading import Thread
 import unittest
 from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PictureTimeout, sync_playwright
 
 SOURCE = Path(__file__).resolve().parents[1] / "web" / "bottom3d.js"
 PAGE = b"""<!doctype html><meta charset=utf-8>
@@ -207,6 +207,17 @@ def loopback():
 REAL_CLOCK = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "FAKETIME")}
 
 
+def picture(page, say=print, **kw):
+    """A picture gets 30 seconds and, after a stall, one more try. Twice on Dec 29, 2026 the browser stood still on one for
+    5 seconds though the page was drawn and judged (the second time at normal speed, publish run 52688287825). What the
+    picture must be is still checked by the caller, and anything but a stall is not tried again."""
+    try:
+        return page.screenshot(timeout=30000, **kw)
+    except PictureTimeout:
+        say("NOTE a picture stalled for 30 s; one more try", flush=True)
+        return page.screenshot(timeout=30000, **kw)
+
+
 class Bottom3D(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -266,6 +277,28 @@ class Bottom3D(unittest.TestCase):
         if self._testMethodName != "test_network_guard":
             self.assertEqual(self.denied, [])
         self.assertEqual(self.errors, [])
+
+    def test_a_stalled_picture_gets_one_more_try_and_no_third(self):
+        class Stalls:
+            def __init__(self, stalls): self.stalls, self.asked = stalls, []
+            def screenshot(self, **kw):
+                self.asked.append(kw)
+                if len(self.asked) <= self.stalls:
+                    raise PictureTimeout("Page.screenshot: Timeout exceeded.")
+                return b"png"
+        said = []
+        once = Stalls(1)
+        self.assertEqual(picture(once, say=lambda *a, **k: said.append(a), path=None, animations="disabled"), b"png")
+        self.assertEqual(len(said), 1)   # the log says that a picture stalled
+        self.assertEqual(once.asked, [dict(timeout=30000, path=None, animations="disabled")] * 2)
+        twice = Stalls(2)
+        with self.assertRaises(PictureTimeout):
+            picture(twice, say=lambda *a, **k: None)
+        self.assertEqual(len(twice.asked), 2)
+        class Broken:
+            def screenshot(self, **kw): raise ValueError("not a stall")
+        with self.assertRaises(ValueError):   # only a stall is tried again
+            picture(Broken())
 
     def test_network_guard(self):
         probe = self.ctx.new_page()
@@ -1263,7 +1296,7 @@ class Bottom3D(unittest.TestCase):
             if shots:
                 Path(shots).mkdir(parents=True, exist_ok=True)
                 path = str(Path(shots) / f"{name}.png")
-            png = page.screenshot(path=path, animations="disabled")
+            png = picture(page, path=path, animations="disabled")
             self.assertEqual(struct.unpack(">II", png[16:24]), (390,633))
         for denied, errors in extra_guards:
             self.assertEqual(denied + errors, [])
