@@ -191,6 +191,7 @@
   "test_delete_right_catch.py": 11,
   "test_home_aging.py": 11,
   "test_more_warning_share.py": 11,
+  "test_backup_recording.py": 25,
   "test_backup_roundtrip.py": 10,
   "test_more_goto_buttons.py": 10,
   "test_polite_fetch.py": 10,

@@ -4146,9 +4146,9 @@ function onFix(p) {
   let split = false;
   if (last) {
     const d = map.distance([last[0], last[1]], ll), dt = (t - rec.pointTime) / 1000;
-    // Allow acceleration and both GPS accuracy radii. An unknown previous speed gives no distance limit.
+    // Allow acceleration and both GPS accuracy radii. An unknown previous speed gives no distance limit. Asked only after 30 s without a point: fixes that keep coming are the boat's own path.
     const speed = rec.pointSpeed == null ? null : Math.max(rec.pointSpeed, kn == null ? 0 : c.speed);
-    split = elapsed > 120000 || (dt > 0 && speed != null && d > speed * dt + rec.pointAcc + c.accuracy);
+    split = elapsed > 120000 || (dt > 30 && speed != null && d > speed * dt + rec.pointAcc + c.accuracy);
     if (split) point.push('gap');
     else { if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
   }
@@ -12032,7 +12032,8 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 // A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
-const backupEnds = log => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -12044,7 +12045,7 @@ async function backupAll() {
   let part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
   // the newest catches' photos first: what doesn't fit in one file any more is the oldest ones', and each that's left out is counted and said
-  const [head, tail] = backupEnds(log), pics = [], counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
+  const lines = [...tracks, ...recPart()], [head, tail] = backupEnds(log, lines), pics = [], counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(lines.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   let room = bkMax - new Blob([head, tail]).size, unread = 0, gone = 0, over = 0; const huge = room < 0;
   for (const e of log.filter(e => e.photo).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))) if (!inIt.has(e.photo)) try {
     const b = await DB.photo(e.photo); if (!b || !b.size) { gone++; continue; }
@@ -12136,7 +12137,7 @@ const cleanOf = {
   route: r => { if (!r || typeof r.id !== 'string' || !Array.isArray(r.pts)) return null;
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
   track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
-    const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]);
+    const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null, ...(p[4] === 'gap' ? ['gap'] : [])]);
     return pts.length < 2 ? null : { id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
   catch: e => { const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) return null;
@@ -12154,18 +12155,21 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
-  await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), of = k => Array.isArray(d[k]) ? d[k] : [];
+  await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), shorter = new Map(), of = k => Array.isArray(d[k]) ? d[k] : [];
   const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
   for (const m of miss.map(cleanOf.mark)) { m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
   for (const [k, kind, list] of [['routes', 'route', routes], ['tracks', 'track', tracks]]) for (const x of of(k)) {
-    if (x && typeof x.id === 'string' && list.some(o => o.id === x.id)) { same[kind]++; continue; } const o = cleanOf[kind](x); if (!o) { failed[kind]++; continue; } if (kind === 'track') { trackIn(o); if (x.off === true) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
+    const have = x && typeof x.id === 'string' ? list.find(o => o.id === x.id) : null, o = cleanOf[kind](x);
+    // a file saved during a recording has only its first part: the one still running here is left alone, and the longer copy wins
+    if ((kind === 'track' && rec && x && x.id === rec.start.toString(36)) || (have && !(kind === 'track' && o && o.pts.length > have.pts.length && have.pts.every((p, i) => p[0] === o.pts[i][0] && p[1] === o.pts[i][1])))) { same[kind]++; continue; }
+    if (!o) { failed[kind]++; continue; } if (have) { shorter.set(o.id, have); o.name = have.name; } if (kind === 'track') { trackIn(o); if (x.off === true && !have) offT.push(o.id); } else list.push(o); fresh.add(o); added[kind]++; }
   // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
   // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
   for (const [k, kind, list] of [['marks', 'mark', marks], ['routes', 'route', routes]]) if (!keep(k, list, null, false, { restored: true, hush: true })) {
     sum.full = true; failed[kind] += added[kind]; added[kind] = 0; for (let i = list.length; i--;) if (fresh.has(list[i])) list.splice(i, 1); }   // not saved, so not shown: the same file can be opened again
   const newT = tracks.filter(t => fresh.has(t)); if (newT.length || unsaved.size) await tracksPut(newT, { act: 'restore', quiet: true });
-  const out = newT.filter(t => isUnsaved(t.id)), some = sum.full; if (out.length) { sum.full = true; failed.track += out.length; added.track -= out.length; if (quiet) for (const t of out) trackOff(t); }   // (tracks that didn't fit stay on screen and are tried again; another site is told they failed)
+  const out = newT.filter(t => isUnsaved(t.id)), some = sum.full; if (out.length) { sum.full = true; failed.track += out.length; added.track -= out.length; if (quiet) for (const t of out) { trackOff(t); if (shorter.has(t.id)) trackIn(shorter.get(t.id)); } }   // (tracks that didn't fit stay on screen and are tried again; another site is told they failed)
   if (offT.length) trackHide(offT.filter(savedTrack), true);
   const left = ['mark', 'route', 'track'].filter(k => sum.full && failed[k]).map(k => nOf(failed[k], k));
   const lost = keepFailed = some, wait = unsaved.size > 0;   // (its own copy: bringing groups back saves too)

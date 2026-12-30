@@ -64,6 +64,7 @@
    "test_v184.py",
    "test_plan_backup.py",
    "test_backup_roundtrip.py",
+   "test_backup_recording.py",
    "test_native_sim.py",
    "test_chat_share.py",
    "test_v230_chat.py",
