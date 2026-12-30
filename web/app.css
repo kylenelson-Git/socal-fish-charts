@@ -1240,7 +1240,7 @@ button.beta::after { inset: -13px -8px; }
 #planBox .tripBack>div { margin:4px 0; }
 #backHint { margin:0; line-height:1.35; }
 /* The shorter plan: one conditions box, one line of times, the places, then rows that open on a tap */
-.tripTimes { margin:6px 0 4px; display:flex; flex-wrap:wrap; gap:8px 12px; padding:5px 0; border-block:1px solid var(--line); }
+.tripTimes { margin:4px 0 2px; display:flex; flex-wrap:wrap; gap:8px 12px; padding:5px 0; border-block:1px solid var(--line); }
 .tripTimes > div { flex:1 1 auto; display:flex; justify-content:space-between; gap:12px; } .tripTimes > div > div { flex:1 1 0; }   /* two pairs, each in two even columns: four across or two and two, never three and one */
 .tripTimes span,.tripTimes b { display:block; }
 .tripTimes span { font-size:13px; color:var(--sub); }
@@ -1569,7 +1569,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 }
 
 #planOut .planshare.withPaper { display:grid; grid-template-columns:.85fr 1.5fr; gap:8px }
-#planOut .withPaper .btn { display:flex; align-items:center;justify-content:center; gap:5px; min-height:50px; width:100%;padding:3px 2px;font-size:16px;white-space:normal }
+#planOut .withPaper .btn { display:flex; align-items:center;justify-content:center; gap:5px; min-height:48px; width:100%;padding:3px 2px;font-size:16px;white-space:normal }
 #tripPaper { inset:0; width:100%; max-width:none; height:100%; max-height:none; margin:0; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background:#e9e6df; color:#141414; border:0; text-align:center; font:16px Arial,sans-serif; overflow:auto; overscroll-behavior:contain }
 #tripPaper header {display:grid;grid-template-columns:60px 1fr minmax(60px,max-content);align-items:center;min-height:64px;font-weight:700;background:#faf7ef;border-bottom:1px solid #aaa}
 #tripPaper header span {white-space:nowrap;padding-inline:4px}
