@@ -4675,7 +4675,7 @@ const setPort = (v, earlyPort) => {
   const changed = +v !== S.port;
   S.port = +v; keepWaters();
   if (changed && !$('#readout').hidden) { rdDist(); rdFrom(); }
-  if (changed) { $('#planPort').value = String(S.port); planPortUI(); }
+  if (changed) { pickedDeparture = null; $('#planPort').value = String(S.port); planPortUI(); }
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
   baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); setTimeout(mapToPort); };   // (after the listener that notes a port was picked)
 // ---------- Temps and Currents buttons, the options panel and the credits (spec: "Less covering the map", release 2; Kyle approved the pictures Dec 22, 2026) ----------
@@ -5575,6 +5575,7 @@ const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +
 const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), 20));   // around noon in San Diego
 const dayWk = s => WEEKDAY[dayNoon(s).getUTCDay()];
 // The selection belongs to this open planner, never to the saved Home settings.
+let pickedDeparture = null;
 function departurePort() {
   const index = $('#planPort').value;
   return SP.ports[index === '' ? S.port : Number(index)];
@@ -6446,7 +6447,8 @@ function planZone(ll, z) {   // the forecast zone a place is in: a zone id; 'bay
 const warningKey=a=>JSON.stringify([a.id,a.event,a.rank,a.severity,a.onset,a.ends,a.zones,a.what]);
 function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   const plan={...(travel||Safety.windows(sun,start,sun.set,now)),now};
-  const z=portZones(departurePort()), zs=spots.map(s=>s.inBay?'bay':planZone(s.ll,z));
+  const departure = departurePort();
+  const z=portZones(departure), zs=spots.map(s=>s.inBay?'bay':planZone(s.ll,z));
   const direct=new Set(zs.filter(k=>k&&k!=='bay'&&k!=='unknown'));
   if (!bayOnly && z[0]) direct.add(z[0]);   // a gale or stronger covers the harbor in bay-only too: see strong, below
   // Gale or stronger in either of the harbor's own zones covers the trip. Which fishing style is on never changes that.
@@ -6486,7 +6488,9 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   list.unknown=scope.unknown;
   list.routeMissing=routeMissing;
   // "None found" needs all of it: the trip's times, a known forecast zone for the harbor and every stop (a bay has none), and no loaded warning, at any hour, on those zones or without one.
-  list.none=!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!spots.some(sp=>inMexico(sp.ll))&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
+  // The planner fills in a default before the first harbor choice. Still check it for warnings.
+  const chosen = !!departure && (departure === pickedDeparture || (portSet() && departure === SP.ports[S.port]));
+  list.none=chosen&&!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!spots.some(sp=>inMexico(sp.ll))&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
   list.cancelled=alertNotices.filter(n=>n.zones.some(k=>mine.has(k)||legs.some(l=>l?.zone===k)));
   return list;
 }
@@ -7613,6 +7617,7 @@ $('#offFish').onchange = e => {
 };
 
 $('#planPort').onchange = () => {
+  pickedDeparture = $('#planPort').value === '' ? null : departurePort();
   planPortUI();
   moreDrifts = false;
   const rerun = !!lastPlan || planStatus === 'Working it out…';
