@@ -399,7 +399,13 @@ def day_row(browser, width, height, night):
     page.evaluate("historyTrial.reopen()")
     play = page.locator("#wbShelf .dayPlay")
     assert play.count() == 1
-    assert "about" in play.inner_text() and "Play" in play.inner_text()
+    def check_play_label(expected):
+        assert play.inner_text().strip() == expected
+        assert play.get_attribute("aria-label") in (None, expected)
+        panel = page.locator("#wbShelf")
+        for text in (panel.inner_text(), panel.aria_snapshot()):
+            assert "MB" not in text and "KB" not in text, text
+    check_play_label("▶︎ Play")
     assert page.evaluate("historyTrial.sample().day") is None
     scale = page.evaluate("historyTrial.scale()")
     play.click()
@@ -422,7 +428,8 @@ def day_row(browser, width, height, night):
     }""", saved)
     page.evaluate("historyTrial.reopen()")
     before = len(requests)
-    assert "Play saved" in play.inner_text() and "need signal" in page.locator("#wbShelf").inner_text()
+    check_play_label("▶︎ Play saved")
+    assert "need signal" in page.locator("#wbShelf").inner_text()
     play.click()
     for number in (22, 23, 22):
         page.wait_for_function("day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6000)
@@ -541,6 +548,76 @@ def day_row(browser, width, height, night):
     page.close()
 
 
+def baja_replace(browser):
+    """Same Pacific day, newer Baja builds. No camera or color edits during replacement."""
+    def frame(hour, degrees):
+        return dict(v=1, built=f"2026-12-24T{hour:02}:00:00Z",
+                    t=dict(day="2026-12-24", src="MUR", lat0=26, lon0=-115, res=.5,
+                           nx=5, ny=5, temp=packed("t15", {68: 120, 59: 60}[degrees]),
+                           brk=[], range=[58, 72]))
+
+    failures = []
+    # Also start cold. A warning that never appeared cannot prove the clear path.
+    for sequence in ((68, 59, 68), (59, 68)):
+        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True,
+                                has_touch=True, service_workers="block", timezone_id="America/Los_Angeles")
+        try:
+            page.set_default_timeout(6000)
+            page.clock.set_fixed_time(DAY)
+            page.route("**/*", serve)
+            page.route_web_socket("**/*", lambda ws: ws.close())
+            page.add_init_script("""
+                localStorage.setItem('sfc.test','1');
+                localStorage.setItem('sfc.portSet','1');
+                localStorage.setItem('sfc.tipsSeen','1');
+                localStorage.setItem('sfc.ver','"9.9.9"');
+                localStorage.setItem('sfc.state',JSON.stringify({mode:'temps',ov:'temp',cur:'off',
+                    port:0,screen:'day',legMini:true,tempColors:[65.5,70]}));
+            """)
+            page.goto(BASE + "index.html#map", wait_until="domcontentloaded")
+            page.locator('body[data-ready="1"]').wait_for()
+            page.evaluate("document.querySelector('#mapTile').click()")
+            page.evaluate("historyTrial.enableRow()")
+            page.evaluate("b => historyTrial.south(b)", frame(18, sequence[0]))
+            page.wait_for_timeout(400)  # finish the initial moveend debounce before setting Custom
+            page.evaluate("colorsTrial.enable()")
+            legend = page.locator("#legend")
+            legend.locator(".keystrip > i").click()
+            panel = page.locator("#tempColors")
+            panel.locator('[data-step="0,1"]').click()  # real setColors([66, 70])
+            assert panel.locator("output").all_text_contents() == ["66.0°F", "70.0°F"]
+            panel.get_by_role("button", name="Close").click()
+            view = "() => { const m=sfcT.map, c=m.getCenter(); return [c.lat,c.lng,m.getZoom(),m.getBounds().toBBoxString()]; }"
+            fixed = page.evaluate(view)
+            assert abs(fixed[0]-27) < .002 and abs(fixed[1]+114) < .002 and fixed[2] == 9, fixed
+            warning = page.locator("#tempWarning")
+            observed = []
+            for i, degrees in enumerate(sequence):
+                if i:
+                    reply = frame(18+i, degrees)
+                    page.route(BASE + "data/baja.json*", lambda r: r.fulfill(json=reply), times=1)
+                    with page.expect_request(BASE + "data/baja.json*"):
+                        accepted = page.evaluate("async () => (await historyTrial.loadBaja(true))?.built")
+                    assert accepted == reply["built"], (accepted, reply["built"])
+                value, date_label, _ = page.evaluate("historyTrial.baja()")
+                assert value == degrees and "Dec 24" in date_label, (value, date_label)
+                assert page.evaluate("historyTrial.sample().day === null")
+                assert page.evaluate(view) == fixed, "stationary view changed"
+                assert page.evaluate("colorsTrial.read().display") == [66, 70]
+                assert "Custom" in legend.inner_text() and "Dec 24" in page.locator("#tempsDay").inner_text()
+                visible = warning.is_visible()
+                if visible:
+                    assert "Mostly outside your color range" in warning.inner_text()
+                observed.append(visible)
+            expected = [v == 59 for v in sequence]
+            print("Baja Dec 24 Custom 66–70", sequence, "warning", observed, "expected", expected, flush=True)
+            if observed != expected:
+                failures.append((sequence, observed, expected))
+        finally:
+            page.close()
+    assert not failures, failures
+
+
 def temperature_colors(browser, width, height):
     """Check the scale returns to Auto across day changes, presets and offline reloads."""
     page = browser.new_page(viewport=dict(width=width, height=height), is_mobile=True, has_touch=True,
@@ -637,6 +714,7 @@ def main():
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
     with sync_playwright() as p:
         browser = p.chromium.launch(args=['--disable-background-networking'])
+        baja_replace(browser)
         temperature_colors(browser, 390, 844)
         temperature_colors(browser, 320, 568)
         day_row(browser, 390, 844, False)
