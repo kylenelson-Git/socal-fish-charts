@@ -5,7 +5,7 @@ a file in no list, a missing file, a file in two lists, a hang, a crash, a print
 the pinned data, the blocked network and a damaged fixture must all come out right. Then it checks the real
 repository's lists and pinned data.        python3 tools/test_safety_net.py
 """
-import difflib, hashlib, json, os, random, re, shutil, socket, subprocess, sys, tempfile
+import contextlib, difflib, hashlib, io, json, os, random, re, shutil, socket, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RUNNER = os.path.join(ROOT, 'tools', 'run_gate.py')
@@ -361,6 +361,25 @@ check('and no number of detail lines hides a failure', rc == 1 and all(f'\nFAIL 
 NOTES = "print('\\n'.join('NOTE %d\\n     detail' % i for i in range(130))); print('FAIL the last\\n     why it failed\\n' + 'PASS\\n' * 30)\n"
 rc, out, seen = many({'test_a.py': NOTES, 'test_b.py': OK}, '--jobs', '2')
 check('and no number of notes hides a failure or its details', rc == 1 and '\nFAIL the last\n     why it failed\n' in out and out.count('\nNOTE ') == 60, out)
+
+
+def gate_report(log, verdict='failed'):
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        run_gate.show('test_example.py', verdict, 'exit code 1' if verdict == 'failed' else '', 1, log)
+    return buf.getvalue()
+
+
+trace = ('Traceback (most recent call last):\n  File "example.py", line 8, in folded_toolbar\n'
+         '    assert selected\nAssertionError: wind tap missed\n')
+tail = ''.join(f'PASS case {i}\n' for i in range(25))
+report = gate_report('FAIL folded_toolbar\n' + trace + 'unrelated output\n' + tail)
+check('the whole early traceback survives alongside the case and the last 25 lines',
+      report.startswith('FAIL folded_toolbar\n' + trace + tail), report)
+report = gate_report('FAIL near end\n' + trace + 'PASS later\n' * 23)
+check('a traceback crossing the last 25 lines appears once', report.count(trace) == 1 and
+      report.count('AssertionError:') == 1, report)
+check('a passing test does not start printing earlier exceptions', 'AssertionError:' not in gate_report(trace + tail, 'passed'))
+
 stray = f'test_stray{os.getpid()}.py'
 rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
 def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
