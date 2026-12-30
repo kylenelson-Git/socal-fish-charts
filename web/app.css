@@ -612,7 +612,7 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 @media (max-height: 720px) { body.navdash { --nda: 60px; } .nd b { font-size: 23px; } .nd-steer .nd-t { font-size: 24px; } .nd-steer { min-height: 48px; } .nd-arrow { width: 38px; height: 38px; } }
 @media (max-height: 480px) { body.navdash { --nda: 48px; } #ndAct button { font-size: 17px; } }
 @media (max-height: 480px) and (min-width: 700px) and (max-width: 899px) { #ndAct#ndAct button { gap: 6px; font-size: 17px; } #ndAct#ndAct .ic { width: 28px; } }
-@media (max-width: 359px) { .nd { padding-left: 0; padding-right: 0; } .nd i { letter-spacing: -.5px; } #ndAct button { gap: 6px; font-size: 17px; } #ndAct .ic { width: 32px; } }
+@media (max-width: 359px) { .nd { padding-left: 0; padding-right: 0; } .nd i { letter-spacing: -.5px; } .nd small { letter-spacing: -.2px; } #ndAct button { gap: 6px; font-size: 17px; } #ndAct .ic { width: 32px; } }
 /* held sideways: the steering words at the left with the two buttons under them (--ndb: the panel's foot, app.js), the nine tiles beside them in their usual rows, so the whole big panel is on the screen */
 @media (max-height: 480px) and (min-width: 480px) { body.navdash { --ndl: clamp(168px, 27vw, 230px); } #navbar:has(#navDash:not([hidden])) { padding-top: 5px; padding-bottom: 5px; } #navDash:not([hidden]) { margin-top: 5px; display: grid; grid-template: "msg tiles" auto "steer tiles" minmax(min-content, 1fr) "more tiles" auto ". tiles" calc(var(--nda) + 5px) / var(--ndl) minmax(0, 1fr); gap: 0 8px; max-height: calc(100vh - var(--tb, 57px) - 57px - var(--low)); max-height: calc(100dvh - var(--tb, 57px) - 57px - var(--low)); }
   #ndAct { left: calc(12px + var(--safe-l)); right: auto; top: calc(var(--ndb) - var(--nda)); bottom: auto; width: var(--ndl); margin: 0; gap: 6px; } #ndAct button { padding: 0 2px; gap: 3px; font-size: 15px; line-height: 16px; } #ndAct span { flex: none; width: min-content; } #ndAct .ic { flex: 0 1 22px; min-width: 0; width: 22px; height: 28px; }   /* (larger letters: the picture gives way, never the words) */
@@ -1205,7 +1205,7 @@ button.beta::after { inset: -13px -8px; }
 .tripTimes span { font-size:13px; color:var(--sub); }
 .tripTimes b { font-size:20px; line-height:1.25; font-weight:650; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .tripTimes small { font-size:12px; font-weight:600; }
-#planOut .plantide { margin:4px 0 0; font-size:15px; line-height:1.4; }
+#planOut .plantide, #planOut .plandark { margin:4px 0 0; font-size:15px; line-height:1.4; }
 #planOut .plantitle { margin:10px 0 8px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; }
 .plantitle > span { grid-column:1; } .plantitle .planset { color:var(--sub); font-size:15px; }
 #planOut #planChange { grid-area:1 / 2 / span 3; align-self:start; min-height:44px; min-width:44px; margin:0; background:none; color:var(--ink); border:1px solid var(--ink); }

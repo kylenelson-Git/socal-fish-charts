@@ -142,11 +142,17 @@ async def chart_page(browser, assets, page_errors):
         page.on('pageerror', lambda error: page_errors.append(str(error)))
         await page.clock.install(time=NOW)
         await page.clock.pause_at(NOW + timedelta(minutes=1))
-        await page.goto(ORIGIN + 'index.html#map', wait_until='domcontentloaded')
-        for _ in range(80):
+        # Opening gets a minute of the machine's time: on a crowded GitHub machine the page took over 6 seconds to arrive (Dec 29, 2026,
+        # run 52678942173) and the test stopped before it began. The page's own clock still gets 8 seconds and no more, and the
+        # 6 seconds for every step after this one stay.
+        await page.goto(ORIGIN + 'index.html#map', wait_until='domcontentloaded', timeout=60000)
+        for step in range(320):
             if await page.evaluate("document.body.dataset.ready === '1' && !!window.sfcT?.layers?.ready()"):
                 break
-            await advance(page, 100)
+            if step < 80:
+                await advance(page, 100)
+            else:
+                await asyncio.sleep(.25)   # the page's 8 seconds are used up: now only the machine gets time, a minute at most
         else:
             raise RuntimeError('The synthetic chart did not load')
         await advance(page, 400)

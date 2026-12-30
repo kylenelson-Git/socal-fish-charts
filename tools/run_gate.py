@@ -448,7 +448,19 @@ def show(f, verdict, why, secs, text):
     # the end of it, and before that every failure and every note (a slow try, say), each with its detail lines (five spaces). 60 failures,
     # 60 notes and 60 detail lines of each at most, counted apart so that notes never hide a failure
     early, kind, heads, more = [], '', {'FAIL': 0, 'NOTE': 0}, {'FAIL': 0, 'NOTE': 0}
+    tracing, traces = False, 0
     for x in lines[:-25]:
+        # Python frames start with two spaces. Keep them through the unindented exception
+        # line, even when stderr precedes the FAIL on stdout. The tail is printed once below.
+        if verdict == 'failed' and x == 'Traceback (most recent call last):' and traces < 60:
+            kind, tracing = '', True
+            traces += 1
+            early.append(x)
+            continue
+        if tracing:
+            early.append(x)
+            tracing = not x or x[0].isspace()
+            continue
         if x[:4] in heads:
             kind = x[:4]; heads[kind] += 1
             if heads[kind] > 60: kind = ''
