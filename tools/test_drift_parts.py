@@ -226,7 +226,9 @@ def check_page(page, errors):
     page.set_viewport_size({"width":375,"height":667})
     page.clock.run_for(300)
     short = read("375 warning before scrolling")
-    check(short["unobscured"][0] and short["partsClear"], "short phone actions cover the warning or pushes")
+    check(len(short["parts"]) == 2 and short["partsClear"] and
+          "First guess:" in short["warn"] and short["unobscured"][0],
+          "short phone needs both pushes and a visible First guess warning")
     page.set_viewport_size({"width":390,"height":844})
     page.clock.run_for(300)
     # Unequal pushes distinguish swapped rows even when the total is correct.
@@ -246,7 +248,9 @@ def check_page(page, errors):
     page.set_viewport_size({"width":320,"height":568})
     page.clock.run_for(300)
     short = read("320 warning before scrolling")
-    check(short["unobscured"][0] and short["partsClear"], "short phone actions cover the warning or pushes")
+    check(len(short["parts"]) == 2 and short["partsClear"] and
+          "First guess:" in short["warn"] and short["unobscured"][0],
+          "short phone needs both pushes and a visible First guess warning")
     page.set_viewport_size({"width":390,"height":844})
     page.clock.run_for(300)
 
