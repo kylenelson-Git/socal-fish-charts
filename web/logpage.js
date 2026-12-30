@@ -224,7 +224,7 @@ window.sfcLogPage = (A, H, K) => {
     return LG.hasPos(e) && c.live !== true && (!c.was || LG.pastOn()) && !(c.past && Object.keys(c.past).length) && Object.values(PAST).some(k => !c[k]) ? sub(LG.pastNote(Date.parse(e.t))) : '';
   }
   function detHtml(e) {
-    const rows = LG.condRows(e.cond, Date.parse(e.t)).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
+    const rows = LG.condRows(e.cond, Date.parse(e.t), e).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
     const extra = [e.bait ? ['Bait', e.bait] : null, e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
     const miss = e.cond && e.cond.pend && LG.hasPos(e) ? '<p class="hlogsub">Its readings are still coming. They’re added when the app has its data.</p>' : !e.cond ? '<p class="hlogsub">No conditions were saved with this catch.</p>' : !LG.hasPos(e) ? `<p class="hlogsub">${NOPOS(e)}</p>` : lateHtml(e);
     return `<dl class="hlogdl">${[...rows, ...extra].map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}${srcHtml(src)}</dd>`).join('')}</dl>${miss}
@@ -343,7 +343,7 @@ window.sfcLogPage = (A, H, K) => {
   // ---------- slice 2: a catch's details ----------
   const COND_ORDER = ['Water', 'Tide', 'Moon', 'Light', 'Current', 'Wind', 'Waves', 'Depth'];
     function condTable(e) {
-    const c = e.cond || null, all = LG.condRows(c, Date.parse(e.t)).filter(r => r[0] !== 'Note'), got = new Map(all.map(([a, b]) => [a, noEmoji(b)])), src = new Map(all.map(r => [r[0], r[2]]));
+    const c = e.cond || null, all = LG.condRows(c, Date.parse(e.t), e).filter(r => r[0] !== 'Note'), got = new Map(all.map(([a, b]) => [a, noEmoji(b)])), src = new Map(all.map(r => [r[0], r[2]]));
     if (c && c.tide && got.has('Tide')) { const st = stage(c.tide, e.t); got.set('Tide', cap(got.get('Tide').replace(/^(incoming|outgoing)/, STAGE_WORD[st]))); }
     const rows = COND_ORDER.map(k => got.has(k) ? [k, got.get(k), src.get(k)] : [k, (PAST[k] && LG.gapText(c, PAST[k])) || (c && c.pend ? 'Still coming' : 'Not saved'), '', true]);   // the last: nothing there
     for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v, src.get(k)]);
@@ -624,7 +624,7 @@ window.sfcLogPage = (A, H, K) => {
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
       <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>
       <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>${recentButton}
-      <section id="hlogSm" class="hlsm" aria-label="Spot match"><h3 class="hlsec">Spot match</h3><p class="hlogsub">Working out your spots against right now…</p></section>
+      <section id="hlogSm" class="hlsm" aria-label="Spot match"><h3 class="hlsec">Spot match</h3><p class="hlogsub">Working out your spots…</p></section>
       <p class="hlognote">${OTHER ? '' : 'Saved only on this phone. '}Nobody else can see your spots unless you share them.</p>`;
     if (keep) { const i = $('#hlogSpQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
     drawSm();
@@ -635,9 +635,9 @@ window.sfcLogPage = (A, H, K) => {
     Promise.resolve(LG.spotMatch ? LG.spotMatch(null) : null).then(guard(r => {
       const box = $('#hlogSm'); if (my !== smSeq || !box || view !== 'spots') return;
       smRows = (r && r.rows) || [];
-      if (!smRows.length) { box.innerHTML = '<h3 class="hlsec">Spot match</h3><p class="hlogsub">Log two or more times at a spot (catches, and the stops with no bite) and this ranks your spots against the current, tide and water right now. Current direction matters most: lots of spots only bite on one.</p>'; return; }
+      if (!smRows.length) { box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Log two or more times at a spot (catches, and the stops with no bite) and this ranks your spots against the current, tide and water. Current direction matters most: lots of spots only bite on one.</p>`; return; }
       const mark = ok => ok === true ? '<b class="hlok">Matches:</b> ' : ok === false ? '<b class="hlno">Differs:</b> ' : '';
-      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against the current${r.when ? ` (radar to ${esc(r.when)})` : ''}, tide and water right now, from your own log.</p>
+      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against the current${r.when ? ` (radar to ${esc(r.when)})` : ''}, tide and water, from your own log.</p>
         ${smRows.map((x, i) => `<div class="hlsmrow sm-${esc(x.verdict)}"><p class="hlsmv"><b>${esc(x.word)}</b> · ${esc(x.n)} <small>${plural(x.fish, 'fish', 'fish')}${x.none ? ` · ${x.none} no-bite` : ''}</small></p>
           <ul>${x.why.map(w => `<li>${mark(w.ok)}${esc(noEmoji(w.txt))}</li>`).join('') || '<li>No current, tide or water reading here right now.</li>'}</ul>
           <div class="hlogacts"><button type="button" class="hlogbtn" data-smshow="${i}">Show on chart</button><button type="button" class="hlogbtn" data-smnone="${i}">No bite here now</button></div></div>`).join('')}`;

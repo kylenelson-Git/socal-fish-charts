@@ -191,7 +191,7 @@ async def main():
 
         # ---------- 6: at the helm ----------
         ctx, pg = await page(state={"navDash": True}); await see(pg, 32.40, -117.29, 12); await pg.evaluate("window.__fix(32.40, -117.29)"); await tap(pg, 32.36, -117.29); await pg.click("#goIt"); await pg.wait_for_timeout(1300); await pg.evaluate("window.__fix(32.40, -117.29)"); await pg.wait_for_timeout(600)
-        G = "(() => { const d = [...document.querySelectorAll('#navDash .nd')].find(e => e.querySelector('small').textContent === 'DEPTH'); return d ? [d.querySelector('b').textContent, d.querySelector('i').textContent, d.checkVisibility()] : null; })()"
+        G = "(() => { const d = [...document.querySelectorAll('#navDash .nd')].find(e => e.querySelector('small').textContent === 'CHART DEPTH'); return d ? [d.querySelector('b').textContent, d.querySelector('i').textContent, d.checkVisibility()] : null; })()"
         d = await pg.evaluate(G); check("6_the_helm_shows_no_number", d and d[2] and d[0] == "—" and d[1] == "uncertain", d); await shot(pg, "helm")
         await pg.evaluate("window.__fix(32.37, -117.29)"); await pg.wait_for_timeout(900); d = await pg.evaluate(G); check("6_and_the_number_is_back_outside", d and d[0] == "66", d); check("no_page_errors_helm", not pg.errs, pg.errs); await ctx.close()
 

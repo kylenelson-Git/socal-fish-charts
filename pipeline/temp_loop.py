@@ -4,7 +4,9 @@ After the publish gate, --data contains the matched app.json/history.json and
 baja.json. Pass --previous twice (published archive first, cached copy
 second). For every date the newest source build wins. Without --previous,
 --carry supplies local history. The command does not use the network.
-With no --enable, it writes nothing.
+With no --enable, it writes nothing. Main builds also retain the chart’s
+water color composite as published, with the source dates for individual taps.
+One composite is one day. Its older source dates do not create extra maps.
 """
 import argparse
 import base64
@@ -27,6 +29,9 @@ from zoneinfo import ZoneInfo
 
 VERSION = 1
 KEEP_DAYS = 20
+KEEP_BAJA_PASSES = False  # Uses the same --passes run and the local daypass-baja.json only.
+BAJA_PASS_GRID = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
+BAJA_COLOR_DAYS = False  # takes a local baja-color.json when enabled
 PACIFIC = ZoneInfo("America/Los_Angeles")
 GRID_FIELDS = ("lat0", "lon0", "res", "nx", "ny")
 ENCODINGS = {"main": ("t8", "t16"), "baja": ("t15",)}
@@ -94,9 +99,25 @@ def valid_seen(value, cells):
             and all(c != 255 or not mask[i // 8] & (128 >> (i % 8)) for i, c in enumerate(cells)))
 
 
-def valid_frame(frame, region):
+def valid_frame(frame, region, built=None):
     if frame.get("v") != VERSION or frame.get("region") != region or not valid_grid(frame.get("grid")):
         return False
+    if region == "color-baja":
+        import baja_color
+        day = calendar_day(frame.get("day"))
+        grid = {k: baja_color.GRID[k] for k in GRID_FIELDS}
+        if (not day or not built or day > pacific_day(built) or frame["grid"] != grid
+                or frame.get("estimate") is not True or frame.get("credit") != baja_color.CREDIT
+                or not isinstance(frame.get("chl"), str) or not frame["chl"].startswith("c8:")):
+            return False
+        try:
+            cells = base64.b64decode(frame["chl"][3:], validate=True)
+        except ValueError:
+            return False
+        return (len(cells) == grid["nx"] * grid["ny"] and min(cells) < 255
+                and all(c <= 240 or c == 255 for c in cells))
+    if region == "color":
+        return valid_color(frame, built)
     grid, temp, clear = (frame.get(k) for k in ("grid", "temp", "clear"))
     if not isinstance(temp, str) or "clear" not in frame or (clear is not None and not number_in(clear, 0, 100)):
         return False
@@ -198,7 +219,103 @@ def read_baja(data):
         }
 
 
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def source_dates(labels, today):
+    """Expand the product's 'Dec 31' dates, including charts spanning January."""
+    if not isinstance(labels, list) or not 1 <= len(labels) <= 7:
+        return []
+    dates = []
+    for label in labels:
+        if not isinstance(label,str) or not re.fullmatch(r"[A-Z][a-z]{2} [1-9]\d?",label):
+            return []
+        month, day = label.split()
+        if month not in MONTHS:
+            return []
+        m, d = MONTHS.index(month)+1, int(day)
+        year = today.year - int((m,d) > (today.month,today.day))
+        try:
+            value = date(year,m,d)
+        except ValueError:
+            return []
+        if (today-value).days > 60 or (dates and dates[-1] >= value):
+            return []
+        dates.append(value)
+    return dates
+
+
+def valid_color(frame, built):
+    """Retain the exact composite, including the date index of every cell."""
+    color = frame.get("chl")
+    day = calendar_day(frame.get("day"))
+    if not day or not isinstance(color, dict):
+        return False
+    labels = source_dates(color.get("days"),day)
+    if not labels or labels[-1] != day or (built and day > pacific_day(built)):
+        return False
+    count = frame["grid"]["nx"] * frame["grid"]["ny"]
+    def decode(name, prefix):
+        packed = color.get(name)
+        if not isinstance(packed,str) or not packed.startswith(prefix) or len(packed)!=3+4*((count+2)//3):
+            return b""
+        try:
+            return base64.b64decode(packed[3:], validate=True)
+        except binascii.Error:
+            return b""
+    cells, age = decode("now","c8:"), decode("age","i8:")
+    if len(cells)!=count or len(age)!=count or len(labels)-1 not in age:
+        return False
+    if any((a==255)!=(v==255) or (a!=255 and a>=len(labels)) for a,v in zip(age,cells)):
+        return False
+    est = color.get("est")
+    if est is not None and (not isinstance(est,list) or len(est)!=len(labels)
+                            or not all(x is None or isinstance(x,str) for x in est)):
+        return False
+    crossing = color.get("pass")
+    if crossing is not None:
+        if not isinstance(crossing,dict):
+            return False
+        when = timestamp(crossing.get("t"))
+        if (not when or pacific_day(when) != day or (built and when > built)
+                or not number_in(crossing.get("pct"), 1, 100)):
+            return False
+    limits = color.get("range")
+    return (isinstance(limits,list) and len(limits)==2 and all(number_in(x,-2,2.25) for x in limits)
+            and limits[0]<limits[1] and valid_breaks(color.get("cbrk",[]))
+            and all(type(color.get(k,False)) is bool for k in ("s3","pm"))
+            and (color.get("pmBy") is None or isinstance(color["pmBy"],str)))
+
+
+def read_baja_color(data):
+    import baja_color
+    built = read_object(read_bytes(data / "app.json")).get("built")
+    stamp = timestamp(built)
+    if stamp:
+        color = baja_color.cached(data / "baja-color.json", pacific_day(stamp))
+        if color:
+            yield built, dict(day=color["day"], grid={k: color[k] for k in GRID_FIELDS},
+                              chl=color["chl"], credit=color["credit"], estimate=True)
+
+
+def read_color(data):
+    app = read_object(read_bytes(data/"app.json"))
+    grid, color = app.get("grid"), app.get("chl")
+    built = timestamp(app.get("built"))
+    if app.get("v")!=1 or not built or not valid_grid(grid) or not isinstance(color,dict):
+        return
+    dates = source_dates(color.get("days"),pacific_day(built))
+    crossing = color.get("pass")
+    if crossing is not None:
+        when = timestamp(crossing.get("t")) if isinstance(crossing,dict) else None
+        if not when or when>built:
+            return
+    if dates:
+        yield app["built"], dict(day=str(dates[-1]), grid={k:grid[k] for k in GRID_FIELDS}, chl=color)
+
+
 READERS = {"main": read_main, "baja": read_baja}
+
 
 
 def carry_maps(read, region, window, published):
@@ -227,13 +344,18 @@ def carry_maps(read, region, window, published):
             continue
         if not name.startswith(str(day) + ".") or not isinstance(row.get("bytes"), int):
             continue
+        # A damaged index may list the same day in both days and repair.
+        # Keep the newest identity even if its file must come from the other copy.
+        if day in newest and newest[day][0] >= built:
+            continue
+        kept.pop(day, None)
         newest[day] = built, row
         raw = read(name)
         candidate = MapFile(raw, built)
         if candidate.row(day) != row:
             continue
         frame = read_object(raw)
-        if calendar_day(frame.get("day")) == day and valid_frame(frame, region):
+        if calendar_day(frame.get("day")) == day and valid_frame(frame, region, built):
             kept[day] = candidate
     return kept, known, newest
 
@@ -265,6 +387,8 @@ def export(folder, shards, index):
 def pass_files(data, carry, previous, today, index, shards, passes):
     """Keep the checked crossings separately so opening the shelf reads only metadata."""
     window = {str(today - timedelta(days=n)) for n in range(20)}
+    region = index['region']
+    south = region == 'baja'
     recorded, latest, identities = set(), {}, {}
 
     def accept(t, built, row):
@@ -278,6 +402,12 @@ def pass_files(data, carry, previous, today, index, shards, passes):
     def keep(one, built, expected=None):
         if not isinstance(one, dict) or not built or one.get('sat') != 'NOAA-20':
             return
+        if south:
+            checks = one.get('buoys')
+            if (one.get('grid') != BAJA_PASS_GRID or not isinstance(checks, dict)
+                    or type(checks.get('n')) is not int or checks['n'] < 3
+                    or not number_in(checks.get('mid'), -2, 2)):
+                return
         day, t = one.get('day'), timestamp(one.get('t'))
         if (not t or not isinstance(day, str) or day not in window or str(pacific_day(t)) != day
                 or t > built or not number_in(one.get('seen'), 20, 100)
@@ -287,7 +417,10 @@ def pass_files(data, carry, previous, today, index, shards, passes):
                 or not one['t16'].startswith('t16:')):
             return
         try:
-            raw = json_bytes({'v': 1, 'pass': one})
+            shard = {'v': 1, 'pass': one}
+            if south:
+                shard['region'] = region
+            raw = json_bytes(shard)
         except (ValueError, TypeError):
             return
         obj = MapFile(raw, built)
@@ -300,9 +433,9 @@ def pass_files(data, carry, previous, today, index, shards, passes):
 
     for archive in previous if previous is not None else [None]:
         def read(name):
-            return read_bytes(carry / name) if archive is None else archive_read(archive, 'main', name)
+            return read_bytes(carry / name) if archive is None else archive_read(archive, region, name)
         old = read_object(read('index.json'))
-        if old.get('v') != 1 or old.get('region') != 'main':
+        if old.get('v') != 1 or old.get('region') != region:
             continue
         if isinstance(old.get('passDays'), list):
             recorded.update(d for d in old['passDays'] if isinstance(d, str) and d in window)
@@ -320,13 +453,17 @@ def pass_files(data, carry, previous, today, index, shards, passes):
                         or not name.startswith(day+'.') or type(row.get('bytes')) is not int):
                     continue
                 if accept(t, built, row):
-                    keep(read_object(read(name)).get('pass'), built, row)
+                    shard = read_object(read(name))
+                    if shard.get('v') == 1 and shard.get('region', 'main') == region:
+                        keep(shard.get('pass'), built, row)
 
     if not passes and not identities and not recorded:
         return
-    feed = read_object(read_bytes(data / 'daypass.json' if passes is True else passes)) if passes else {}
+    path = data / 'daypass-baja.json' if south else (data / 'daypass.json' if passes is True else passes)
+    feed = read_object(read_bytes(path)) if passes else {}
     built = timestamp(feed.get('built'))
-    if feed.get('v') == 1 and built and str(pacific_day(built)) in window:
+    if (feed.get('v') == 1 and feed.get('region', 'main') == region
+            and built and str(pacific_day(built)) in window):
         keep(feed.get('pass'), built)
         if isinstance(feed.get('passes'), list):
             recorded.add(str(pacific_day(built)))
@@ -365,18 +502,19 @@ def write_region(data, carry, today, region, previous, passes=False):
                     held[day] = candidates[day]
         if not newest:
             print(f"Temperature history ({region}): no prior dates, seeding from current maps", file=sys.stderr)
-    for raw_stamp, frame in READERS[region](data):
+    reader = {**READERS, "color": read_color, "color-baja": read_baja_color}[region]
+    for raw_stamp, frame in reader(data):
         day, built = calendar_day(frame.get("day")), timestamp(raw_stamp)
         if day not in window or built is None:
             continue
         known.add(day)
         frame.update(v=VERSION, region=region)
-        if not valid_frame(frame, region):
+        if not valid_frame(frame, region, built):
             # Keep the normal day if only its optional evidence is bad.
             if "seen" not in frame:
                 continue
             del frame["seen"]
-            if not valid_frame(frame, region):
+            if not valid_frame(frame, region, built):
                 continue
         candidate = MapFile(json_bytes(frame), built)
         if day in newest:
@@ -397,15 +535,28 @@ def write_region(data, carry, today, region, previous, passes=False):
     if repair:
         index["repair"] = repair
     shards = {held[day].name(day): held[day].raw for day in days}
-    if region == "main":
-        pass_files(data, carry, previous, today, index, shards, passes)
+    # A rollback must keep verified passes locally, even when the previous
+    # public zip has no passes. Never copy disabled passes to web or carry.zip.
+    sources = previous
+    if region == "baja" and previous is not None and None not in previous:
+        sources = [*previous, None]
+    if region == "baja" and not KEEP_BAJA_PASSES:
+        local_index, local_shards = index.copy(), shards.copy()
+        pass_files(data, carry, sources, today, local_index, local_shards, False)
+        export(carry, local_shards, json_bytes(local_index))
+    else:
+        pass_files(data, carry, sources, today, index, shards, passes)
+        export(carry, shards, json_bytes(index))
     index = json_bytes(index)
-    for folder in (carry, data / "temp-loop" / region):
-        export(folder, shards, index)
+    export(data / "temp-loop" / region, shards, index)
     return {**shards, "index.json": index}
 
 
-def write(data, carry, today, regions=tuple(READERS), previous=None, passes=False):
+def write(data, carry, today, regions=tuple(READERS), previous=None, passes=False, color=False):
+    if color and "main" in regions:
+        regions = (*regions, "color")
+    if color and BAJA_COLOR_DAYS and "baja" in regions:
+        regions = (*regions, "color-baja")
     failed, buffer = [], BytesIO()
     with ExitStack() as stack:
         archives = None
@@ -444,11 +595,12 @@ def main():
     parser.add_argument("--passes", type=Path, help="local checked crossing feed, pipeline/in/daypass/row.json")
     parser.add_argument("--region", action="append", choices=READERS)
     parser.add_argument("--enable", action="store_true")
+    parser.add_argument("--color", action="store_true", help=argparse.SUPPRESS)  # earlier opt-in, still needs --enable
     args = parser.parse_args()
     if not args.enable:
         return 0
     return int(bool(write(args.data, args.carry, pacific_day(datetime.now(timezone.utc)),
-                          args.region or READERS, previous=args.previous, passes=args.passes)))
+                          args.region or READERS, previous=args.previous, passes=args.passes, color=True)))
 
 
 if __name__ == "__main__":

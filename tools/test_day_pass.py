@@ -2,6 +2,7 @@
 "Same-day temperature passes: the requirement", approved by Kyle Dec 22, 2026). No network: made-up files as NASA's catalog describes
 them and a fake NASA.   python3 tools/test_day_pass.py"""
 import base64, contextlib, datetime as dt, io, json, os, pathlib, re, shutil, sys, tempfile, urllib.error, urllib.parse
+from unittest.mock import patch
 import h5py, numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"; sys.path.insert(0, str(PIPE))
 work = pathlib.Path(tempfile.mkdtemp()); os.environ.update(SFC_REQ_LOG=str(work / "req.log")); os.makedirs(work / "in"); os.makedirs(work / "data")
@@ -66,6 +67,178 @@ def run(nasa, now=NOW, on="1", login=True, keep=False, budget=60, archive=False)
     t("the secrets stay out of the log and the files", PW not in run.out and "tok123" not in run.out and all(PW.encode() not in p.read_bytes() and b"tok123" not in p.read_bytes() for p in (work / "in").rglob("*") if p.is_file()), run.out)
     return j["pass"]
 def cells(p): return np.frombuffer(base64.b64decode(p["t16"][4:]), "u1").reshape(p["grid"]["ny"], p["grid"]["nx"])
+
+def publish_baja(data):
+    # Exercise the publish loop with only invented files, including its fallback.
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+    with tempfile.TemporaryDirectory() as folder, patch.object(check, "DATA", folder), \
+            patch.object(sys, "argv", ["check.py"]), patch.object(check, "restore_wind", return_value=None), \
+            patch.object(check, "live_copy", return_value=None) as live, patch.object(dt, "datetime", Clock), \
+            contextlib.redirect_stdout(io.StringIO()):
+        main = pathlib.Path(folder) / "daypass.json"
+        main.write_text('{"v":1,"pass":null}')
+        path = main.with_name("daypass-baja.json")
+        check.main()
+        t("Baja missing is optional", not path.exists() and not live.called)
+        for title, obj in [("empty", {"v":1,"pass":None}), ("checked", data)]:
+            path.write_text(json.dumps(obj))
+            check.main()
+            t("Baja publish accepts "+title, path.exists() and not live.called)
+        p = data["pass"]
+        for title, changes in [
+                ("wrong region", {"region":"main"}), ("missing region", {"region":None}),
+                ("shifted grid", {"pass":dict(p, grid=dict(p["grid"], lat0=21.91))}),
+                ("wrong size", {"pass":dict(p, grid=dict(p["grid"], nx=496))}),
+                ("wrong day", {"pass":dict(p, day="2026-12-23")}),
+                ("24 hours old", {"pass":dict(p, t=P.stamp(NOW-dt.timedelta(days=1)), day="2026-12-21")}),
+                ("future", {"pass":dict(p, t=P.stamp(NOW+dt.timedelta(minutes=1)))}),
+                ("short grid", {"pass":dict(p, t16="t16:AA==")}),
+                ("two buoys", {"pass":dict(p, buoys=dict(p["buoys"], n=2))}),
+                ("too little water", {"pass":dict(p, seen=19)})]:
+            path.write_text(json.dumps(dict(data, **changes)))
+            check.main()
+            t("publish drops only Baja: "+title, not path.exists() and main.read_text()=='{"v":1,"pass":null}')
+        live.return_value = json.dumps(data).encode()
+        path.write_text("{")
+        check.main()
+        t("publish restores checked Baja copy", path.read_bytes()==live.return_value)
+        live.return_value = json.dumps(dict(data, region="main")).encode()
+        path.write_text("{")
+        check.main()
+        t("publish refuses a mislabeled backup", not path.exists())
+
+
+# Region 183. The public chart and its pass stay untouched when Baja runs.
+def baja_pass():
+    fresh()
+    area = P.baja_area()
+    t("Baja extends to Cabo and the Gulf", area.water.shape == (504,497) and
+      abs(area.lat[-1]-21.89)<.001 and abs(area.lon[0]+118.81)<.001 and 0 < area.water.mean() < 1)
+    name = NAME.format("20261222214000")
+    folder = work / 'in' / 'daypass-baja'
+    folder.mkdir()
+    field = np.where(area.water, 67., np.nan)
+    np.savez_compressed(folder/(name+'.npz'), f=field)
+    path = folder / "south.nc4"
+    when = at("12-22 21:40")
+    with h5py.File(path, "w") as h:
+        h["lat"] = 31.95 - .02 * np.arange(504)
+        h["lon"] = -118.81 + .02 * np.arange(497)
+        h["time"] = [(when - dt.datetime(1981,1,1,tzinfo=UTC)).total_seconds()]
+        h["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00"
+        d = h.create_dataset("sea_surface_temperature",data=np.full((1,504,497),2000,dtype="i2"))
+        d.attrs.update(units="kelvin",scale_factor=.01,add_offset=273.15,_FillValue=-32768)
+        q = h.create_dataset("quality_level",data=np.full((1,504,497),5,dtype="i1"))
+        q[:,:,:10] = 4
+    v = P.read_pass(path,when,area)
+    t("Baja grid, quality, land and Kelvin", np.isnan(v[:,:10]).all() and np.isnan(v[~area.water]).all()
+      and abs(float(np.nanmean(v))-68)<.001)
+    with h5py.File(path,"a") as h:
+        h["lat"][0] = np.nan
+    try:
+        P.read_pass(path,when,area)
+    except N.NasaError:
+        t("bad Baja coordinates rejected", True)
+    else:
+        t("bad Baja coordinates rejected", False)
+    url=urllib.parse.unquote(P.box_url("https://example.invalid",area))
+    t("Baja exact NASA subset", "/lat[2902:1:3405]" in url and "/lon[3059:1:3555]" in url,url)
+    state = {name:dict(kept=True,updated='1')}
+    rows = [(str(i),26+i/10,-115.,at("12-22 21:40"),67.) for i in range(3)]
+    t("Baja needs all three buoys", P.choose(folder,state,NOW,rows[:2],"",area) is None)
+    result = P.choose(folder,state,NOW,rows,"",area)
+    t("Baja checked pass stays on its grid", result and result['grid']['ny']==504 and
+      cells(result).shape==field.shape and np.array_equal(cells(result)==255,~area.water[::-1]))
+    t("Baja never beats its full day", P.choose(folder,state,NOW,rows,"2026-12-22",area) is None)
+    t("Baja coverage fails below 20 percent", P.share_of(np.where(np.indices(field.shape)[0]<3,field,np.nan),area)<.2)
+    OUT.write_text('main stays')
+    (folder/'status.json').write_text(json.dumps(state))
+    (work/'data'/'baja.json').write_text(json.dumps({'t':{'day':'2026-12-21'}}))
+    n = Nasa({})
+    P.run(now=NOW,env={},http=n,region="baja")
+    dest = work/'data'/'daypass-baja.json'
+    t("Baja off and no calls", json.loads(dest.read_bytes())["pass"] is None and not n.log)
+    P.run(now=NOW,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+    data=json.loads(dest.read_bytes())
+    t("Baja uses its own file and never writes the main pass", data.get("region")=="baja" and
+      data["pass"]==result and OUT.read_text()=='main stays' and not n.log)
+    publish_baja(data)
+    # The outer timeout can stop the job before collection or during publication.
+    # Only a complete null pass for this attempt may stand in for missing output.
+    dump = json.dump
+    def cut_output(obj, handle, **kw):
+        if obj.get("region")=="baja" and obj.get("pass") is not None:
+            handle.write('{"v":1,')
+            raise KeyboardInterrupt
+        return dump(obj,handle,**kw)
+    later = NOW + dt.timedelta(minutes=1)
+    for label, stop in [("collection",patch.object(P,"collect",side_effect=KeyboardInterrupt)),
+                        ("publication",patch.object(json,"dump",new=cut_output))]:
+        dest.write_text(json.dumps(data))
+        interrupted = False
+        with stop:
+            try:
+                P.run(now=later,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+            except KeyboardInterrupt:
+                interrupted = True
+        try:
+            after = json.loads(dest.read_bytes())
+        except (OSError, ValueError):
+            after = None
+        t("Baja stopped during "+label+" leaves a fresh complete null pass", interrupted and
+          after==dict(v=1,region="baja",built=P.stamp(later),**{"pass":None}) and OUT.read_text()=='main stays')
+    with patch.object(P.os, "replace", wraps=os.replace) as replace:
+        old_mask = os.umask(0o077)
+        try:
+            P.run(now=later,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+        finally:
+            os.umask(old_mask)
+    moves = [(pathlib.Path(a), pathlib.Path(b)) for (a,b),_ in replace.call_args_list if pathlib.Path(b)==dest]
+    t("Baja publishes beside its destination", len(moves)==2 and all(a.parent==b.parent for a,b in moves))
+    t("Baja remains readable after replacing the file", dest.stat().st_mode & 0o777 == 0o644)
+    t("Baja retry still has the checked pass", json.loads(dest.read_bytes())["pass"]==result)
+    # A new posting can replace the file before full_day or status.json
+    # completes. The next runner may have only two readings for this grid.
+    status = folder/'status.json'
+    previous = status.read_bytes()
+    np.savez_compressed(folder/(name+'.npz'), f=field+4)
+    (work/'data'/'baja.json').write_text(json.dumps({'t':{'day':'invalid'}}))
+    P.run(now=NOW,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+    t("Baja interrupted build leaves previous status", status.read_bytes()==previous and
+      json.loads(dest.read_bytes())['pass'] is None)
+    (work/'data'/'baja.json').write_text(json.dumps({'t':{'day':'2026-12-21'}}))
+    newer = [('new'+s,la,lo,when,71.) for s,la,lo,when,_ in rows]
+    original = P.buoy_rows
+    try:
+        P.buoy_rows = lambda *args: newer[:2]
+        P.run(now=NOW,env={"SFC_BAJA_PASS":"1"},http=n,region="baja")
+        refreshed = P.load(folder)
+        t("Baja revised pass cannot borrow the previous three buoy checks",
+          json.loads(dest.read_bytes())['pass'] is None and set(refreshed[name]['off'])=={'new0','new1'})
+        verified = P.choose(folder,refreshed,NOW,newer[2:],"",area)
+        t("Baja unchanged revision may accumulate new checks", verified and verified['buoys']=={'n':3,'mid':0.0})
+        legacy = {name:dict(kept=True,updated='1',off={'x':0,'y':0,'z':0})}
+        t("Baja missing revision evidence is not a match", P.choose(folder,legacy,NOW,newer[:2],"",area) is None)
+    finally:
+        P.buoy_rows = original
+    original_main = OUT.read_bytes()
+    def cut_main(obj, handle, **kw):
+        if "pass" in obj:
+            handle.write('{"v":1,')
+            raise KeyboardInterrupt
+        return dump(obj,handle,**kw)
+    with patch.object(json,"dump",new=cut_main):
+        try:
+            P.run(now=later,env={},http=n)
+        except KeyboardInterrupt:
+            pass
+    t("Main pass interruption leaves previous bytes intact", OUT.read_bytes()==original_main)
+    dest.unlink()
+    (work/'data'/'baja.json').unlink()
+baja_pass()
 
 # switched off: nothing is asked and nothing is kept
 n = Nasa({"12-22 21:40": {}}); p = run(n, on="0"); t("off: no request, no pass, no folder", p is None and not n.log and not (work / "in" / "daypass").exists() and run.code == 0, (p, n.hosts()))
@@ -210,6 +383,18 @@ step = yml[yml.rfind("- name:", 0, i):yml.find("- name:", i)]
 t("the build runs it after the buoys and before the publish gate", 0 < yml.find("python3 now.py || echo \"::warning::No buoy") < i < yml.find("run: python3 check.py"))
 t("off unless Kyle's switch says 1, and the login is handed over only then", "SFC_DAY_PASS: ${{ vars.SFC_DAY_PASS || '0' }}" in step and step.count("vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_") == 2 and "timeout " in step and "||" in step[step.find("day_pass.py"):], step)
 t("not in the buoys-only lane, which carries the live site's", "env.SFC_LANE != 'quick'" in step and "daypass.json" in lanes.CARRY["quick"] and "daypass.json" not in lanes.CARRY["hourly"])
-t("published, not committed", "web/data/daypass.json" in (ROOT / ".gitignore").read_text())
+t("published, not committed", all(f"web/data/{n}" in (ROOT / ".gitignore").read_text().splitlines() for n in ("daypass.json", "daypass-baja.json")))
+# the step's own lines, with a python3 that only writes down how it was called and then fails
+import subprocess, textwrap
+def ran(switch):
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d); fake = d / "python3"; fake.write_text('#!/bin/sh\necho "$* baja=${SFC_BAJA_PASS:-none}" >> "$CALLS"\nexit 1\n'); fake.chmod(0o755)
+        lines = textwrap.dedent(step[step.index("run:") + 4:].lstrip("| ").lstrip("\n"))
+        got = subprocess.run(["bash", "-e", "-c", lines], cwd=d, env={"PATH": f"{d}:/usr/bin:/bin", "CALLS": str(d / "calls"), "SFC_DAY_PASS": switch}, capture_output=True, text=True)
+        return got.returncode, (d / "calls").read_text().splitlines(), got.stdout.count("::warning::")
+t("Baja's pass runs second, by the same switch; neither one's failure stops the build", ran("1") == (0, ["day_pass.py baja=none", "day_pass.py --region baja baja=1"], 2), ran("1"))
+t("with the switch off Baja's isn't started", ran("0") == (0, ["day_pass.py baja=none"], 1), ran("0"))
+t("Baja's comes after baja.py, whose newest day it reads", 0 < yml.find("python3 baja.py") < yml.find("day_pass.py --region baja") < yml.find("run: python3 check.py"))
+t("the buoys-only lane carries Baja's too; no other lane does", "daypass-baja.json" in lanes.CARRY["quick"] and "daypass-baja.json" not in lanes.CARRY["hourly"])
 src = (PIPE / "now.py").read_text(); t("now.py keeps the buoy readings it already downloads", "now_buoy.csv" in src)
 print(f"{n_ok} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)

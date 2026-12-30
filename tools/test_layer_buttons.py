@@ -102,8 +102,42 @@ async def main():
             check(f"{k}_options_panel_fits", s["opt"] and not clashes(s) and not s["cut"] and all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["optBtn"]), [s["opt"], clashes(s), s["cut"], [x for x in s["optBtn"] if x["b"][3] - x["b"][1] < 44 or x["b"][2] - x["b"][0] < 44]])
             if not side:   # (with the forecast strip under the key; test_top_label.py measures it plain, at 60%)
                 least = 35 if small else 76 if wide else 58 if vp[1] > 700 else 46; row = await pg.evaluate("!!document.querySelector('#mqOpen')") and 100 * 52 / vp[1] * (.4 if wide else 1)   # "Water that matches" has one row of its own there (spec: Better maps than the rivals), and may cost no more than that
+                sea = await pg.evaluate("""() => {
+                  const el = document.querySelector('#seaOpt:not([hidden])');
+                  if (!el) return null;
+                  const panel = document.querySelector('#optPanel'), box = panel.getBoundingClientRect();
+                  const fits = e => {
+                    const r = e.getBoundingClientRect(), text = document.createRange();
+                    text.selectNodeContents(e);
+                    const t = text.getBoundingClientRect();
+                    return e.innerText.trim() && r.width > 0 && r.height > 0 && getComputedStyle(e).visibility === 'visible' &&
+                      r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom &&
+                      t.left >= r.left - 1 && t.right <= r.right + 1 && t.top >= r.top - 1 && t.bottom <= r.bottom + 1;
+                  };
+                  return {height: panel.offsetHeight, button: fits(el.querySelector('button')), note: fits(el.querySelector('div'))};
+                }""")
+                if sea:
+                    # Minimum map percentages with Sea height, with and without Water that matches.
+                    # The panel may grow by 58 px. STATE samples every 8 px, then rounds to a percent.
+                    floors = {320: (14, 23), 375: (28, 36), 390: (44, 50), 430: (45, 51), 1280: (73, 76)}
+                    both = s["share"]
+                    await pg.evaluate("document.querySelector('#mqOpen')?.style.setProperty('display', 'none')")
+                    alone = (await st(pg))["share"]
+                    await pg.evaluate("document.querySelector('#mqOpen')?.style.removeProperty('display')")
+                    cost = sea["height"] - await pg.evaluate("""() => {
+                      document.querySelector('#seaOpt').style.setProperty('display', 'none', 'important');
+                      return document.querySelector('#optPanel').offsetHeight;
+                    }""")
+                    check(f"{k}_sea_height_fits", sea["button"] and sea["note"] and 0 < cost <= 58, [sea, cost])
+                    s = await st(pg)
                 check(f"{k}_options_leave_the_map_with_the_match_row", s["share"] >= least - row - .5, [s["share"], least, row]); await pg.evaluate("document.querySelector('#mqOpen')?.style.setProperty('display', 'none')")
                 plain = await st(pg); await pg.evaluate("document.querySelector('#mqOpen')?.style.removeProperty('display')"); check(f"{k}_options_leave_the_map", plain["share"] >= least, plain["share"])
+                if sea:
+                    await pg.evaluate("document.querySelector('#seaOpt').style.removeProperty('display')")
+                    match_min, alone_min = floors[vp[0]]
+                    loss = (100 * (cost + 8) + vp[1] - 1) // vp[1]  # one sampling step, rounded up
+                    check(f"{k}_share_with_sea_height_and_match", both >= max(match_min, s["share"] - loss), [both, s["share"], loss])
+                    check(f"{k}_share_with_sea_height", alone >= max(alone_min, plain["share"] - loss), [alone, plain["share"], loss])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); s = await st(pg)
             check(f"{k}_touching_the_map_closes_it", not s["opt"] and not s["read"] and s["temps"], [s["opt"], s["read"]])
             await pg.evaluate("sfcT.layers.S.cross = true; sfcT.layers.apply()"); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/{k}-cross.png")

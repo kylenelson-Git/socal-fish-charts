@@ -111,8 +111,42 @@ async def main():
             s = await press(pg, "#btnLayers", 500); await shot(pg, f"{k}-layers"); check(f"{k}_layers_neat", neat(s), why(s))
             if not side:
                 least = 35 if small else 48 if mid else 60; row = await pg.evaluate("!!document.querySelector('#mqOpen')") and 100 * 52 / vp[1]   # "Water that matches" has one row of its own there (spec: Better maps than the rivals), and may cost no more than that
+                sea = await pg.evaluate("""() => {
+                  const el = document.querySelector('#seaOpt:not([hidden])');
+                  if (!el) return null;
+                  const panel = document.querySelector('#optPanel'), box = panel.getBoundingClientRect();
+                  const fits = e => {
+                    const r = e.getBoundingClientRect(), text = document.createRange();
+                    text.selectNodeContents(e);
+                    const t = text.getBoundingClientRect();
+                    return e.innerText.trim() && r.width > 0 && r.height > 0 && getComputedStyle(e).visibility === 'visible' &&
+                      r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom &&
+                      t.left >= r.left - 1 && t.right <= r.right + 1 && t.top >= r.top - 1 && t.bottom <= r.bottom + 1;
+                  };
+                  return {height: panel.offsetHeight, button: fits(el.querySelector('button')), note: fits(el.querySelector('div'))};
+                }""")
+                if sea:
+                    # Minimum map percentages with Sea height, with and without Water that matches.
+                    # The panel may grow by 58 px. STATE samples every 8 px, then rounds to a percent.
+                    floors = {320: (14, 23), 375: (30, 38), 390: (46, 52), 430: (47, 53), 1280: (45, 52)}
+                    both = s["share"]
+                    await pg.evaluate("document.querySelector('#mqOpen')?.style.setProperty('display', 'none')")
+                    alone = (await st(pg))["share"]
+                    await pg.evaluate("document.querySelector('#mqOpen')?.style.removeProperty('display')")
+                    cost = sea["height"] - await pg.evaluate("""() => {
+                      document.querySelector('#seaOpt').style.setProperty('display', 'none', 'important');
+                      return document.querySelector('#optPanel').offsetHeight;
+                    }""")
+                    check(f"{k}_sea_height_fits", sea["button"] and sea["note"] and 0 < cost <= 58, [sea, cost])
+                    s = await st(pg)
                 check(f"{k}_share_with_layers_and_the_match_row", s["share"] >= least - row - .5, [s["share"], least, row]); await pg.evaluate("document.querySelector('#mqOpen')?.style.setProperty('display', 'none')"); plain = await st(pg)
                 await pg.evaluate("document.querySelector('#mqOpen')?.style.removeProperty('display')"); check(f"{k}_share_with_layers", plain["share"] >= least, plain["share"])
+                if sea:
+                    await pg.evaluate("document.querySelector('#seaOpt').style.removeProperty('display')")
+                    match_min, alone_min = floors[vp[0]]
+                    loss = (100 * (cost + 8) + vp[1] - 1) // vp[1]  # one sampling step, rounded up
+                    check(f"{k}_share_with_sea_height_and_match", both >= max(match_min, s["share"] - loss), [both, s["share"], loss])
+                    check(f"{k}_share_with_sea_height", alone >= max(alone_min, plain["share"] - loss), [alone, plain["share"], loss])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); await st(pg)
             await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); s = await st(pg, 700); await shot(pg, f"{k}-spot"); check(f"{k}_spot_neat", s["read"] and neat(s), why(s))
             if not side: check(f"{k}_share_with_a_spot", s["share"] >= (55 if small else 55 if mid else 65), s["share"])

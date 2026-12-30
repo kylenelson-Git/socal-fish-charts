@@ -22,7 +22,7 @@ def check(name, ok, info=None):
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
 READ = """(() => { const cells = {}; for (const c of document.querySelectorAll('#line .hcell')) { const s = c.querySelector('.hsub');
-    cells[c.querySelector('.hlab').textContent] = { value: c.querySelector('.hval').textContent, sub: s.textContent, old: s.classList.contains('old'), color: getComputedStyle(s).color }; }
+    cells[c.querySelector('.hlab').textContent.replace('Next tide', 'Tide')] = { value: c.querySelector('.hval').textContent, sub: s.textContent, old: s.classList.contains('old'), color: getComputedStyle(s).color }; }
   const chip = document.querySelector('#ageChip');
   return { cells, line: document.querySelector('#line').getAttribute('aria-label') || '', now: Date.now(), cur: window.sfcT && sfcT.home ? sfcT.home.cur : null,
     chip: chip.hidden ? null : { text: chip.innerText.trim(), old: chip.classList.contains('old'), bg: getComputedStyle(chip).backgroundColor } }; })()"""
@@ -57,7 +57,7 @@ async def main():
         # the buoys (data/now.json) and the tide come after the page is up, on a slow machine seconds after: until their cells are filled, 20 s at most. The checks decide
         # (20 s is under the line's minute, so an app that doesn't redraw when they come still fails)
         for _ in range(200):
-            if await pg.evaluate("(v => ['Wind', 'Waves', 'Tide'].every(k => v[k] && v[k] !== '—'))(Object.fromEntries([...document.querySelectorAll('#line .hcell')].map(c => [c.querySelector('.hlab').textContent, c.querySelector('.hval').textContent])))"): break
+            if await pg.evaluate("(v => ['Wind', 'Waves', 'Tide'].every(k => v[k] && v[k] !== '—'))(Object.fromEntries([...document.querySelectorAll('#line .hcell')].map(c => [c.querySelector('.hlab').textContent.replace('Next tide', 'Tide'), c.querySelector('.hval').textContent])))"): break
             await asyncio.sleep(0.1)
         await asyncio.sleep(1)
         st = {0: await pg.evaluate(READ)}

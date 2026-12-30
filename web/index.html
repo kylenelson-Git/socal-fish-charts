@@ -86,9 +86,18 @@
   <button type="button" role="tab" data-mode="sat" aria-label="Satellite: aerial photos"><i class="ic ic-satellite" aria-hidden="true"></i><span>Satellite</span></button>
   <button type="button" role="tab" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
 </div>
+<div id="seaNote" hidden role="status"></div>
 <div id="legend" tabindex="0" hidden></div>
 <div id="tempWarning" hidden><span role="status"><b>Mostly outside your color range</b><br>Less than 10% of the water here is inside it.</span><button type="button">Use Auto</button></div>
+<div id="chlWarning" role="status" hidden><b>Most water is outside your range.</b><button type="button">Auto</button></div>
 </div>
+  <section id="chlScale" role="dialog" aria-label="Water color scale" hidden>
+  <div class="colorsHead"><b>Water color scale</b><button data-chl-close aria-label="Close water color scale">×</button></div>
+  <div class="colorsMode"><button data-chl-auto>Auto</button><button data-chl-custom>Custom</button></div>
+  <div class="colorLimits"></div>
+  <small>Chlorophyll in mg/m³. Each step roughly doubles or halves the value. Tap the map for the reading.</small>
+  <button data-chl-key>Map key</button>
+</section>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 <div id="tipStrip" role="status" hidden><span class="tiptext"></span><button type="button" id="tipNext">Next</button><button type="button" id="tipClose" aria-label="Close the tips">×</button></div>
 </div>
@@ -148,6 +157,11 @@
     <span id="dayLabel"></span>
   </div>
     <p id="tbNote" role="button" tabindex="0" aria-label="Where this map comes from. Tap to read it all."></p>
+  </div>
+  <div id="seaOpt" hidden>
+    <button type="button" aria-pressed="false">Sea height<small>Off</small></button>
+    <div>Big offshore eddies. Lines stop at least 15 nm from shore and islands. That’s our limit.
+    <a href="https://doi.org/10.48670/moi-00149" target="_blank" rel="noopener">Source</a></div>
   </div>
   <div id="botBar" hidden>
     <h6>How the bottom is drawn</h6><div class="optrow scrolls" id="botStyle" role="group" aria-label="Bottom map style">

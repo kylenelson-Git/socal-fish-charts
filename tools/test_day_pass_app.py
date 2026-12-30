@@ -94,13 +94,24 @@ async def main():
             await forecast(pg)
             if not await pg.evaluate("s => { const e = document.querySelector('#wbShelf'); return !e.hidden && e.dataset.of === s; }", which): await pg.click('#tempsDay' if which == 'temps' else '#curDay')
             await until(pg, "!document.querySelector('#wbShelf').hidden && !/Loading/.test(document.querySelector('#wbShelf').innerText)"); return await st(pg, 100)
-        async def day(pg, which, name):   # 'Latest' is the row's Today with its Best guess. A pass stands beside Best guess, under its own day or, when that day has no map of its own, under Today
+        async def day(pg, which, name, *, wait_main=False):   # 'Latest' is the row's Today with its Best guess. A pass stands beside Best guess, under its own day or, when that day has no map of its own, under Today
             await shelf(pg, which); one = f"#wbShelf .dayChoices [data-pass]:has-text('{name}')"
             if which == 'cur': await pg.click(f"#wbShelf .days button:has-text('{name}')")
             elif not name.endswith(('AM', 'PM')): await pg.click("#wbShelf .dayRow [data-day='']" if name == 'Latest' else f"#wbShelf .dayRow button:has-text('{name}')")
             else:
                 if not await pg.locator(one).count(): await pg.click("#wbShelf .dayRow [data-day='']"); await pg.wait_for_timeout(300)
-                await pg.click(one, timeout=5000)
+                if wait_main:
+                    # The Baja response stays held until the main pass is on the map.
+                    # Give the click and the reading the original five seconds together.
+                    async def select_main():
+                        await pg.click(one, no_wait_after=True)
+                        await pg.wait_for_function("""([lat, lon]) => {
+                            const t = sfcT.layers.reading(lat, lon).t;
+                            return sfcT.chart().day === -1 && t != null && t < 65;
+                        }""", arg=CLEAR)
+                    await asyncio.wait_for(select_main(), 5)
+                else:
+                    await pg.click(one, timeout=5000)
             return await st(pg, 700)
         async def onpass(pg): return await day(pg, 'temps', '1:40 PM')
         async def refresh(pg, ms=1200): await pg.evaluate("sfcT.layers.refresh()"); return await st(pg, ms)
@@ -230,7 +241,19 @@ async def main():
             check("8_gone_at_24_hours_and_latest_is_back", s["day"].startswith("Best guess Dec 9") and not has(s) and len(s["days"]) >= 3 and "1:40" not in s["stamp"] and "24 hours" in s["toast"], [s["day"], s["days"], s["stamp"], s["toast"]]); await close(ctx, "old", errs)
             full = lambda j: {**j, "built": "2026-12-11T23:30Z", "sdays": j["sdays"][1:] + ["2026-12-11"]}
             ctx, pg, errs = await page(day=made(), app=full); s = await shelf(pg); check("8_gone_when_that_days_full_map_is_here", not has(s), s["days"]); await close(ctx, "full", errs)
-            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Best guess Dec 9") and not has(s2) and "newest look" in s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "arrives", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full
+            # The notice may finish while refresh is still waiting for other files.
+            notices = await pg.evaluate("""async () => {
+                const el = document.querySelector('#toast'), seen = [];
+                const watch = new MutationObserver(() => {
+                    if (el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden') seen.push(el.innerText);
+                });
+                watch.observe(el, {childList: true, subtree: true, characterData: true, attributes: true});
+                try { await sfcT.layers.refresh(); } finally { watch.disconnect(); }
+                return seen;
+            }""")
+            s = await st(pg, 1200); s2 = await shelf(pg)
+            check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Best guess Dec 9") and not has(s2) and any("newest look" in text for text in notices), [s["day"], s2["days"], notices]); await close(ctx, "arrives", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = lambda j: {**j, "built": "2026-12-11T23:30Z"}; s = await refresh(pg); r = await pg.evaluate(read, CLEAR); check("2_a_new_build_with_the_same_days_keeps_the_pass_on", "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and abs(r["t"] - 61) < .15 and s["breaks"].startswith("0"), [s["day"], s["stamp"], r, s["breaks"]])
             s = await day(pg, 'temps', 'Latest'); r = await pg.evaluate(read, CLEAR); check("and_latest_is_the_new_builds_own", s["day"].startswith("Best guess Dec 9") and abs(r["t"] - 61) > 1 and not s["breaks"].startswith("0"), [s["day"], r]); await close(ctx, "rebuilt", errs)
             ctx, pg, errs = await page(day=made(cloud=lambda la, lo: la < 33.4)); await onpass(pg); a = (await pg.evaluate(read, CLEAR))["t"]; pg.file = made(); s = await refresh(pg); r = await pg.evaluate(read, CLEAR); w = await pg.evaluate(WATER, CLEAR); check("the_same_pass_sent_again_with_more_water_is_drawn", a is None and r["t"] is not None and w["gray"] == 0, [a, r, w]); await close(ctx, "resent", errs)
@@ -510,7 +533,127 @@ async def main():
                 await close(ctx, "passbreak", errs)
 
 
+        async def bajarefresh():
+            # The chart and pass requests finish independently, without a region change.
+            for first in ("pass", "chart"):
+                ctx, pg, errs = await page(day=made())
+                sample = made()
+                sample["region"] = "baja"
+                sample["pass"].update(grid=dict(lat0=21.89, lon0=-118.81, res=.02, nx=497, ny=504),
+                                      t16="t16:" + base64.b64encode(bytes([150]) * (497 * 504)).decode())
+                try:
+                    # The open day row should follow Latest when the full map replaces the live pass.
+                    date = "2026-12-08"
+                    async def archive(route):
+                        row = dict(day=date, file=date + ".0123456789abcdef.json", bytes=77)
+                        await route.fulfill(json=dict(v=1, region="baja", days=[row], missing=[]))
+                    await pg.route("**/data/temp-loop/baja/index.json*", archive)
+                    await pg.route("**/data/daypass-baja.json", lambda r: r.fulfill(json=sample))
+                    await pg.evaluate("sfcT.layers.enableBajaPass()")
+                    await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                    await until(pg, "sfcT.BT?.day === '2026-12-10'", 20000)
+                    await onpass(pg)
+                    async def state():
+                        return await pg.evaluate("[sfcT.BT.day, sfcT.chart().day, sfcT.layers.reading(26,-115).t]")
+                    selected = ["2026-12-10", -1, 69]
+                    check(f"baja_{first}_selected", await state() == selected, await state())
+                    await pg.unroute("**/data/daypass-baja.json")
+                    async def crossing(route):
+                        if first == "chart": await until(pg, f"sfcT.BT?.day === '{day}'")
+                        await route.fulfill(json=sample)
+                        received.set()
+                    async def full(route):
+                        data = await (await route.fetch()).json()
+                        data["built"] = built
+                        t = data["t"]
+                        t["day"] = day
+                        t["temp"] = "t16:" + base64.b64encode(bytes([202]) * (t["nx"] * t["ny"])).decode()
+                        if first == "pass":
+                            await asyncio.wait_for(received.wait(), 10)
+                            await asyncio.sleep(2)
+                        await route.fulfill(json=data)
+                    await pg.route("**/data/daypass-baja.json", crossing)
+                    await pg.route("**/data/baja.json*", full)
+                    for day, built in [("2026-12-10", "2026-12-11T23:06Z"), ("2026-12-11", "2026-12-11T23:07Z")]:
+                        if day == "2026-12-11": date = "2026-12-09"
+                        received = asyncio.Event()
+                        await pg.evaluate("sfcT.layers.refresh()")
+                        actual = await state()
+                        expected = selected if day == "2026-12-10" else [day, None, 77.32]
+                        check(f"baja_{first}_first_{day}", received.is_set() and actual == expected, actual)
+                        button = pg.locator(f"#wbShelf .dayRow [data-day='{date}']")
+                        await button.wait_for(state="visible", timeout=5000)
+                        hist = await pg.evaluate("sfcT.chart().hist")
+                        check(f"baja_{first}_open_days_{day}", hist == [date], hist)
+                finally:
+                    await close(ctx, f"baja_{first}_first", errs)
+
+        async def south():
+            ctx,pg,errs=await page(day=made())
+            calls=[]
+            try:
+                await pg.evaluate("sfcT.layers.enableBajaPass()")
+                y,x=np.indices((504,497))
+                a=(145+np.rint(12*np.sin(x/25)+9*np.cos(y/19))).astype('u1')
+                a[(y>300)|((x+2*y)%132<22)]=255
+                a[199:213,185:198]=150
+                obj=made()
+                obj['region']='baja'
+                obj['pass'].update(grid=dict(lat0=21.89,lon0=-118.81,res=.02,nx=497,ny=504),
+                                   t16='t16:'+base64.b64encode(a.tobytes()).decode())
+                async def answer(route):
+                    calls.append(route.request.url)
+                    await route.fulfill(json=obj)
+                await pg.route('**/data/daypass-baja.json', answer)
+                check('Baja not fetched on main',not any('daypass-baja' in str(url) for url in pg.asked))
+                await pg.evaluate("document.querySelector('#brandHome').click()")
+                await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                await until(pg,"!!sfcT.BT",20000)
+                await pg.wait_for_timeout(400)
+                check("Baja stays unloaded behind Home",not calls,calls)
+                await pg.evaluate("document.querySelector('#mapTile').click()")
+                await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                await pg.wait_for_timeout(450)
+                check('Baja opens one pass file',len(calls)==1,calls)
+                if not calls: return
+                await shelf(pg)
+                buttons = pg.locator("#wbShelf .dayChoices [data-pass]")
+                check("Baja live pass offered without its archive",
+                      await buttons.count() == 1 and "1:40 PM" in await buttons.first.inner_text(),
+                      await pg.locator("#wbShelf").inner_text())
+                await onpass(pg)
+                south=await pg.evaluate(read,[26,-115])
+                check("Baja temperature from its own pass",south["t"]==69,south)
+                check("Baja cloud not filled",await pg.evaluate("sfcT.temp(29,-115)") is None)
+                if os.getenv('PASS_SHOTS'):
+                    await shelf(pg)
+                    await pg.screenshot(path=os.path.join(OUT,'baja.png'))
+                await pg.evaluate("void sfcT.map.setView([32.8,-117.9],9,{animate:false})")
+                await pg.wait_for_timeout(650)
+                check("Baja selection cleared on return","1:40" not in (await st(pg))["day"])
+                check("main pass restored",has(await shelf(pg)))
+                await pg.unroute('**/data/daypass-baja.json')
+                pending=asyncio.Event()
+                release=asyncio.Event()
+                async def delayed(route):
+                    pending.set()
+                    await release.wait()
+                    await route.fulfill(json=obj)
+                await pg.route('**/data/daypass-baja.json', delayed)
+                await pg.evaluate("void sfcT.map.setView([26,-115],8,{animate:false})")
+                await asyncio.wait_for(pending.wait(),8)
+                await pg.evaluate("void sfcT.map.setView([32.8,-117.9],9,{animate:false})")
+                await day(pg, 'temps', '1:40 PM', wait_main=True)
+                release.set()
+                await pg.wait_for_timeout(450)
+                main=await pg.evaluate(read,CLEAR)
+                check("late Baja reply cannot replace main pass",main['t'] is not None and main['t']<65,main)
+            finally:
+                await close(ctx,"baja",errs)
+
         jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"goto_{k}": (lambda k=k: goto(k)) for k in ("320", "390", "side_small")}, "goto_old": goto_old, "goto_gale": lambda: goto("320", gale()), **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs["bajarefresh"] = bajarefresh
+        jobs["south"] = south
         jobs["passrefresh"] = passrefresh
         jobs["passstall"] = passstall
         jobs["passbreak"] = passbreak
