@@ -486,6 +486,14 @@ async function fineTemperature(source, baja = false) {
         values.set(line, k);
       }
     }
+    // A valid length and shared edges do not rule out a missing interior
+    // swath. Keep the entire original field for both painting and taps if
+    // any fine-grid hole would erase a known reading. Honor common masks.
+    const regular = baja ? BT.f : todayTemp()?.chart;
+    if (!regular) return;
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] <= -9000 && regular(lat0 + Math.floor(i/nx)*res, lon0 + (i%nx)*res) != null) return;
+    }
     values.half = pieces[0].v.half;
     const f = sampler(values, 100, -9000, { nx, ny, res, lat0, lon0 });
     finerReady.add(source);

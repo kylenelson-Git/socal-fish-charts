@@ -28,6 +28,14 @@ def piece(name, case):
     for j in range(ny):
         v = (120 if main else 170) + round(15 * math.sin((j + y - 670) / 15))
         field.extend(bytes(v + z for z in a))
+    if case == 'gap':
+        # Both taps are valid on the ordinary grids. A complete file can
+        # still be missing an interior patch of otherwise known water.
+        cx, cy = (304, 396) if main else (660, 670)
+        start, end = max(0, cx-15-x), min(nx, cx+16-x)
+        if start < end:
+            for j in range(max(0, cy-16-y), min(ny, cy+17-y)):
+                field[j*nx+start:j*nx+end] = bytes([255]) * (end-start)
     if case == 'blank':
         field[:] = bytes([255]) * len(field)
     if case == 'seam' and row == col == 1:
@@ -157,7 +165,7 @@ if __name__ == '__main__':
         assert fine[0] != base[0] and fine[1] != base[1]
         for fault in ('missing', 'seam'):
             assert check(b, fault) == (fine[0], base[1])
-        for fault in ('old', 'short', 'blank'):
+        for fault in ('gap', 'old', 'short', 'blank'):
             assert check(b, fault) == base
         b.close()
         print('PASS fine grid')
