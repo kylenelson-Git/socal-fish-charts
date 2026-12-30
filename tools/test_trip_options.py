@@ -215,7 +215,9 @@ async def whole_minutes(b):
 async def return_tide(b):
     # Sunset at 19:19:35, plus 13m07s home, gives 19:33. Whether typed or
     # estimated, that leaves 19:19 as the last whole minute at the stop.
-    pg = await open_trip(b, turns=[(15, 0, False), (21, 6, True)], one_ground=True)
+    # The 8:30 PM high is still in the harbor's daylight table (dusk plus
+    # one hour), even though the run home shortens the fishing window.
+    pg = await open_trip(b, turns=[(15, 0, False), (20.5, 6, True), (23, 1, False)], one_ground=True)
     await pg.evaluate("""Object.defineProperty(navigator, 'share', {
         value: async ({text}) => { window.tripText = text }
     })""")
@@ -236,8 +238,12 @@ async def return_tide(b):
         await pg.wait_for_function("() => !!window.tripText")
         views = [await pg.locator("#planOut .plantide").text_content(),
                  await pg.locator("#planOut [data-row=tides]").text_content(), await pg.evaluate("window.tripText")]
-        check(("typed" if manual else "estimated") + " return allows the run home in all three views",
-              all("Moving water 4:12 PM–7:19 PM" in v for v in views))
+        kind = "typed" if manual else "estimated"
+        check(kind + " return allows the run home in all three views",
+              all("Moving water 4:06 PM–7:19 PM" in v for v in views))
+        check(kind + " return keeps the full daylight tide table",
+              "low 0.0 ft 3:00 PM" in views[1] and "high 6.0 ft 8:30 PM" in views[1]
+              and "low 1.0 ft 11:00 PM" not in views[1])
     await pg.context.close()
 
 
