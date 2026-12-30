@@ -49,6 +49,8 @@ def serve(route):
         js += """
         ;window.historyTrial = {
           enableRow: () => { CFG.twentyDays = true; },
+          enableBajaPasses: () => { CFG.bajaPassDays = true; },
+          crossing: () => [temp(31, -118), cloudAt({lat:31, lng:-117.5})],
           unpacked: () => HIST.days.filter(d => d.f).length,
           currents: on => { setCurrents({grids:[]}); S.cur = on ? 'now' : 'off'; },
           panel: visible => {
@@ -820,7 +822,7 @@ def region_days(browser, width, height):
           mode:"temps",ov:"temp",under:"gray",cur:"off",legMini:true,port:0,screen:"SCREEN"}}))
           localStorage.setItem('sfc.'+k, JSON.stringify(v));
     """.replace("SCREEN", "night" if width == 320 else "day"))
-    grid = dict(lat0=30.25, lon0=-119, res=.5, nx=5, ny=5)
+    grid = dict(lat0=29.95, lon0=-119, res=.5, nx=5, ny=5)
     south = dict(**grid, temp=packed("t15", 120), day="2026-12-24", brk=[], range=[60,78], src="MUR")
     files, indexes, held, errors = {}, {}, [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -839,6 +841,21 @@ def region_days(browser, width, height):
             files[region, name] = raw
             rows.append(dict(day=day, file=name, bytes=len(raw)))
         indexes[region] = dict(v=1, region=region, days=rows, missing=[])
+
+    # Same UTC hour, separate region and day. One file carries the wrong region.
+    pass_grid = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
+    cells = bytearray([125]) * (497*504)
+    for y in range(453,459):
+        cells[497*y+63:497*y+69] = bytes([255])*6
+    south_passes = indexes["baja"]["passes"] = []
+    for n, hour, area in [(18,19,"baja"), (18,20,"main"), (17,21,"baja")]:
+        day = f"2026-12-{n}"
+        one = dict(day=day,t=f"{day}T{hour}:00Z",sat="NOAA-20",credit="Example",seen=61,
+                   grid=pass_grid,buoys=dict(n=3,mid=.5),t16="t16:"+base64.b64encode(cells).decode())
+        data = json.dumps({'v':1,'region':area,'pass':one}).encode()
+        name = f"{day}.{hashlib.sha256(data).hexdigest()[:16]}.json"
+        files["baja", name] = data
+        south_passes.append(dict(day=day,file=name,bytes=len(data),seen=61,t=one["t"]))
 
     def answer(route):
         region, name = urlsplit(route.request.url).path.split('/')[-2:]
@@ -865,7 +882,7 @@ def region_days(browser, width, height):
     with page.expect_request(lambda r: '/main/2026-12-19.' in r.url):
         page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-19'); }")
     page.evaluate('b=>historyTrial.south(b)', dict(v=1, t=south))
-    move(31.98)
+    move(31.92)
     row.locator('[data-day="2026-12-18"]').wait_for()
     route, data = held.pop()
     route.fulfill(body=data, content_type='application/json')
@@ -894,13 +911,27 @@ def region_days(browser, width, height):
     play.tap()
     row.locator('[data-day="2026-12-18"]').tap()
     page.wait_for_function("()=>historyTrial.sample().day==='2026-12-18'")
+    options = card.locator('[data-pass]')
+    assert not options.count()  # disabled by default
+    page.evaluate("historyTrial.enableBajaPasses();historyTrial.pickDay('temps','2026-12-18')")
+    assert options.count() == 2, card.inner_text()
+    assert "11:00 AM" in options.last.inner_text()
+    options.first.tap()
+    card.locator('[role="status"]').filter(has_text="couldn’t be loaded").wait_for()
+    assert page.evaluate("historyTrial.sample().day") == '2026-12-18'
+    options.last.tap()
+    page.wait_for_function("()=>historyTrial.crossing()[0]===65")
+    assert page.evaluate("historyTrial.crossing()") == [65, True]
+    assert 'Baja' in page.locator('#stamp').inner_text() and '11:00 AM' in card.inner_text()
+    assert "No buoys" not in card.inner_text()
     move(32.02)
     row.locator('[data-day="2026-12-19"]').wait_for()
+    assert not options.count()
     assert "Dec 18" in card.inner_text() and "main" in card.inner_text().lower(), card.inner_text()
     assert page.evaluate("historyTrial.sample().temperature") == 65
     assert page.evaluate("colorsTrial.read().display") == [61,70]
     # Reverse direction with a date both regions keep. Ignore the late Baja pixels.
-    move(31.98)
+    move(31.92)
     row.locator('[data-day="2026-12-18"]').wait_for()
     with page.expect_request("**/baja/2026-12-20.*"):
         page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-20'); }")
