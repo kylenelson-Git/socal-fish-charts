@@ -1,6 +1,6 @@
 {"_about": "About how many seconds each gate file takes on GitHub (the slowest of four green Tests runs on Dec 29, 2026: 52584139471, 52616931938, 52632333471, 52655795141; older times stay for files those runs didn't have). Only used to share the files evenly between machines (tools/run_gate.py --part): a file that is missing here counts as a usual one, and nothing here decides what runs. To refresh: the last job of a Tests run prints every file with its time.",
  "secs": {
-  "test_goto_note.py": 410,
+  "test_goto_note.py": 410, "test_hour_slider.py": 300,
   "test_course_state.cjs": 2,
   "test_folded_actions.py": 62,
   "test_water_color_controls.py": 55,
@@ -141,6 +141,7 @@
   "test_mur_nasa.py": 79,
   "test_way_in.py": 79,
   "test_plan_short.py": 320,
+  "print_chart.py": 60,
   "test_catch_late.py": 77,
   "test_plan_properties.py": 76,
   "test_v088.py": 76,
@@ -182,6 +183,7 @@
   "test_late_history.py": 165,
   "test_pipes.py": 31,
   "test_warning_connection.py": 29,
+  "test_wind_together.py": 8,
   "test_wind_peak.py": 27,
   "test_map_speed.py": 26,
   "test_catch_two_tabs.py": 25,
@@ -251,5 +253,6 @@
   "test_small_faults_a.py": 1,
   "test_throttle.py": 1,
   "test_warning_timing.py": 1,
-  "test_wind_waves.py": 1
+  "test_wind_waves.py": 1,
+  "test_harbor_weather.py": 1
  }}

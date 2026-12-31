@@ -193,13 +193,13 @@ async def main():
         ctx, pg = await page(state={"navDash": True}); await see(pg, 32.40, -117.29, 12); await pg.evaluate("window.__fix(32.40, -117.29)"); await tap(pg, 32.36, -117.29); await pg.click("#goIt"); await pg.wait_for_timeout(1300); await pg.evaluate("window.__fix(32.40, -117.29)"); await pg.wait_for_timeout(600)
         G = "(() => { const d = [...document.querySelectorAll('#navDash .nd')].find(e => e.querySelector('small').textContent === 'CHART DEPTH'); return d ? [d.querySelector('b').textContent, d.querySelector('i').textContent, d.checkVisibility()] : null; })()"
         d = await pg.evaluate(G); check("6_the_helm_shows_no_number", d and d[2] and d[0] == "—" and d[1] == "uncertain", d); await shot(pg, "helm")
-        await pg.evaluate("window.__fix(32.37, -117.29)"); await pg.wait_for_timeout(900); d = await pg.evaluate(G); check("6_and_the_number_is_back_outside", d and d[0] == "66", d); check("no_page_errors_helm", not pg.errs, pg.errs); await ctx.close()
+        await pg.evaluate("window.__fix(32.42, -117.343)"); await pg.wait_for_timeout(900); d = await pg.evaluate(G); check("6_and_the_number_is_back_outside", d and d[0] == "66", d); check("no_page_errors_helm", not pg.errs, pg.errs); await ctx.close()
 
         # ---------- 6 and 9: catches ----------
         iso = lambda h: (FIX - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         def entry(i, la, lo): return {"id": i, "v": 1, "t": iso(30), "lat": la, "lon": lo, "src": "gps", "species": "Yellowtail", "count": 2, "kept": "kept", "size": None, "bait": "Sardine", "method": "", "notes": "", "photo": None, "cond": {"live": True, "depthFt": 777, "sun": {"phase": "day", "txt": "seeded"}}}
         log = [entry("inside", 32.40, -117.29), entry("beside", 32.40, -117.3325), entry("channel", 34.10, -119.50)]; ctx, pg = await page(log=log)
-        await see(pg, 32.40, -117.29, 12); c = [await pg.evaluate("([a, o]) => sfcT.num.cond(a, o)", x) for x in ((32.40, -117.29), (32.36, -117.29), (34.10, -119.50))]
+        await see(pg, 32.40, -117.29, 12); c = [await pg.evaluate("([a, o]) => sfcT.num.cond(a, o)", x) for x in ((32.40, -117.29), (32.42, -117.343), (34.10, -119.50))]
         check("6_a_new_catch_there_saves_no_depth", "depthFt" not in c[0] and c[1].get("depthFt") == 66 and c[2].get("depthFt") == 61, [x.get("depthFt") for x in c])
         async def save(i, how):
             await pg.evaluate("i => sfcT.v036.edit(i)", i); await pg.wait_for_selector("#logForm:not([hidden])"); await how()

@@ -21,7 +21,7 @@ check("app_not_boxes_match", js_list("HIGH_NOT") == T["notIn"], js_list("HIGH_NO
 m = re.search(r"\bHIGH_Q\s*=\s*(\d+)", JS); check("app_shift_matches", bool(m) and int(m.group(1)) == T["quarterMeters"], m and m.group(1))
 places = P["uncertain"]["places"]; check("app_uncertain_places_match", js_list("UNSURE") == [p["box"] for p in places], js_list("UNSURE"))
 wrong = P["noaaWrong"]["places"]; check("app_places_where_noaas_mosaic_is_wrong_match", js_list("NOAA_WRONG") == [p["box"] for p in wrong], js_list("NOAA_WRONG"))
-check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); read = [p for p in places if not p.get("left")]; left = [p for p in places if p.get("left")]
+check("app_noaa_instead_places_match", js_list("NOAA_ONLY") == [p["box"] for p in P["noaaInstead"]["places"]], js_list("NOAA_ONLY")); read = [p for p in places if not p.get("left") and "shapes" not in p]; left = [p for p in places if p.get("left")]
 more, wrong = [p for p in wrong if p.get("more")], [p for p in wrong if not p.get("more")]
 check("fifteen_places", len(read) + len(wrong) == 15, [len(read), len(wrong)]); check("what_the_sonar_leaves_open", len(left) == 40 and len(more) == 20, [len(left), len(more)])
 banks = json.load(open(os.path.join(ROOT, "web", "data", "usgs.json")))["sonar"]["banks"]; at_bank = lambda p: any(b[1] - .001 <= p["box"][0] and p["box"][2] <= b[3] + .001 and b[2] - .001 <= p["box"][1] and p["box"][3] <= b[4] + .001 for b in banks); check("those_found_later_lie_on_the_sonars_banks", all(at_bank(p) for p in more + left), [p for p in more + left if not at_bank(p)])
@@ -29,6 +29,16 @@ size = lambda ps: sum((p["box"][2] - p["box"][0]) * (p["box"][3] - p["box"][1]) 
 for p in left: check(f"left_open_says_why {p['name']} {p['box']}", len(p["why"]) > 10 and "readings" not in p, p)
 for p in read + wrong: check(f"list_rule {p['name']}", p["wrong"] >= p["readings"] / 5 and p["readings"] >= 9 and p["why"], p)
 for p in places + wrong + more + P["noaaInstead"]["places"]: s, w, n, e = p["box"]; check(f"box_is_a_box {p['name']}", 30 < s < n < 35 and -121 < w < e < -116, p["box"])
+
+# Mexican water off the Coronados down to Punta Banda (Dec 29, 2026): NOAA's survey shows false pits, spikes and a false hole there, and a card gave them as real depths
+MEX = [p for p in places if "shapes" in p]; inside = lambda la, lo: any(p["box"][0] <= la <= p["box"][2] and p["box"][1] <= lo <= p["box"][3] for p in places)
+FALSE = [[32.462, -117.297], [32.3626, -117.2835], [32.342, -117.2205], [32.405, -117.258], [32.3214, -117.2348], [32.304, -117.2458], [32.2958, -117.221], [32.3016, -117.1675], [32.2831, -117.1991], [32.2459, -117.0123], [32.2212, -116.9958], [32.1843, -117.0329], [32.4489, -117.2073], [32.3633, -117.1885],
+         [32.2895, -117.105], [32.2291, -117.1318], [32.171, -117.1208], [32.1692, -117.0411], [32.1175, -117.1043], [32.1075, -117.0915], [32.1146, -117.0686], [32.064, -117.0542], [32.025, -116.9622], [31.9743, -116.923], [31.8513, -116.8578], [31.8029, -116.8756], [31.6487, -116.8393], [31.5785, -116.8036]]
+missed = [q for q in FALSE if not inside(*q)]; check("the_false_pits_and_spikes_in_mexican_water_are_uncertain", not missed, missed)
+SOUND = [[32.30, -117.33], [32.26, -117.30], [32.345, -117.176], [32.20, -117.20], [32.47, -117.25], [31.70, -117.20], [31.60, -117.35], [32.52, -117.30], [30.50, -116.30]]   # sonar or the chart backs the depth there, or nothing looks false
+hid = [q for q in SOUND if inside(*q)]; check("good_water_beside_them_keeps_its_depths", not hid, hid)
+for p in MEX: check(f"mexican_place_has_its_evidence {p['name']}", p["why"] and (p["shapes"] >= 1 and p["worstFt"] >= 40 or p.get("wrong", 0) >= p.get("readings", 1e9) / 5), p)
+check("mexican_places_are_all_south_of_the_border", len(MEX) >= 20 and all(p["box"][2] < 32.5 for p in MEX), len(MEX)); check("mexican_places_stay_small", size(MEX) < .08, size(MEX))   # square degrees: about 250 square nautical miles
 
 # ---------- the builder ----------
 import usgs_depth as U
