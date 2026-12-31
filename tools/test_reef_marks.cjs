@@ -58,10 +58,12 @@ test('night vision tints both the structure symbols and their names',()=>{
   assert.ok(src.includes("className: cls + ' reefWord'"));
 });
 
-test('Plan and its bait detour do not recommend a wreck as a fishing place', () => {
+test('Plan and bait keep eligible wrecks and exclude missing, shallow and hazardous ones', () => {
   const deep = ['wreck', 33, -118, 'Test hull', 85, 'wreck', {plan: [1, '']}];
-  STRUCT.items = [deep, [...deep.slice(0, 6)], reef];
-  assert.deepEqual(get('planCharted')([]).map(c => c.raw), [reef[3]]);
+  const row = (name, ft, meta) => ['wreck', 33, -118, name, ft, 'wreck', meta];
+  STRUCT.items = [deep, row('No depth', null), row('Shallow', 29), row('Harbor', 55, {harbor:true}),
+                  row('Display', 60, {displayOnly:true}), wreck, row('Boundary', 30), reef];
+  assert.deepEqual(get('planCharted')([]).map(c => c.n), ['Test hull (wreck)', 'Boundary (wreck)', reef[3]]);
 });
 
 // Project one chart unit per pixel. Exercise the renderer even for hazards

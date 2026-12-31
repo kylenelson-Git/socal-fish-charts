@@ -7132,17 +7132,19 @@ const planDepthFt = c => { if (c.roughFt != null) return c.roughFt; const m = /(
 function planCharted(known) {
   if (!STRUCT || !STRUCT.items) return [];
   const out = [];
-  // Trip Plan and bait detours share this list. A seabed depth cannot establish clearance over a wreck.
-  const candidates = STRUCT.items.filter(r => r[0] === 'reef');
+  const candidates = STRUCT.items.filter(r => r[0] === 'reef' || r[0] === 'wreck');
   const order = r => r[6]?.plan?.[0] ?? Infinity;
   for (const r of candidates.sort((a, b) => order(a) - order(b))) {
     const original = r[6]?.plan?.[1] ?? r[3];
-    if (r[6]?.displayOnly || /above water/i.test(r[5] || '')) continue;
+    // v0.18.4: no 'wreck!' (NOAA's "dangerous wreck", a hazard to boats) and no wreck that shows above water: the Plan was sending people to them before first light
+    if (r[6]?.displayOnly || (r[6]?.harbor && r[0] === 'wreck')) continue;
+    if ((r[0] !== 'reef' && r[0] !== 'wreck') || /above water/i.test(r[5] || '')) continue;
     const ll = L.latLng(r[1], r[2]); if (inHarbor(r[1], r[2])) continue;
     const dm = depth ? depth(r[1], r[2]) : null, ft = r[4] != null ? r[4] : dm != null ? Math.round(dm * 3.28084) : null; if (ft != null && ft < 15) continue;
+    if (r[0] === 'wreck' && (ft == null || ft < 30)) continue;   // nor a wreck in under 30 ft, or one whose depth nobody knows
     if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (original && k.raw === original && d < 3); })) continue;   // one entry for a reef charted in several pieces
-    const n = r[3] ? r[3] + (/reef/i.test(r[3]) ? '' : ' (artificial reef)') : 'Charted artificial reef';
-    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.noaaDoubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${original || ''} artificial reef rock`, chart: true, art: true, raw: original || '', spot: { n, s: n } });
+    const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
+    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.noaaDoubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${original || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: original || '', spot: { n, s: n } });
   }
   return out;
 }
