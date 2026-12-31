@@ -47,6 +47,19 @@ class HeightTest(unittest.TestCase):
     def run_day(self, provider, day=TODAY, enabled=True, env=LOGIN, region='both'):
         return sea.update(self.out, self.state, day, region, enabled, env, provider)
 
+    def test_no_complete_cell(self):
+        d = invented()
+        before = sea.read(d, TODAY, 'both')
+        # Alternating empty rows leave thousands of isolated measurements.
+        d.adt.values[:, ::2, :] = np.nan
+        with self.assertRaises(ValueError):
+            sea.read(d, TODAY, 'both')
+        before['mm'] = [None if i//before['nx']%2 == 0 else x for i,x in enumerate(before['mm'])]
+        self.assertIsNone(sea.valid_grid(before, 'both', TODAY))
+        # A grid with gaps and a whole cell is still usable.
+        d.adt.values[0, 2, :2] = .25
+        self.assertIsNotNone(sea.valid_grid(sea.read(d, TODAY, 'both'), 'both', TODAY))
+
     def test_published_attempt_precedes_a_killed_read(self):
         kept = self.root / "kept"
         yesterday = TODAY - timedelta(days=1)

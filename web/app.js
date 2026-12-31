@@ -19751,7 +19751,8 @@ function initSeaHeight() {
       shape.every((n,i) => n === [j.lat0, j.lon0, j.nx, j.ny][i]) &&
       typeof j.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(j.day) && dayFrom(j.day,0) === j.day &&
       j.day <= new Date().toISOString().slice(0,10) && Array.isArray(j.mm) && j.mm.length === j.nx*j.ny &&
-      j.mm.some(Number.isFinite) && j.mm.every(n => n == null || (Number.isInteger(n) && Math.abs(n) <= 1500));
+      j.mm.some((v,i,a) => v!=null && i%j.nx!==j.nx-1 && a[i+1]!=null && a[i+j.nx]!=null && a[i+j.nx+1]!=null) &&
+      j.mm.every(n => n == null || (Number.isInteger(n) && Math.abs(n) <= 1500));
   }
   function retain(j) {
     if (!valid(j)) return false;
@@ -19843,6 +19844,39 @@ function initSeaHeight() {
     });
   }
   if (window.sfcT) window.sfcT.heightCurve=heightCurve;
+  // Follow only closed paths at a single level. A gap, a coastal cut or
+  // an ambiguous junction cannot establish a ring around an extremum.
+  function enclosedCenters(edges, curves, centers) {
+    const ends = new Map(), used = new Set(), rings = [];
+    const key = (level,[y,x]) => level+'/'+y.toFixed(8)+'/'+x.toFixed(8);
+    const keys = edges.map(({level,pair},i) => pair.map(p => {
+      const k = key(level,p);
+      if (!ends.has(k)) ends.set(k,[]);
+      ends.get(k).push(i);
+      return k;
+    }));
+    for (let first=0; first<edges.length; first++) {
+      if (used.has(first)) continue;
+      const points = [], start = keys[first][0];
+      let i=first, from=start;
+      while (!used.has(i) && ends.get(from).length===2) {
+        used.add(i);
+        const reverse = keys[i][1]===from;
+        const path = reverse ? curves[i].slice().reverse() : curves[i];
+        for (const [lat,lon] of path.slice(1)) points.push([lon,lat]);
+        from = keys[i][reverse ? 0 : 1];
+        if (from===start) {
+          if (points.length>=3) rings.push({points,level:edges[first].level});
+          break;
+        }
+        const next = ends.get(from);
+        if (next.length!==2) break;
+        i = next[0]===i ? next[1] : next[0];
+      }
+    }
+    return centers.filter(({point:[lat,lon], high, value}) => rings.some(({points,level}) =>
+      (high ? value>level : value<level) && ringLL(points,lat,lon)));
+  }
   function contours(g) {
     const blocked = offshore(g), lines = [], centers = [], n = g.nx;
     const at = (i,j) => [g.lat0+j*g.res, g.lon0+i*g.res];
@@ -19864,7 +19898,8 @@ function initSeaHeight() {
           const t=(level-z[a])/(z[b]-z[a]);
           pair.push(corners[a].map((x,m) => x+t*(corners[b][m]-x)));
         }
-        if (pair.length===2) lines.push({level,pair,near:blocked[k]===2});
+        if (pair.length===2 && (pair[0][0]!==pair[1][0] || pair[0][1]!==pair[1][1]))
+          lines.push({level,pair,near:blocked[k]===2});
       }
       if (i<2 || j<2 || i>=n-2 || j>=g.ny-2) continue;
       const near=[-n-1,-n,-n+1,-1,1,n-1,n,n+1].map(o=>g.mm[k+o]);
@@ -19872,9 +19907,11 @@ function initSeaHeight() {
       const high=near.every(v=>v<=z[0]), low=near.every(v=>v>=z[0]);
       if (high===low) continue;
       const prominence = Math.max(...near.map(v=>Math.abs(v-z[0])));
-      if (prominence>=10) centers.push({point:corners[0], high, prominence});
+      if (prominence>=10) centers.push({point:corners[0], high, value:z[0], prominence});
     }
-    return {lines:heightCurve(lines), centers:centers.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
+    const curves = heightCurve(lines);
+    const enclosed = enclosedCenters(lines, curves, centers);
+    return {lines:curves, centers:enclosed.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
   }
   function draw() {
     layer.clearLayers();
@@ -19888,16 +19925,18 @@ function initSeaHeight() {
     const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
     const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
     note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
+    if (grid && CH && !badArea && age>=0 && age<=7 && (!geometry || geometry.coast!==CH || geometry.south!==BT))
+      geometry=contours(grid);
     const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height not available. No saved map.') :
       age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
       age<0 ? 'Sea height hidden · Check the phone date.' :
       badArea ? 'Sea height · '+date+' · No readings for this area.' :
-      'Sea height · '+date+(age>4?' · OLD · '+age+' days':' · offshore eddies')+(unavailable?' · saved':'');
+      'Sea height · '+date+(age>4?' · OLD · '+age+' days':geometry?.centers.length?' · offshore eddies':'')+(unavailable?' · saved':'');
     note.replaceChildren();
     const label = document.createElement('b'); label.textContent = text; note.append(label);
     if (!grid || !CH || badArea || age<0 || age>7) return;
     const by = document.createElement('small'); by.textContent = credit; note.append(by);
-    if (!geometry || geometry.coast!==CH || geometry.south!==BT) geometry=contours(grid);
+    if (!geometry.lines.length) return;
     if (!map.hasLayer(layer)) layer.addTo(map);
     for (const [color, weight] of [['#fff',4],['#152b40',1.6]]) {
       L.polyline(geometry.lines,{pane:'lines',className:'seaContour',color,weight,interactive:false,
