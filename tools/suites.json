@@ -113,6 +113,7 @@
     "test_plan_followups.py",
     "test_logbook.py",
     "test_goto_note.py",
+    "test_goto_land.py",
     "test_course_state.cjs",
     "test_folded_actions.py",
     "test_water_color_controls.py",

@@ -436,6 +436,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .lf-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; font-size: 18px; border-bottom: 1px solid var(--line); }
 .lf-head .x { margin-left: auto; width: 38px; height: 38px; border: 0; border-radius: 19px; background: var(--chip); font-size: 22px; line-height: 1; }
 .lf-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 14px; }
+#toast:not([hidden]) ~ #logForm:not(.fast) > .lf-body { margin-bottom: var(--notice-space, 0px); }
 .lf-body #lfOther { margin-top: 8px; }
 .lf-row { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: flex-end; }
 .lf-size { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-top: 12px; }
@@ -706,15 +707,24 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
   #navDash:has(.nd-msg:not([hidden])) .nd-more { display: none; } }   /* while the GPS is in doubt its line takes the place of the last one, whose water and current are for that same position */
 @media (min-height: 360px) and (max-height: 480px) and (min-width: 480px) and (max-width: 899px) { .nd b { font-size: 28px; line-height: 30px; } .nd-steer:not(.denied) .nd-t { font-size: 27px; } }
 /* A straight bearing is not a route. Reserve the note's own height above the actions. */
-#straight:not([hidden]) { display: flex; align-items: center; gap: 10px; margin: 7px 0 3px; padding: 8px 12px; background: #302c21; color: #ffefcf; border: 1px solid #806331; border-radius: 10px; font: 500 16px/1.25 system-ui, sans-serif; text-align: left; text-wrap: pretty; }
+/* One small line under the readings (Kyle, December 31), never a box. */
+#straight:not([hidden]) { display: flex; align-items: center; justify-content: center; margin: 3px 0 1px; padding: 0 4px; color: #ffe2a3; font: 500 13px/1.25 system-ui, sans-serif; text-align: center; text-wrap: pretty; }
+#straight svg { display: none; }
+@media (max-width: 359px) { #navbar:not(.largeCopy) #straight:not([hidden]) { font-size: 12px; padding-inline: 0; letter-spacing: -.1px; } }   /* one line on the smallest phones too */
 #straight svg, #straightMark svg { color: #ffd071; flex: none; }
-#straight strong { color: #ffd071; font-weight: 750; }
-html[data-sd="nv"] #straight { background: #090706; }
+#straight strong { font-weight: 650; }
 /* Leave room for the map above Layers and the Bottom panel. */
 @media (orientation: portrait) and (min-height: 681px) and (max-width: 600px) {
   body.navigating.opt-open #navbar:not(.largeCopy) #straight:not([hidden]) {
     padding-block: 1px;
     margin-block: 2px 1px;
+  }
+}
+/* Leave room for the map above the Bottom panel's extra 3-D row. */
+@media (orientation: portrait) and (min-height: 681px) and (max-width: 600px) {
+  body.navigating.opt-open:has(#optPanel #botBar:not([hidden]) #b3dMenu) #navbar:not(.largeCopy) #straight:not([hidden]) {
+    padding-block: 4px;
+    margin-block: 4px 2px;
   }
 }
 #straightMark:not([hidden]) { width: 44px; height: 44px; display: grid; place-items: center; flex: none; background: transparent; border: none; padding: 0; }
@@ -725,7 +735,6 @@ html[data-sd="nv"] #straight { background: #090706; }
   #navDash { max-height: calc(100dvh - var(--tb, 57px) - var(--low) - var(--nda, 68px) - var(--ndc) - var(--note-h, 0px) - 10px); }
 }
 @media (max-height: 680px) and (orientation: portrait) {
-  #straight:not([hidden]) { font-size: 14px; gap: 7px; padding: 4px 8px; margin: 2px 0 3px; }
   body.navdash:not(.tracking) #navbar:has(#straight:not([hidden])) #navFull { bottom: calc(var(--note-h) + 6px); }
   /* Intermediate text sizes scroll inside the dash. Keep Full map in the header
      so the last row and every GPS digit can pass through the entire viewport. */
@@ -747,8 +756,7 @@ html[data-sd="nv"] #straight { background: #090706; }
   #navbar.navZoom #navDash .nd :is(small, i) { line-height: 1.2; }
 }
 @media (orientation: landscape) and (max-height: 480px) {
-  #straight:not([hidden]) { justify-content: center; margin: 4px 0 0; padding: 3px 8px; font-size: 14px; gap: 8px; }
-  #straight svg { width: 18px; height: 18px; }
+  #straight:not([hidden]) { margin: 2px 0 0; }
   #navbar:not(.largeCopy):has(#navDash:not([hidden])) { padding-block: 3px; }
   #navbar:not(.largeCopy) #navDash { margin-top: 3px; max-height: calc(100dvh - var(--tb, 57px) - 57px - var(--low) - var(--note-h, 0px)); }
   #navbar:not(.largeCopy) #navDash .nd { padding-block: 2px 1px; }
@@ -759,6 +767,7 @@ html[data-sd="nv"] #straight { background: #090706; }
   /* Move two pixels from below the panel to above it while End or Undo covers the top row. */
   body.navask.navdash #navbar:not(.largeCopy):has(#straight:not([hidden])) { padding-block: 5px 1px; }
   #navbar:not(.largeCopy) #straight:not([hidden]) { padding-block: 1px; margin-top: 0; }
+  #navbar:not(.largeCopy) #straight.crossing:not([hidden]) { line-height: 1.1; }
   #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash { margin-top: 1px; }
   #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash .nd-grid { row-gap: 1px; }
   /* Show now sits just below the straight-line warning on the shortest phones. */
@@ -942,6 +951,10 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
     height: 44px;
     padding-block: 0;
   }
+}
+/* A long island name must not shift the steering instruction below the scroll port. */
+@media (min-width: 480px) and (max-height: 370px) {
+  body.navdash #navbar.largeCopy #navScroll:has(#straight.crossing:not([hidden])) { align-items: start; }
 }
 #navbar.largeCopy #navDash .nd { padding: 6px; }
 #navbar.largeCopy::after { display: none; }

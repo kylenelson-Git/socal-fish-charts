@@ -13,7 +13,7 @@ web = Path(os.path.abspath(__file__)).parents[1] / 'web'
 origin = 'http://127.0.0.1:8129/'
 time = dt.datetime(2026, 12, 11, 20, 15, tzinfo=dt.timezone.utc)
 LOST = "GPS lost. Wait for a current position before using these numbers."
-NOTE = "Straight line. It can cross land, rocks or shallow water."
+NOTE = "Straight line: can cross land, rocks or shallows"
 GPS = """
 const watches = new Map();
 let id = 0;

@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.13';
+const VERSION = '0.37.14';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -163,11 +163,11 @@ const portKeep = index => {
   // then, once the new port is in the settings: are both stored? (A save that failed over another setting doesn't count: the port can be there from before)
   setTimeout(() => { save(); if ((store.get('state', null) || {}).port === S.port && store.get('portSet', 0)) return;
     try { localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
-    toast('⚠️ This phone couldn’t save your port: its storage for the app may be full. The app will ask again the next time you open it.', 9000); }, 60); };
+    toast('⚠️ This phone couldn’t save your port: its storage for the app may be full. The app will ask again the next time you open it.', 9000, 'saveError'); }, 60); };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
 // (deleting a track only helps while the small store holds some: since Dec 23 they live in their own database)
-const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000), 50); };
+const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000, 'saveError'), 50); };
 // Connection points (paid parts plug in here; the free app has none): whoever listens is told what was saved, after the save worked. A mistake in a
 // listener never reaches the app.
 const door = (() => { const subs = {}, oops = e => console.error('connection point', e);
@@ -330,73 +330,72 @@ async function holdUpdate(write) {
   try { return await write(); } finally { pendingWrites--; if (resumeUpdate) resumeUpdate(); }
 }
 // A routine delivery confirmation must not dismiss Undo or clear a save error.
-const actionNotice = () => $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden])');
-// Undo and a following status have independent lifetimes. Keep the button in
-// place while the status changes, including when an app update is waiting.
-const toastUndo = (msg, undo, ms = 7000) => {
-  toast.mapNotes = null;
-  const t = $('#toast'), row = document.createElement('div'), b = document.createElement('button');
-  if (t.hidden || !t.classList.contains('saveError')) {
-    t.replaceChildren(); t.classList.remove('under', 'saveError'); clearTimeout(toast.h); toast.h = null; clearTimeout(toast.errorTimer);
-  }
-  t.querySelector('.undoLine')?.remove();
-  row.className = 'undoLine'; setIc(row, msg);
-  b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
-  const close = () => { row.remove(); if (!t.hasChildNodes()) t.hidden = true; };
-  clearTimeout(toastUndo.h); if (ms) toastUndo.h = setTimeout(close, ms);
-  b.onclick = () => { clearTimeout(toastUndo.h); close(); return holdUpdate(undo); };
-  row.append(' ', b); t.prepend(row); t.hidden = false; toastSpot(t);
+const protectedWarning = () => $('#toast.saveError:not([hidden]), #toast.queuedWarning:not([hidden])');
+const actionNotice = () => protectedWarning() || $('#toast:not([hidden]) .undo');
+// One notice at a time. An ordinary status must not end a timed Undo or
+// release a waiting update. A newer action in the same editor supersedes it.
+let undoFor = '', waitingUndo = null;
+const waitingWarnings = [];
+const dismissToast = (editor = '') => {
+  if (editor && waitingUndo?.editor === editor) waitingUndo = null;
+  if (actionNotice() && !(editor && editor === undoFor)) return;
+  clearTimeout(toast.h); toast.h = null; $('#toast').hidden = true; undoFor = '';
 };
-const toast = (msg, ms = 2600, kind = '') => {
-  toast.mapNotes = null;
-  const t = $('#toast'), note = document.createElement('div'), error = kind === 'saveError';
-  // A waiting app update watches saveError. Only another save error may
-  // replace its text or restart its timer while the warning is on screen.
-  if (t.hidden || error) {
-    clearTimeout(toast.errorTimer);
-    if (t.hidden) t.replaceChildren(); else t.querySelector('.toastError')?.remove();
-    t.classList.toggle('saveError', error);
-  }
-  clearTimeout(toast.h); toast.h = null;
-  t.querySelector('.toastNote')?.remove();
-  note.className = error ? 'toastError' : 'toastNote'; setIc(note, msg); t.append(note);
-  t.classList.toggle('under', kind === 'under');
-  t.hidden = false;
-  const close = () => {
-    if (!note.isConnected) return;
-    note.remove(); t.classList.remove(error ? 'saveError' : 'under');
-    if (!t.hasChildNodes()) t.hidden = true;
-  };
-  if (ms) {
-    if (error) toast.errorTimer = setTimeout(close, ms);
-    else toast.h = setTimeout(close, ms);
-  }
-  toastSpot(t);
-  // A feedback panel can dismiss its own notice, even if a newer status is visible.
-  if (error) toast.closeError = close;
+const endToast = () => {
+  clearTimeout(toast.h); toast.h = null; $('#toast').hidden = true; undoFor = '';
+  $('#toast').classList.remove('saveError', 'queuedWarning');
+  if (waitingWarnings.length) { toast(...waitingWarnings.shift()); return; }
+  const next = waitingUndo; waitingUndo = null;
+  if (next) toastUndo(next.msg, next.undo, next.ms, next.editor);
 };
-// An unrelated screen change may clear a status but must not end a save warning.
-function dismissToast() {
+const toastUndo = (msg, undo, ms = 7000, editor = '') => {
   const t = $('#toast');
-  if (!t.classList.contains('saveError')) { t.hidden = true; return; }
-  clearTimeout(toast.h); toast.h = null; toast.mapNotes = null;
-  t.querySelector('.toastNote')?.remove(); t.classList.remove('under');
-}
+  if (protectedWarning()) {
+    waitingUndo = { msg, undo, ms, editor }; return;
+  }
+  waitingUndo = null; toast(msg, ms, 'undo'); undoFor = editor;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
+  b.onclick = () => { endToast(); return holdUpdate(undo); }; t.append(' ', b);
+};
+const toast = (msg, ms = 2600, where = '') => {
+  const t = $('#toast'), error = where === 'saveError';
+  // Don't stack messages. A second warning waits for the save error's
+  // entire interval. Coalesce repeated reports of the same failure.
+  if (protectedWarning()) {
+    if ((error || where === 'warning') && msg !== toast.message && !waitingWarnings.some(([m]) => m === msg))
+      waitingWarnings.push([msg, ms, error ? 'saveError' : 'queuedWarning']);
+    return;
+  }
+  // Untimed notes stay until replaced. A timed Undo keeps its timer through
+  // ordinary updates. A safety warning or a new action takes precedence.
+  if (toast.h && actionNotice() && !error && where !== 'undo' && where !== 'warning') return;
+  toast.mapNotes = null; toast.message = msg; undoFor = '';
+  if (error) {
+    const note = document.createElement('span'); note.className = 'toastError';
+    setIc(note, msg); t.replaceChildren(note);
+  } else setIc(t, msg);
+  t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', error);
+  t.classList.toggle('queuedWarning', where === 'queuedWarning');
+  t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(endToast, ms) : null; toastSpot(t);
+};
 // Opening Wind from a plan can also finish a reserve-map check. Whichever
 // arrives second, keep both warnings readable in the same live region.
 function mapNotice(kind, message, ms) {
   const notes = !$('#toast').hidden && toast.mapNotes || {};
   notes[kind] = message;
   const both = notes.wind && notes.mpa && S.mode === 'wind' && S.mpa && !MPAS;
-  toast(both ? notes.wind + ' ' + notes.mpa : message, both ? 10000 : ms);
+  toast(both ? notes.wind + ' ' + notes.mpa : message, both ? 10000 : ms, 'warning');
   toast.mapNotes = both ? notes : { [kind]: message };
 }
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
-  t.style.top = ''; t.style.maxWidth = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
+  const log = $('#logForm');
+  log.style.removeProperty('--notice-space');
+  t.style.top = ''; t.style.maxWidth = ''; t.style.paddingBlock = ''; t.style.lineHeight = '';
+  if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
   const h = t.offsetHeight, r = t.getBoundingClientRect(), H = innerHeight, gap = 6, on = []; t.style.visibility = 'hidden';   // (while measuring, so its own Undo button hides nothing under it)
-  for (const e of document.querySelectorAll('h1, h2, button, a[href], select, input, textarea, summary, label, [role=button]')) {
+  for (const e of document.querySelectorAll('h1, h2, #lfTitle, button, a[href], select, input, textarea, summary, label, [role=button]')) {
     if (t.contains(e)) continue; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2 || b.bottom <= 0 || b.top >= H || b.right <= r.left || b.left >= r.right) continue;
     const x = Math.min(Math.max((b.left + b.right) / 2, 1), innerWidth - 2), y = Math.min(Math.max((b.top + b.bottom) / 2, 1), H - 2), hit = document.elementFromPoint(x, y);
     if (hit && (e.contains(hit) || hit.contains(e) && hit.tagName === 'LABEL')) on.push([b.top - gap, b.bottom + gap, /^H/.test(e.tagName) || /close|back/i.test(e.id + (e.getAttribute('aria-label') || '')) ? 20 : b.height > 100 ? .2 : 1, b.left, b.right]); }   // (a tall card that is one big button can lose a strip: taps go through a note)
@@ -406,6 +405,29 @@ const toastSpot = t => {
     low = (kb || H - (parseFloat(getComputedStyle(t).scrollMarginBottom) || 0)) - h - gap;   // (scroll-margin-bottom only carries --safe-b here, worked out in pixels)
   let best = top, least = Infinity;
   for (const y of [low, ...on.map(o => o[0] - h), ...on.map(o => o[1]), top].filter(y => y >= top && y <= low).sort((a, b) => b - a)) { const c = cost(y); if (c < least - .5) { least = c; best = y; } }
+  // Try a tighter gap before covering a control. Only trim the padding on
+  // plain notes, never the text size or the Undo button's tap target.
+  if (least > 0) {
+    const bottom = low + h, edges = [bottom, ...on.map(([a]) => a + gap - 1)].sort((a, b) => b - a);
+    const fit = height => edges.find(y => y <= bottom && y - height >= top &&
+      on.every(([a, b, weight]) => weight < 1 || y <= a + gap - 1 || y - height >= b - gap + 1));
+    let height = h, edge = fit(height);
+    if (edge === undefined && !t.querySelector('button')) {
+      t.style.paddingBlock = '4px'; t.style.lineHeight = '1.25';
+      height = t.offsetHeight; edge = fit(height);
+      if (edge === undefined) { t.style.paddingBlock = ''; t.style.lineHeight = ''; }
+    }
+    if (edge !== undefined) { t.style.top = edge - height + 'px'; return; }
+  }
+  // With no free strip in the catch editor, leave space between the
+  // scrolling fields and the fixed Save row. Both buttons stay in place.
+  if (least > 0 && !kb && !log.hidden && !log.classList.contains('fast')) {
+    const fields = log.querySelector('.lf-body').getBoundingClientRect();
+    if (fields.height > h + 2 * gap + 120 && fields.bottom <= H && fields.bottom - h - gap >= top) {
+      log.style.setProperty('--notice-space', h + 2 * gap + 'px');
+      t.style.top = fields.bottom - h - gap + 'px'; return;
+    }
+  }
   // A packed Settings page can have room beside a switch but no full-width gap.
   // Try a narrower centered note there only if it clears every control, including after Undo wraps.
   if (least > 0 && document.body.dataset.sec === 'settings') {
@@ -481,7 +503,7 @@ async function openBottom3D(latlng, name, source) {
         day: dayOn() ? dayTag(dayOn()) : tempsLook()?.day, credit: dayIdx === PASS_K ? PASS.credit : [D?.sharpVia, 'NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP'].filter(Boolean).join(', ')} };
     const boat = (source === 'drift' || menu && DRIFT?.on()) && data.boat();   // on a drift the tile shows what the boat is over
     if (SFCBottomScreen.open({latlng: boat || latlng, name: boat ? '' : name, returnFocus, host, data, atBoat: !!boat})) { if (menu) optShow(false); }
-    else if (source === 'drift' && !SFCBottom3D.can()) { no3d = true; DRIFT?.show(); toast('This phone can’t draw the bottom in 3-D.'); }
+    else if (source === 'drift' && !SFCBottom3D.can()) { no3d = true; DRIFT?.show(); toast('This phone can’t draw the bottom in 3-D.', 2600, 'warning'); }
   } catch (error) {
     if (['bottomlayer.js', 'bottom3d.js'].includes(error?.message)) delete bottomFiles[error.message];
     if (!current()) return;
@@ -1179,6 +1201,7 @@ const setChart = c => {
   if (!hasChart(c)) throw new Error('Incomplete chart');
   const sample = sampler(unpack(c.depth), 1, -1);
   CH = c; G = c.grid; depth = sample;
+  if (navTo) lineNote();
 };
 const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
   if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
@@ -4443,13 +4466,14 @@ function routeBar() {
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
 function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
 function startMeasure(port = null) {
+  dismissToast('route');
   measuring = true; naming = false; rpts = []; routePort = port; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
 function stopMeasure() { measuring = false; naming = false; rpts = []; routePort = null; routeDraw(); $('#routebar').hidden = true; $('#btnRuler').classList.remove('on'); }
 // closing the ruler with a route on it that isn't saved: the route can come back, also over one begun since (NAV-5)
 function routeClose() { const was = rpts, port = routePort; stopMeasure(); routeBack(was, port); }
-function routeBack(was, port) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts, nowPort = routePort; startMeasure(port); rpts = was; routeDraw(); routeBack(now, nowPort); }); }
+function routeBack(was, port) { if (was.length > 1) toastUndo('Closed without saving the route.', () => { const now = rpts, nowPort = routePort; startMeasure(port); rpts = was; routeDraw(); routeBack(now, nowPort); }, 7000, 'route'); }
 $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); else startMeasure(); };
 $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
@@ -4704,7 +4728,7 @@ const trackGap = r => Math.max(Date.now() - r.at, performance.now() - r.up) < 60
 function trackTell(r, gap) {
   const now = Date.now(); if (now - r.seen > 5000) r.wait = 10; else if (r.wait) r.wait--; r.seen = now;   // the phone slept: the GPS gets ten seconds to answer first
   if (!gap) { r.said = ''; return; } if (r.said || r.wait) return; r.said = gap;
-  toast(gap === 'no GPS' ? '⚠️ No GPS position for over a minute, so this track isn’t growing. It goes on by itself when the GPS is back.' : `⚠️ The GPS is rough (±${Math.round(r.rough.acc)} m), so this track isn’t growing: it takes only positions good to 60 m. It goes on by itself when the GPS is better.`, 9000);
+  toast(gap === 'no GPS' ? '⚠️ No GPS position for over a minute, so this track isn’t growing. It goes on by itself when the GPS is back.' : `⚠️ The GPS is rough (±${Math.round(r.rough.acc)} m), so this track isn’t growing: it takes only positions good to 60 m. It goes on by itself when the GPS is better.`, 9000, 'warning');
 }
 const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track not saved, it was too short. Record a little longer.')
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
@@ -4773,7 +4797,7 @@ function recSave(r) {
   if (r.busy || (r.ok && n < r.next)) return;
   r.busy = true; r.next = n + 25; TDB.piece(bit(r.kept)).then(() => { r.kept = n; r.bad = r.told = false; if (r.done) return;
     if (r.pts.length === n || tail(n)) { r.part = n; r.ok = true; tailDrop(r.start, n); } }, () => {
-    if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000); }).finally(() => { r.busy = false; });
+    if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000, 'saveError'); }).finally(() => { r.busy = false; });
 }
 const trackOf = t => ({ id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: Math.max(0, t.pts[t.pts.length - 1][2]) });   // (never below zero: the clock may have been set back meanwhile)
 async function stopTrack(quiet) {
@@ -5021,6 +5045,11 @@ async function catchChanged(item,act) {
   try { logPulse?.postMessage('changed'); } catch { /* storage also notifies */ }
   await loadCatches();
 }
+// Undo can finish after a controller change. Keep the failure on screen
+// before the pending update reloads, even if the recovery copy is intact.
+function restoreFailed() {
+  toast('Could not bring it back. Check Recently deleted.',12000,'saveError');
+}
 function restoreCatch(id,token) {
   return serializedChange(async () => {
     const key = recoveryKey('catches',id), rec = store.get(key,null);
@@ -5041,12 +5070,16 @@ async function deleteCatch(f) {
   try {
     blob = item.photo ? await DB.photo(item.photo) : null;
     if (item.photo && (!(blob instanceof Blob) || !blob.size)) throw Error('Missing photo');
-  } catch { toast('Couldn’t delete this catch. Its photo is unavailable.',6000); return; }
+  } catch { toast('Couldn’t delete this catch. Its photo is unavailable.',12000,'saveError'); return; }
   if (!id || form!==f || !(await askToDelete(name))) return;
   let token;
   try {
     await serializedChange(async () => {
       if (NATIVE || f!==form || inOrder(f.entry)!==inOrder(item)) throw Error('View changed');
+      // Refresh a dropped database connection with a read, never by
+      // retrying a delete. changeCatch compares again inside its transaction.
+      const active = (await DB.all()).find(e=>e.id===id);
+      if (!active || inOrder(active)!==inOrder(item)) throw Error('Catch changed');
       const key = recoveryKey('catches',id);
       const prior = store.get(key,null);
       const photo = blob ? await blobToData(blob) : null;
@@ -5056,9 +5089,7 @@ async function deleteCatch(f) {
         if (prior?.kind!=='catch' || !prior.token || prior.item?.id!==id ||
             prior.item.t!==item.t || prior.item.photo!==item.photo || prior.photo!==photo)
           throw Error('Conflicting recovery copy');
-        const rows = (await DB.all()).filter(e=>e.id===id);
-        if (rows.length!==1 || inOrder(rows[0])!==inOrder(item) ||
-            store.get(key,null)?.token!==prior.token) throw Error('Catch changed');
+        if (store.get(key,null)?.token!==prior.token) throw Error('Catch changed');
       }
       if (f!==form || document.hidden || S.hide) throw Error('View changed');
       const at = Date.now();
@@ -5071,18 +5102,18 @@ async function deleteCatch(f) {
         await DB.changeCatch(persisted.item,catchSnapshot(persisted),false);
       } catch (err) {
         if (store.get(key,null)?.token===token && !store.set(key,prior)) {
-          toast('Couldn’t clean up the recovery copy.',6000);
+          toast('Couldn’t clean up the recovery copy.',12000,'saveError');
         }
         throw err;
       }
     });
   } catch {
-    toast('Couldn’t delete that catch. Check your storage and the Log book.',6000);
+    toast('Couldn’t delete that catch. Check your storage and the Log book.',12000,'saveError');
     return;
   }
   if (form===f) formShut();
   await catchChanged(item,'delete');
-  toastUndo('Deleted ' + name,()=>restoreCatch(id,token).catch(()=>toast('Could not bring it back. Check Recently deleted.')));
+  toastUndo('Deleted ' + name,()=>restoreCatch(id,token).catch(restoreFailed));
 }
 function reviewCatch(key,token) {
   serializedChange(async () => {
@@ -5340,15 +5371,15 @@ async function deleteFinished(track) {
     });
   } catch (err) {
     if (err.uncertain) {
-      toast('Track status unknown. Reopen and check saved tracks and Recently deleted.',8000);
+      toast('Track status unknown. Reopen and check saved tracks and Recently deleted.',12000,'saveError');
       return;
     }
-    toast('Couldn’t delete that track. Check your storage and saved tracks.',6000);
+    toast('Couldn’t delete that track. Check your storage and saved tracks.',12000,'saveError');
     return;
   }
   trackNotice(item,'delete');
   toastUndo('Deleted ' + item.name,()=>restoreFinished(id,snapshot.token)
-    .catch(()=>toast('Could not bring it back. Check Recently deleted.')));
+    .catch(restoreFailed));
 }
 function restoreFinished(id,token) {
   return serializedChange(async () => {
@@ -5458,7 +5489,10 @@ function bringBack(kind,id,token) {
   return serializedChange(() => {
     const k = listKey(kind), key = recoveryKey(k,id), { text, rows } = living(k);
     const rec = store.get(key,null);
-    if (rows.some(x=>x.id===id)) { keptCheck(); return; }
+    // Another tab may have already restored it. Leave its edits intact,
+    // refresh the list and acknowledge Undo with the current name.
+    const present = rows.find(x=>x.id===id);
+    if (present) { keptCheck(); toast(present.name + ' is back'); return; }
     if (!rec || rec.kind!==kind || rec.item?.id!==id || rec.token!==token) throw Error('Item changed');
     const now = Date.now();
     if (reliableDay(now) && Number.isSafeInteger(rec.start) && now-rec.start>=30*dayMs)
@@ -5510,10 +5544,10 @@ async function removeConfirmed(kind,item,name,k,id,expected) {
       }
       return saved;
     });
-  } catch { toast('Nothing was deleted. Check your storage and the saved item.',6000); return; }
+  } catch { toast('Nothing was deleted. Check your storage and the saved item.',12000,'saveError'); return; }
   if (k==='routes') shown.routes.delete(id);
   changedList(k,item,'delete');
-  toastUndo('Deleted ' + name,()=>bringBack(kind,id,record.token).catch(()=>toast('Could not bring it back. Check Recently deleted.')));
+  toastUndo('Deleted ' + name,()=>bringBack(kind,id,record.token).catch(restoreFailed));
 }
 async function purgeRecent(targets) {
   if (!await askToDelete('',true)) return;
@@ -6316,7 +6350,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
+  const NEWS = [['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
+    ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
     ['0.37.12', ['Print the temperature, water color or depth map you’re looking at with your trip plan, in color or black and white. Any other map prints as a trip sketch.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
     ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved spots in closed areas show the closure from the Spots list too.']],
                 ['0.37.10', ['A red line shows which way you’re moving in Go To or while recording a track.', 'If another window marked a catch Kept, the app asks before saving it as a released Coho.', 'Chart dates stay with their readings.']],
@@ -7966,7 +8001,7 @@ function applyChoices() {
 // Display may skip unreadable or duplicate rows. A write must preserve every
 // row or stop before changing either list, even on automatic conversion.
 class UnreadableChoices extends Error {}
-const choiceRecovery = 'Couldn’t read all saved spot changes. They’re untouched. Keep this app’s data and contact support.';
+const choiceRecovery = 'Some of your spot edits couldn’t be read, so nothing was changed. Please tell us in Settings, Send feedback.';
 function choicesForWrite() {
   const raw = localStorage.getItem('sfc.' + spotChangeKey);
   let rows;
@@ -13781,7 +13816,7 @@ async function logCheck() { const l = await DB.all().catch(() => null); if (l &&
 for (const [at, ev] of [[window, 'pageshow'], [document, 'visibilitychange']]) at.addEventListener(ev, () => { if (document.visibilityState === 'visible' && document.body.dataset.ready === '1') logCheck(); });
 async function editCatch(id) {
   const was = form; await soon(logCheck(), 1500); if (form !== was) return;   // (another form was opened meanwhile)
-  const x = catches.find(c => c.id === id); if (x) openForm(posOf(x), 'edit', x); else toast('That catch was deleted in another window.', 4000);
+  const x = catches.find(c => c.id === id); if (x) openForm(posOf(x), 'edit', x); else { dismissToast('catch'); toast('That catch was deleted in another window.', 4000); }
 }
 // Fish caught close together: the boat, drawn on top, lets taps through to what's under it
 const onBoat = o => { const el = boatM && boatM.getElement(); if (!el || !o || !(o.clientX || o.clientY)) return false; const b = el.getBoundingClientRect(); return Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) <= 20; };   // (a catch right under the boat reaches 20 px from its middle)
@@ -14355,9 +14390,9 @@ async function saveForm(quick, reviewed) {
     const c = e.cond || {};
     const msg = e.obs ? `${old ? `Changed ${oldName(e)}` : 'Saved your conditions report'}${seen ? ' · ' + seenText(seen) : ''}`
       : `${old ? `Changed ${oldName(e)}` : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}`}${c.sst ? ` · ${sstTxt(c, Date.parse(e.t))}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}${late ? ' · still reading the conditions' : ''}`;
-    if (old) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.del(e.id); said('catch', e.id, 'delete'); if (e.photo) await dropPhoto(e.photo); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.', 5000, 'saveError'); } });   // v0.36: a new entry can be taken back
-  } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
+    if (old) { dismissToast('catch'); toast(msg, 4000); }
+    else toastUndo(msg, async () => { try { await DB.del(e.id); said('catch', e.id, 'delete'); if (e.photo) await dropPhoto(e.photo); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.', 5000, 'saveError'); } }, 7000, 'catch');   // v0.36: a new entry can be taken back
+  } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000, 'saveError'); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
 const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
 $('#lfDelete').onclick = async () => {
@@ -14371,10 +14406,10 @@ $('#lfDelete').onclick = async () => {
     return;
   }
   disarmDelete();
-  const now = (await DB.all().catch(() => [])).find(x => x.id === f.entry.id); try { await DB.del(f.entry.id); } catch (err) { console.error(err); toast(`Couldn’t delete that ${f.entry.obs ? 'report' : 'catch'} on this phone. It’s still in your log. Try again.`, 5000); return; }
+  const now = (await DB.all().catch(() => [])).find(x => x.id === f.entry.id); try { await DB.del(f.entry.id); } catch (err) { console.error(err); toast(`Couldn’t delete that ${f.entry.obs ? 'report' : 'catch'} on this phone. It’s still in your log. Try again.`, 5000, 'saveError'); return; }
   said('catch', f.entry.id, 'delete'); for (const p of new Set([f.entry.photo, now && now.photo])) if (p) dropPhoto(p);   // (another open copy may have given it a new one)
   if (form === f) formShut();
-  await loadCatches(); toast('Deleted');
+  await loadCatches(); dismissToast('catch'); toast('Deleted');
 };
 function gpsFix(timeout = 9000, maximumAge = 20000) { return new Promise((res, rej) => { if (!('geolocation' in navigator)) { rej(new Error('no gps')); return; } navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, maximumAge, timeout }); }); }
 function logHere(e) {   // the form opens at once; GPS fills in the place when it answers (Kyle, Dec 22: without GPS the catch still saves, as No position)
@@ -14488,7 +14523,7 @@ $('#svUndo').onclick = () => holdUpdate(async () => {
       const back = { ...was, id: 'c' + newId() };
       try { await DB.put(back); said('catch', back.id, 'add'); } catch (err) { console.error(err); toastUndo('Couldn’t put it back on this phone. Free some space and try again.', put, 15000); return; }   // (only when it wasn't saved: a second try after that would make two)
       if (JSON.stringify(store.get('logLast', {})) === JSON.stringify(s.last)) store.set('logLast', JSON.parse(s.mine)); await loadCatches(); toast(`Your ${spLow(was.species)} is back`); await pendFinish(); };
-    toastUndo(msg, put);   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
+    toastUndo(msg, put, 7000, 'catch');   // (a new id: a deleted one never comes back; pendFinish: its place and readings, if they were still on their way)
   } catch (err) { s.busy = false; toast('Undo failed. Check Log book and delete any unwanted entry.'); }
 });
 $('#btnCatch').onclick = $('#ndCatch').onclick = logHere;
@@ -14981,7 +15016,7 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
   const unsent = failed.photo - noPhoto, miss1 = unsent > 0 ? ` ⚠️ ${nOf(unsent, 'photo')} ${unsent === 1 ? 'wasn’t' : 'weren’t'} in the file, so ${unsent === 1 ? 'its catch' : 'those catches'} came back without ${unsent === 1 ? 'it' : 'them'}.` : '';
   const old = okL || !logGave ? '' : ' ⚠️ The copy of your catch log saved inside the app couldn’t be read, so newer changes may be missing.';
-  if (trackFailures && !quiet) toast(`⚠️ Not saved: ${left.join(', ')}. Check saved tracks and try the same file again.${old}${miss1}${short}`, 12000);
+  if (trackFailures && !quiet) toast(`⚠️ Not saved: ${left.join(', ')}. Check saved tracks and try the same file again.${old}${miss1}${short}`, 12000, 'saveError');
   else if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
   else if (wait && !quiet) keepSay();
   else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${spotMessage}${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${old}${miss1}${short}`, old || miss1 || short ? 12000 : 5000);
@@ -15984,9 +16019,82 @@ function lineProgress() {
   if (meters < 185.2 || meters <= lineOrigin.acc + navFix.acc || seconds <= 0 || meters / seconds * 1.94384 > 60) return;
   if (saveLine({ lineFolded: true })) { navTo.lineFolded = true; delete navTo.lineOrigin; }
 }
+// Go To's straight line can name land on the loaded chart, never promise open water.
+// The island order can change between charts. Unknown islands stay unnamed.
+const islandCenters = [
+  [33.389,-118.454,'Catalina'], [32.919,-118.479,'San Clemente'],
+  [34.019,-119.725,'Santa Cruz'], [33.966,-120.109,'Santa Rosa'],
+  [34.045,-120.379,'San Miguel'], [33.250,-119.506,'San Nicolas'],
+  [33.476,-119.037,'Santa Barbara'], [34.010,-119.426,'Anacapa'],
+  [34.006,-119.393,'Anacapa'], [34.015,-119.369,'Anacapa']
+];
+function islandName(ring) {
+  let left = 180, right = -180, bottom = 90, top = -90;
+  for (const [x, y] of ring) {
+    left = Math.min(left, x); right = Math.max(right, x);
+    bottom = Math.min(bottom, y); top = Math.max(top, y);
+  }
+  const mid = islandCenters.find(([lat, lon]) =>
+    Math.abs((bottom + top) / 2 - lat) <= .01 && Math.abs((left + right) / 2 - lon) <= .01);
+  return mid ? mid[2] + ' Island' : 'land';
+}
+function crossedLand(from, dest) {
+  if (!CH || !Array.isArray(CH.land) || !Array.isArray(CH.rings)) return '';
+  const dx = dest.lon - from.lng, dy = dest.lat - from.lat, norm = dx*dx + dy*dy;
+  const nm = map.distance(from, [dest.lat, dest.lon]) / 1852;
+  if (!norm || !(nm >= .7)) return '';
+  const hits = [];
+  for (const ring of [CH.land, ...CH.rings]) {
+    if (!Array.isArray(ring) || ring.length < 4 || !ring.every(p => Array.isArray(p) &&
+        okNum(p[0], -180, 180) && okNum(p[1], -90, 90))) return '';
+    if (ring[0][0] !== ring[ring.length-1][0] || ring[0][1] !== ring[ring.length-1][1]) return '';
+    // Intersect the infinite line first so a start inside a ring has its entry behind the boat.
+    const cuts = [], edges = [];
+    let prevSide, prevAlong;
+    for (const point of ring) {
+      const x = point[0] - from.lng, y = point[1] - from.lat;
+      const side = dx*y - dy*x, along = (x*dx + y*dy) / norm;
+      // Following the shore itself does not establish a crossing in either direction.
+      if (Math.abs(prevSide) <= 1e-12 && Math.abs(side) <= 1e-12 && prevAlong !== along)
+        edges.push([nm * Math.min(prevAlong, along), nm * Math.max(prevAlong, along)]);
+      if (prevSide !== undefined && (prevSide > 0) !== (side > 0)) {
+        cuts.push(nm * (prevAlong + (along - prevAlong) * prevSide / (prevSide - side)));
+      }
+      prevSide = side; prevAlong = along;
+    }
+    cuts.sort((a, b) => a - b);
+    edges.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < cuts.length; i += 2) {
+      const leave = Math.min(nm - .25, cuts[i + 1]);
+      let enter = Math.max(.25, cuts[i]);
+      for (const [start, end] of edges) {
+        if (start >= leave || start - enter >= .2) break;
+        enter = Math.max(enter, end);
+      }
+      if (leave - enter < .2) continue;
+      hits.push([enter, ring === CH.land ? 'the mainland' : islandName(ring)]);
+      break;
+    }
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  const names = [...new Set(hits.map(h => h[1]))];
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '';
+}
+function landWords(good) {
+  const land = good ? crossedLand(navFix.ll, navTo) : '';
+  const strong = $('#straight strong');
+  const title = land ? 'Line crosses ' + land : 'Straight line:';
+  if (strong.textContent === title) return;
+  $('#straight').classList.toggle('crossing', !!land);
+  strong.textContent = title;
+  strong.nextSibling.textContent = land ? '' : ' can cross land, rocks or shallows';
+}
+
+
 function lineNote() {
   const doubt = navDoubt(), good = !doubt && !navFix.seen && navFix.acc > 0, toggle = good && navTo.lineFolded === true;
   const mark = $('#straightMark'), note = $('#straight'), hide = toggle && !lineOpen;
+  if (!hide) landWords(good);
   const status = good ? '' : doubt?.kind || 'unconfirmed';
   if (status && status !== lineStatus) {   // Dash scrolls inside the panel until enlarged text moves scrolling to the outer panel.
     $('#navDash').scrollTop = 0;
@@ -16029,7 +16137,6 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   const keepUndo = again && !back && !!$('#navAsk.undo:not([hidden])');
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false); if (!hid) aheadBack();   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow(keepUndo); $('#navScroll').scrollTop = 0;
-  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
@@ -16040,6 +16147,7 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; saveNav(navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
+  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   // Choosing the same place again must not restart Undo's guard or expiry.
   if (keepUndo) {
     $('#navAskQ').textContent = S.hide ? 'Destination changed' : 'Changed to ' + navSay();
@@ -19153,7 +19261,7 @@ function chartFirst() {   // boot.js asked right after the first paint; if that 
 }
 const chartWater = c => JSON.stringify([c.temp15 || c.temp, c.brk, c.chl && c.chl.now, c.chl && c.chl.cbrk]);   // what a plan ranks on
 var ovBack = false;   // Water color was the saved view, and the kept chart has none: back to it with a chart that has
-const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else CH = depth = null; };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
+const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else { CH = depth = null; if (navTo) lineNote(); } };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
 let chartN = 0, chartSeen = 0;   // chartN: each asking has a number, and only the last one asks again; chartSeen: when the newest chart that has come was built (a past day can hold it back)
 async function load({ refresh = false, automatic = false, again = null } = {}) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
   clearTimeout(dayTimer); dayDue = 0;
@@ -19536,11 +19644,11 @@ function fbFailed(raw, from, choice, attempt) {
     $('#fbForm .lf-body').prepend(box); panel = box;
   }
   panel.attempt = Math.max(attempt, panel.attempt || 0);
-  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.closeError; }
+  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.h; }
 }
 function fbDismiss(panel) {
   // Only dismiss the warning for this exact attempt, never a newer action.
-  panel.notice?.();
+  if (panel.notice && panel.notice === toast.h) endToast();
   panel.remove();
 }
 async function fbSend() {
