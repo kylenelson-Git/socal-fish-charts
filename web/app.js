@@ -6312,7 +6312,21 @@ function estKey(E) {   // a reading stands where nothing could be carried: named
   const noaa = !gridIssue(curModel()), navy = BC && v.getSouth() < 31;
   return ['Dashed: not measured', solid.length ? `Solid: measured at ${esc(readHours(solid))}` : '', noaa || navy ? `<span class="nw"><b class="hollow">△</b> ${noaa && navy ? 'a model' : noaa ? 'NOAA’s model' : 'the Navy’s model'}</span>` : ''].filter(Boolean).join(' · ');
 }
+// Follow the surface arrows at the center, including the radar's priority
+// where the grids overlap. The older days are still the radar archive.
+function navyNow() {
+  if (!BC || curShown() !== 'now' || curDepthOn()) return false;
+  const {lat, lng} = map.getCenter(), c = curNow(lat, lng, 1);
+  return !!c?.baja && !c.near;
+}
+function refreshNavy() {
+  if (shelfOf === 'cur' && $('#wbShelf').navy !== navyNow()) { wbUI(); shelfUI(); }
+}
 function curNowIs(read = curRead) {
+  if (!read && navyNow()) {
+    const day = laDay(new Date());
+    return { word: 'Now', two: lab(day), day, navy: true };
+  }
   const dep = curDepthOn(), ends = (C ? C.G : []).filter(g => !g.model && !gridIssue(g)).map(g => g.end), end = ends.length ? Math.min(...ends) : 0, day = end ? laDay(new Date(end)) : null;
   if (dep) { const g = C.D.find(d => d.depthFt === dep), t = curShown() === 'day' ? g.dayMs : g.end; return deepOld() ? { word: `${dep} ft`, two: 'Too old', day: null } : { word: Number.isFinite(t) && laDay(new Date(t)) !== laDay(new Date()) ? 'Latest' : 'Now', two: `${dep} ft`, day: null }; } if (curShown() === 'day') return { word: 'Now', two: '24 h avg', day };
   if (read && end) return { word: 'Radar', two: hourSaid(end), day, read }; if (estGrids()) return { word: 'Now', two: 'Est.', day: laDay(new Date()), est: true };
@@ -6618,7 +6632,11 @@ function shelfUI() {
     html = row(heading, [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at && !aSel), ...(p ? [btn('pass', passDay(p), at === 'pass', fmtClock.format(p.t))] : [])], p ? 'four' : '');
   } else {
     const at = curDayNow(), nw = curNowIs(null), dep = curDepthOn(), [hs, i] = hourRow(), rd = nw.est && !!readGrids().length && curNowIs(true), nowB = btn('', nw.word, !at && !curRead, nw.two), next = curNext().map(d => btn(d, dayWord(d), d === at));   // from Now, later goes through the rest of today
-    html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), ...(nw.est ? rd ? [btn('read', rd.word, !at && !!curRead, rd.two)] : [] : [nowB])]) + (nw.est ? row(next.length ? 'Estimated now, then forecast' : 'Estimated now', [nowB, ...next], 'fu') : row('Forecast', next, 'fu'));
+    const back = curBack();
+    el.navy = !!nw.navy;
+    const measured = back.length ? `<span class="${back.length === 2 ? 'both' : ''}">Measured by radar</span>` : '';
+    const source = nw.navy ? `<span class="nowSource">${measured}<span>Navy model</span></span>` : 'Measured by radar';
+    html = row(dep ? `Days before: radar. ${deepOld() ? `The ${dep} ft model is over 12 hours old` : `${nw.word}: ${dep} ft model`}` : source, [...back.map(d => btn(d, dayWord(d), d === at)), ...(nw.est ? rd ? [btn('read', rd.word, !at && !!curRead, rd.two)] : [] : [nowB])]) + (nw.est ? row(next.length ? 'Estimated now, then forecast' : 'Estimated now', [nowB, ...next], 'fu') : row('Forecast', next, 'fu'));
     if (CFG.hourBars && hs.length > 1 && !(curSel && curSel.k === 'past')) {
       // A fresh map or a clock tick can leave the days and hours unchanged. Keep the range under the finger.
       const rows = JSON.stringify([html, hs, shelfSays]), slider = $('#hrSlide');
@@ -6717,7 +6735,7 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
   if (aSel) set('#wbT', t, td, dayWord(td), A_PART[aSel.part].button, `${aheadName(aSel)} water temperature`, `${dayWord(td)} ${lab(td)}, ${A_PART[aSel.part].says}`);
   else if (change) set('#wbT', t, td, 'Change', changeDates(), 'Temperature change');
   else set('#wbT', t, td, colorFrame ? 'Water color' : one ? passDay(back) : CFG.twentyDays && S.ov === 'temp' ? 'Best guess' : back ? dayWord(td) : 'Latest', one ? fmtClock.format(back.t) : td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
-  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents', !at && nw.est ? 'Now, estimated' : !at && nw.read ? `Measured by radar, ${nw.two}` : '');
+  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? wkOld(curSel.t) ? lab(at) : dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents', !at && nw.navy ? 'Now, Navy model' : !at && nw.est ? 'Now, estimated' : !at && nw.read ? `Measured by radar, ${nw.two}` : '');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
   fcUI();
 }
@@ -13628,6 +13646,7 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     if (shelfOf === 'temps') shelfAgain();
     wbUI();
   } else syncLoopRegion(pending);
+  refreshNavy();
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); else refreshBaseStamp(); }
   if (D) { refreshSpotWater(); refreshPlanWarnings(); }
   if (D || BC || spotCurrents.size) renderSpots();   // The model can arrive or disappear without a northern chart.
@@ -13653,6 +13672,7 @@ map.on('moveend', () => {
   const pending = crossingDay();
   syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
   syncLoopRegion(pending);
+  refreshNavy();
   if (!tempsOn()) refreshBaseStamp();
   else if (bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 

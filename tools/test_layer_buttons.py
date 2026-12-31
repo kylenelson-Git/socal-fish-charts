@@ -179,6 +179,34 @@ async def main():
             ctx, pg, errs = await page(alerts=gale); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)", timeout=9000); s = await day(pg, 'temps', 'Mon')
             check("a_warning_stays_in_the_label_on_a_past_day", "Gale" in s["stamp"], s["stamp"]); await close(ctx, "gale", errs)
 
+        async def navy():
+            ctx, pg, errs = await page(state={"cur": "now"})
+            await pg.evaluate("void sfcT.map.setView([32.95,-117.75],10,{animate:false})")
+            await press(pg, "#curDay", 900)
+            head = pg.locator('#wbShelf h6').first
+            check("now_starts_with_the_radar_days", (await head.inner_text()).strip() == "Measured by radar", await head.inner_text())
+            await pg.evaluate("void sfcT.map.setView([26.5,-115.5],8,{animate:false})")
+            await until(pg, "sfcT.layers.reading(26.5,-115.5).cur != null")
+            label = await head.inner_text()
+            check("now_at_the_baja_arrows_names_the_navy", "Navy model" in label, label)
+            for w, h in [(390,844), (320,568), (568,320)]:
+                await pg.set_viewport_size(dict(width=w, height=h))
+                await pg.wait_for_timeout(350)
+                placed = await pg.evaluate("""() => {
+                  const box = document.querySelector('#wbShelf');
+                  const label = [...box.querySelectorAll('h6 span')].find(e => e.textContent === 'Navy model');
+                  const now = box.querySelector('button[data-day=""]');
+                  if (!label || !now) return false;
+                  const a = label.getBoundingClientRect(), b = now.getBoundingClientRect();
+                  return a.bottom <= b.top + 1 && (a.left+a.right)/2 > b.left &&
+                    (a.left+a.right)/2 < b.right && box.scrollWidth <= box.clientWidth + 1;
+                }""")
+                check(f"navy_over_now_at_{w}", placed, label)
+            await pg.evaluate("void sfcT.map.setView([32.95,-117.75],10,{animate:false})")
+            await pg.wait_for_timeout(550)
+            check("radar_heading_returns_with_radar", (await head.inner_text()).strip() == "Measured by radar" and not errs, [await head.inner_text(), errs])
+            await ctx.close()
+
         async def currents():
             ctx, pg, errs = await page(); await pg.evaluate("void sfcT.map.setView([32.95, -117.75], 10, { animate: false })"); s = await press(pg, "#btnCur", 700)
             check("the_past_file_is_not_fetched_until_asked_for", not any("pastcur" in u for u in pg.asked), [u for u in pg.asked if "pastcur" in u])
@@ -407,7 +435,7 @@ async def main():
             await pg.focus("#btnLayers"); await pg.keyboard.press("Enter"); s = await st(pg); check("keyboard_opens_the_panel", bool(s["opt"]) and await pg.evaluate("document.querySelector('#optPanel').contains(document.activeElement)"))
             await pg.keyboard.press("Escape"); s = await st(pg); check("escape_closes_the_panel", not s["opt"] and await pg.evaluate("document.activeElement.id") == "btnLayers"); await close(ctx, "keys", errs)
 
-        jobs = {**{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "temps": temps, "currents": currents, "together": together, "wind": wind, "options": options, "review": review, "review2": review2, **{f"anchor_{k}": (lambda k=k: anchor(k)) for k in ("320", "390", "side", "side_small")}, **{f"route_{k}": (lambda k=k: route(k)) for k in ("320", "390", "side", "side_small")}, "credits": credits, "scale": scale, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs = {**{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "temps": temps, "navy": navy, "currents": currents, "together": together, "wind": wind, "options": options, "review": review, "review2": review2, **{f"anchor_{k}": (lambda k=k: anchor(k)) for k in ("320", "390", "side", "side_small")}, **{f"route_{k}": (lambda k=k: route(k)) for k in ("320", "390", "side", "side_small")}, "credits": credits, "scale": scale, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:
