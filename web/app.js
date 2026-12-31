@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.12';
+const VERSION = '0.37.13';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -5482,7 +5482,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.12', ['Print the map you’re looking at with your trip plan, in color or black and white.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
+  const NEWS = [['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
+    ['0.37.12', ['Print the temperature, water color or depth map you’re looking at with your trip plan, in color or black and white. Any other map prints as a trip sketch.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
     ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved spots in closed areas show the closure from the Spots list too.']],
                 ['0.37.10', ['A red line shows which way you’re moving in Go To or while recording a track.', 'If another window marked a catch Kept, the app asks before saving it as a released Coho.', 'Chart dates stay with their readings.']],
                 ['0.37.9', ['Choose true or magnetic bearings in Settings. True is still the default.', 'Turn on a latitude and longitude grid in Settings.', 'Compare two days of water temperature, browse earlier water colors and set your own color range.']],
@@ -9704,14 +9705,18 @@ function tripSheet(p, chart=null) {
   const windowPattern = /Marine alert window · ([^.]+? PT\.)/g;
   const windows = p.notes.flatMap(note => [...note.matchAll(windowPattern)].map(m => m[1]));
   const weather=p.weather.replace(', seas to ','|Seas to ').split('|');
-  const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['WIND & SEAS',true],
+  const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['HARBOR WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
     ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),[tide?'Predicted tides':'Read time unavailable']];
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
   const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
+  // The wind beside the map is the harbor's. A place can be rougher, or its forecast older: said here as on the screen.
+  const there=new Map();
+  p.stops.forEach((s,i)=>s.forecast.forEach(t=>{ t=t.replace(/^[^A-Z]*Forecast there: /,''); there.set(t,[...(there.get(t)||[]),i+1]); }));
   const details=[
+    there.size ? 'Wind and seas at the places · '+[...there].map(([t,n])=>n.join(', ')+': '+t).join(' · ')+'.' : '',
     ...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
     p.notes.map(n=>n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
       .map(n=>n.replace('Times are one way at cruising speed. ','')
