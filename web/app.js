@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.13';
+const VERSION = '0.37.14';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -330,57 +330,9 @@ async function holdUpdate(write) {
 }
 // A routine delivery confirmation must not dismiss Undo or clear a save error.
 const actionNotice = () => $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden])');
-// Undo and a following status have independent lifetimes. Keep the button in
-// place while the status changes, including when an app update is waiting.
-const toastUndo = (msg, undo, ms = 7000) => {
-  toast.mapNotes = null;
-  const t = $('#toast'), row = document.createElement('div'), b = document.createElement('button');
-  if (t.hidden || !t.classList.contains('saveError')) {
-    t.replaceChildren(); t.classList.remove('under', 'saveError'); clearTimeout(toast.h); toast.h = null; clearTimeout(toast.errorTimer);
-  }
-  t.querySelector('.undoLine')?.remove();
-  row.className = 'undoLine'; setIc(row, msg);
-  b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
-  const close = () => { row.remove(); if (!t.hasChildNodes()) t.hidden = true; };
-  clearTimeout(toastUndo.h); if (ms) toastUndo.h = setTimeout(close, ms);
-  b.onclick = () => { clearTimeout(toastUndo.h); close(); return holdUpdate(undo); };
-  row.append(' ', b); t.prepend(row); t.hidden = false; toastSpot(t);
-};
-const toast = (msg, ms = 2600, kind = '') => {
-  toast.mapNotes = null;
-  const t = $('#toast'), note = document.createElement('div'), error = kind === 'saveError';
-  // A waiting app update watches saveError. Only another save error may
-  // replace its text or restart its timer while the warning is on screen.
-  if (t.hidden || error) {
-    clearTimeout(toast.errorTimer);
-    if (t.hidden) t.replaceChildren(); else t.querySelector('.toastError')?.remove();
-    t.classList.toggle('saveError', error);
-  }
-  clearTimeout(toast.h); toast.h = null;
-  t.querySelector('.toastNote')?.remove();
-  note.className = error ? 'toastError' : 'toastNote'; setIc(note, msg); t.append(note);
-  t.classList.toggle('under', kind === 'under');
-  t.hidden = false;
-  const close = () => {
-    if (!note.isConnected) return;
-    note.remove(); t.classList.remove(error ? 'saveError' : 'under');
-    if (!t.hasChildNodes()) t.hidden = true;
-  };
-  if (ms) {
-    if (error) toast.errorTimer = setTimeout(close, ms);
-    else toast.h = setTimeout(close, ms);
-  }
-  toastSpot(t);
-  // A feedback panel can dismiss its own notice, even if a newer status is visible.
-  if (error) toast.closeError = close;
-};
-// An unrelated screen change may clear a status but must not end a save warning.
-function dismissToast() {
-  const t = $('#toast');
-  if (!t.classList.contains('saveError')) { t.hidden = true; return; }
-  clearTimeout(toast.h); toast.h = null; toast.mapNotes = null;
-  t.querySelector('.toastNote')?.remove(); t.classList.remove('under');
-}
+const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
+  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
+const toast = (msg, ms = 2600, where = '') => { toast.mapNotes = null; const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
 // Opening Wind from a plan can also finish a reserve-map check. Whichever
 // arrives second, keep both warnings readable in the same live region.
 function mapNotice(kind, message, ms) {
@@ -1178,6 +1130,7 @@ const setChart = c => {
   if (!hasChart(c)) throw new Error('Incomplete chart');
   const sample = sampler(unpack(c.depth), 1, -1);
   CH = c; G = c.grid; depth = sample;
+  if (navTo) lineNote();
 };
 const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
   if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
@@ -5745,7 +5698,7 @@ function boatTaps() {   // (while a place or a route is being chosen, app.css le
 }
 function boatTap() {
   if (!boatAt) return; clockCheck(); const r = $('#readout'); lowClose(); if (innerWidth < 900 && $('#sheet').dataset.state !== 'closed') setSheet('closed');
-  baitClose(); rdArgs = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } dismissToast();
+  baitClose(); rdArgs = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#toast').hidden = true;
   meC = { f: boatAt, st: 'busy', d: null, ask: '', fresh: false }; r.classList.remove('dp'); r.classList.add('brief', 'me'); r.innerHTML = ''; meTake(); r.hidden = false; r.scrollTop = 0; rdAside(); rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight();
 }
 const meNewer = (a, b) => a.sure && (!b.sure || boatAhead(b) || a.t > b.t);   // is a, a real position, newer than b?
@@ -5867,7 +5820,7 @@ $('#btnLocate').onclick = () => {
     if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) };
     if (firstFix) { rdHeld = true; if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}. Tap the boat to copy your position.`, 4500); }
   }, err => { boatTrouble(err.code === 1 ? 'off' : 'lost'); if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate');
-    if (err.code === 1) { dismissToast(); locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
+    if (err.code === 1) { $('#toast').hidden = true; locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 };
 
@@ -6294,7 +6247,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
+  const NEWS = [['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
+    ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
     ['0.37.12', ['Print the temperature, water color or depth map you’re looking at with your trip plan, in color or black and white. Any other map prints as a trip sketch.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
     ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved spots in closed areas show the closure from the Spots list too.']],
                 ['0.37.10', ['A red line shows which way you’re moving in Go To or while recording a track.', 'If another window marked a catch Kept, the app asks before saving it as a released Coho.', 'Chart dates stay with their readings.']],
@@ -12757,7 +12711,7 @@ function baitClose() { $('#baitCard').hidden = true; }
 function baitOpen(b) {
   const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine);
   const miss = !lines.length && !b.asofIso && BAIT.built ? Date.parse(BAIT.built) : NaN;
-  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; dismissToast();
+  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; $('#toast').hidden = true;
   el.innerHTML = `<div class="lf-head"><strong><span class="baitsvg" aria-hidden="true">${BAIT_ICON}</span> ${esc(b.name)}</strong><button class="x" type="button" data-bx aria-label="Close bait report">×</button></div>
     ${lines.length ? `<ul class="bcbait">${lines.map(x => `<li>${esc(x.name)}${x.size ? ` · ${esc(x.size)}` : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="bcbait none">No bait report right now</p>'}
     <p class="bcwhen${a.old ? ' old' : ''}">${Number.isFinite(miss) ? `Last read ${esc(fmtClock.format(miss))}` : esc(a.txt)}${a.ago ? ` · ${esc(a.ago)}` : ''}</p>
@@ -14347,7 +14301,7 @@ function savedDraw() {
 const savedTimer = () => { clearTimeout(savedT); savedT = setTimeout(savedEnd, SAVED_MS); };
 const savedEnd = () => { if (document.activeElement.matches('#savedCard button:focus-visible')) savedTimer(); else savedOff(true); };   // (never from under a keyboard)
 function savedShow() {
-  dismissToast(); savedDraw(); $('#savedCard').hidden = false; hush(saved); if (saved.done) savedTimer(); else clearTimeout(savedT);
+  $('#toast').hidden = true; savedDraw(); $('#savedCard').hidden = false; hush(saved); if (saved.done) savedTimer(); else clearTimeout(savedT);
   $('#svT').focus({ preventScroll: true });
 }
 function savedOff(quiet = false) {   // quiet: what comes up from under it doesn't get the second half of a double tap
@@ -14665,7 +14619,7 @@ async function backupAll() {
   part = [part, out(unread, 'couldn’t be read'), huge ? 'This file is too big for the app to open again: delete some old tracks, then back up once more.' : ''].filter(Boolean).join(' ');
   const less = [out(gone, `${gone === 1 ? 'is' : 'are'} no longer on this phone`), out(over, `of your oldest catches ${over === 1 ? 'doesn’t' : 'don’t'} fit in one file`)].filter(Boolean).join(' ');   // nothing to be done about these: the backup is as good as it can be
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, file = new File([head, ...pics, tail], name, { type: 'application/json' });
-  dismissToast();
+  $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
     if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, less }); return; }
   }
@@ -15867,9 +15821,82 @@ function lineProgress() {
   if (meters < 185.2 || meters <= lineOrigin.acc + navFix.acc || seconds <= 0 || meters / seconds * 1.94384 > 60) return;
   if (saveLine({ lineFolded: true })) { navTo.lineFolded = true; delete navTo.lineOrigin; }
 }
+// Go To's straight line can name land on the loaded chart, never promise open water.
+// The island order can change between charts. Unknown islands stay unnamed.
+const islandCenters = [
+  [33.389,-118.454,'Catalina'], [32.919,-118.479,'San Clemente'],
+  [34.019,-119.725,'Santa Cruz'], [33.966,-120.109,'Santa Rosa'],
+  [34.045,-120.379,'San Miguel'], [33.250,-119.506,'San Nicolas'],
+  [33.476,-119.037,'Santa Barbara'], [34.010,-119.426,'Anacapa'],
+  [34.006,-119.393,'Anacapa'], [34.015,-119.369,'Anacapa']
+];
+function islandName(ring) {
+  let left = 180, right = -180, bottom = 90, top = -90;
+  for (const [x, y] of ring) {
+    left = Math.min(left, x); right = Math.max(right, x);
+    bottom = Math.min(bottom, y); top = Math.max(top, y);
+  }
+  const mid = islandCenters.find(([lat, lon]) =>
+    Math.abs((bottom + top) / 2 - lat) <= .01 && Math.abs((left + right) / 2 - lon) <= .01);
+  return mid ? mid[2] + ' Island' : 'land';
+}
+function crossedLand(from, dest) {
+  if (!CH || !Array.isArray(CH.land) || !Array.isArray(CH.rings)) return '';
+  const dx = dest.lon - from.lng, dy = dest.lat - from.lat, norm = dx*dx + dy*dy;
+  const nm = map.distance(from, [dest.lat, dest.lon]) / 1852;
+  if (!norm || !(nm >= .7)) return '';
+  const hits = [];
+  for (const ring of [CH.land, ...CH.rings]) {
+    if (!Array.isArray(ring) || ring.length < 4 || !ring.every(p => Array.isArray(p) &&
+        okNum(p[0], -180, 180) && okNum(p[1], -90, 90))) return '';
+    if (ring[0][0] !== ring[ring.length-1][0] || ring[0][1] !== ring[ring.length-1][1]) return '';
+    // Intersect the infinite line first so a start inside a ring has its entry behind the boat.
+    const cuts = [], edges = [];
+    let prevSide, prevAlong;
+    for (const point of ring) {
+      const x = point[0] - from.lng, y = point[1] - from.lat;
+      const side = dx*y - dy*x, along = (x*dx + y*dy) / norm;
+      // Following the shore itself does not establish a crossing in either direction.
+      if (Math.abs(prevSide) <= 1e-12 && Math.abs(side) <= 1e-12 && prevAlong !== along)
+        edges.push([nm * Math.min(prevAlong, along), nm * Math.max(prevAlong, along)]);
+      if (prevSide !== undefined && (prevSide > 0) !== (side > 0)) {
+        cuts.push(nm * (prevAlong + (along - prevAlong) * prevSide / (prevSide - side)));
+      }
+      prevSide = side; prevAlong = along;
+    }
+    cuts.sort((a, b) => a - b);
+    edges.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < cuts.length; i += 2) {
+      const leave = Math.min(nm - .25, cuts[i + 1]);
+      let enter = Math.max(.25, cuts[i]);
+      for (const [start, end] of edges) {
+        if (start >= leave || start - enter >= .2) break;
+        enter = Math.max(enter, end);
+      }
+      if (leave - enter < .2) continue;
+      hits.push([enter, ring === CH.land ? 'the mainland' : islandName(ring)]);
+      break;
+    }
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  const names = [...new Set(hits.map(h => h[1]))];
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '';
+}
+function landWords(good) {
+  const land = good ? crossedLand(navFix.ll, navTo) : '';
+  const strong = $('#straight strong');
+  const title = land ? 'Line crosses ' + land : 'Straight line:';
+  if (strong.textContent === title) return;
+  $('#straight').classList.toggle('crossing', !!land);
+  strong.textContent = title;
+  strong.nextSibling.textContent = land ? '' : ' can cross land, rocks or shallows';
+}
+
+
 function lineNote() {
   const doubt = navDoubt(), good = !doubt && !navFix.seen && navFix.acc > 0, toggle = good && navTo.lineFolded === true;
   const mark = $('#straightMark'), note = $('#straight'), hide = toggle && !lineOpen;
+  if (!hide) landWords(good);
   const status = good ? '' : doubt?.kind || 'unconfirmed';
   if (status && status !== lineStatus) {   // Dash scrolls inside the panel until enlarged text moves scrolling to the outer panel.
     $('#navDash').scrollTop = 0;
@@ -15912,7 +15939,6 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   const keepUndo = again && !back && !!$('#navAsk.undo:not([hidden])');
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false); if (!hid) aheadBack();   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow(keepUndo); $('#navScroll').scrollTop = 0;
-  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
@@ -15923,6 +15949,7 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; saveNav(navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
+  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   // Choosing the same place again must not restart Undo's guard or expiry.
   if (keepUndo) {
     $('#navAskQ').textContent = S.hide ? 'Destination changed' : 'Changed to ' + navSay();
@@ -15993,7 +16020,7 @@ function navDoubt() {
 }
 function navQuiet() {
   // Dismiss only this arrival, never a later warning or Undo.
-  if (navArrived && navArrived === toast.h) dismissToast();
+  if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
 }
 function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
 function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
@@ -16677,7 +16704,7 @@ async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middl
   else {
     toast('Getting your position…', 0); spotLook = true;
     let p = await soon(gpsFix(9000, 5000).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > GPS_LATE) p = await gpsAgain() || p;   // (a phone may hand over one from minutes ago)
-    const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; dismissToast();
+    const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
     if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
     const old = p ? Date.now() - fixTime(p) : 0;
     const newer = !lastFix || !(ago >= 0) || !p || fixTime(p) >= lastFix.t;
@@ -18016,7 +18043,7 @@ async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } 
 async function crewAsk(c) {
   const h = crews.find(x => x.i === c.i && !x.gone && !x.pr);   // a link with another invite than the one here: the leader may have taken this phone out, and it hasn't heard yet
   if (h && c.j && h.j !== c.j) toast('Checking the invite…', 5000);
-  if (h && c.j && h.j !== c.j && await soon(crewSync(h).then(() => 0, e => e.status), 5000) === 401) { crewGone(h); dismissToast(); }
+  if (h && c.j && h.j !== c.j && await soon(crewSync(h).then(() => 0, e => e.status), 5000) === 401) { crewGone(h); $('#toast').hidden = true; }
   if (crews.some(x => x.i === c.i && !(x.gone && !x.pr))) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c);
 }
 function checkCrewLink(e) {
@@ -18961,7 +18988,7 @@ function chartFirst() {   // boot.js asked right after the first paint; if that 
 }
 const chartWater = c => JSON.stringify([c.temp15 || c.temp, c.brk, c.chl && c.chl.now, c.chl && c.chl.cbrk]);   // what a plan ranks on
 var ovBack = false;   // Water color was the saved view, and the kept chart has none: back to it with a chart that has
-const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else CH = depth = null; };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
+const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else { CH = depth = null; if (navTo) lineNote(); } };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
 let chartN = 0, chartSeen = 0;   // chartN: each asking has a number, and only the last one asks again; chartSeen: when the newest chart that has come was built (a past day can hold it back)
 async function load({ refresh = false, automatic = false, again = null } = {}) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
   clearTimeout(dayTimer); dayDue = 0;
@@ -19344,11 +19371,11 @@ function fbFailed(raw, from, choice, attempt) {
     $('#fbForm .lf-body').prepend(box); panel = box;
   }
   panel.attempt = Math.max(attempt, panel.attempt || 0);
-  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.closeError; }
+  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.h; }
 }
 function fbDismiss(panel) {
   // Only dismiss the warning for this exact attempt, never a newer action.
-  panel.notice?.();
+  if (panel.notice && panel.notice === toast.h) { clearTimeout(toast.h); $('#toast').hidden = true; }
   panel.remove();
 }
 async function fbSend() {
