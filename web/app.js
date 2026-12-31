@@ -5023,6 +5023,11 @@ async function catchChanged(item,act) {
   try { logPulse?.postMessage('changed'); } catch { /* storage also notifies */ }
   await loadCatches();
 }
+// Undo can finish after a controller change. Keep the failure on screen
+// before the pending update reloads, even if the recovery copy is intact.
+function restoreFailed() {
+  toast('Could not bring it back. Check Recently deleted.',12000,'saveError');
+}
 function restoreCatch(id,token) {
   return serializedChange(async () => {
     const key = recoveryKey('catches',id), rec = store.get(key,null);
@@ -5043,12 +5048,16 @@ async function deleteCatch(f) {
   try {
     blob = item.photo ? await DB.photo(item.photo) : null;
     if (item.photo && (!(blob instanceof Blob) || !blob.size)) throw Error('Missing photo');
-  } catch { toast('Couldn’t delete this catch. Its photo is unavailable.',6000); return; }
+  } catch { toast('Couldn’t delete this catch. Its photo is unavailable.',12000,'saveError'); return; }
   if (!id || form!==f || !(await askToDelete(name))) return;
   let token;
   try {
     await serializedChange(async () => {
       if (NATIVE || f!==form || inOrder(f.entry)!==inOrder(item)) throw Error('View changed');
+      // Refresh a dropped database connection with a read, never by
+      // retrying a delete. changeCatch compares again inside its transaction.
+      const active = (await DB.all()).find(e=>e.id===id);
+      if (!active || inOrder(active)!==inOrder(item)) throw Error('Catch changed');
       const key = recoveryKey('catches',id);
       const prior = store.get(key,null);
       const photo = blob ? await blobToData(blob) : null;
@@ -5058,9 +5067,7 @@ async function deleteCatch(f) {
         if (prior?.kind!=='catch' || !prior.token || prior.item?.id!==id ||
             prior.item.t!==item.t || prior.item.photo!==item.photo || prior.photo!==photo)
           throw Error('Conflicting recovery copy');
-        const rows = (await DB.all()).filter(e=>e.id===id);
-        if (rows.length!==1 || inOrder(rows[0])!==inOrder(item) ||
-            store.get(key,null)?.token!==prior.token) throw Error('Catch changed');
+        if (store.get(key,null)?.token!==prior.token) throw Error('Catch changed');
       }
       if (f!==form || document.hidden || S.hide) throw Error('View changed');
       const at = Date.now();
@@ -5073,18 +5080,18 @@ async function deleteCatch(f) {
         await DB.changeCatch(persisted.item,catchSnapshot(persisted),false);
       } catch (err) {
         if (store.get(key,null)?.token===token && !store.set(key,prior)) {
-          toast('Couldn’t clean up the recovery copy.',6000);
+          toast('Couldn’t clean up the recovery copy.',12000,'saveError');
         }
         throw err;
       }
     });
   } catch {
-    toast('Couldn’t delete that catch. Check your storage and the Log book.',6000);
+    toast('Couldn’t delete that catch. Check your storage and the Log book.',12000,'saveError');
     return;
   }
   if (form===f) formShut();
   await catchChanged(item,'delete');
-  toastUndo('Deleted ' + name,()=>restoreCatch(id,token).catch(()=>toast('Could not bring it back. Check Recently deleted.')));
+  toastUndo('Deleted ' + name,()=>restoreCatch(id,token).catch(restoreFailed));
 }
 function reviewCatch(key,token) {
   serializedChange(async () => {
@@ -5342,15 +5349,15 @@ async function deleteFinished(track) {
     });
   } catch (err) {
     if (err.uncertain) {
-      toast('Track status unknown. Reopen and check saved tracks and Recently deleted.',8000);
+      toast('Track status unknown. Reopen and check saved tracks and Recently deleted.',12000,'saveError');
       return;
     }
-    toast('Couldn’t delete that track. Check your storage and saved tracks.',6000);
+    toast('Couldn’t delete that track. Check your storage and saved tracks.',12000,'saveError');
     return;
   }
   trackNotice(item,'delete');
   toastUndo('Deleted ' + item.name,()=>restoreFinished(id,snapshot.token)
-    .catch(()=>toast('Could not bring it back. Check Recently deleted.')));
+    .catch(restoreFailed));
 }
 function restoreFinished(id,token) {
   return serializedChange(async () => {
@@ -5460,7 +5467,10 @@ function bringBack(kind,id,token) {
   return serializedChange(() => {
     const k = listKey(kind), key = recoveryKey(k,id), { text, rows } = living(k);
     const rec = store.get(key,null);
-    if (rows.some(x=>x.id===id)) { keptCheck(); return; }
+    // Another tab may have already restored it. Leave its edits intact,
+    // refresh the list and acknowledge Undo with the current name.
+    const present = rows.find(x=>x.id===id);
+    if (present) { keptCheck(); toast(present.name + ' is back'); return; }
     if (!rec || rec.kind!==kind || rec.item?.id!==id || rec.token!==token) throw Error('Item changed');
     const now = Date.now();
     if (reliableDay(now) && Number.isSafeInteger(rec.start) && now-rec.start>=30*dayMs)
@@ -5512,10 +5522,10 @@ async function removeConfirmed(kind,item,name,k,id,expected) {
       }
       return saved;
     });
-  } catch { toast('Nothing was deleted. Check your storage and the saved item.',6000); return; }
+  } catch { toast('Nothing was deleted. Check your storage and the saved item.',12000,'saveError'); return; }
   if (k==='routes') shown.routes.delete(id);
   changedList(k,item,'delete');
-  toastUndo('Deleted ' + name,()=>bringBack(kind,id,record.token).catch(()=>toast('Could not bring it back. Check Recently deleted.')));
+  toastUndo('Deleted ' + name,()=>bringBack(kind,id,record.token).catch(restoreFailed));
 }
 async function purgeRecent(targets) {
   if (!await askToDelete('',true)) return;

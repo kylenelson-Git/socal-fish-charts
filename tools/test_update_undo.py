@@ -4,6 +4,7 @@ Run python -B tools/test_update_undo.py [--screenshot PATH]. No server is needed
 """
 import argparse
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,7 +31,7 @@ CHART = {
 PORT = {"n": "Example Harbor", "lat": 33, "lon": -118, "out": 0}
 
 
-def serve(route):
+def serve(route, legacy_tracks=False):
     u = urlsplit(route.request.url)
     if f"{u.scheme}://{u.netloc}" != ORIGIN or route.request.method != "GET":
         return route.abort()
@@ -43,6 +44,13 @@ def serve(route):
             or (Path(name).parent == Path("icons/ui") and name.endswith(".webp"))):
         file = Path(os.path.normpath(WEB / name))   # not resolve(): the gate's copy of web/ is made of links
         if file.is_relative_to(WEB) and file.is_file():
+            if name == "app.js" and legacy_tracks:
+                # Keep the old RAM-only fallback cases too. Other cases exercise
+                # the shipping configuration, including durable track recovery.
+                script, n = re.subn(r"\bsafeDeletes\s*:\s*(?:true|!0)\b", "safeDeletes:false",
+                                    file.read_text(), count=1)
+                assert n == 1
+                return route.fulfill(body=script, content_type="text/javascript")
             return route.fulfill(path=file, content_type="text/javascript" if name.endswith(".js") else None)
     return route.abort()
 
@@ -118,8 +126,20 @@ def route_restored(page):
     assert "1 leg" in page.locator("#rbTotal").inner_text()
 
 
+def confirm_delete(page, name):
+    dialog = page.locator("#deleteAsk[open]")
+    dialog.wait_for()
+    assert name in dialog.inner_text()
+    button = dialog.get_by_role("button", name="Delete", exact=True)
+    assert button.is_disabled()
+    page.clock.run_for(550)
+    button.tap()
+    page.wait_for_selector("#toast:not([hidden]) .undo")
+
+
 def spot(page, screenshot):
     click(page, "#markList [data-del]")
+    confirm_delete(page, "Example reef")
     pending(page, "Deleted Example reef")
     assert page.evaluate("sfcT.marks.length") == 0
     page.evaluate("updateApp(); updateApp()")
@@ -311,6 +331,52 @@ def one_more_refused(page):
     assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
 
 
+def track_recovery(page, update_first=True):
+    delete = '#trackList [data-tdel="test-track"]'
+    page.wait_for_selector(delete, state="attached")
+    before = page.evaluate("sfcT.trk.db.all()")["tracks"]
+    assert len(before) == 1 and len(before[0]["pts"]) == 2
+    click(page, delete)
+    confirm_delete(page, "Test drift")
+    pending(page, "Deleted Test drift")
+    assert page.evaluate("sfcT.trk.db.all()")["tracks"] == []
+    recovery = "JSON.parse(localStorage.getItem('sfc.recent.tracks.test-track')).item"
+    assert page.evaluate(recovery) == before[0]
+    # Abort the real restoration transaction. The user must see the failure
+    # and be able to recover the same track across an app update.
+    page.evaluate("""() => {
+        const add = IDBObjectStore.prototype.add;
+        IDBObjectStore.prototype.add = function(value, ...args) {
+            if (value.id !== 'test-track') return add.call(this, value, ...args);
+            sessionStorage.refused = '1';
+            throw new DOMException('full', 'QuotaExceededError');
+        };
+    }""")
+    if update_first:
+        page.evaluate("updateApp()")
+    page.locator("#toast .undo").tap()
+    page.clock.run_for(200)
+    assert page.evaluate("sessionStorage.refused") == "1"
+    assert page.evaluate("visit") == 1
+    warning = page.locator("#toast").inner_text()
+    assert "Could not bring it back" in warning and "Recently deleted" in warning, warning
+    if not update_first:
+        page.evaluate("updateApp()")
+    page.clock.run_for(4000)
+    assert page.evaluate("visit") == 1 and page.locator("#toast").inner_text() == warning
+    assert page.evaluate(recovery) == before[0]
+    page.clock.run_for(7500)
+    assert page.evaluate("visit") == 1 and page.locator("#toast.saveError").inner_text() == warning
+    page.clock.run_for(900)
+    updated(page)
+    assert page.evaluate("sfcT.trk.db.all()")["tracks"] == []
+    assert page.evaluate(recovery) == before[0]
+
+
+def track_recovery_after_failure(page):
+    track_recovery(page, update_first=False)
+
+
 def track_restore(page, update_first=True):
     page.wait_for_selector('#trackList [data-tdel="test-track"]', state="attached")
     assert page.evaluate("sfcT.trk.ready()")
@@ -484,7 +550,8 @@ def main(screenshot):
     cases = [consecutive_warnings, routine_during_undo, save_failure_before_undo, failed_save_replaces_undo, idle, ordinary_busy, route_expires, route_restored, spot, second,
              catch_deleted, catch_card, during_write, replaced, busy,
              undo_refused, undo_refused_with_status, longer_status_during_error,
-             error_alone_until_timeout, one_more_refused, one_more, track_restore, track_update_after_failure]
+             error_alone_until_timeout, one_more_refused, one_more, track_restore, track_update_after_failure,
+             track_recovery, track_recovery_after_failure]
     failed = 0
     with sync_playwright() as pw, pw.chromium.launch(args=[
         "--disable-background-networking", "--disable-component-update", "--disable-quic",
@@ -496,12 +563,13 @@ def main(screenshot):
                 is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles",
                 offline=True, service_workers="block", reduced_motion="reduce",
             ) as context:
-                context.route("**/*", serve)
+                legacy = case in (track_restore, track_update_after_failure)
+                context.route("**/*", lambda route: serve(route, legacy))
                 context.route_web_socket("**/*", lambda socket: socket.close())
                 seed = """if (window.visit === 1) localStorage.setItem('sfc.marks', JSON.stringify([
                     {id:'m1', name:'Example reef', type:'pin', lat:33.01, lon:-118.02, t:1}
                 ]));""" if case is spot else ""
-                if case in (track_restore, track_update_after_failure):
+                if legacy or case in (track_recovery, track_recovery_after_failure):
                     seed = """if (window.visit === 1) localStorage.setItem('sfc.tracks', JSON.stringify([{
                         id:'test-track', name:'Test drift', start:Date.UTC(2027,3,30,17),
                         pts:[[33,-118,0,1],[33.001,-118.001,60,1]], dist:0.08, dur:60
