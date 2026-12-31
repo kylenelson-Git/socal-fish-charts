@@ -8216,6 +8216,59 @@ function planReturn(sun, from, radius, speed, bayOnly, planDay, entry, keepOvern
   const back = Math.ceil(Math.max(sun.set + run, from + 2 * run) / 60000) * 60000;
   return { back, nextDay: laDay(new Date(back)) > planDay, runOnly: from + run >= sun.set };
 }
+// Describe a change inside the trip only. The broader warning checks stay separate.
+const SEA_RISE_FT = 1, SEA_HOLD_MS = 2 * 36e5;
+function tripChange(f, travel, bay, small, map, made, verdict) {
+  const { departure, back, trip } = travel;
+  if (!trip || !f || !(made > 0 && made <= Date.now()) || verdict?.cls === 'rough') return null;
+  // The last map frame is a point, not proof of another three hours.
+  if (map && !(f.frameEnd >= back)) return null;
+  const q = bay ? { ...f, wave:null, per:null } : f;
+  const check = planWeather(q, departure, back, false, false, false, true);
+  if (!check || check.cls === 'rough') return null;
+  const hours = check.hrs;
+  const morning = hours.filter(h => +laParts(new Date(h.t)).hour < 11);
+  const wind = !small && new Set(hours.map(h => Math.floor(h.t / 36e5))).size >= 3 && check.cls === 'early' && !check.missing &&
+    morning.length && morning.every(h => h.g != null && h.g >= 0) &&
+    hours.every(h => h.kn != null && h.kn >= 0) && hours.find(h => h.kn >= 12)?.t;
+  let sea = null, since = null;
+  const samples = Safety.segments(q.wave);
+  const edges = new Set([departure, back]);
+  for (const [t, span] of samples) {
+    for (const edge of [t, t + span]) if (edge > departure && edge < back) edges.add(edge);
+  }
+  const times = [...edges].sort((a,b) => a-b);
+  let start;
+  for (let i=0; i<times.length-1; i++) {
+    const t = times[i];
+    const level = Math.max(...samples.filter(([at,d]) => at <= t && t < at+d).map(r => r[2])) * 3.28084;
+    if (!(level >= 0)) break;
+    if (!i) start = level;
+    if (level < start + SEA_RISE_FT) since = null;
+    else {
+      since ??= t;
+      if (times[i+1] - since >= SEA_HOLD_MS) { sea = since; break; }
+    }
+  }
+  const first = wind && (!sea || wind <= sea);
+  const at = first ? wind : sea;
+  return at ? { at, wind:!!first, map, made, departure } : null;
+}
+function changeText(P, shared, now) {
+  const c = P.fresh.change;
+  if (!c || P.fresh.news || c.made > now || c.at < now || P.harborWx?.cls === 'rough') return '';
+  const clock = fmtClock.format(c.at);
+  const day = laDay(new Date(c.at)) === laDay(new Date(c.departure)) ? '' : fmtWkd.format(c.at) + ' ';
+  const when = day + clock.replace(':00 ', ' ') + ' PT';
+  const said = P.summary.includes('until about '+clock) || P.summary.includes('limit at '+clock);
+  const what = said ? '' : (c.wind ? 'Wind picks up' : 'Seas build') + ' around ' + when + ' off the harbor. ';
+  const hours = Math.floor((now-c.made)/36e5);
+  const age = hours ? hours + (hours === 1 ? ' hour old' : ' hours old') : 'less than an hour old';
+  const source = c.map ? 'wind map' : 'forecast';
+  return what + (shared ? (c.map ? 'Wind map built ' : 'Forecast issued ') + fmtStamp.format(c.made) + ' PT.' :
+    'The ' + source + ' used for this plan is ' + age + '.');
+}
+
 function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left, and with its hours and flags (planNews)
   if (start >= set) return null;
   f = Object.fromEntries(['wind','wave','gust','per'].map(k=>[k,Safety.segments(f?.[k])]));
@@ -9048,6 +9101,7 @@ async function makePlan(id, speedEdit) {
   // v0.18.4: a forecast saved days ago used to drive this line with no age shown (a calm day from one the Weather Service had since changed).
   // Past 6 hours it says how old it is and is never marked as calm (harborWxAged). The plan keeps what it said, to age it again later.
   const fresh = { wx, at: fAt, made: src === f ? fcMade(f) : fcTime(fAt), tried: fcAgeH(fAt) > FC_OLD_H, mapAt: W ? fcTime(Date.parse(W.built)) : 0, mapTried: false };
+  fresh.change = tripChange(src, travel, bayOnly, small, src !== f || src?.src === 'grid', fresh.made, wx);
   fresh.mapTried = fcAgeH(fresh.mapAt) > FC_OLD_H;
   Object.assign(fresh, { src, fcAt: f ? f.made || f.at : 0, judge, map0: wxAsForecast(harborPoint(3, port)), end: Math.max(sun.set, ...travel.ranges.map(x => x[1])), news: null });
   wx = harborWxAged(wx, fresh.at, fresh.tried, fresh.made);
@@ -9138,7 +9192,7 @@ function refreshPlanWarnings() {
     if (sp.gap0 === undefined) sp.gap0 = sp.fcGap; sp.fcGap = sp.news ? spotFcGap(sp.ll, sp.news.wx, P.travel.trip ? P.travel.back : P.sun.set) : sp.gap0;   // a stop with no forecast until the newer map had one
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
-  const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, harborWx?.sum, planNotice(next, Date.now()), planFcOld(next), news, planWaterSame(next), laDay(new Date())]);
+  const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, harborWx?.sum, planNotice(next, Date.now()), planFcOld(next), news, planWaterSame(next), laDay(new Date()), changeText(next, false, Date.now())]);
   if (P.warningState !== state || (!P.warningStops && planClosedToday(P))) { renderPlan(next, true); homeHook('draw'); }
 }
 // The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this lists every
@@ -10036,7 +10090,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The shorter plan (Kyle picked version A, Dec 22, 2026; spec "A shorter Trip Plan"). On screen without a tap: warnings, the season, the conditions, what couldn't
   // be checked, the times, the places with their own notes and forecast, and the rules lines. Everything else is in a row that opens on a tap. Nothing is left out.
   const isTimeNote = n => /^(Marine alert window|Estimated return|Planned return)/.test(n);
-  const timedNote = 'Times are for checking conditions only.';
+  const timedNote = 'Trip times are suggestions. You decide whether and when to leave.';
   const row = (key, label, hint, body) => body ? `<details class="planrow" data-row="${key}"><summary><b>${label}</b> <span>${hint}</span></summary><div class="planrowin">${body}</div></details>` : '';
   const alertIc = '<i class="ic ic-alert" aria-hidden="true"></i>';
   // What couldn't be checked, one line each, in one box. Forecast gaps over the same hours are named together.
@@ -10065,7 +10119,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (priorityAlert) {   // the warning leads: its name and waters, then when, how strong and when it was last checked
     const a = priorityAlert, at = P.summary.indexOf(a.event), end = at + a.event.length;
     h.push(`<div class="planverdict ${style} planlead">${esc(P.summary.slice(0, at))}<b>${esc(a.event)}</b><span class="dot"> · </span>${esc(P.summary.slice(end).replace(/^ · /, ''))}</div>`);
-    h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div><p class="planbite plannodep">${esc(timedNote)}</p>`);
+    h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div>`);
     showDarkReturn();
   }
   // The flags name the first stop: in Mexican waters or a protected area its note goes with the name.
@@ -10077,7 +10131,6 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     const cut = P.wx && P.summary === P.wx.txt && /^Forecast, /.test(P.summary) ? P.summary.indexOf(': ') + 1 : 0, inside = style === 'unk', more = (inside ? gapList : '') + wxBtn; hoursSaid = !!cut;
     h.push(`<div class="planverdict ${style} plancond${more ? ' planjoin' : ''}">${cut ? `<span class="planspan">${esc(P.summary.slice(0, cut))}</span> <b>${esc(P.summary.slice(cut + 1))}</b>` : `<b>${esc(noted(P.summary))}</b>`}</div>`);
     if (more) h.push(`<div class="planverdict ${style} planmore">${more}</div>`);
-    if (cautionFirst) h.push(`<p class="planbite plannodep">${esc(timedNote)}</p>`);
     if (!inside && gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
   // An advisory the box above already names, with its times: only what's left to say about it.
@@ -10091,9 +10144,12 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     if (P.wx?.cls === 'rough' && P.wx.own) h.push('<div class="planverdict rough">' + esc(noted(P.wx.own)) + '</div>');   // the forecast's own flags: the warning is already above
     if (gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
+  h.push(`<p class="planbite plannodep">${esc(timedNote)}</p>`);
+  const shift = changeText(P, false, Date.now());
+  if (shift) h.push(`<p class="fine planchange">${esc(shift)}</p>`);
   if (!seasonFirst) h.push(seasonBox);
   if (cautionFirst) h.push(title);
-  P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, P.harborWx?.sum, notes, planFcOld(P), P.news || null, planWaterSame(P), laDay(new Date())]);
+  P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, P.harborWx?.sum, notes, planFcOld(P), P.news || null, planWaterSame(P), laDay(new Date()), shift]);
   if (P.gea) h.push('<div class="planverdict rough">' + esc(geaCaution) + '</div>');
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const later = laterSpotCautions(P, false);
@@ -10275,7 +10331,8 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       : 'Snapshot only. Warning feed time unknown.';
     const shareNotice = snapshot+' Warnings may have changed. Check NWS. '+timedNote;
     const warningLines = warningGroups(advsOut).flatMap(([title,items])=>[title,...items.map(item => advTxt(item, P.port))]);
-    const leadLines = cautionOut ? [leadOut||sharedHeading+scopeOut, ...warningLines, shareNotice, leadOut && roughOut?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeOut, snapshot+' Warnings may have changed. Check NWS.', ...warningLines];
+    const leadLines = cautionOut ? [leadOut||sharedHeading+scopeOut, ...warningLines, shareNotice, leadOut && roughOut?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeOut, ...warningLines, shareNotice];
+    if (!hidden) leadLines.push(changeText(P, true, Date.now()));
     // Rules come after any warning and before the plan's title, so whoever is sent this reads them before a fish or a place.
     const rules = P.season ? [`${P.season.txt} No spots shared.`] : [pub.some(s => inGroundfishArea(s.ll)) ? geaCaution : '', P.noMpa ? 'The reserve map didn’t load. These places aren’t checked against the no-fishing reserves.' : ''];
     leadLines.splice(cautionOut && leadOut ? 1 + warningLines.length : 0, 0, ...rules);   // before any line that can name a stop
@@ -11366,7 +11423,7 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
   // Keep the file times with the actual forecast, even if a newer map loads before printing.
   const read = [W.built, W.wbuilt].filter(t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT/.test(t))
     .map(t => fcTime(Date.parse(t))).filter(Boolean);
-  return wind.length ? { wind, wave, gust, dir, per, readAt: read.length ? Math.min(...read) : 0 } : null;
+  return wind.length ? { wind, wave, gust, dir, per, frameEnd: W.T[W.T.length-1], readAt: read.length ? Math.min(...read) : 0 } : null;
 }
 
 // ---------- live bait at the bait barges (data/bait.json: Everingham Bros. Bait Co.'s report, read every 2 hours) ----------
