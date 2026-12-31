@@ -7964,7 +7964,7 @@ function applyChoices() {
 // Display may skip unreadable or duplicate rows. A write must preserve every
 // row or stop before changing either list, even on automatic conversion.
 class UnreadableChoices extends Error {}
-const choiceRecovery = 'Couldn’t read all saved spot changes. They’re untouched. Keep this app’s data and contact support.';
+const choiceRecovery = 'Some of your spot edits couldn’t be read, so nothing was changed. Please tell us in Settings, Send feedback.';
 function choicesForWrite() {
   const raw = localStorage.getItem('sfc.' + spotChangeKey);
   let rows;

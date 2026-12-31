@@ -571,7 +571,7 @@ def ambiguous_edits(ctx, page, panel, errors):
         raw = json.dumps(rows, indent=2)
         page.evaluate("s => localStorage.setItem('sfc.spotChanges', s)", raw)
         button(page, "Save changes").tap()
-        expect(page.get_by_role("alert").filter(has_text="saved spot changes")).to_be_visible()
+        expect(page.get_by_role("alert").filter(has_text="Some of your spot edits couldn’t be read, so nothing was changed. Please tell us in Settings, Send feedback.")).to_be_visible()
         expect(field).to_be_visible()
         assert page.evaluate("localStorage.getItem('sfc.spotChanges')") == raw
         page, panel = reopen(ctx, page, errors)
@@ -585,7 +585,7 @@ def ambiguous_conversion(ctx, page, panel, errors):
         page.evaluate("s => localStorage.setItem('sfc.spotChanges', s)", raw)
         before = page.evaluate("localStorage.getItem('sfc.marks')")
         page, panel = reopen(ctx, page, errors)
-        expect(page.locator("#toast .toastError")).to_contain_text("saved spot changes")
+        expect(page.locator("#toast .toastError")).to_contain_text("Some of your spot edits couldn’t be read, so nothing was changed. Please tell us in Settings, Send feedback.")
         assert page.evaluate("localStorage.getItem('sfc.spotChanges')") == raw
         assert page.evaluate("localStorage.getItem('sfc.marks')") == before
 
