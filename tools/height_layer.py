@@ -73,6 +73,58 @@ def sparse_and_open(browser):
     assert {'High','Low'} <= set(closed[1]), closed
 
 
+def saved_refresh(browser):
+    ctx=browser.new_context(viewport=dict(width=390,height=844),service_workers='block',
+                            timezone_id='America/Los_Angeles',is_mobile=True,has_touch=True)
+    page=ctx.new_page()
+    page.set_default_timeout(15000)
+    page.clock.set_fixed_time(CLOCK.replace(day=12,hour=7,minute=59))
+    page.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,mode:'temps',under:'gray',speed:20,cur:'off',ov:'temp'}}))
+        localStorage.setItem('sfc.'+k,JSON.stringify(v))""")
+    calls, errors = [], []
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    def serve(r):
+        calls.append(1)
+        if len(calls)==1: r.fulfill(json=dict(grid(),day='2026-12-10'),headers={'X-SFC-Saved':'1'})
+        elif len(calls)==2: r.fulfill(json=grid())
+        elif len(calls)==3: r.fulfill(json=dict(grid(),day='2026-12-12'))
+        else: r.fulfill(json=grid())  # successful response, older than the retained map
+    page.route('**/data/sea-height.json',serve)
+    page.goto(BASE,wait_until='domcontentloaded')
+    page.wait_for_selector('body[data-ready="1"]',timeout=30000)
+    page.evaluate("document.querySelector('#mapTile').click()")
+    note=page.locator('#seaNote b')
+    toggle="document.querySelector('#seaOpt button').click()"
+    page.evaluate(toggle)
+    note.filter(has_text='Dec 10').wait_for()
+    saved=note.inner_text()
+    refresh="document.querySelector('[data-refresh]').click()"
+    page.evaluate(refresh)
+    page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
+    after=(len(calls),note.inner_text())
+    page.clock.set_fixed_time(CLOCK.replace(day=12,hour=8,minute=1))
+    wake="document.dispatchEvent(new Event('visibilitychange'))"
+    page.evaluate(wake)
+    page.evaluate(wake)
+    page.wait_for_timeout(650)
+    midnight=(len(calls),note.inner_text())
+    print('worker, refresh, midnight',saved,after,midnight,flush=True)
+    assert 'saved' in saved.lower(), saved
+    assert after[0]==2 and 'Dec 11' in after[1] and 'saved' not in after[1].lower(), after
+    assert midnight[0]==3 and 'Dec 12' in midnight[1], midnight
+    page.evaluate(refresh)
+    page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
+    assert len(calls)==4 and 'Dec 12' in note.inner_text() and 'saved' in note.inner_text().lower()
+    page.evaluate(toggle)
+    page.evaluate(refresh)
+    page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
+    assert len(calls)==4 and not errors, (len(calls),errors)
+    ctx.close()
+    print('PASS saved height, one request per refresh and Pacific midnight',flush=True)
+
+
 def check(browser, w, h):
     if w==390: sparse_and_open(browser)
     ctx=browser.new_context(viewport=dict(width=w,height=h),device_scale_factor=2,has_touch=True,
@@ -196,7 +248,7 @@ def check(browser, w, h):
     ctx.set_offline(True)
     toggle()
     page.wait_for_timeout(400)
-    assert 'Dec 11' in note.inner_text()
+    assert 'Dec 11' in note.inner_text() and 'saved' in note.inner_text().lower()
     assert not errors, errors
     print('PASS sea height',w,h,flush=True)
     ctx.close()
@@ -342,6 +394,7 @@ def combined(browser, w, h):
 if __name__=='__main__':
     with sync_playwright() as p:
         b=p.chromium.launch()
+        saved_refresh(b)
         for size in ((390,844),(320,568)):check(b,*size)
         overlaps = [hit for size in ((390,844),(320,568)) for hit in combined(b,*size)]
         assert not overlaps, overlaps

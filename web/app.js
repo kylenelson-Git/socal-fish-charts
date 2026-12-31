@@ -17485,10 +17485,11 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }
   const forecast = all && loadForecast(true);
+  const height = refreshHeight?.(true);
   lastRefresh = Date.now(); const n = ++chartN, { fresh, ok, again } = await chartAsk().then(chartFrom).then(chartNew).catch(e => ({ fresh: false, ok: !!e.no, again: !e.no }));   // (offline: keep what we have)
   if (again) chartLater(n, 0);   // (this asking took the place of one that would have tried again)
   if (!chartHeld) chartAsked();
-  await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
+  await Promise.all([height, loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   if (all && CFG.fineGrid) {
     if (D) fineTemperature(D);
     if (BJ && BT) fineTemperature(BJ, true);
@@ -17948,7 +17949,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
 function initSeaHeight() {
   const control = $('#seaOpt'), button = $('#seaOpt button'), note = $('#seaNote');
   const layer = L.layerGroup(), credit = 'Generated using E.U. Copernicus Marine Service Information';
-  let enabled = false, loading = false, unavailable = false, latest = null, grid = null, geometry = null;
+  let enabled = false, loading = false, saved = false, latest = null, grid = null, geometry = null;
   control.hidden = false;
   function valid(j) {
     const shape = { both: [21.9375,-120.5625,94,101], main: [30.3125,-120.5625,39,34],
@@ -17973,16 +17974,25 @@ function initSeaHeight() {
     }
     return true;
   }
-  async function request() {
-    loading = true; unavailable = false;
+  let lastDay = laDay(new Date()), pending = null;
+  function request() {
+    lastDay = laDay(new Date());
+    if (!pending) pending = fetchHeight().finally(() => { pending = null; });
+    return pending;
+  }
+  async function fetchHeight() {
+    loading = true;
     try { if (!latest) retain(JSON.parse(localStorage.getItem('sfc.seaHeight'))); } catch {}
     draw();
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 12000);
     try {
       const r = await fetch('data/sea-height.json', { cache: 'no-cache', signal: ctl.signal });
-      if (!r.ok || !retain(await r.json())) throw new Error('height unavailable');
+      const incoming = r.ok && await r.json();
+      if (!retain(incoming)) throw new Error('height unavailable');
+      // A successful worker fallback or an older reply still leaves a saved map on screen.
+      saved = r.headers.has('X-SFC-Saved') || incoming.day !== latest.day;
       try { localStorage.setItem('sfc.seaHeight', JSON.stringify(latest)); } catch {}
-    } catch { unavailable = true; }
+    } catch { saved = true; }
     finally { clearTimeout(timer); loading = false; draw(); }
   }
   // Mark entire cells within 15 nm of any coastline segment. The cell center
@@ -18137,7 +18147,7 @@ function initSeaHeight() {
       age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
       age<0 ? 'Sea height hidden · Check the phone date.' :
       badArea ? 'Sea height · '+date+' · No readings for this area.' :
-      'Sea height · '+date+(age>4?' · OLD · '+age+' days':geometry?.centers.length?' · offshore eddies':'')+(unavailable?' · saved':'');
+      'Sea height · '+date+(age>4?' · OLD · '+age+' days':geometry?.centers.length?' · offshore eddies':'')+(saved || loading || navigator.onLine===false?' · saved':'');
     note.replaceChildren();
     const label = document.createElement('b'); label.textContent = text; note.append(label);
     if (!grid || !CH || badArea || age<0 || age>7) return;
@@ -18169,19 +18179,20 @@ function initSeaHeight() {
     button.querySelector('small').textContent = enabled?'On':'Off';
     if (enabled && !loading) request(); else draw();
   };
-  let lastDay = 0;
   const refresh = () => { if (enabled) draw(); };
   map.on('moveend resize',refresh);
   // The source can wrap or arrive late. A new key can also move it without resizing it.
   new ResizeObserver(() => {
     if (enabled) { draw(); fitBelowSource(); }
   }).observe($('#views'));
-  document.addEventListener('visibilitychange',refresh);
-  setInterval(() => {
-    const day=laDay(new Date());
-    if (lastDay!==day) { lastDay=day; refresh(); }
-  },30000);
-  return refresh;
+  function checkDay() {
+    if (enabled && document.visibilityState==='visible' && lastDay!==laDay(new Date())) request();
+  }
+  document.addEventListener('visibilitychange', () => { checkDay(); refresh(); });
+  addEventListener('offline',refresh);
+  setInterval(checkDay,30000);
+  // Coastline and Baja repaints only need a redraw. Data refreshes ask once.
+  return reload => reload && enabled ? request() : refresh();
 }
 const refreshHeight = CFG.seaHeight ? initSeaHeight() : null;
 
