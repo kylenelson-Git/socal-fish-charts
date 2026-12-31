@@ -257,33 +257,38 @@ def crossings(names):
 def station_inventory():
     # Read the existing local store only. Never refresh the station list here.
     import ndbc_all
-    return ndbc_all.load()
+    return ndbc_all.load().get("passList")
 
 
 def no_local_buoys(folder, now, area):
     """Empty readings alone cannot establish that an area has no buoys."""
     try:
         import pandas as pd
+        from ndbc_all import LIST_MAX_S, H, REACH_H
         inventory = station_inventory()
         west, south, east, north = area.bounds
         left, right, bottom, top = inventory["box"]
         stations = inventory["list"]
         if not (left <= west and bottom <= south and right >= east and top >= north
-                and stations["st"] and 0 <= now.timestamp() - stations["at"] < 86400):
+                and stations["st"] and 0 <= now.timestamp() - stations["at"] <= LIST_MAX_S):
             return False
         for station, _, lat, lon in stations["st"]:
             if not station or not (-90 <= lat <= 90 and -180 <= lon <= 180):
                 return False
             if west <= lon <= east and south <= lat <= north:
-                return False
+                reports = inventory.get("water", {}).get(station)
+                top = int(now.timestamp() // H)
+                if not isinstance(reports, list) or not set(range(top-REACH_H, top)).issubset(reports):
+                    return False
         for name in ("m_buoy.csv", "now_buoy.csv"):
             d = pd.read_csv(os.path.join(folder, name), skiprows=[1], low_memory=False)
             times = pd.to_datetime(d.time, utc=True, errors="raise")
             if (d.empty or d[["station", "latitude", "longitude", "time"]].isna().any().any()
-                    or not d.latitude.between(-90, 90).all() or not d.longitude.between(-180, 180).all()
-                    or (d.longitude.between(west, east) & d.latitude.between(south, north)).any()):
+                    or not d.latitude.between(-90, 90).all() or not d.longitude.between(-180, 180).all()):
                 return False
             valid = pd.to_numeric(d.WTMP, errors="raise").between(4.45, 32.22)
+            if (valid & d.longitude.between(west, east) & d.latitude.between(south, north)).any():
+                return False
             if not valid.any() or not dt.timedelta(0) <= now - times[valid].max() <= dt.timedelta(hours=6):
                 return False
         return True

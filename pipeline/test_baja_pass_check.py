@@ -162,7 +162,7 @@ class Crossing(unittest.TestCase):
     def test_stale_station_list_or_main_identity(self):
         self.build('main')
         inventory=self.inventory.return_value
-        inventory['list']['at']-=2*86400
+        inventory['list']['at']-=31*86400
         self.assertIsNone(self.build()['pass'])
         inventory['list']['at']=NOW.timestamp()
         proof=self.folder/'daypass'/'checked.json'
@@ -171,6 +171,58 @@ class Crossing(unittest.TestCase):
                     dict(approved=[{NAMES[0]:CROSSING[NAMES[0]]}])):
             proof.write_text(json.dumps(dict(original,**bad)))
             self.assertIsNone(self.build()['pass'])
+
+    def test_inventory_keeps_the_original_box(self):
+        import ndbc_all as n
+        import ndbc
+        import time
+        s = n.empty()
+        s["from"] = 42
+        clock = NOW.timestamp()
+        north = ["100","North",33.1,-119.4]
+        south = ["200","South",27,-114]
+        s["list"] = {"st":[north],"at":clock-2*86400}
+        def listed(w,e,b,t,*args):
+            return [row for row in [north,south] if w<=row[3]<=e and b<=row[2]<=t]
+        with patch.object(ndbc,"stations",side_effect=listed) as load, patch.object(n,"save"):
+            self.assertEqual(n.stations(s,clock,time.monotonic()+5),[north])
+            self.assertEqual(load.call_count,1)
+        self.assertEqual(s["from"],42)
+        self.assertEqual(s["box"],[-120.7,-115.7,30.2,34.6])
+        self.assertEqual(s["list"]["st"],[north])
+        self.assertEqual(s["rows"],{})
+        inventory = s["passList"]
+        self.assertEqual(inventory["list"]["st"],[north,south])
+        self.inventory.return_value = inventory
+        def absent():
+            return dp.no_local_buoys(str(self.folder),NOW,self.south)
+        self.assertFalse(absent())   # no observation record yet
+        hdr = "#STN LAT LON YYYY MM DD hh mm WDIR WSPD GST WVHT DPD MWD ATMP WTMP\n#units\n"
+        row = "{} 27 -114 2026 12 23 20 45 90 3 MM MM MM MM 19 {}\n"
+        def update(temp,hour="20"):
+            text=hdr+row.format("100",18)+row.format("200",temp)
+            n.observe_water(s,n.parse(text.replace(" 20 45 ",f" {hour} 45 "),{"100","200"},latest=True),clock)
+            self.assertEqual(s['rows'],{})
+        update('MM')
+        self.assertFalse(absent())  # one missing value is inconclusive
+        update('MM','19')
+        self.assertFalse(absent())  # two missing readings are still inconclusive
+        # Other observations across the complete hourly file window.
+        last = int(clock // n.H)-1
+        wind = {h*60:[None,"3"]+[None]*6 for h in range(last-n.REACH_H+1,last+1)}
+        n.observe_water(s,{"200":wind},clock)
+        self.assertTrue(absent())
+        update(18)
+        self.assertFalse(absent())
+        update('MM')
+        self.assertFalse(absent())  # known thermometer silent
+
+    def test_inventory_age_and_empty(self):
+        inv = self.inventory.return_value
+        inv['list']['at'] -= 29*86400
+        self.assertTrue(dp.no_local_buoys(str(self.folder),NOW,self.south))
+        inv['list']['st'] = []
+        self.assertFalse(dp.no_local_buoys(str(self.folder),NOW,self.south))
 
     def test_main_limits(self):
         for v, count, ok in [(70,3,True),(70.1,3,False),(68,2,False)]:
