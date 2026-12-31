@@ -14756,13 +14756,24 @@ function navDash(msg) {
   const target = shown.slice(0,5);
   set(E.big, msg ? '—' : here ? 'You’re there' : rough ? 'Rough GPS' : rel == null ? `Steer ${target}` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
   set(E.sub, msg || navNear(nm) || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
-  const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough || navFix.spike ? '' : 'not closing'] : hmTile(hrs), eta = here || away ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
+  const [tv, tu] = here ? ['Here', ''] : away ? ['—', rough || navFix.spike ? '' : 'not closing'] : hmTile(hrs);
+  const now = Date.now(), arrival = here || away ? null : new Date(now + hrs * 3600e3);
+  const eta = arrival && fmtClock.format(arrival);
+  // Keep the speed assumption under TIME TO GO. Count Pacific dates, even across a clock change.
+  let detail = moving ? '' : ` at ${S.speed} kn`;
+  if (arrival) {
+    const today = laDay(new Date(now)), day = laDay(arrival);
+    if (day !== today) {
+      detail = ' ' + fmtWkd.format(arrival);
+      if (day > dayAdd(today, 6)) detail += ` ${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+    }
+  }
   const readings = [[moving && navFix.cog != null ? displayBearing(navFix.cog,from,navFix.t).slice(0,5) : '—', moving ? 'your course' : 'not moving'],
     [target, shown.length>5 ? shown.slice(6) : msg ? 'bearing °'+shown[4] : 'steer for this'],
     [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
     [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
     [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
-    [eta ? eta.replace(/\s?[AP]M$/, '') : here ? 'Now' : '—', eta ? `${eta.slice(-2)}${moving ? '' : ` at ${S.speed} kn`}` : ''],
+    [eta ? eta.replace(/\s?[AP]M$/, '') : here ? 'Now' : '—', eta ? eta.slice(-2) + detail : ''],
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? (navTo.again ? 'new start' : 'from your start') : Math.abs(xte) < .01 ? (navTo.again ? 'nm · new start' : 'nm · on it') : `nm ${xte > 0 ? 'right' : 'left'}`],
     Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']];
