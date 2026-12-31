@@ -6541,10 +6541,14 @@ function dayPicker(index, selected, latest, button) {
   const missing = index?.missing.filter(inWindow) || [];
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
-  chips.push(button('', latest ? 'Today' : 'Latest', !selected && !alone && !aSel, latest ? lab(today) : 'an unknown day'));
+  // The newest blend can trail the calendar. An actual pass from today
+  // still belongs to today while it's selected, even above an older blend.
+  const current = latest === today || (single && PASS?.day === today);
+  chips.push(button('', current ? 'Today' : 'Latest', !selected && !alone && !aSel,
+    current ? lab(today) : latest ? lab(latest) : 'an unknown day'));
   const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
-    single || latest === today ? 'Today' : latest ? 'Today · latest map from ' + lab(latest) : 'an unknown day';
+    current ? 'Today' : latest ? 'Latest map from ' + lab(latest) : 'an unknown day';
   const notes = [];
   if (index?.region === 'baja' && !single && (selected?.day || latest)) {
     const age = daysSince(selected?.day || latest);
@@ -6555,7 +6559,7 @@ function dayPicker(index, selected, latest, button) {
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
   if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
-  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest ? 'Back to today' : 'Latest'} ›</button>` : '';
+  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest === today ? 'Back to today' : 'Latest'} ›</button>` : '';
   return '<div class="dayHeading' + (back ? ' withBack' : '') + '"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + compare + '</div>' +
     '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
     '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single && !aSel, selected ? 'that day' : 'newest data') +
