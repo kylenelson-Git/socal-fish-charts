@@ -4217,7 +4217,7 @@ function showReadout(ll, spot = null, buoy = null, tripPort = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true', aheadAt = ahead ? r.scrollTop : 0, aheadKey = same && document.activeElement?.id === 'rdAhead'; baitClose(); rdArgs = [ll, spot, buoy, tripPort];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
   // A saved mark may be a mooring. Keep the area warning independent of navigation.
-  const shut = () => CFG.defaultSpots && spot?.mine ? !!spot.hazard :
+  const shut = () => CFG.defaultSpots && spot?.mine ? false :
     !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish()));
   const pinOff = shut();
   if (tapMarker) map.removeLayer(tapMarker);
@@ -5545,7 +5545,7 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   const it = rowOf.get(b.closest('li')), mi = marks.indexOf(it), ri = routes.indexOf(it);
   if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000); return; }
-  if (CFG.safeDeletes && (ds.del || ds.rdel || ds.tdel)) {
+  if (CFG.safeDeletes && !NATIVE && (ds.del || ds.rdel || ds.tdel)) {   // the iPhone app: as before, with Undo
     const chosen = ds.tdel ? tracks.find(t => t.id === ds.tdel) : it;
     if (chosen && ds.tdel) return void deleteFinished(chosen);
     if (chosen) recordChoice(ds.rdel ? 'route' : 'spot', chosen, chosen.name);
