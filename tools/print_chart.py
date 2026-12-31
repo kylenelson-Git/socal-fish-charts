@@ -95,6 +95,22 @@ async def main():
         await page.wait_for_selector("#planShare", state="attached")
         await page.wait_for_function("sfcT.plan.paper()?.stops?.length")
         assert await page.evaluate("typeof sfcT.plan.chart === 'function'"), "Missing offline chart renderer"
+        # Each place's own wind and seas are on the page as on the screen, not only the harbor's. Invented lines.
+        there = await page.evaluate('''() => {
+          const said=['14–19 kn, seas to 6 ft at 9 s (the wind map’s, 8 hours old)', '8–12 kn, seas to 4 ft at 12 s'];
+          const places=[...document.querySelectorAll('.planspots > li')], added=[];
+          [said[0],said[1],said[0]].forEach((t,i)=>{
+            const e=document.createElement('div'); e.className='fine planthere'; e.textContent='Forecast there: '+t; places[i].append(e); added.push(e);
+          });
+          document.querySelector('#planPrint').click();
+          const text=document.querySelector('#tripPaper canvas').getAttribute('aria-label').replace(/\\s+/g,' ');
+          document.querySelector('#paperClose').click(); added.forEach(e=>e.remove());
+          return {said,text};
+        }''')
+        assert 'HARBOR WIND & SEAS' in there['text'], 'the wind beside the map must say it is the harbor’s'
+        missing = [t for t in there['said'] if t not in there['text']]
+        assert not missing, ('the printed page leaves out the forecast at a place', missing)
+        assert there['text'].count(there['said'][0]) == 1 and '1, 3: ' + there['said'][0] in there['text'], 'the same forecast at two places is said once'
         await page.evaluate("""() => {
           const plan = sfcT.plan, initial=plan.chartOn(), bounds = [-118,32.5,-117,33.5];
           const check = (v,k) => { if(!v) throw Error(k); };

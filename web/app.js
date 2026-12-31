@@ -9704,14 +9704,18 @@ function tripSheet(p, chart=null) {
   const windowPattern = /Marine alert window · ([^.]+? PT\.)/g;
   const windows = p.notes.flatMap(note => [...note.matchAll(windowPattern)].map(m => m[1]));
   const weather=p.weather.replace(', seas to ','|Seas to ').split('|');
-  const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['WIND & SEAS',true],
+  const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['HARBOR WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
     ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),[tide?'Predicted tides':'Read time unavailable']];
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
   const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
+  // The wind beside the map is the harbor's. A place can be rougher, or its forecast older: said here as on the screen.
+  const there=new Map();
+  p.stops.forEach((s,i)=>s.forecast.forEach(t=>{ t=t.replace(/^[^A-Z]*Forecast there: /,''); there.set(t,[...(there.get(t)||[]),i+1]); }));
   const details=[
+    there.size ? 'Wind and seas at the places · '+[...there].map(([t,n])=>n.join(', ')+': '+t).join(' · ')+'.' : '',
     ...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
     p.notes.map(n=>n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
       .map(n=>n.replace('Times are one way at cruising speed. ','')
