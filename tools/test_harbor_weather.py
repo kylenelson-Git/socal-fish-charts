@@ -155,6 +155,20 @@ class Batch(unittest.TestCase):
             reports, calls = self.run_batch(robots=robots)
             self.assertEqual((reports, len(calls)), ({}, 2))
 
+    def test_robots_rules_read_alike_on_every_python(self):
+        us = h.polite.UA.split('/')[0]
+        for text in ['User-agent: *\n# note\nDisallow: /', 'User-agent: *\n\nDisallow: /', 'User-agent: *\nAllow: /\nDisallow: /stations/',
+                     f'User-agent: {us}\n\n\nDisallow: /\nUser-agent: *\nAllow: /', 'User-agent: *\nAllow: /x\n\nUser-agent: *\nDisallow: /',
+                     f'User-agent: {us}/1.0\nDisallow: /\nUser-agent: *\nAllow: /', f'User-agent: {us}*\nDisallow: /\nUser-agent: *\nAllow: /',
+                     f'User-agent: other\nUser-agent: {us.upper()}\nDisallow: /\nUser-agent: *\nDisallow:', 'Disallow: /x\nUser-agent: *\nAllow: /',
+                     'User-agent: *\nAllow: /\n# a\x85User-agent: zz\nDisallow: /', f'User-agent: {us} 1.0\nDisallow: /\nUser-agent: *\nAllow: /',
+                     'User-agent: *', 'User-agent:\nAllow: /', 'User-agent: *\nDisallow: /%73tations', 'User-agent: *\nDisallow: stations',
+                     'User-agent: *\nCrawl-delay: 9\nAllow: /', 'User-agent: *\nSitemap: https://example.com/s.xml\nDisallow: /']:
+            self.assertFalse(h.permitted(text.encode()), text)
+        for text in ['User-agent: *\nDisallow:', '\ufeffUser-agent: * # all\n\nDisallow: /private\nAllow: /', 'User-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow:',
+                     f'User-agent: {us}\nAllow: /']:
+            self.assertTrue(h.permitted(text.encode()), text)
+
     def test_refused_or_late_never_retried(self):
         for stop in range(2, 7):
             reports, calls = self.run_batch(stop_at=stop)

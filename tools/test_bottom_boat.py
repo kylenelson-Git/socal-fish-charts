@@ -150,7 +150,7 @@ async def light(browser, base):
         # the time the boat, its line and the plates add to a drawing, by this computer's clock (the page's own stands still)
         async def cost():
             t = time.monotonic(); await page.evaluate("() => { const steer = trial.steer, a = {width: 390, height: 844, avoid: [], current: true, still: false}; for (let k = 0; k < 100; k++) { trial.view.look({turn: k * 3}); steer.render(a); } }"); return (time.monotonic() - t) * 10
-        await page.evaluate("() => { trial.steer = trial.mounted; }"); whole = min([await cost() for _ in range(3)]); await page.evaluate("trial.steer.steer(null, null); 0"); bare = min([await cost() for _ in range(3)])
+        await page.evaluate("() => { trial.steer = trial.mounted; }"); whole = min([await cost() for _ in range(12)]); await page.evaluate("trial.steer.steer(null, null); 0"); bare = min([await cost() for _ in range(12)])
         print(f"AT {whole:.1f} ms a drawing with the boat, {bare:.1f} without", flush=True); assert whole - bare < 4, (whole, bare)
 
 

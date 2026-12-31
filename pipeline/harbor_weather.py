@@ -12,9 +12,9 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import time
 import tempfile
-import urllib.robotparser
 
 import polite
 
@@ -153,24 +153,34 @@ def reserve(env, get, clock):
 
 
 def permitted(content):
-    """Require an explicit policy. Skip ambiguous syntax the standard parser might ignore."""
-    lines = [s.split('#', 1)[0].strip() for s in content.decode('utf-8-sig').splitlines()]
-    rules = set()
-    for line in filter(None, lines):
+    """Only a policy that clearly allows us. Anything ambiguous refuses.
+
+    Read here, not by urllib.robotparser: Python 3.12 and 3.13.18 answer differently for the same file.
+    Stricter than the standard: the rules for everyone and the rules that name us both count,
+    and an Allow never undoes a Disallow.
+    """
+    agents, open_group, answered = [], False, False
+    for line in re.split(r'\r\n|\r|\n', content.decode('utf-8-sig')):
+        line = line.split('#', 1)[0].strip()
+        if not line:
+            continue   # a blank line or a comment doesn't end a group
         key, sep, value = line.partition(':')
         key, value = key.lower().strip(), value.strip()
-        if not sep or key not in ('user-agent', 'allow', 'disallow', 'sitemap'):
+        if key == 'sitemap' and sep:
+            continue
+        if key == 'user-agent' and value:
+            agents = [*agents, value.lower()] if open_group else [value.lower()]
+            open_group = True
+            continue
+        # a rule before any agent, an unknown word, or a pattern that needs interpreting
+        if not sep or not agents or key not in ('allow', 'disallow') or any(c in value for c in '*$%') or value[:1] not in ('', '/'):
             return False
-        if key in ('allow', 'disallow') and (any(ch in value for ch in '*$') or value and not value.startswith('/')):
-            return False
-        rules.add(key)
-    if 'user-agent' not in rules or not rules.intersection({'allow', 'disallow'}):
-        return False
-    policy = urllib.robotparser.RobotFileParser()
-    policy.parse(lines)
-    if not policy.default_entry and not any(e.applies_to(polite.UA) for e in policy.entries):
-        return False
-    return all(policy.can_fetch(polite.UA, 'https://' + HOST + path) for path in PATHS)
+        open_group = False
+        if any(a == '*' or re.match('[a-z_-]*', a)[0] in polite.UA.lower() for a in agents):
+            answered = True
+            if key == 'disallow' and value and any(path.startswith(value) for path in PATHS):
+                return False
+    return answered
 
 
 def usable(at, now):
