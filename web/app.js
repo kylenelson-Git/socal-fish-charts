@@ -9705,7 +9705,9 @@ function tripSheet(p, chart=null) {
   const windowPattern = /Marine alert window · ([^.]+? PT\.)/g;
   const windows = p.notes.flatMap(note => [...note.matchAll(windowPattern)].map(m => m[1]));
   const weather=p.weather.replace(', seas to ','|Seas to ').split('|');
-  const side=[['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['HARBOR WIND & SEAS',true],
+  // A redacted plan deliberately omits times and conditions. Keep entire
+  // warning windows with their notes in this case, even on a wide chart.
+  const side=p.hidden ? [] : [['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['HARBOR WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
     ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
@@ -9718,7 +9720,7 @@ function tripSheet(p, chart=null) {
   const details=[
     there.size ? 'Wind and seas at the places · '+[...there].map(([t,n])=>n.join(', ')+': '+t).join(' · ')+'.' : '',
     ...p.stops.flatMap((s,i)=>s.notes.map(n=>(i+1)+'. '+n)),
-    p.notes.map(n=>n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
+    p.notes.map(n=>p.hidden ? n : n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
       .map(n=>n.replace('Times are one way at cruising speed. ','')
         .replace(/^Places above were checked against this app’s reserve and groundfish closure lists only\. That isn’t a full rules check\./,'Check all area rules.')).join(' '),
     ...sources.map(t=>t.replace(/^Water temperatures are from .*?trip-day water temperatures\.\s*/,'')
@@ -9737,15 +9739,16 @@ function tripSheet(p, chart=null) {
   }
   const strips=summary.flatMap(group=>rows(group.join('   ·   '),740,13));
   const areaHeight=p.waters?rows(p.waters,736,13).length*15:0;
-  const room=971-y-areaHeight-23-27-(compact?24:27)*(1+p.stops.length)-10-detailRows().length*16;
+  const tableHeight=p.stops.length ? 27+(compact?24:27)*(1+p.stops.length) : 0;
+  const room=971-y-areaHeight-23-tableHeight-10-detailRows().length*16;
   const minimum=compact ? side.length*19+24 : Math.max(351,side.length*19+37);
-  const across=chart && room-strips.length*16-6>=minimum &&
-    (chart.bounds[2]-chart.bounds[0])*.8>chart.bounds[3]-chart.bounds[1];
+  const across=chart && (!side.length || room-strips.length*16-6>=minimum &&
+    (chart.bounds[2]-chart.bounds[0])*.8>chart.bounds[3]-chart.bounds[1]);
   const bottom=across ? strips.length*16+6 : 0;
   const height=chart ? Math.max(minimum,Math.min(578,room-bottom)) : minimum;
   if (chart) {
     if (!drawPrintChart(c,p,chart,38,y,across?740:465,height,copy)) return null;
-  } else paperMap(c,p,38,y,465,height);
+  } else paperMap(c,p,38,y,side.length?465:740,height);
   // Keep the complete area description near the chart without painting over
   // a stop. The bulletin above stays legible at its normal size.
   if(p.waters) {
@@ -9766,34 +9769,36 @@ function tripSheet(p, chart=null) {
     k+=19;
   }
   y+=height+23+areaHeight+bottom;
-  const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
-  const origin=p.port && {lat:p.port.lat,lng:p.port.lon};
-  const when=Date.parse(p.day+'T12:00Z');
-  const offset=chart && CFG.bearingChoice && S.magnetic ? bearingOffset(origin,when) : null;
-  const magnetic=offset && !offset.reason;
-  if (chart) {
-    text('One-way runs from '+p.harbor,38,y,18,true,443);
-    c.textAlign='right';
-    const setting=magnetic?'magnetic':offset?'true ('+offset.reason+')':'true';
-    text([speed,'Bearings '+setting].filter(Boolean).join('   ·   '),778,y+2,15,true,286);
-    c.textAlign='left';
-  } else text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
-  y+=27; rule(y);
-  const location=(v,lat)=>{
-    const m=Math.round(Math.abs(v)*600);
-    return Math.floor(m/600)+'° '+((m%600)/10).toFixed(1)+'′'+(lat?(v<0?'S':'N'):(v<0?'W':'E'));
-  };
-  const columns=chart ? [43,72,274,396,530,619,711,782] : [45,83,526,664,782];
-  const entries=[chart ? ['#','Place','Latitude','Longitude',magnetic?'Course °M':'Course °T','Distance','Run'] :
-    ['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
-    const [distance,run]=s.run?.split(' · ')||[];
-    const point=chart ? [location(s.lat,true),location(s.lon,false),
-      displayBearing(bearing(origin,{lat:s.lat,lng:s.lon}),origin,when).split(' ')[0]] : [];
-    return [String(i+1),s.name,...point,distance,run?.replace(/ run$/,'')];
-  })];
-  for (const [i,row] of entries.entries()) {
-    row.forEach((t,j)=>text(t,columns[j],y+6,chart?14:15,!i||!j,chart?columns[j+1]-columns[j]-7:[32,430,130,110][j]));
-    y+=compact?24:27; rule(y);
+  if (p.stops.length) {
+    const speed=p.titles.join(' ').match(/\d+(?:\.\d+)? kn/)?.[0];
+    const origin=p.port && {lat:p.port.lat,lng:p.port.lon};
+    const when=Date.parse(p.day+'T12:00Z');
+    const offset=chart && CFG.bearingChoice && S.magnetic ? bearingOffset(origin,when) : null;
+    const magnetic=offset && !offset.reason;
+    if (chart) {
+      text('One-way runs from '+p.harbor,38,y,18,true,443);
+      c.textAlign='right';
+      const setting=magnetic?'magnetic':offset?'true ('+offset.reason+')':'true';
+      text([speed,'Bearings '+setting].filter(Boolean).join('   ·   '),778,y+2,15,true,286);
+      c.textAlign='left';
+    } else text((p.fish==='Halibut'&&p.stops.length===5?'Five drift areas':p.fish==='Halibut'?'Drift areas':'Places')+' / One-way runs from port'+(speed?' at '+speed:''),38,y,18,true);
+    y+=27; rule(y);
+    const location=(v,lat)=>{
+      const m=Math.round(Math.abs(v)*600);
+      return Math.floor(m/600)+'° '+((m%600)/10).toFixed(1)+'′'+(lat?(v<0?'S':'N'):(v<0?'W':'E'));
+    };
+    const columns=chart ? [43,72,274,396,530,619,711,782] : [45,83,526,664,782];
+    const entries=[chart ? ['#','Place','Latitude','Longitude',magnetic?'Course °M':'Course °T','Distance','Run'] :
+      ['#','Place','Distance','Run'], ...p.stops.map((s,i)=>{
+      const [distance,run]=s.run?.split(' · ')||[];
+      const point=chart ? [location(s.lat,true),location(s.lon,false),
+        displayBearing(bearing(origin,{lat:s.lat,lng:s.lon}),origin,when).split(' ')[0]] : [];
+      return [String(i+1),s.name,...point,distance,run?.replace(/ run$/,'')];
+    })];
+    for (const [i,row] of entries.entries()) {
+      row.forEach((t,j)=>text(t,columns[j],y+6,chart?14:15,!i||!j,chart?columns[j+1]-columns[j]-7:[32,430,130,110][j]));
+      y+=compact?24:27; rule(y);
+    }
   }
   y+=10;
   while(size>12 && y+detailRows().length*(size+2)>971) size--;
