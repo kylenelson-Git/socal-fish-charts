@@ -19,7 +19,13 @@ MPA = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds
 BLOCKS = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds3204_fpu/FeatureServer/0/query"
 OUT = "../web/data"
 UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
-# (service/layer, kind); larger-scale "approach" charts first, so their positions win when the coastal charts repeat a feature
+HARBOR = [
+    ("enc_harbour", "Harbor.Wreck_point", "wreck"),
+    ("enc_harbour", "Harbor.Wreck_area", "wreck"),
+    ("enc_harbour", "Harbor.Obstruction_point", "obstruction"),
+    ("enc_harbour", "Harbor.Obstruction_area", "obstruction"),
+    ("enc_berthing", "Berthing.Wreck_point", "wreck"),
+]
 LAYERS = [("enc_approach/MapServer/39", "wreck"), ("enc_coastal/MapServer/33", "wreck"),
           ("enc_approach/MapServer/36", "obstruction"), ("enc_coastal/MapServer/30", "obstruction"),
           ("enc_approach/MapServer/161", "obstruction"), ("enc_coastal/MapServer/118", "obstruction"),
@@ -54,9 +60,124 @@ def point(g):
 def text(v): return " ".join(str(v).split()) if v not in (None, "", " ") else ""
 
 
+def harbor_layer(service, name):
+    # ENC renumbers layers. Never silently substitute a different feature.
+    found = [r["id"] for r in get(f"{ENC}/{service}/MapServer", {"f": "json"})["layers"]
+             if r.get("name", "").casefold() == name.casefold()]
+    if len(found) != 1:
+        raise ValueError(f"Missing or ambiguous NOAA layer: {name}")
+    return f"{service}/MapServer/{found[0]}"
+
+
+def meters(a, b):
+    return 111195 * math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0])))
+
+
+def meta(row):
+    if len(row) == 6:
+        row.append({})
+    return row[6]
+
+
+def add_mark(rows, row, harbor):
+    t, la, lo, name, depth, info = row
+    # Same chart category, larger-scale chart first. Carry over the most
+    # restrictive wreck warning even when the smaller chart supplies it.
+    for r in rows:
+        if r[0][:1] != t[:1] or abs(r[1]-la) >= .0004 or abs(r[2]-lo) >= .00046:
+            continue
+        if (harbor or (len(r) > 6 and r[6].get("harbor"))) and meters(r[1:3], row[1:3]) > 40:
+            continue
+        if name and not r[3]:
+            r[3] = name
+        if depth is not None and (r[4] is None or (len(r) > 6 and depth < r[4])):
+            r[4] = depth
+        if t == "wreck!" or (t == r[0] == "wreck" and "above water" in info):
+            r[0], r[5] = t, info
+        if not harbor and len(r) > 6:
+            r[6].pop("harbor", None)
+        return
+    if harbor:
+        meta(row)["harbor"] = True
+    rows.append(row)
+
+
+def preserve_plan(rows, previous):
+    # The more detailed chart supplies the visible mark. Keep the prior
+    # planner order and original search terms, never a newly found hazard.
+    for row in rows:
+        if row[0] not in ("wreck", "reef"):
+            continue
+        old = [(meters(row[1:3], r[1:3]), i, r) for i, r in enumerate(previous)
+               if r[0] == row[0] and abs(r[1]-row[1]) < .0004 and abs(r[2]-row[2]) < .00046]
+        if old:
+            _, i, r = min(old)
+            meta(row)["plan"] = [i, r[3]]
+        elif row[0] == "wreck" or not any(meters(row[1:3], p) < 40 for p in (
+                (33.72329, -118.35145), (33.71978, -118.3433),
+                (32.76812, -117.27364), (32.77579, -117.27563))):
+            meta(row)["displayOnly"] = True
+
+
+def named_marks(rows, data):
+    for item in data["reefs"] + data["wrecks"]:
+        name, point, source = item["name"], item["point"], item.get("source", "state")
+        kind = item.get("kind", "reef")
+        candidates = sorted((meters(point, r[1:3]), i) for i, r in enumerate(rows)
+                            if r[0] == kind and meters(point, r[1:3]) <= 60)
+        if not candidates and source == "usgs":
+            rows.append(["wreck", *point, name, None, "wreck", {"source": source, "displayOnly": True}])
+            continue
+        if not candidates or (len(candidates) > 1 and candidates[0][0] == candidates[1][0]):
+            raise ValueError(f"Missing or ambiguous chart match for {name}")
+        primary = rows[candidates[0][1]]
+        if primary[3] and primary[3] != name:
+            raise ValueError(f"Conflicting chart names for {name}")
+        primary[3] = name
+        meta(primary)["source"] = source
+        if "symbol" in item:
+            meta(primary)["symbol"] = item["symbol"]
+        # Other anchors are NOAA centers matched to state points or
+        # containing polygons in the reviewed harbor and coastal charts.
+        for pos in item.get("other", []):
+            near = [r for r in rows if r[0] == kind and meters(pos, r[1:3]) <= 40]
+            if not near:
+                continue
+            r = min(near, key=lambda row: meters(pos, row[1:3]))
+            if r is not primary and not r[3]:
+                r[3] = name
+                meta(r).update(source=source, secondary=True)
+
+    obstructions = [r for r in rows if r[0] in ("obstruction", "foul", "reef")]
+    for pile in data["piles"]:
+        point, name = pile["point"], pile["name"]
+        near = min(obstructions, key=lambda r: meters(point, r[1:3]), default=None)
+        if near and meters(point, near[1:3]) <= 45:
+            if not near[3]:
+                near[3] = name
+                meta(near).update(source="study", secondary=True)
+            continue
+        rows.append(["obstruction", *point, name, None, "reef pile", {"source": "study"}])
+
+
+def write_structure(path, chart):
+    def wrecks(data):
+        return sum(r[0] in ("wreck", "wreck!") for r in data["items"])
+    if os.path.exists(path):
+        with open(path, encoding="utf8") as f:
+            if wrecks(chart) * 10 < wrecks(json.load(f)) * 9:
+                raise ValueError("More than 10% of wrecks missing, keeping previous chart")
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False) as f:
+        json.dump(chart, f, separators=(",", ":"))
+    os.replace(f.name, path)
+
+
+
 def structure():
-    items, seen = [], []
-    for layer, kind in LAYERS:
+    items, previous = [], []
+    layers = [(harbor_layer(service, name), kind) for service, name, kind in HARBOR]
+    for layer, kind in layers + LAYERS:
         feats = query(layer, BOX)
         for f in feats:
             a = {k.upper().split(".")[-1]: v for k, v in f["attributes"].items()}
@@ -82,13 +203,15 @@ def structure():
             dep = a.get("VALSOU")
             dft = round(dep * 3.28084) if isinstance(dep, (int, float)) and 0 < dep < 3000 else None
             name = text(a.get("OBJNAM"))[:60]
-            dup = next((s for s in seen if s[0][:1] == t[:1] and abs(s[1] - la) < 4e-4 and abs(s[2] - lo) < 4.6e-4), None)   # about 40 m
-            if dup:
-                if name and not dup[3]: dup[3] = name
-                continue
             row = [t, round(la, 5), round(lo, 5), name, dft, info]
-            seen.append(row); items.append(row)
+            harbor = (layer, kind) in layers
+            if not harbor and t in ("wreck", "wreck!", "reef"):
+                add_mark(previous, row[:], False)
+            add_mark(items, row, harbor)
         print(f"{layer}: {len(feats)} features")
+    with open(os.path.join(os.path.dirname(__file__), "reef_names.json"), encoding="utf8") as f:
+        named_marks(items, json.load(f))
+    preserve_plan(items, previous)
     counts = {}
     for r in items: counts[r[0]] = counts.get(r[0], 0) + 1
     return {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"), "source": "NOAA Office of Coast Survey electronic charts (ENC Direct to GIS)",
@@ -479,7 +602,7 @@ def main():
     if sys.argv[1:] == ["pipes"]:
         p = pipes(); json.dump(p, open(os.path.join(OUT, "pipes.json"), "w"), separators=(",", ":"))
         print("pipes.json", p["counts"], os.path.getsize(os.path.join(OUT, "pipes.json")), "bytes"); return
-    s = structure(); json.dump(s, open(os.path.join(OUT, "structure.json"), "w"), separators=(",", ":"))
+    s = structure(); write_structure(os.path.join(OUT, "structure.json"), s)
     print("structure.json", s["counts"], os.path.getsize(os.path.join(OUT, "structure.json")), "bytes")
     k = blocks(); json.dump(k, open(os.path.join(OUT, "blocks.json"), "w"), separators=(",", ":"))
     print("blocks.json", len(k["blocks"]), "blocks,", os.path.getsize(os.path.join(OUT, "blocks.json")), "bytes")

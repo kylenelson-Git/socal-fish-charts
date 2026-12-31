@@ -1,0 +1,43 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const src = require('node:fs').readFileSync('web/app.js','utf8').replaceAll('\r','');
+function get(name) {
+  const i = src.indexOf('function '+name+'(');
+  assert.ok(i >= 0, name);
+  return eval('('+src.slice(i,src.indexOf('\n}',i)+2)+')');
+}
+const SWORD = {reef:'Artificial reef',wreck:'Wreck','wreck!':'Dangerous wreck'};
+const L = {latLng:(lat,lng)=>({lat,lng})};
+const reef = ['reef',33,-118,'Topanga Reef',27,'fish haven',{source:'state'}];
+const wreck = ['wreck!',33,-118,'Loop',58,'dangerous wreck',{source:'survey'}];
+const pile = ['obstruction',33,-118,'Santa Monica Bay Reef',null,'reef pile',{source:'study'}];
+const harbor = ['wreck',33,-118,'',52,'wreck',{harbor:true}];
+test('tap source, depth, and reserve',()=>{
+  const tap = get('structureText');
+  assert.equal(tap(reef), "Topanga Reef: artificial reef, charted at 27 ft. Position from NOAA's chart, name from California's reef list.");
+  assert.equal(tap(wreck), "Loop: dangerous wreck, charted at 58 ft. Position from NOAA's chart, name from NOAA's survey report.");
+  assert.equal(tap(pile),'Santa Monica Bay Reef: rock pile. Position from a 2026 reef study.');
+  for(const [name,source,words] of [['Ruby E','usgs',"the USGS seafloor survey, name from California's reef list."],['Yukon','foundation',"NOAA's chart, name from the San Diego Oceans Foundation."],['Olympic','study',"NOAA's chart, name from a 2026 reef study."],['Star of Scotland','study',"NOAA's chart, name from a 2026 reef study."],['Georgia Straits','study',"NOAA's chart, name from a 2026 reef study."]]){
+    assert.equal(tap(['wreck',33,-118,name,null,'wreck',{source}]),name+': wreck. Position from '+words);
+  }
+  assert.match(tap(harbor,{name:'Test reserve',rule:'no take'}),/From NOAA charts\. .*Test reserve.*no take/);
+});
+test('zoom gates, warning priority and single label',()=>{
+  const label=get('structureLabel');
+  const labels=r=>[10,11,12,13,14,15].map(z=>label(r,z,''));
+  assert.deepEqual(labels(harbor),[null,null,null,'','Wreck','Wreck']);
+  assert.deepEqual(labels(pile),[null,'','','','','Rock pile']);
+  assert.deepEqual(labels(reef),['','','Topanga Reef','Topanga Reef','Topanga Reef','Topanga Reef']);
+  assert.equal(label([...reef.slice(0,6),{secondary:true}],15,''),'');
+  assert.equal(label(wreck,12,''),'Loop');
+  assert.match(label(wreck,14,''),/Dangerous wreck/);
+});
+const STRUCT={items:[]}, depth=null, nmBetween=()=>9, inHarbor=(lat,lon)=>lon===-117;
+test('four synthetic departure areas keep hazards, harbor-only wrecks and piles out of Plan',()=>{
+  for(const lat of [33.74,33.76,32.76,32.68]){
+    STRUCT.items=[wreck,harbor,pile,['wreck',lat,-117,'Port',50,'wreck'],['wreck',lat,-118,'Dry',50,'shows above water'],reef];
+    const items=get('planCharted')([]);
+    assert.equal(items.length,1);
+    assert.match(items[0].n,/Topanga/);
+  }
+});

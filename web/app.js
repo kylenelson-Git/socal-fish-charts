@@ -7132,15 +7132,19 @@ const planDepthFt = c => { if (c.roughFt != null) return c.roughFt; const m = /(
 function planCharted(known) {
   if (!STRUCT || !STRUCT.items) return [];
   const out = [];
-  for (const r of STRUCT.items) {
+  const candidates = STRUCT.items.filter(r => r[0] === 'reef' || r[0] === 'wreck');
+  const order = r => r[6]?.plan?.[0] ?? Infinity;
+  for (const r of candidates.sort((a, b) => order(a) - order(b))) {
+    const original = r[6]?.plan?.[1] ?? r[3];
     // v0.18.4: no 'wreck!' (NOAA's "dangerous wreck", a hazard to boats) and no wreck that shows above water: the Plan was sending people to them before first light
+    if (r[6]?.displayOnly || (r[6]?.harbor && r[0] === 'wreck')) continue;
     if ((r[0] !== 'reef' && r[0] !== 'wreck') || /above water/i.test(r[5] || '')) continue;
     const ll = L.latLng(r[1], r[2]); if (inHarbor(r[1], r[2])) continue;
     const dm = depth ? depth(r[1], r[2]) : null, ft = r[4] != null ? r[4] : dm != null ? Math.round(dm * 3.28084) : null; if (ft != null && ft < 15) continue;
     if (r[0] === 'wreck' && (ft == null || ft < 30)) continue;   // nor a wreck in under 30 ft, or one whose depth nobody knows
-    if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (r[3] && k.raw === r[3] && d < 3); })) continue;   // one entry for a reef charted in several pieces
+    if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (original && k.raw === original && d < 3); })) continue;   // one entry for a reef charted in several pieces
     const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
-    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.noaaDoubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: r[3] || '', spot: { n, s: n } });
+    out.push({ n, lat: r[1], lon: r[2], dep: r[4] != null ? `${ft} ft` : ft == null || DL.noaaDoubt(r[1], r[2]) ? null : `${Math.round(DL.lowWaterFt(dm * 3.28084, r[1], r[2]))} ft`, roughFt: r[4] == null ? ft : null, txt: `${original || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, art: r[0] === 'reef', raw: original || '', spot: { n, s: n } });
   }
   return out;
 }
@@ -12708,40 +12712,101 @@ function drawPipes(z, b, view) {   // v0.25.0
     pipeL.addLayer(L.tooltip({ permanent: true, interactive: false, className: 'lbl sm', direction: left ? 'left' : 'right', offset: [left ? -8 : 8, 0] }).setLatLng(ll).setContent(esc(word)));
   }
 }
-function drawStruct() {
-  structL.clearLayers(); if (!S.struct) return;
-  const z = map.getZoom(), b = map.getBounds().pad(.25), view = map.getBounds();
-  if (!STRUCT) return;
-  let small = 0; const placed = [];   // labels on rocks and obstructions, capped so a crowded harbor stays readable
-  for (const [t, la, lo, name, dft, info] of STRUCT.items) {
-    if (!b.contains([la, lo])) continue;
-    if (t in BLET) continue;   // bottom samples are drawn by the Bottom type layer now (bottom.json has more of them)
-    if (t === 'rock' && z < 12) continue;
-    if ((t === 'obstruction' || t === 'foul') && z < 11) continue;
-    if (z < 10 && t !== 'reef') continue;
-    const ft = dft != null && dft !== '' ? ` · ${Number(dft).toLocaleString('en-US')} ft` : '';
-    let m;
-    if (t === 'rock' || t === 'obstruction' || t === 'foul') {
-      m = L.circleMarker([la, lo], { renderer: structCv, radius: t === 'rock' ? 3.6 : 4.6, color: '#fff', weight: 1.3, fillColor: t === 'rock' ? '#6b4a1f' : t === 'foul' ? '#9a7b2f' : '#3d2a12', fillOpacity: .95 });
-      // rocks that dry at low tide line the beach by the dozen: their dots stay, but only named, charted-depth,
-      // submerged rocks and obstructions get words, and the same words aren't repeated within ~110 px
-      const intertidal = t === 'rock' && (info === 'rock that covers and uncovers' || info === 'rock awash');
-      if (z >= 15 && small < 40 && view.contains([la, lo]) && (name || ft || !intertidal)) {
-        const txt = (name || RWORD[info] || capw(info)) + ft, pt = map.latLngToContainerPoint([la, lo]);
-        if (!placed.some(([q, s]) => s === txt && q.distanceTo(pt) < 110)) { placed.push([pt, txt]); small++;
-          const left = pt.x > map.getSize().x * .55;   // words point away from the buttons on the right edge
-          m.bindTooltip(esc(txt), { className: 'lbl sm', direction: left ? 'left' : 'right', offset: [left ? -6 : 6, 0], permanent: true }); }
-      }
-    } else {
-      m = L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<div class="stk ${t === 'wreck!' ? 'dw' : t}">${t === 'reef' ? '◆' : '⚓'}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }) });
-      const txt = z >= 13 ? (name || SWORD[t]) + ft : name;   // at 13+ every wreck and reef says what it is
-      const left = z >= 13 && map.latLngToContainerPoint([la, lo]).x > map.getSize().x * .55;
-      if (txt && z >= 12) m.bindTooltip(esc(txt), { className: 'lbl', direction: left ? 'left' : 'right', offset: [left ? -10 : 10, 0], permanent: true });
+function structureText(row, area) {
+  const [t, , , name, ft, info, { source } = {}] = row;
+  const pile = info === 'reef pile', kind = pile ? 'rock pile' : t === 'reef' && source ? 'artificial reef' : info;
+  const credit = {
+    state: "Position from NOAA's chart, name from California's reef list.",
+    survey: "Position from NOAA's chart, name from NOAA's survey report.",
+    foundation: "Position from NOAA's chart, name from the San Diego Oceans Foundation.",
+    usgs: "Position from the USGS seafloor survey, name from California's reef list.",
+    study: pile ? 'Position from a 2026 reef study.' : "Position from NOAA's chart, name from a 2026 reef study."
+  };
+  return (name ? name + ': ' : '') + kind + (ft ? ', charted at ' + ft + ' ft' : '') + '. ' +
+    (credit[source] || 'From NOAA charts.') + (area ? ' ' + area.name + ': ' + area.rule : '');
+}
+
+// null hides the symbol as well. An empty label keeps the tap target.
+function structureLabel(row, z, ft) {
+  const [t, , , name, , info, meta = {}] = row;
+  if (info === 'reef pile') return z < 11 ? null : z < 15 ? '' : 'Rock pile';
+  if (t === 'rock' || t === 'obstruction' || t === 'foul') {
+    if (z < (t === 'rock' ? 12 : 11)) return null;
+    const dry = t === 'rock' && ['rock that covers and uncovers', 'rock awash'].includes(info);
+    if (z < 15 || (!name && !ft && dry)) return '';
+    return (meta.secondary ? RWORD[info] || capw(info) : name || RWORD[info] || capw(info)) + ft;
+  }
+  const harbor = t !== 'reef' && meta.harbor;
+  if (t !== 'reef' && z < (harbor ? 13 : 10)) return null;
+  if (meta.secondary || z < (harbor ? 14 : 12)) return '';
+  if (z < 13) return name;
+  return (t === 'wreck!' && name && z >= 14 ? SWORD[t] + ' · ' + name : name || SWORD[t]) + ft;
+}
+
+function structureWords(labels, size) {
+  if (!labels.length) return;
+  // Measure the actual styled text together. This includes wider fallback
+  // fonts and the browser's text scaling. Leave space for Leaflet offsets.
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+  for (const item of labels) {
+    const el = document.createElement('span');
+    el.className = 'leaflet-tooltip ' + item.cls;
+    el.textContent = item.txt;
+    probe.appendChild(el);
+  }
+  map.getContainer().appendChild(probe);
+  labels.forEach((item, i) => {
+    const box = probe.children[i].getBoundingClientRect();
+    item.w = Math.ceil(box.width); item.h = Math.ceil(box.height);
+  });
+  probe.remove();
+  const placed = [];
+  let small = 0;
+  labels.sort((a, b) => a.priority - b.priority || a.dist - b.dist);
+  for (const { m, pt, txt, cls, w, h, dot } of labels) {
+    if (dot && (small >= 40 || placed.some(r => r.txt === txt && r.pt.distanceTo(pt) < 110))) continue;
+    const gap = dot ? 6 : 10, preferLeft = pt.x > size.x / 2;
+    for (const left of [preferLeft, !preferLeft]) {
+      const x = pt.x + (left ? -w - gap - 6 : gap + 6), y = pt.y - h / 2;
+      if (x < 2 || x + w > size.x - 2 || y < 0 || y + h > size.y) continue;
+      if (placed.some(r => x <= r.right && x + w >= r.left && y <= r.bottom && y + h >= r.top)) continue;
+      placed.push({ pt, txt, left: x - 5, right: x + w + 5, top: y - 5, bottom: y + h + 5 });
+      if (dot) small++;
+      m.bindTooltip(esc(txt), { className: cls, direction: left ? 'left' : 'right', offset: [left ? -gap : gap, 0], permanent: true });
+      break;
     }
-    m.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(la, lo)); return; }
-      toast(`${name ? `${name}: ` : ''}${info}${dft ? `, charted at ${dft} ft` : ''}. From NOAA charts.`, 5000); });
+  }
+}
+
+function drawStruct() {
+  structL.clearLayers(); if (!S.struct || !STRUCT) return;
+  const z = map.getZoom(), view = map.getBounds(), b = view.pad(.25), size = map.getSize(), center = size.divideBy(2), labels = [];
+  for (const row of STRUCT.items) {
+    const [t, la, lo, name, dft, info, meta = {}] = row;
+    if (t in BLET) continue;
+    const pos = meta.symbol || [la, lo];
+    if (!b.contains(pos)) continue;
+    const ft = dft != null && dft !== '' ? ' · ' + Number(dft).toLocaleString('en-US') + ' ft' : '';
+    const txt = structureLabel(row, z, ft);
+    if (txt === null) continue;
+    const dot = t === 'rock' || t === 'obstruction' || t === 'foul';
+    const m = dot
+      ? L.circleMarker(pos, { renderer: structCv, radius: t === 'rock' || info === 'reef pile' ? 3.6 : 4.6, color: '#fff', weight: 1.3, fillColor: t === 'rock' ? '#6b4a1f' : t === 'foul' ? '#9a7b2f' : '#3d2a12', fillOpacity: .95 })
+      : L.marker(pos, { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<div class="stk ${t === 'wreck!' ? 'dw' : t}">${t === 'reef' ? '◆' : '⚓'}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }) });
+    if (txt && view.contains(pos)) {
+      const pt = map.latLngToContainerPoint(pos);
+      const priority = t === 'wreck!' && z >= 14 ? 0 : dot ? 4 : !name ? 3 : t === 'reef' ? 1 : 2;
+      labels.push({ m, pt, txt, priority, dist: pt.distanceTo(center), dot, cls: dot ? 'lbl sm' : 'lbl' });
+    }
+    m.on('click', e => {
+      L.DomEvent.stopPropagation(e);
+      if (measuring) { addRoutePt(L.latLng(pos)); return; }
+      toast(structureText(row, MPAS && mpaAt(L.latLng(pos))), 6500);
+    });
     structL.addLayer(m);
   }
+  structureWords(labels, size);
 }
 
 // ---------- what's on the bottom (data/bottom.json; pipeline/bottom.py) ----------
