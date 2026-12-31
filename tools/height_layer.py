@@ -21,7 +21,60 @@ def grid():
                 mm=[height(south+j/8,west+i/8) for j in range(101) for i in range(94)])
 
 
+def sparse_and_open(browser):
+    """A 1 cm bump inside one contour band and a grid with no complete cells."""
+    page = browser.new_page(viewport=dict(width=390, height=844), service_workers='block',
+                            timezone_id='America/Los_Angeles', reduced_motion='reduce')
+    page.clock.set_fixed_time(CLOCK)
+    page.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,mode:'temps',under:'gray',screen:'day'}}))
+        localStorage.setItem('sfc.'+k,JSON.stringify(v))""")
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    field = grid()
+    nx = field['nx']
+    field['mm'] = [None if i//nx%2 else x for i,x in enumerate(field['mm'])]
+    page.route('**/data/sea-height.json',lambda r:r.fulfill(json=field))
+    page.goto(BASE,wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.locator('#mapTile').click()
+    page.evaluate("void sfcT.map.setView([31.82,-119.17],8,{animate:false})")
+    def toggle():
+        page.locator('#btnLayers').click()
+        page.locator('#seaOpt button').click()
+        page.locator('#optClose').click()
+    def show():
+        with page.expect_event('requestfinished', predicate=lambda r:r.url.endswith('/data/sea-height.json')):
+            toggle()
+        # Let the app consume the response and finish its synchronous draw.
+        page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))")
+        page.locator('#seaNote b').filter(has_not_text='Loading').wait_for()
+        return page.locator('#seaNote').inner_text(), page.locator('.seaTurn').all_text_contents()
+    sparse = show()
+    toggle()
+    # Two opposite extrema on a flat field, both below the next contour.
+    mm = field['mm'] = [25]*len(field['mm'])
+    a,b = 81*nx+9, 76*nx+14
+    mm[a],mm[b] = 35,15
+    flat = show()
+    toggle()
+    # A partial rim around each center is not a closed contour.
+    mm[a],mm[b] = 75,-25
+    mm[a+2] = mm[b+2] = None
+    mm[a+1],mm[b+1] = 65,-15
+    broken = show()
+    toggle()
+    mm[a+2] = mm[b+2] = 25
+    closed = show()
+    page.close()
+    print('Sea height cases',sparse,flat,broken,closed,flush=True)
+    assert 'not available' in sparse[0].lower() and not sparse[1], sparse
+    assert not flat[1] and 'offshore eddies' not in flat[0], flat
+    assert not broken[1], broken
+    assert {'High','Low'} <= set(closed[1]), closed
+
+
 def check(browser, w, h):
+    if w==390: sparse_and_open(browser)
     ctx=browser.new_context(viewport=dict(width=w,height=h),device_scale_factor=2,has_touch=True,
                             is_mobile=True,service_workers='block',timezone_id='America/Los_Angeles')
     page=ctx.new_page()
