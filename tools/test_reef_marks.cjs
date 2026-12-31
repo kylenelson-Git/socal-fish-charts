@@ -78,7 +78,7 @@ function drawFixture(items) {
     };
   };
   const tools = {
-    STRUCT: {items}, S: {struct: true}, SWORD, BLET: {}, structCv: {},
+    BOT: null, STRUCT: {items}, S: {struct: true}, SWORD, BLET: {}, structCv: {},
     structL: {clearLayers() {}, addLayer() {}}, measuring: true,
     addRoutePt: p => routes.push(p), esc: text => text, structureControls: () => [],
     L: {marker, circleMarker: marker, divIcon() {}, DomEvent: {stopPropagation() {}}, latLng: p => p},
@@ -110,4 +110,22 @@ test('reef tap, symbol and route stay on the chart point even with older display
   const {points, routes} = drawFixture([['reef', 140, 200, 'Test reef', 33, 'fish haven', {symbol: [155, 204]}]]);
   assert.deepEqual(points, [[140, 200]]);
   assert.deepEqual(routes, points);
+});
+
+test('bottom words yield to a wreck name or symbol and return when the layer moves away', () => {
+  const word = (left, top, width) => ({
+    style: {},
+    getBoundingClientRect: () => ({left, top, right:left+width, bottom:top+18, width, height:18})
+  });
+  const mud = word(94, 136, 33), sand = word(245, 141, 52), clear = word(97, 179, 90);
+  const samples = [mud, sand, clear];
+  let marks = [word(121, 125, 118), word(258, 125, 24)];
+  const root = {querySelectorAll: selector => selector.includes('.reefWord') ? marks : samples};
+  const sync = get('clearBottomOverlap');
+  sync(root);
+  assert.deepEqual(samples.map(w => w.style.visibility), ['hidden','hidden','']);
+  marks[0].style.opacity = '0';  // a fading tooltip can still have its old bounds
+  marks.pop();
+  sync(root);
+  assert.deepEqual(samples.map(w => w.style.visibility), ['','','']);
 });

@@ -12798,6 +12798,20 @@ function structureWords(labels, size, symbols) {
   }
 }
 
+// The two layers can finish in either order. Measure actual label widths before
+// changing visibility, so a hidden Bottom word can return on the next redraw.
+function clearBottomOverlap(root) {
+  const words = [...root.querySelectorAll('.btw, .bta')];
+  if (!words.length) return;
+  // Leaflet leaves outgoing tooltips in the DOM for 200 ms with opacity set to zero.
+  const marks = [...root.querySelectorAll('.reefWord, .stk')].filter(el => el.style.opacity !== '0')
+    .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+  const hidden = words.map(el => {
+    const r = el.getBoundingClientRect();
+    return marks.some(b => r.left < b.right + 3 && r.right > b.left - 3 && r.top < b.bottom + 2 && r.bottom > b.top - 2);
+  });
+  words.forEach((el, i) => { el.style.visibility = hidden[i] ? 'hidden' : ''; });
+}
 function drawStruct() {
   structL.clearLayers(); if (!S.struct || !STRUCT) return;
   const z = map.getZoom(), view = map.getBounds(), b = view.pad(.25), size = map.getSize(), center = size.divideBy(2), labels = [], symbols = [];
@@ -12829,6 +12843,7 @@ function drawStruct() {
     structL.addLayer(m);
   }
   structureWords(labels, size, symbols);
+  if (BOT && btOn()) clearBottomOverlap(map.getContainer());
 }
 
 // ---------- what's on the bottom (data/bottom.json; pipeline/bottom.py) ----------
@@ -13049,6 +13064,7 @@ function drawBottom() {
       if (free(x - h, y - 9, x + h, y + 9)) word(map.containerPointToLatLng([x, y]), `<span class="bta ${t === 1 ? 'rk' : 'soft'}">${w}</span>`);
     }
   }
+  if (S.struct) clearBottomOverlap(map.getContainer());
 }
 map.on('zoomend', () => { if (S.btype) btSync(); });
 map.on('moveend', () => { if (BOT && btOn()) btSoon(); });
