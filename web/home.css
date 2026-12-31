@@ -630,7 +630,17 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #mapAt, #low, #optPanel, #credCard, #sureCard, #mqP, #topLeft > #mqCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #seaNote, #tools, #lowLeft, #mapAt, #low, #optPanel, #credCard, #sureCard, #mqP, #topLeft > #mqCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] #map :is(.seaTurn, .chartGrid span) { filter: url(#sdnv); }
+html[data-sd="nv"] #map .borderlbl { color: var(--sd-ink); background: var(--sd-page); border-color: currentColor; }
+@media screen {
+  /* Keep the actual printout and PDF in the chosen inks. */
+  html[data-sd="nv"] #tripPaper, html[data-sd="nv"] #tripPaper main { background: var(--sd-page); }
+  html[data-sd="nv"] #tripPaper > :not(main) { filter: url(#sdnv); }
+  html[data-sd="nv"] #tripPaper.mapPaper button[aria-pressed=true] { box-shadow: inset 0 0 0 2px currentColor; }
+  html[data-sd="nv"] #tripPaper canvas { filter: invert(1) url(#sdnv); }
+  html[data-sd="nv"] #tripPaper canvas.paperChart { filter: url(#sdPaper); }
+}
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
 /* the views inside Layers, while Go To runs: the filter goes on the panel's other parts, so the color scale still matches the map and the views aren't dimmed twice */

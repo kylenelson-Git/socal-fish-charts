@@ -9626,6 +9626,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     word(label,0,0,11,62); c.restore();
   }
   const K=left+50, L=width-100, base=top+height-44;
+  c.canvas.scaleBox={x:K,y:base,w:L,h:9};
   for(let i=0;i<256;i++){
     c.fillStyle='rgb('+colors[i].slice(0,3).join(',')+')';
     c.fillRect(K+i*L/256,base,L/256+.5,9);
@@ -9908,6 +9909,15 @@ function chartPreview(dialog,original) {
       $('#paper'+id).setAttribute('aria-pressed',String(on));
     }
     status.textContent=(useMap ? layer : requested ? 'Map unavailable · Trip sketch' : 'Trip sketch')+' · US Letter · 1 page';
+    // The preview scales with the screen. The filter uses fractions of the Letter page.
+    if (page.chartBox && page.scaleBox && $('#sdPaper')) {
+      $$('#sdPaper feFlood').forEach((mask,i) => {
+        const {x,y,w,h}=i ? page.scaleBox : page.chartBox;
+        mask.setAttribute('x',x/816); mask.setAttribute('y',y/1056);
+        mask.setAttribute('width',w/816); mask.setAttribute('height',h/1056);
+      });
+      page.classList.add('paperChart');
+    }
     picture.replaceChildren(page);
     shown=JSON.stringify(p);
     preview=page;

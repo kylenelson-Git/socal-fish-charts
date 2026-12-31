@@ -40,6 +40,19 @@ async def preview(browser):
     assert await canvas.evaluate('c=>!!c.chartBox')
     assert 'Example Shoal' not in await canvas.get_attribute('aria-label')
     assert await page.evaluate("document.querySelector('#tripPaper').scrollWidth<=innerWidth")
+    # Night vision changes the preview only, never the exported chart.
+    old = await page.evaluate("document.documentElement.dataset.sd")
+    await page.evaluate("document.documentElement.dataset.sd='nv'")
+    assert await canvas.evaluate("""c => {
+        window.pageBeforePrint = c.toDataURL();
+        return getComputedStyle(c).filter !== 'none' &&
+            getComputedStyle(document.querySelector('#tripPaper header')).filter.includes('sdnv') &&
+            !getComputedStyle(document.querySelector('#map')).filter.includes('sdnv');
+    }"""), "Night vision preview still white"
+    await page.emulate_media(media='print')
+    assert await canvas.evaluate("c => getComputedStyle(c).filter === 'none' && c.toDataURL() === window.pageBeforePrint")
+    await page.emulate_media(media='screen')
+    await page.evaluate("v=>{document.documentElement.dataset.sd=v; delete window.pageBeforePrint}", old)
     if folder := os.getenv("PRINT_CHART_SHOTS"):
         await page.screenshot(path=folder+"/color.png")
         await canvas.screenshot(path=folder+"/page.png")

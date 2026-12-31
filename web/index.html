@@ -27,7 +27,17 @@
 <link rel="stylesheet" href="woodcut.css">
 </head>
 <body>
-<svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
+<svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>
+<!-- Invert the paper to red on black. Dim the map and its scale together without changing their hues. -->
+<filter id="sdPaper" color-interpolation-filters="sRGB" primitiveUnits="objectBoundingBox">
+  <feColorMatrix type="matrix" values="-.213 -.715 -.072 0 1  -.026 -.086 -.008 0 .12  0 0 0 0 0  0 0 0 1 0" result="paper"/>
+  <feFlood result="chart"/>
+  <feFlood result="scale"/>
+  <feComposite in="chart" in2="scale" operator="over" result="areas"/>
+  <feColorMatrix in="SourceGraphic" type="matrix" values=".55 0 0 0 0  0 .55 0 0 0  0 0 .55 0 0  0 0 0 1 0"/>
+  <feComposite in2="areas" operator="in"/>
+  <feComposite in2="paper" operator="over"/>
+</filter></svg>
 <section id="home" aria-label="Home">
   <header class="hhead">
     <h1 class="hname" aria-label="Saltwater Dashboard" tabindex="-1"><i class="hbar" aria-hidden="true"></i><span class="hfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></h1>
