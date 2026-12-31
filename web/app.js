@@ -6429,7 +6429,15 @@ async function startPassLoop() {
     const saved = await Promise.all(run.passes.map(async row => !row.file ||
       !!(window.caches && (await caches.match(loopPath(row.region) + row.file).catch(() => null))?.ok)));
     if (dayLoop !== run) return;
-    run.passes = run.passes.filter((row, i) => saved[i]);
+    // An index can arrive before the corresponding file is saved. Keep the
+    // loaded observation only when the archive confirms the same crossing.
+    const live = PASS?.archived ? livePass : passNow();
+    run.passes = run.passes.flatMap((row, i) => {
+      if (saved[i]) return [row];
+      return live && live.region === loopRegion() && row.region === live.region &&
+        row.day === live.day && row.t === live.t && row.seen === live.seen &&
+        passInWindow(live) && Date.now() - live.t < PASS_MS ? [live] : [];
+    });
   }
   let next = 0;
   async function step() {

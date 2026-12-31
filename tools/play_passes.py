@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 import test_late_history as fixture
 
 
-def check(browser, width, enabled):
+def check(browser, width, enabled, indexed=None):
     page = browser.new_page(viewport=dict(width=width, height=844 if width == 390 else 568),
                             service_workers="block", timezone_id="America/Los_Angeles",
                             is_mobile=True, has_touch=True, reduced_motion="reduce")
@@ -103,6 +103,9 @@ def check(browser, width, enabled):
                 seen=80, grid=fixture.chart()['grid'], t16=fixture.packed("t16", 150))
     page.route("**/data/daypass.json", lambda route: route.fulfill(
         json={"v":1, "region":"main","built":"2026-12-25T19:00Z", "pass":live}))
+    if indexed:
+        indexes["main"]["passes"].append(put("main", live["day"], {"v":1,"region":"main","pass":live},
+                                                t=live["t"], seen=indexed))
     hold = False
     page.route("**/data/temp-loop/**", answer)
     page.goto(fixture.BASE + "index.html#map", wait_until="domcontentloaded")
@@ -131,6 +134,29 @@ def check(browser, width, enabled):
         return
     assert "Play passes" in play.inner_text(), shelf.inner_text()
     assert "Latest" in latest.inner_text()
+    if indexed is not None:
+        # The newest pass is in memory only. Adding it to the index must not hide it.
+        name = indexes["main"]["passes"][1]["file"]
+        page.evaluate("""async ([name, data])=>{
+          const c = await caches.open('example');
+          await c.put('data/temp-loop/main/'+name,new Response(Uint8Array.from(atob(data), c=>c.charCodeAt(0))));
+        }""", [name, base64.b64encode(files["main",name]).decode()])
+        before = len(calls)
+        page.evaluate("window.lost=true; dispatchEvent(new Event('offline'))")
+        play.tap()
+        if indexed in (0,80):
+            page.wait_for_function("()=>document.querySelector('#wbShelf').innerText.includes('1 of 2')", timeout=4500)
+            assert page.evaluate("crossings.sample()") == ["main","2026-12-23",61,None,True,True]
+            page.wait_for_function("()=>document.querySelector('#wbShelf').innerText.includes('2 of 2')", timeout=4500)
+            assert page.evaluate("crossings.sample()") == ["main","2026-12-25",69,69,True,False]
+            assert "80% seen" in shelf.locator("[data-pass].on").inner_text()
+            play.tap()
+        else:
+            page.wait_for_function("()=>document.querySelector('#wbShelf').innerText.includes('Save two passes')",timeout=4500)
+        assert len(calls)==before and not errors, (calls, errors)
+        print("PASS offline live crossing with archive coverage",indexed,flush=True)
+        page.close()
+        return
     picture('choose')
     assert shelf.evaluate("""s=>{
       const rect = q=>s.querySelector(q).getBoundingClientRect(), b=s.getBoundingClientRect();
@@ -243,6 +269,8 @@ if __name__ == "__main__":
     fixture.BASE = sys.argv[1]
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        for coverage in (0, 80, 79):
+            check(browser, 390, True, coverage)
         check(browser, 390, True)
         check(browser, 320, True)
         check(browser, 390, False)
