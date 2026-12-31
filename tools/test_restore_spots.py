@@ -83,7 +83,10 @@ async def main():
         for name, have, file, want in UNDO:
             await pg.evaluate("m => { for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.gone.')) localStorage.removeItem(k); localStorage.setItem('sfc.marks', JSON.stringify(m)); }", have)
             await pg.reload(wait_until="domcontentloaded"); await opened(); other = await ctx.new_page(); other.on("pageerror", lambda e: errs.append(str(e)[:300])); await other.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await other.wait_for_selector("body[data-ready='1']", timeout=60000); await other.wait_for_timeout(700)
-            await pg.evaluate("document.querySelector('#markList [data-del]').click()"); await pg.wait_for_timeout(200); mid = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"); check(f"undo_{name}_one_is_deleted", len(mid) == len(have) - 1, key(mid))
+            await pg.evaluate("document.querySelector('#markList [data-del]').click()")
+            await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click()
+            await pg.wait_for_selector("#toast:not([hidden]) .undo")
+            mid = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"); check(f"undo_{name}_one_is_deleted", len(mid) == len(have) - 1, key(mid))
             await other.evaluate("async t => { await sfcT.imp.restore(t); }", json.dumps({"app": "socal-fish-charts", "v": 1, "marks": file})); await other.wait_for_timeout(200)
             await pg.evaluate("document.querySelector('#toast .undo').click()"); await pg.wait_for_timeout(300); got = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"); check(f"undo_{name}", key(got) == key(want), key(got)); await other.close()
         check("no_page_errors", not errs, errs); await b.close()

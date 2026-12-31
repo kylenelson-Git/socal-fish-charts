@@ -41,7 +41,13 @@ async def main():
             await t('touchEnd')
 
         async def names():   # the saved spots' names
-            ctx, pg, cdp, errs = await page(marks=MARKS); n = await pg.evaluate("document.querySelectorAll('.leaflet-tooltip-pane .lbl').length"); check("every_saved_name_is_on_the_map", n == len(MARKS), n)
+            ctx, pg, cdp, errs = await page(marks=MARKS)
+            # Leaflet keeps the previous labels in the pane while they fade out after a redraw.
+            await pg.wait_for_function("""() => {
+                const labels = document.querySelectorAll('.leaflet-tooltip-pane .lbl');
+                return labels.length > 0 && [...labels].every(el => el.style.opacity !== '0');
+            }""", timeout=10000)
+            n = await pg.evaluate("document.querySelectorAll('.leaflet-tooltip-pane .lbl').length"); check("every_saved_name_is_on_the_map", n == len(MARKS), n)
             AT = """() => { const out = []; sfcT.map.eachLayer(m => { const t = m.getTooltip && m.getTooltip(), e = t && t.options.permanent && t.getElement(); if (!e || !m._icon) return; const q = sfcT.map.latLngToLayerPoint(m.getLatLng()), at = L.DomUtil.getPosition(e);
               out.push([m._icon.textContent, at.x - q.x, at.y - q.y + Math.round(e.offsetHeight / 2), e.classList.contains('leaflet-tooltip-right'), getComputedStyle(e).visibility]); }); return out; }"""
             good = lambda at: len(at) == len(MARKS) and all(abs(a[1] - 14) <= 1 and abs(a[2]) <= 1 and a[3] and a[4] == 'visible' for a in at)
