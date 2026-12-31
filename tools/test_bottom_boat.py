@@ -278,8 +278,11 @@ async def never_dropped(browser, base):
     # a phone that can't draw it says so on the card, and the button goes
     async with on_the_water(browser, base) as page:
         await drift_on(page); await page.evaluate("() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return /webgl/.test(k) ? null : real.call(this, k, ...a); }; }"); await click(page, "#b3dDrift")
-        for _ in range(12): await page.clock.run_for(250); await page.wait_for_timeout(80)
-        assert "can’t draw the bottom in 3-D" in await page.evaluate("document.querySelector('#toast').innerText") and await page.locator("#b3dDrift").count() == 0
+        said = ""   # read while it's on the screen: the note is empty once its time is over
+        for _ in range(12):
+            await page.clock.run_for(250); await page.wait_for_timeout(80)
+            said += await page.evaluate("() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.innerText; }")
+        assert "can’t draw the bottom in 3-D" in said and await page.locator("#b3dDrift").count() == 0, said
 
 
 if __name__ == "__main__":

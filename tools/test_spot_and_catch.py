@@ -314,6 +314,7 @@ def exercise(pg, case, pixels, out):
         spot(pg,1)
         if case == "open-delete":
             pg.locator("#markList [data-del]").evaluate("b=>b.click()")
+            pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click()
             expect(card).to_be_hidden()
             paint(pg)
             tap(pg)
@@ -375,6 +376,7 @@ def exercise(pg, case, pixels, out):
         card.locator(".x").tap()
     if case == "delete":
         pg.evaluate("document.querySelector('#markList [data-del]').click()")
+        pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click()
         pg.wait_for_function("sfcT.marks.length===0")
         paint(pg)
         expect(pg.locator("#map")).not_to_contain_text("Kelp Ridge")
