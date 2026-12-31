@@ -34,7 +34,9 @@ def check(browser, width, enabled, indexed=None):
         js, _ = (fixture.WEB / "app.js").read_text().rsplit('})();', 1)
         js += ';CFG.playPasses=' + json.dumps(enabled) + ';'
         js += """
-        ;window.crossings = {
+        ;if (sessionStorage.getItem('checkBaja')) CFG.bajaPassCheck = true;
+        window.crossings = {
+          offered: async t => passSequence(await historyIndex('baja')).some(p=>p.t===Date.parse(t)),
           refresh: loadPass,
           admits: (j, on) => { CFG.bajaPassCheck=on; return !!passFrom(j,'baja'); },
           move: south => { if (south) setBaja(south); map.setView([south ? 31 : 33,-118],9,{animate:false}); },
@@ -303,6 +305,35 @@ def check(browser, width, enabled, indexed=None):
     shelf.locator('.dayRow [data-day="2026-12-23"]').tap()
     assert "1:00 PM" not in shelf.locator(".dayChoices").inner_text()
     print("PASS Baja live and saved passes withdrawn after a veto",flush=True)
+    # Keep the revoked row in the cached index. A new page must not need
+    # the live veto again, even if both cached responses predate it.
+    row = southern[1]
+    row["sourceBuilt"] = "2026-12-24T06:00:00+00:00"
+    feed.update({"held":[], "built":"2026-12-25T18:30Z", "pass":newest})
+    page.evaluate("sessionStorage.setItem('checkBaja','1')")
+    page.reload(wait_until="domcontentloaded")
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("b=>crossings.move(b)", dict(v=1,t=south))
+    page.evaluate("window.lost=true")
+    page.evaluate("crossings.refresh()")
+    def offered(when):
+        return page.evaluate("t=>crossings.offered(t)",when)
+    old = [offered(row["t"]), offered(newest["t"])]
+    page.evaluate("window.lost=false")
+    feed.update(built="2026-12-25T19:01Z")
+    page.evaluate("crossings.refresh()")
+    approved = offered(newest["t"])
+    feed.update({"built":"2026-12-25T19:00Z","held":[newest["t"]],"pass":newest})
+    page.evaluate("crossings.refresh()")
+    after = offered(newest["t"])
+    row["sourceBuilt"] = "2026-12-25T19:02:00+00:00"
+    released = offered(row["t"])
+    indexes["baja"]["passHeld"] = {row["t"]:"2026-12-25T19:02:00+00:00"}
+    tied = offered(row["t"])
+    assert (old,approved,after,released,tied) == ([False,False],True,True,True,False), (old,approved,after,released,tied)
+    print("PASS Baja reopening, stale files, newer approval and veto tie",flush=True)
+
     assert not errors, errors
     page.close()
 

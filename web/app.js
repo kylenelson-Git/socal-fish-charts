@@ -14369,9 +14369,15 @@ async function historyIndex(region) {
     Number.isFinite(p.seen) && p.seen >= 20 && p.seen <= 100 &&
     typeof p.file === 'string' && p.file.startsWith(p.day + '.') && /^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(p.file) &&
     Number.isSafeInteger(p.bytes) && p.bytes > 0
-  ).map(p => ({ region, day: p.day, t: Date.parse(p.t), file: p.file, seen: p.seen, bytes: p.bytes }));
+  ).map(p => ({ region, day: p.day, t: Date.parse(p.t), file: p.file, seen: p.seen, bytes: p.bytes, sourceBuilt: Date.parse(p.sourceBuilt) }));
   const passDays = Array.isArray(index.passDays) ? index.passDays.filter(loopDate) : [];
   const passes = passRows(index.passes);
+  if (CFG.bajaPassCheck && region === 'baja') {
+    const approved = passes.map(p => [p.t, p.sourceBuilt, false]);
+    const held = Object.entries(index.passHeld || {}).map(([t,b]) => [Date.parse(t), Date.parse(b), true]);
+    rememberBaja([...approved, ...held]);
+    if (PASS && passHeld(PASS)) passCheck();
+  }
   const repairDays = passRows(index.passRepair).map(p => p.day);
   return { region, days, missing: [...missing].sort(), passes, passDays, repairDays };
 }
@@ -14439,8 +14445,36 @@ function loadHist() {   // (an answer that a newer chart has already replaced is
 // A file that is not exactly as expected leaves the choice out, and so does a full map of that day or a later one.
 const PASS_K = -1, PASS_MS = 864e5, PM_WORDS = 'Surface, afternoon: on calm, sunny days it can be warmer than a boat’s gauge';
 let livePass = null;
-const heldBaja = new Set();
-const passHeld = p => CFG.bajaPassCheck && p.region === 'baja' && heldBaja.has(p.t);
+// Live and archived decisions can arrive in either order, including on
+// reopening offline. Newer builds win, with a veto first on a tie.
+let bajaDecisions;
+function bajaChecks() {
+  if (!bajaDecisions) {
+    bajaDecisions = new Map();
+    const saved = store.get('bajaPassDecisions', []);
+    if (Array.isArray(saved)) for (const row of saved) {
+      if (Array.isArray(row) && Number.isFinite(row[0]) && Number.isFinite(row[1]) &&
+          row[0] <= row[1] && typeof row[2] === 'boolean') bajaDecisions.set(row[0], row);
+    }
+  }
+  return bajaDecisions;
+}
+function rememberBaja(rows) {
+  const decisions = bajaChecks();
+  let changed = false;
+  for (const [t, built, veto] of rows) {
+    if (!Number.isFinite(t) || !Number.isFinite(built) || t > built) continue;
+    const old = decisions.get(t);
+    if (old && (old[1] > built || (old[1] === built && (old[2] || !veto)))) continue;
+    decisions.set(t, [t, built, veto]);
+    changed = true;
+  }
+  if (!changed) return;
+  const first = dayFrom(laDay(new Date()), -19);
+  for (const t of decisions.keys()) if (laDay(new Date(t)) < first) decisions.delete(t);
+  store.set('bajaPassDecisions', [...decisions.values()]);
+}
+const passHeld = p => CFG.bajaPassCheck && p.region === 'baja' && bajaChecks().get(p.t)?.[2];
 const passInWindow = p => !passHeld(p) && p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
 let PASS = null, passWhy = '';   // passWhy: why the one on the map went (a refresh by hand says it with its own news)
 // A crossing and its cloud mask belong to exactly one region. Restore
@@ -14504,8 +14538,13 @@ async function loadPass() {
   let j; try { const r = await fetch(southPass ? 'data/daypass-baja.json' : 'data/daypass.json', { cache: 'no-cache', signal: ctl.signal }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
   finally { clearTimeout(timer); }
   if (!D || request !== passRequest) return;
-  if (CFG.bajaPassCheck && southPass && j?.v === 1 && j.region === 'baja' && Array.isArray(j.held)) {
-    for (const time of j.held) heldBaja.add(Date.parse(time));
+  let p = passFrom(j);
+  if (CFG.bajaPassCheck && southPass && j?.v === 1 && j.region === 'baja') {
+    const built = Date.parse(j.built);
+    const rows = Array.isArray(j.held) ? j.held.map(time => [Date.parse(time), built, true]) : [];
+    if (p) rows.push([p.t, built, false]);
+    rememberBaja(rows);
+    if (p && passHeld(p)) p = null;
     if (PASS && passHeld(PASS)) {
       stopDayLoop();
       dayPick++;
@@ -14515,7 +14554,7 @@ async function loadPass() {
       shelfUI();
     }
   }
-  const was = PASS, p = passFrom(j), on = dayIdx === PASS_K;
+  const was = PASS, on = dayIdx === PASS_K;
   if (!p && !was) return;
   if (on && PASS?.archived) { livePass = p; passCheck(); shelfUI(); return; }
   if (p) {
