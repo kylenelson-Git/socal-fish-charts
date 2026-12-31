@@ -44,6 +44,12 @@ DATA = {
     },
     "/data/pipes.json": {"pipes": []},
     "/data/structure.json": {"items": []},
+    # A loaded reserve map, its one reserve far from both spots. Without it, the
+    # app rightly opens the spot's card to say it isn't checked (test_more_goto_end.py).
+    "/data/mpa.json": {"areas": [{
+        "name": "Invented Outer Reserve", "type": "Reserve", "noTake": True, "rule": "No fishing.",
+        "rings": [[[31.49, -118.76], [31.49, -118.74], [31.51, -118.74], [31.49, -118.76]]],
+    }]},
 }
 STATIC = set("""
     index.html manifest.webmanifest boot.js app.js home.js logpage.js pages.js friends.js
@@ -124,6 +130,7 @@ class SpotPreviewTest(unittest.TestCase):
         page.goto(f"{ORIGIN}/index.html", wait_until="domcontentloaded")
         page.locator("body[data-ready='1']").wait_for(state="attached")
         page.wait_for_function("window.sfcHomeUp && document.body.dataset.ready === '1'")
+        page.wait_for_function("window.sfcT && sfcT.labels.areas().length === 1")
         self.assertTrue(page.evaluate("""async () => !navigator.onLine &&
             (await navigator.serviceWorker.getRegistrations()).length === 0"""))
         page.evaluate("document.fonts.ready")
