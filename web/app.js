@@ -13,6 +13,7 @@ const CFG = {
   colorDays: true,              // archived water color, only loaded from the day picker
   dayChange: true,               // two observed daily temperatures on the main chart
   bajaPass: true,
+  bajaPassCheck: false,          // Mark passes checked only on the northern chart
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
   playPasses: false,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
@@ -6361,7 +6362,7 @@ function passesFor(index, day) {
   // Today's live pass can arrive before the region has an archive.
   const choices = passArea(index) ? index.passes.filter(p => p.day === day && passInWindow(p)) : [];
   const live = PASS?.archived ? livePass : passNow();
-  if (live && live.region === region && (live.day === day || day === laDay(new Date()) && passAlone(index, live)) && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
+  if (live && !passHeld(live) && live.region === region && (live.day === day || day === laDay(new Date()) && passAlone(index, live)) && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
   return choices.sort((a, b) => b.t - a.t);
 }
 function passButtons(index, day) {
@@ -6385,12 +6386,13 @@ function passSequence(index) {
     if (passInWindow(p)) rows.set(p.t, p);
   }
   const live = PASS?.archived ? livePass : passNow();
-  if (live && live.region === loopRegion() && live.t <= Date.now() && Date.now() - live.t < PASS_MS) {
+  if (live && !passHeld(live) && live.region === loopRegion() && live.t <= Date.now() && Date.now() - live.t < PASS_MS) {
     if (!rows.has(live.t)) rows.set(live.t, live);
   }
   return [...rows.values()].sort((a, b) => a.t - b.t);
 }
 
+const BAJA_PASS_NOTE = 'No buoys here to check it.';
 function passPicker(index, selected, button) {
   const rows = passSequence(index), run = dayLoop?.passes ? dayLoop : null;
   const today = laDay(new Date()), crossings = new Set(rows.map(p => p.day));
@@ -6414,6 +6416,10 @@ function passPicker(index, selected, button) {
     if (run.offline && run.passes.length < rows.length) note += ' Other passes need signal.';
     if (run.skipped) note += ' Skipped unavailable passes.';
   } else if (rows.length < 2) note = 'Only one pass available. Stripes show clouds.';
+  if (selected.noLocalBuoys) {
+    if (run) note = note.replace('Stripes show clouds.', BAJA_PASS_NOTE);
+    else note = 'Baja · ' + BAJA_PASS_NOTE + ' Stripes show clouds.';
+  }
   return '<div class="dayHeading passHeading"><h6>Passes</h6><button type="button" data-day="" class="backToday">Latest ›</button>' + play + '</div>' +
     '<div class="dayRow passDates">' + chips + '</div><div class="dayChoices">' +
     button(best, 'Best guess', false, 'daily map') + passButtons(index, selected.day) + '</div><p>' + note + '</p>';
@@ -6614,7 +6620,7 @@ function dayPicker(index, selected, latest, button) {
     const age = daysSince(selected?.day || latest);
     notes.push('Baja · ' + (age === 1 ? 'a day behind' : daysOld(age)) + '. No buoys here to check it.');
   }
-  if (single) notes.push('Stripes show clouds. No temperatures filled in.');
+  if (single) notes.push(PASS?.noLocalBuoys ? 'Baja · ' + BAJA_PASS_NOTE + ' Stripes show clouds.' : 'Stripes show clouds. No temperatures filled in.');
   if (selected && selected.clear != null) notes.push(selected.clear + '% clear, clouds filled with that day’s blend.');
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
@@ -10496,7 +10502,7 @@ function paintStamp() {
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), ah = aSel ? AHEAD.start[aSel.part] : null, one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = ah || (!one && dayOn() ? dayOn().day : null), heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = ah ? `Predicted from ${dayWord(ah)} ${lab(ah)}` : bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : layer ? layer.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = ah ? `Predicted from ${dayWord(ah)} ${lab(ah)}` : bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : layer ? layer.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt && !(CFG.bajaPassCheck && one && PASS.region === 'baja') ? [`${map} · ${stampTxt}`, map] : [map];
   const ageSaid = ah ? `The map shows our estimate for ${dayWord(aSel.day)} ${lab(aSel.day)}, ${A_PART[aSel.part].says}, starting from satellite readings through ${dayWord(ah)} ${lab(ah)}.` : bad ? `${bad.replace('…', '')}.` : southColor || shownColor ? map+'.' : change ? 'Water temperature change, ' + changeDates() + '.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : layer?.color ? layer.label + '.' : t && t.late ? `${layer ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
@@ -14433,7 +14439,9 @@ function loadHist() {   // (an answer that a newer chart has already replaced is
 // A file that is not exactly as expected leaves the choice out, and so does a full map of that day or a later one.
 const PASS_K = -1, PASS_MS = 864e5, PM_WORDS = 'Surface, afternoon: on calm, sunny days it can be warmer than a boat’s gauge';
 let livePass = null;
-const passInWindow = p => p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
+const heldBaja = new Set();
+const passHeld = p => CFG.bajaPassCheck && p.region === 'baja' && heldBaja.has(p.t);
+const passInWindow = p => !passHeld(p) && p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
 let PASS = null, passWhy = '';   // passWhy: why the one on the map went (a refresh by hand says it with its own news)
 // A crossing and its cloud mask belong to exactly one region. Restore
 // Latest on a crossing of the map boundary, even with a fetch in flight.
@@ -14462,15 +14470,19 @@ function passFrom(j, archivedRegion) {
   const p = j && j.v === 1 && j.pass, g = p && p.grid, t = p && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) ? Date.parse(p.t) : NaN;
   if (!Number.isFinite(t) || p.sat !== 'NOAA-20' || typeof p.credit !== 'string' || !p.credit || !Number.isFinite(p.seen) || p.seen < 20 || p.seen > 100 || typeof p.t16 !== 'string' || !p.t16.startsWith('t16:')) return null;
   if (!g || ![g.lat0, g.lon0, g.res].every(Number.isFinite) || !(g.res > 0) || ![g.nx, g.ny].every(n => Number.isInteger(n) && n > 1 && n < 1000)) return null;
+  const noLocalBuoys = CFG.bajaPassCheck && south && p.buoys?.check === 'main-only' &&
+    p.buoys.n === 0 && p.buoys.mid === null && Object.keys(p.buoys).length === 3;
+  if (p.buoys && Object.hasOwn(p.buoys, 'check') && !noLocalBuoys) return null;
   // it has to reach across the whole chart, or water it doesn't cover would be striped as cloud
   if (south) {
     if (g.nx !== 497 || g.ny !== 504 || g.res !== .02 || g.lat0 !== 21.89 || g.lon0 !== -118.81 ||
-        p.day !== laDay(new Date(t)) || !Number.isInteger(p.buoys?.n) || p.buoys.n < 3 ||
-        !Number.isFinite(p.buoys.mid) || Math.abs(p.buoys.mid) > 2) return null;
+        p.day !== laDay(new Date(t))) return null;
+    if (!noLocalBuoys && (!Number.isInteger(p.buoys?.n) || p.buoys.n < 3 ||
+        !Number.isFinite(p.buoys.mid) || Math.abs(p.buoys.mid) > 2)) return null;
   } else if (g.lat0 > G.lat0 + g.res || g.lon0 > G.lon0 + g.res || g.lat0 + g.res * (g.ny - 1) < G.lat0 + G.res * (G.ny - 1) - g.res || g.lon0 + g.res * (g.nx - 1) < G.lon0 + G.res * (G.nx - 1) - g.res) return null;
-  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { region, t, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g, true) } : null; } catch (e) { return null; }
+  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { region, t, noLocalBuoys, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g, true) } : null; } catch (e) { return null; }
 }
-const passNow = () => { if (!PASS || !D) return null; if (PASS.archived) return passInWindow(PASS) ? PASS : null; const age = Date.now() - PASS.t, full = southPass ? BT?.day : (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
+const passNow = () => { if (!PASS || !D || passHeld(PASS)) return null; if (PASS.archived) return passInWindow(PASS) ? PASS : null; const age = Date.now() - PASS.t, full = southPass ? BT?.day : (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
 const dayOn = () => dayIdx === PASS_K ? PASS : dayIdx != null && HIST ? HIST.days[dayIdx] : null;   // the day or pass on the map; null: Latest
 const passDay = p => p.archived ? lab(p.day) : p.day === laDay(new Date()) ? 'Today' : dayWord(p.day), dayTag = d => d === PASS ? `${passDay(d)} ${fmtClock.format(d.t)}` : lab(d.day);
 const passPM = () => { if (dayIdx !== PASS_K) return false; const h = hourOf(PASS.t); return h >= 12 && h < 18; };
@@ -14491,11 +14503,24 @@ async function loadPass() {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
   let j; try { const r = await fetch(southPass ? 'data/daypass-baja.json' : 'data/daypass.json', { cache: 'no-cache', signal: ctl.signal }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
   finally { clearTimeout(timer); }
-  if (!D || request !== passRequest) return; const was = PASS, p = passFrom(j), on = dayIdx === PASS_K; if (!p && !was) return;
+  if (!D || request !== passRequest) return;
+  if (CFG.bajaPassCheck && southPass && j?.v === 1 && j.region === 'baja' && Array.isArray(j.held)) {
+    for (const time of j.held) heldBaja.add(Date.parse(time));
+    if (PASS && passHeld(PASS)) {
+      stopDayLoop();
+      dayPick++;
+      if (dayIdx === PASS_K) await setDay(null);
+      PASS = null;
+      livePass = null;
+      shelfUI();
+    }
+  }
+  const was = PASS, p = passFrom(j), on = dayIdx === PASS_K;
+  if (!p && !was) return;
   if (on && PASS?.archived) { livePass = p; passCheck(); shelfUI(); return; }
   if (p) {
     // Keep the selected sampler and its cloud mask together across an unchanged refresh.
-    const same = was && p.t === was.t && p.raw === was.raw && p.seen === was.seen && p.credit === was.credit
+    const same = was && p.t === was.t && p.raw === was.raw && p.seen === was.seen && p.credit === was.credit && p.noLocalBuoys === was.noLocalBuoys
       && ['nx', 'ny', 'lat0', 'lon0', 'res'].every(k => p.f.raw.grid[k] === was.f.raw.grid[k]);
     PASS = same ? was : p;
     if (on && passNow() && !same) { await setDay(PASS_K); hud(); }
@@ -14571,7 +14596,7 @@ function dayUI() {
     const alone = colorData()?.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
     $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : mapColorDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ${one ? `Today ${fmtClock.format(one.t)}: ${one.pct}% of the map. ` : c.days === 0 && chlShare() < 50 ? `Today: ${chlShare()}% of the map. ` : ''}` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
   } else if (one) {
-    $('#tbNote').textContent = `One NOAA-20 satellite pass, ${dayTag(PASS)}. It saw ${Math.round(PASS.seen)}% of the chart’s water. Striped gray is cloud: not seen, and never filled in. Break lines are off, because the edge of a cloud can look like one.${passPM() ? ` ${PM_WORDS}.` : ''}`;
+    $('#tbNote').textContent = (PASS.noLocalBuoys ? 'Baja · ' + BAJA_PASS_NOTE + ' ' : '') + `One NOAA-20 satellite pass, ${dayTag(PASS)}. It saw ${Math.round(PASS.seen)}% of the chart’s water. Striped gray is cloud: not seen, and never filled in. Break lines are off, because the edge of a cloud can look like one.${passPM() ? ` ${PM_WORDS}.` : ''}`;
   } else if (change) {
     $('#tbNote').textContent = 'Water temperature change, ' + changeDates() + '. Stripes mean one or both days were not seen.';
   } else if (aSel) {
