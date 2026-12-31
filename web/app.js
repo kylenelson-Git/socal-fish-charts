@@ -14545,6 +14545,11 @@ async function loadPass() {
     if (p) rows.push([p.t, built, false]);
     rememberBaja(rows);
     if (p && passHeld(p)) p = null;
+    // A stale withdrawal has no pass payload. Do not let that empty
+    // response clear a newer approved pass already loaded on the phone.
+    const live = PASS?.archived ? livePass : PASS;
+    if (!p && live?.region === 'baja' && !passHeld(live) &&
+        bajaChecks().get(live.t)?.[1] > built) p = live;
     if (PASS && passHeld(PASS)) {
       stopDayLoop();
       dayPick++;

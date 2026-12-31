@@ -324,7 +324,7 @@ def check(browser, width, enabled, indexed=None):
     feed.update(built="2026-12-25T19:01Z")
     page.evaluate("crossings.refresh()")
     approved = offered(newest["t"])
-    feed.update({"built":"2026-12-25T19:00Z","held":[newest["t"]],"pass":newest})
+    feed.update({"built":"2026-12-25T19:00Z","held":[newest["t"]],"pass":None})
     page.evaluate("crossings.refresh()")
     after = offered(newest["t"])
     row["sourceBuilt"] = "2026-12-25T19:02:00+00:00"
