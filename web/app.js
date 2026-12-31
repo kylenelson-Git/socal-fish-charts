@@ -3558,6 +3558,8 @@ function apply() {
   if (wantLand && landL.getContainer()) landL.getContainer().style.filter = S.tone === 'gray' ? 'grayscale(1) brightness(1.15)' : 'brightness(1.18) saturate(1.1)';   // the chart is multiplied over them
   rp.style.setProperty('--c', S.contrast);
   const cp = map.getPane('chart'), over = base !== 'chart';
+  // Choose the backing once per view change, without watching every tile added to the map.
+  map.getContainer().classList.toggle('chartOnly', !over && !onChart);
   cp.classList.toggle('blend', over && (S.tone !== 'dark' || sat)); cp.classList.toggle('blend-dark', over && S.tone === 'dark' && !sat);
   cp.classList.toggle('under', onChart); map.getPane('water').classList.toggle('blend', onChart);   // the temperature lies on the chart like ink, so its lines and numbers show; the chart goes gray, so the colors stay true to the key
   const showRelief = base !== 'chart'; reliefSync();

@@ -60,7 +60,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 
 #map { position: fixed; inset: 0; top: var(--safe-t); background: #c9d2dc; }
 /* Only a standalone chart can use a black backing. The other views blend their colors with the gray below. */
-html[data-sd="nv"] #map:has(.leaflet-chart-pane:not(.blend, .blend-dark, .under) > .leaflet-layer) { background-color: #000; }
+html[data-sd="nv"] #map.chartOnly { background-color: #000; }
 .leaflet-left { left: var(--safe-l); } .leaflet-right { right: var(--safe-r); }   /* zoom buttons, scale and credits clear of the cut-out too */
 .leaflet-container { font: inherit; }
 .leaflet-pane.gray img { filter: grayscale(1) contrast(var(--c, 1.4)) brightness(var(--b, 1.03)); }
