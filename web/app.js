@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.13';
+const VERSION = '0.37.14';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -1115,6 +1115,7 @@ const setChart = c => {
   if (!hasChart(c)) throw new Error('Incomplete chart');
   const sample = sampler(unpack(c.depth), 1, -1);
   CH = c; G = c.grid; depth = sample;
+  if (navTo) lineNote();
 };
 const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
   if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
@@ -5482,7 +5483,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
+  const NEWS = [['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
+    ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
     ['0.37.12', ['Print the temperature, water color or depth map you’re looking at with your trip plan, in color or black and white. Any other map prints as a trip sketch.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
     ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved spots in closed areas show the closure from the Spots list too.']],
                 ['0.37.10', ['A red line shows which way you’re moving in Go To or while recording a track.', 'If another window marked a catch Kept, the app asks before saving it as a released Coho.', 'Chart dates stay with their readings.']],
@@ -11459,12 +11461,60 @@ const PRESET_SP = { yellowtail: 'Yellowtail', wsb: 'White seabass', calico: 'Cal
 const landTarget = () => PRESET_SP[S.preset] || null;
 const httpsUrl = u => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '';   // links from the data file: plain https addresses only
 async function loadLandings() {
-  try { LAND = await sea('landings', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
+  let r, next;
+  try {
+    r = await sea('landings', { cache: 'no-cache' });
+    if (!r.ok) return;
+    next = await r.json();
+  } catch (e) { return; }
+  // showLandings normalizes rows in place. Compare the two original replies.
+  const saved = r.headers.get('X-SFC-Saved') != null ? JSON.stringify(next) : null;
+  showLandings(next);
+  if (saved && LAND.trips.length) checkLatePause(LAND, saved);
+}
+// The worker can serve the last report while a full or partial withdrawal is still on its way.
+// Look only in the free web app's own cache for a minute. Never ask for a second download.
+async function checkLatePause(shown, saved) {
+  if (NATIVE || SITE.edition || !('caches' in window)) return;
+  for (const ms of [500, 1000, 2000, 4000, 8000, 16000, 32000]) {
+    await new Promise(resolve => setTimeout(resolve, ms));
+    if (LAND !== shown) return;
+    let copy;
+    try {
+      const hit = await caches.match('data/landings.json', { cacheName: 'sfc-data', ignoreSearch: true });
+      if (hit) copy = await hit.json();
+    } catch (e) { return; }
+    if (LAND !== shown) return;
+    if (copy?.paused === true && Array.isArray(copy.trips) && JSON.stringify(copy) !== saved) {
+      showLandings(copy);
+      return;
+    }
+  }
+}
+function showLandings(next) {
+  const previous = LAND;
+  LAND = next;
   LAND.readAt = Date.now();
   LAND.byId = {}; for (const l of Array.isArray(LAND.landings) ? LAND.landings : []) if (l && typeof l.id === 'string') LAND.byId[l.id] = l;
   LAND.ports = (Array.isArray(LAND.ports) ? LAND.ports : []).filter(p => p && typeof p.id === 'string' && okNum(p.lat, -90, 90) && okNum(p.lon, -180, 180));
   LAND.trips = (Array.isArray(LAND.trips) ? LAND.trips : []).filter(t => t && LAND.byId[t.l] && Array.isArray(t.f) && /^\d{4}-\d{2}-\d{2}$/.test(t.d))   // only well-formed rows get in
     .map(t => ({ ...t, invalidForPlan: !validCountRow(t), b: String(t.b || ''), t: String(t.t || ''), a: Math.max(0, +t.a || 0), f: t.f.filter(x => Array.isArray(x) && typeof x[0] === 'string').map(x => [x[0], Math.max(0, +x[1] || 0), Math.max(0, +x[2] || 0), typeof x[3] === 'string' ? x[3] : '']) }));
+  // A pause may withdraw just one landing. Keep the others and a plan made with unchanged reports.
+  if (previous?.trips.length && landPaused() && (!LAND.trips.length ||
+      JSON.stringify(previous.trips) !== JSON.stringify(LAND.trips))) {
+    if (!LAND.trips.length || (landPort && (!LAND.ports.some(p => p.id === landPort) || !landDays(landPort).length))) {
+      landPort = landDay = null;
+      $('#landCard').hidden = true;
+      $('#landCard').replaceChildren();
+    }
+    $('#landList').replaceChildren();
+    $('#landNote').textContent = '';
+    if (lastPlan || planHeld || planStatus === 'Working it out…') {
+      planHeld = null;
+      invalidateTripPlan(landPauseTxt());
+    }
+    homeHook('draw');
+  }
   landPre = S.preset; drawLandings(); renderLand();
   if (landPort && !$('#landCard').hidden) landOpen(landPort, landDay);
 }
@@ -14323,9 +14373,82 @@ function lineProgress() {
   if (meters < 185.2 || meters <= lineOrigin.acc + navFix.acc || seconds <= 0 || meters / seconds * 1.94384 > 60) return;
   if (saveLine({ lineFolded: true })) { navTo.lineFolded = true; delete navTo.lineOrigin; }
 }
+// Go To's straight line can name land on the loaded chart, never promise open water.
+// The island order can change between charts. Unknown islands stay unnamed.
+const islandCenters = [
+  [33.389,-118.454,'Catalina'], [32.919,-118.479,'San Clemente'],
+  [34.019,-119.725,'Santa Cruz'], [33.966,-120.109,'Santa Rosa'],
+  [34.045,-120.379,'San Miguel'], [33.250,-119.506,'San Nicolas'],
+  [33.476,-119.037,'Santa Barbara'], [34.010,-119.426,'Anacapa'],
+  [34.006,-119.393,'Anacapa'], [34.015,-119.369,'Anacapa']
+];
+function islandName(ring) {
+  let left = 180, right = -180, bottom = 90, top = -90;
+  for (const [x, y] of ring) {
+    left = Math.min(left, x); right = Math.max(right, x);
+    bottom = Math.min(bottom, y); top = Math.max(top, y);
+  }
+  const mid = islandCenters.find(([lat, lon]) =>
+    Math.abs((bottom + top) / 2 - lat) <= .01 && Math.abs((left + right) / 2 - lon) <= .01);
+  return mid ? mid[2] + ' Island' : 'land';
+}
+function crossedLand(from, dest) {
+  if (!CH || !Array.isArray(CH.land) || !Array.isArray(CH.rings)) return '';
+  const dx = dest.lon - from.lng, dy = dest.lat - from.lat, norm = dx*dx + dy*dy;
+  const nm = map.distance(from, [dest.lat, dest.lon]) / 1852;
+  if (!norm || !(nm >= .7)) return '';
+  const hits = [];
+  for (const ring of [CH.land, ...CH.rings]) {
+    if (!Array.isArray(ring) || ring.length < 4 || !ring.every(p => Array.isArray(p) &&
+        okNum(p[0], -180, 180) && okNum(p[1], -90, 90))) return '';
+    if (ring[0][0] !== ring[ring.length-1][0] || ring[0][1] !== ring[ring.length-1][1]) return '';
+    // Intersect the infinite line first so a start inside a ring has its entry behind the boat.
+    const cuts = [], edges = [];
+    let prevSide, prevAlong;
+    for (const point of ring) {
+      const x = point[0] - from.lng, y = point[1] - from.lat;
+      const side = dx*y - dy*x, along = (x*dx + y*dy) / norm;
+      // Following the shore itself does not establish a crossing in either direction.
+      if (Math.abs(prevSide) <= 1e-12 && Math.abs(side) <= 1e-12 && prevAlong !== along)
+        edges.push([nm * Math.min(prevAlong, along), nm * Math.max(prevAlong, along)]);
+      if (prevSide !== undefined && (prevSide > 0) !== (side > 0)) {
+        cuts.push(nm * (prevAlong + (along - prevAlong) * prevSide / (prevSide - side)));
+      }
+      prevSide = side; prevAlong = along;
+    }
+    cuts.sort((a, b) => a - b);
+    edges.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < cuts.length; i += 2) {
+      const leave = Math.min(nm - .25, cuts[i + 1]);
+      let enter = Math.max(.25, cuts[i]);
+      for (const [start, end] of edges) {
+        if (start >= leave || start - enter >= .2) break;
+        enter = Math.max(enter, end);
+      }
+      if (leave - enter < .2) continue;
+      hits.push([enter, ring === CH.land ? 'the mainland' : islandName(ring)]);
+      break;
+    }
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  const names = [...new Set(hits.map(h => h[1]))];
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '';
+}
+function landWords(good) {
+  const land = good ? crossedLand(navFix.ll, navTo) : '';
+  const strong = $('#straight strong');
+  const title = land ? 'Line crosses ' + land : 'Straight line:';
+  if (strong.textContent === title) return;
+  $('#straight').classList.toggle('crossing', !!land);
+  strong.textContent = title;
+  strong.nextSibling.textContent = land ? '' : ' can cross land, rocks or shallows';
+}
+
+
 function lineNote() {
   const doubt = navDoubt(), good = !doubt && !navFix.seen && navFix.acc > 0, toggle = good && navTo.lineFolded === true;
   const mark = $('#straightMark'), note = $('#straight'), hide = toggle && !lineOpen;
+  if (!hide) landWords(good);
   const status = good ? '' : doubt?.kind || 'unconfirmed';
   if (status && status !== lineStatus) {   // Dash scrolls inside the panel until enlarged text moves scrolling to the outer panel.
     $('#navDash').scrollTop = 0;
@@ -14368,7 +14491,6 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   const keepUndo = again && !back && !!$('#navAsk.undo:not([hidden])');
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false); if (!hid) aheadBack();   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow(keepUndo); $('#navScroll').scrollTop = 0;
-  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
@@ -14379,6 +14501,7 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; saveNav(navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
+  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   // Choosing the same place again must not restart Undo's guard or expiry.
   if (keepUndo) {
     $('#navAskQ').textContent = S.hide ? 'Destination changed' : 'Changed to ' + navSay();
@@ -17400,7 +17523,7 @@ function chartFirst() {   // boot.js asked right after the first paint; if that 
 }
 const chartWater = c => JSON.stringify([c.temp15 || c.temp, c.brk, c.chl && c.chl.now, c.chl && c.chl.cbrk]);   // what a plan ranks on
 var ovBack = false;   // Water color was the saved view, and the kept chart has none: back to it with a chart that has
-const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else CH = depth = null; };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
+const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else { CH = depth = null; if (navTo) lineNote(); } };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
 let chartN = 0, chartSeen = 0;   // chartN: each asking has a number, and only the last one asks again; chartSeen: when the newest chart that has come was built (a past day can hold it back)
 async function load({ refresh = false, automatic = false, again = null } = {}) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
   clearTimeout(dayTimer); dayDue = 0;
