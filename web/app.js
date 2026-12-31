@@ -7936,12 +7936,26 @@ function applyChoices() {
   planHeld = null;
   if (lastPlan || planStatus === 'Working it out…') invalidateTripPlan('Spots changed. Make a new plan to update your stops.');
 }
+// Display may skip unreadable or duplicate rows. A write must preserve every
+// row or stop before changing either list, even on automatic conversion.
+class UnreadableChoices extends Error {}
+const choiceRecovery = 'Couldn’t read all saved spot changes. They’re untouched. Keep this app’s data and contact support.';
+function choicesForWrite() {
+  const raw = localStorage.getItem('sfc.' + spotChangeKey);
+  let rows;
+  try { rows = raw === null ? [] : JSON.parse(raw); }
+  catch { throw new UnreadableChoices(); }
+  const choices = choicesOf(rows);
+  if (!Array.isArray(rows) || choices.size !== rows.length) throw new UnreadableChoices();
+  return choices;
+}
+function choiceFailure(error, fallback) {
+  if (error instanceof UnreadableChoices) toast(choiceRecovery, 12000, 'saveError');
+  else toast(fallback);
+}
 async function changeChoices(change) {
   await serializedChange(() => {
-    const raw = localStorage.getItem('sfc.' + spotChangeKey);
-    const rows = raw === null ? [] : JSON.parse(raw);
-    if (!Array.isArray(rows)) throw Error('Unreadable spot changes');
-    const choices = choicesOf(rows);
+    const choices = choicesForWrite();
     change(choices);
     const next = [...choices.values()];
     if (!next.every(validChoice) || !store.set(spotChangeKey,next.length ? next : null)) throw Error('Spots not saved');
@@ -7970,7 +7984,7 @@ function bringDefaults(spots) {
   }).then(() => {
     // Only an explicit recovery should turn a deleted, retired edit into a pin.
     if (spots.some(s => s.retired)) return retiredSpots();
-  }).catch(()=>toast('Couldn’t bring back these spots. Check storage and try again.'));
+  }).catch(err=>choiceFailure(err, 'Couldn’t bring back these spots. Check storage and try again.'));
 }
 function spotListEnd() {
   if (!CFG.defaultSpots) return;
@@ -8024,7 +8038,7 @@ function spotDetails(r, s) {
       const choose = at => writeChoice(s, at ?
         {accepted:spotAt(original), original:original.n} :
         {at:null, accepted:null, base:spotAt(original), original:original.n}
-      ).catch(()=>toast('Couldn’t update this position.'));
+      ).catch(err=>choiceFailure(err, 'Couldn’t update this position.'));
       ours.onclick = () => choose(null);
       mine.onclick = () => choose(s.choice.at);
     }
@@ -8100,8 +8114,9 @@ function editPlace(s) {
     try {
       await work();
       close();
-    } catch {
-      error.textContent = 'Couldn’t save. Check storage or reopen this spot to see the latest changes.';
+    } catch (err) {
+      error.textContent = err instanceof UnreadableChoices ? choiceRecovery :
+        'Couldn’t save. Check storage or reopen this spot to see the latest changes.';
     } finally { save.disabled = del.disabled = reset.disabled = false; }
   }
   reset.onclick = () => commit(()=>writeChoice(s,{name:null,at:null,accepted:null,note:null}));
@@ -8117,7 +8132,7 @@ function editPlace(s) {
         try {
           await writeChoice(s,{deleted:true});
           box.remove();
-        } catch { error.textContent = 'Couldn’t delete. Check storage or reopen the spot.'; }
+        } catch (err) { error.textContent = err instanceof UnreadableChoices ? choiceRecovery : 'Couldn’t delete. Check storage or reopen the spot.'; }
       });
     }
     if (box.isConnected && !S.hide) box.showModal();
@@ -8179,9 +8194,9 @@ async function retiredSpots() {
   if (!retired.length) return;
   try {
     await serializedChange(() => {
+      const choices = choicesForWrite();
       const raw = localStorage.getItem('sfc.marks');
       const saved = raw ? living('marks').rows : [];
-      const choices = readChoices();
       for (const c of retired) {
         if (SP.spots.some(x=>x.id===c.id) || inOrder(c)!==inOrder(choices.get(c.id))) continue;
         const [lat,lon] = c.at || c.base;
@@ -8199,7 +8214,7 @@ async function retiredSpots() {
       if (!store.set(spotChangeKey,[...choices.values()])) throw Error('No room');
     });
     applyChoices();
-  } catch { toast('Your spot changes are still saved. Check storage to finish moving them to My spots.'); }
+  } catch (err) { choiceFailure(err, 'Your spot changes are still saved. Check storage to finish moving them to My spots.'); }
 }
 if (CFG.defaultSpots) window.addEventListener('storage', e => {
   if (SP?.spots && (e.key === 'sfc.' + spotChangeKey || e.key === null)) applyChoices();
@@ -14922,10 +14937,11 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
       if (!SP?.spots?.length || S.hide) throw Error('Spots unavailable');
       sum.spotChanges = await restoreSpotChanges(of('spotChanges'));
       if (sum.spotChanges) spotMessage = ' Restored '+nOf(sum.spotChanges,'spot change')+'.';
-    } catch {
+    } catch (err) {
       sum.spotChangesFailed = true;
       if (quiet) throw Error('Could not restore changes to app spots.');
-      spotMessage = ' Couldn’t restore changes to app spots. Check storage and make sure your spots are visible.';
+      spotMessage = err instanceof UnreadableChoices ? ' '+choiceRecovery :
+        ' Couldn’t restore changes to app spots. Check storage and make sure your spots are visible.';
     }
   }
   drawMarks(); drawSaved(); renderMine(); await loadCatches();

@@ -563,6 +563,33 @@ def map_draft(ctx, page, panel, errors):
     assert not page.evaluate("localStorage.getItem('sfc.spotChanges')")
 
 
+def ambiguous_edits(ctx, page, panel, errors):
+    row = dict(id="cafe01", original=REEF, base=[33.15, -118.35], note="Keep my note")
+    for rows in ([row, dict(row, deleted=True)], [dict(row, future=1)]):
+        field = edit(page, panel, BANK)
+        field.fill("Do not replace the list")
+        raw = json.dumps(rows, indent=2)
+        page.evaluate("s => localStorage.setItem('sfc.spotChanges', s)", raw)
+        button(page, "Save changes").tap()
+        expect(page.get_by_role("alert").filter(has_text="saved spot changes")).to_be_visible()
+        expect(field).to_be_visible()
+        assert page.evaluate("localStorage.getItem('sfc.spotChanges')") == raw
+        page, panel = reopen(ctx, page, errors)
+
+
+def ambiguous_conversion(ctx, page, panel, errors):
+    retired = dict(id="former03", original="Former bank", base=[33.12, -118.31], note="Keep me")
+    row = dict(id="cafe01", original=REEF, base=[33.15, -118.35], note="Keep my note")
+    for rows in ([row, dict(row, deleted=True)], [dict(row, future=1)]):
+        raw = json.dumps([retired, *rows], indent=2)
+        page.evaluate("s => localStorage.setItem('sfc.spotChanges', s)", raw)
+        before = page.evaluate("localStorage.getItem('sfc.marks')")
+        page, panel = reopen(ctx, page, errors)
+        expect(page.locator("#toast .toastError")).to_contain_text("saved spot changes")
+        assert page.evaluate("localStorage.getItem('sfc.spotChanges')") == raw
+        assert page.evaluate("localStorage.getItem('sfc.marks')") == before
+
+
 def storage(ctx, page, panel, errors):
     edit(page, panel, BANK)
     page.evaluate("() => {const saved=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='sfc.spotChanges')throw new DOMException('Full','QuotaExceededError'); return saved.call(this,k,v)}}")
@@ -843,7 +870,7 @@ def main():
                 print("PASS", check.__name__, flush=True)
             with patch.dict(SEED, {"sfc.test": 1}):
                 for check in (personal, deletion, restore_all, conflict, owned, invalid,
-                              storage, map_draft, near_label, round_trip, bad_file,
+                              storage, ambiguous_edits, ambiguous_conversion, map_draft, near_label, round_trip, bad_file,
                               retired_recovery, catalog_cycle, catalog_move, interrupted_conversion, accepted_position):
                     run(browser, web, check)
                     print("PASS", check.__name__, flush=True)
