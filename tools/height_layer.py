@@ -286,9 +286,47 @@ def combined(browser, w, h):
     return collisions
 
 
+def night_panel(browser):
+    """The panel follows Night vision, the chart beneath keeps its colors."""
+    page = browser.new_page(viewport=dict(width=320, height=568), is_mobile=True, has_touch=True,
+                            timezone_id='America/Los_Angeles', service_workers='block')
+    page.clock.set_fixed_time(CLOCK + timedelta(days=5))
+    page.add_init_script("""for (const [key,val] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,mode:'temps',screen:'night',nightRed:true}}))
+        localStorage.setItem('sfc.'+key,JSON.stringify(val))""")
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    page.route('**/data/sea-height.json',lambda r:r.fulfill(json=grid()))
+    page.goto(BASE,wait_until='domcontentloaded')
+    page.wait_for_selector('body[data-ready="1"]')
+    page.locator('#mapTile').click()
+    page.locator('#btnLayers').click()
+    page.locator('#seaOpt button').click()
+    page.locator('#optClose').click()
+    note = page.locator('#seaNote')
+    def inspect(stage):
+        note.get_by_text('OLD',exact=False).wait_for()
+        assert '5 days' in note.inner_text()
+        assert note.evaluate("n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().bottom<=innerHeight")
+        assert page.locator('html').get_attribute('data-sd') == 'nv'
+        assert '#sdnv' in note.evaluate("n=>getComputedStyle(n).filter"), stage
+        assert '#sdnv' not in page.locator('#map').evaluate("n=>getComputedStyle(n).filter")
+        if os.getenv('HEIGHT_SHOTS'):
+            page.screenshot(path=os.path.join(os.environ['HEIGHT_SHOTS'], stage+'.png'))
+    inspect('night-start')
+    page.get_by_role("tab",name=re.compile(r"^Bottom:")).click()
+    page.locator('#b3dMenu').click()
+    page.locator('#b3dScreen').wait_for()
+    page.locator('#b3dBack').click()
+    page.locator('#b3dScreen').wait_for(state='hidden')
+    inspect('night-return')
+    page.close()
+    print('Night vision warning at startup and after 3-D passed',flush=True)
+
+
 if __name__=='__main__':
     with sync_playwright() as p:
         b=p.chromium.launch()
+        night_panel(b)
         for size in ((390,844),(320,568)):check(b,*size)
         overlaps = [hit for size in ((390,844),(320,568)) for hit in combined(b,*size)]
         assert not overlaps, overlaps
