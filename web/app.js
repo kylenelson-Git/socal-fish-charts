@@ -315,57 +315,9 @@ async function holdUpdate(write) {
 }
 // A routine delivery confirmation must not dismiss Undo or clear a save error.
 const actionNotice = () => $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden])');
-// Undo and a following status have independent lifetimes. Keep the button in
-// place while the status changes, including when an app update is waiting.
-const toastUndo = (msg, undo, ms = 7000) => {
-  toast.mapNotes = null;
-  const t = $('#toast'), row = document.createElement('div'), b = document.createElement('button');
-  if (t.hidden || !t.classList.contains('saveError')) {
-    t.replaceChildren(); t.classList.remove('under', 'saveError'); clearTimeout(toast.h); toast.h = null; clearTimeout(toast.errorTimer);
-  }
-  t.querySelector('.undoLine')?.remove();
-  row.className = 'undoLine'; setIc(row, msg);
-  b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
-  const close = () => { row.remove(); if (!t.hasChildNodes()) t.hidden = true; };
-  clearTimeout(toastUndo.h); if (ms) toastUndo.h = setTimeout(close, ms);
-  b.onclick = () => { clearTimeout(toastUndo.h); close(); return holdUpdate(undo); };
-  row.append(' ', b); t.prepend(row); t.hidden = false; toastSpot(t);
-};
-const toast = (msg, ms = 2600, kind = '') => {
-  toast.mapNotes = null;
-  const t = $('#toast'), note = document.createElement('div'), error = kind === 'saveError';
-  // A waiting app update watches saveError. Only another save error may
-  // replace its text or restart its timer while the warning is on screen.
-  if (t.hidden || error) {
-    clearTimeout(toast.errorTimer);
-    if (t.hidden) t.replaceChildren(); else t.querySelector('.toastError')?.remove();
-    t.classList.toggle('saveError', error);
-  }
-  clearTimeout(toast.h); toast.h = null;
-  t.querySelector('.toastNote')?.remove();
-  note.className = error ? 'toastError' : 'toastNote'; setIc(note, msg); t.append(note);
-  t.classList.toggle('under', kind === 'under');
-  t.hidden = false;
-  const close = () => {
-    if (!note.isConnected) return;
-    note.remove(); t.classList.remove(error ? 'saveError' : 'under');
-    if (!t.hasChildNodes()) t.hidden = true;
-  };
-  if (ms) {
-    if (error) toast.errorTimer = setTimeout(close, ms);
-    else toast.h = setTimeout(close, ms);
-  }
-  toastSpot(t);
-  // A feedback panel can dismiss its own notice, even if a newer status is visible.
-  if (error) toast.closeError = close;
-};
-// An unrelated screen change may clear a status but must not end a save warning.
-function dismissToast() {
-  const t = $('#toast');
-  if (!t.classList.contains('saveError')) { t.hidden = true; return; }
-  clearTimeout(toast.h); toast.h = null; toast.mapNotes = null;
-  t.querySelector('.toastNote')?.remove(); t.classList.remove('under');
-}
+const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
+  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
+const toast = (msg, ms = 2600, where = '') => { toast.mapNotes = null; const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
 // Opening Wind from a plan can also finish a reserve-map check. Whichever
 // arrives second, keep both warnings readable in the same live region.
 function mapNotice(kind, message, ms) {
@@ -4982,7 +4934,7 @@ function boatTaps() {   // (while a place or a route is being chosen, app.css le
 }
 function boatTap() {
   if (!boatAt) return; clockCheck(); const r = $('#readout'); lowClose(); if (innerWidth < 900 && $('#sheet').dataset.state !== 'closed') setSheet('closed');
-  baitClose(); rdArgs = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } dismissToast();
+  baitClose(); rdArgs = null; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#toast').hidden = true;
   meC = { f: boatAt, st: 'busy', d: null, ask: '', fresh: false }; r.classList.remove('dp'); r.classList.add('brief', 'me'); r.innerHTML = ''; meTake(); r.hidden = false; r.scrollTop = 0; rdAside(); rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight();
 }
 const meNewer = (a, b) => a.sure && (!b.sure || boatAhead(b) || a.t > b.t);   // is a, a real position, newer than b?
@@ -5104,7 +5056,7 @@ $('#btnLocate').onclick = () => {
     if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) };
     if (firstFix) { rdHeld = true; if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}. Tap the boat to copy your position.`, 4500); }
   }, err => { boatTrouble(err.code === 1 ? 'off' : 'lost'); if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate');
-    if (err.code === 1) { dismissToast(); locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
+    if (err.code === 1) { $('#toast').hidden = true; locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 };
 
@@ -11476,7 +11428,7 @@ function baitClose() { $('#baitCard').hidden = true; }
 function baitOpen(b) {
   const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine);
   const miss = !lines.length && !b.asofIso && BAIT.built ? Date.parse(BAIT.built) : NaN;
-  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; dismissToast();
+  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; $('#toast').hidden = true;
   el.innerHTML = `<div class="lf-head"><strong><span class="baitsvg" aria-hidden="true">${BAIT_ICON}</span> ${esc(b.name)}</strong><button class="x" type="button" data-bx aria-label="Close bait report">×</button></div>
     ${lines.length ? `<ul class="bcbait">${lines.map(x => `<li>${esc(x.name)}${x.size ? ` · ${esc(x.size)}` : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="bcbait none">No bait report right now</p>'}
     <p class="bcwhen${a.old ? ' old' : ''}">${Number.isFinite(miss) ? `Last read ${esc(fmtClock.format(miss))}` : esc(a.txt)}${a.ago ? ` · ${esc(a.ago)}` : ''}</p>
@@ -12939,7 +12891,7 @@ function savedDraw() {
 const savedTimer = () => { clearTimeout(savedT); savedT = setTimeout(savedEnd, SAVED_MS); };
 const savedEnd = () => { if (document.activeElement.matches('#savedCard button:focus-visible')) savedTimer(); else savedOff(true); };   // (never from under a keyboard)
 function savedShow() {
-  dismissToast(); savedDraw(); $('#savedCard').hidden = false; hush(saved); if (saved.done) savedTimer(); else clearTimeout(savedT);
+  $('#toast').hidden = true; savedDraw(); $('#savedCard').hidden = false; hush(saved); if (saved.done) savedTimer(); else clearTimeout(savedT);
   $('#svT').focus({ preventScroll: true });
 }
 function savedOff(quiet = false) {   // quiet: what comes up from under it doesn't get the second half of a double tap
@@ -13257,7 +13209,7 @@ async function backupAll() {
   part = [part, out(unread, 'couldn’t be read'), huge ? 'This file is too big for the app to open again: delete some old tracks, then back up once more.' : ''].filter(Boolean).join(' ');
   const less = [out(gone, `${gone === 1 ? 'is' : 'are'} no longer on this phone`), out(over, `of your oldest catches ${over === 1 ? 'doesn’t' : 'don’t'} fit in one file`)].filter(Boolean).join(' ');   // nothing to be done about these: the backup is as good as it can be
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, file = new File([head, ...pics, tail], name, { type: 'application/json' });
-  dismissToast();
+  $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
     if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, less }); return; }
   }
@@ -14620,7 +14572,7 @@ function navDoubt() {
 }
 function navQuiet() {
   // Dismiss only this arrival, never a later warning or Undo.
-  if (navArrived && navArrived === toast.h) dismissToast();
+  if (navArrived && navArrived === toast.h) $('#toast').hidden = true;
 }
 function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
 function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
@@ -15304,7 +15256,7 @@ async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middl
   else {
     toast('Getting your position…', 0); spotLook = true;
     let p = await soon(gpsFix(9000, 5000).catch(() => null), 12000); if (p && Date.now() - fixTime(p) > GPS_LATE) p = await gpsAgain() || p;   // (a phone may hand over one from minutes ago)
-    const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; dismissToast();
+    const ago = lastFix ? Math.round((Date.now() - lastFix.t) / 1000) : NaN; spotLook = false; $('#toast').hidden = true;
     if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
     const old = p ? Date.now() - fixTime(p) : 0;
     const newer = !lastFix || !(ago >= 0) || !p || fixTime(p) >= lastFix.t;
@@ -16627,7 +16579,7 @@ async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } 
 async function crewAsk(c) {
   const h = crews.find(x => x.i === c.i && !x.gone && !x.pr);   // a link with another invite than the one here: the leader may have taken this phone out, and it hasn't heard yet
   if (h && c.j && h.j !== c.j) toast('Checking the invite…', 5000);
-  if (h && c.j && h.j !== c.j && await soon(crewSync(h).then(() => 0, e => e.status), 5000) === 401) { crewGone(h); dismissToast(); }
+  if (h && c.j && h.j !== c.j && await soon(crewSync(h).then(() => 0, e => e.status), 5000) === 401) { crewGone(h); $('#toast').hidden = true; }
   if (crews.some(x => x.i === c.i && !(x.gone && !x.pr))) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c);
 }
 function checkCrewLink(e) {
@@ -17913,11 +17865,11 @@ function fbFailed(raw, from, choice, attempt) {
     $('#fbForm .lf-body').prepend(box); panel = box;
   }
   panel.attempt = Math.max(attempt, panel.attempt || 0);
-  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.closeError; }
+  if (!actionNotice()) { toast(warning, 9000, 'saveError'); panel.notice = toast.h; }
 }
 function fbDismiss(panel) {
   // Only dismiss the warning for this exact attempt, never a newer action.
-  panel.notice?.();
+  if (panel.notice && panel.notice === toast.h) { clearTimeout(toast.h); $('#toast').hidden = true; }
   panel.remove();
 }
 async function fbSend() {
