@@ -142,7 +142,12 @@ def key_text(page, temps):
     key = page.locator("#legend")
     if key.get_attribute("aria-expanded") == "false":
         key.tap()
+    # With Temps on the first tap opens the color controls.
+    full_key = page.locator("#tempColors [data-key]")
+    if full_key.is_visible():
+        full_key.tap()
     expect(key).to_have_attribute("aria-expanded", "true")
+    expect(key.locator(".legtog")).to_be_visible()
     return key.inner_text().lower()
 
 

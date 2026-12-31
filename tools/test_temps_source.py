@@ -4,7 +4,10 @@ import base64
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import hashlib
+import json
 import mimetypes
+import re
 import os
 from pathlib import Path
 import sys
@@ -86,7 +89,7 @@ class TemperatureDayPicker(unittest.TestCase):
         print(f"Intercepted requests: {dict(sorted(cls.requests.items()))}", flush=True)
 
     @contextmanager
-    def chart(self, size=(390, 844), wind=False, **fixture_options):
+    def chart(self, size=(390, 844), wind=False, legacy=False, **fixture_options):
         screen = dict(zip(("width", "height"), size))
         context = self.browser.new_context(
             viewport=screen, screen=screen, device_scale_factor=2, is_mobile=True,
@@ -94,6 +97,20 @@ class TemperatureDayPicker(unittest.TestCase):
             offline=True, service_workers="block",
         )
         responses = fixture(**fixture_options)
+        # Keep the original picker checks for the switches-off fallback. The
+        # shipping picker uses dated frames, verified byte-for-byte offline.
+        frames = {}
+        if not legacy:
+            rows = []
+            for sample in responses["data/history.json"]["days"]:
+                day = sample["day"]
+                raw = json.dumps(dict(v=1, region="main", day=day, grid=GRID, temp=sample["t"],
+                                      clear=sample["clear"], brk=[]))
+                digest = hashlib.sha256(raw.encode()).hexdigest()[:16]
+                name = f"{day}.{digest}.json"
+                frames["data/temp-loop/main/" + name] = raw
+                rows.append(dict(day=day, file=name, bytes=len(raw.encode())))
+            responses["data/temp-loop/main/index.json"] = dict(v=1, region="main", days=rows, missing=[])
         if wind:
             from test_forecast_days import fixtures
             wind_data = fixtures()["/data/wind.json"]
@@ -113,7 +130,12 @@ class TemperatureDayPicker(unittest.TestCase):
             elif route.request.method == "GET" and name in SHELL:
                 self.requests["shell fulfilled"] += 1
                 content_type = "text/javascript" if name.endswith(".js") else mimetypes.guess_type(name)[0]
-                route.fulfill(body=(WEB / name).read_bytes(), content_type=content_type)
+                body = (WEB / name).read_bytes()
+                if name == "app.js" and legacy:
+                    for key in (b"twentyDays", b"colorDays"):
+                        body, count = re.subn(key + rb":\s*(?:true|!0)", key + b":false", body, count=1)
+                        self.assertEqual(count, 1, key)
+                route.fulfill(body=body, content_type=content_type)
                 return
             else:
                 self.requests["unlisted blocked"] += 1
@@ -126,6 +148,7 @@ class TemperatureDayPicker(unittest.TestCase):
         context.route("**/*", intercept)
         context.route_web_socket("**/*", close_socket)
         context.add_init_script("""
+            localStorage.setItem("sfc.test", "1");
             navigator.geolocation.watchPosition = () => 1;
             navigator.geolocation.clearWatch = () => {};
             navigator.geolocation.getCurrentPosition = () => {};
@@ -149,6 +172,11 @@ class TemperatureDayPicker(unittest.TestCase):
             if page.locator("#btnTemps").get_attribute("aria-pressed") != "true":
                 page.locator("#btnTemps").tap()
             self.assertFalse(page.evaluate("navigator.onLine"))
+            if frames:
+                page.evaluate("""async frames => {
+                    const cache = await caches.open("fixture");
+                    for (const [url, raw] of Object.entries(frames)) await cache.put(url, new Response(raw));
+                }""", frames)
             yield page
         finally:
             context.close()
@@ -186,8 +214,15 @@ class TemperatureDayPicker(unittest.TestCase):
         }"""), "Picker heading and date buttons fit and are unobstructed")
 
     def assert_temperature(self, page, day, fahrenheit):
-        size = page.viewport_size
-        page.touchscreen.tap(size["width"] // 2, size["height"] // 2)
+        # The readout can pan the map to keep its pin visible. Tap the same
+        # geographic point on both charts, even if it moved on screen.
+        x, y = page.evaluate("""() => {
+            const map = sfcT.map, box = map.getContainer().getBoundingClientRect();
+            window.probePoint ??= map.containerPointToLatLng([innerWidth / 2 - box.x, innerHeight / 2 - box.y]);
+            const p = map.latLngToContainerPoint(window.probePoint);
+            return [p.x + box.x, p.y + box.y];
+        }""")
+        page.touchscreen.tap(x, y)
         water = page.locator("#rdNums .nm > span").first
         expect(water).to_contain_text(day)
         reading = water.locator("b")
@@ -198,7 +233,7 @@ class TemperatureDayPicker(unittest.TestCase):
         return point
 
     def check_blend_source_switch(self, size, screenshot=None):
-        with self.chart(size) as page:
+        with self.chart(size, legacy=True) as page:
             layers = page.locator("#btnLayers")
             best = page.locator('#srcPick [data-src="best"]')
             satellite = page.locator('#srcPick [data-src="sat"]')
@@ -233,6 +268,49 @@ class TemperatureDayPicker(unittest.TestCase):
             if screenshot:
                 Path(screenshot).write_bytes(proof)
 
+    def test_saved_days_and_latest_map_offline(self):
+        for size in ((390, 844), (320, 568), (568, 320)):
+            with self.subTest(size=size), self.chart(size) as page:
+                shelf = self.open_picker(page)
+                dates = shelf.locator(".dayRow")
+                expect(dates.get_by_role("button")).to_have_text(
+                    ["Tue Dec 22", "Wed Dec 23", "Sat Dec 26", "Today Dec 27"], use_inner_text=True)
+                expect(shelf).to_contain_text("Today · latest map from Dec 24")
+                dates.locator('[data-day="2026-12-26"]').tap()
+                expect(dates.locator(".on")).to_have_attribute("data-day", SATELLITE_DAY)
+                expect(shelf).to_contain_text("72% clear")
+                page.locator("#tempsDay").tap()
+                point = self.assert_temperature(page, "Dec 26", 61)
+                self.open_picker(page).locator("button.backToday[data-day]").tap()
+                expect(page.locator("#tempsDay")).to_have_attribute(
+                    "aria-label", "Water temperature: Best guess, Dec 24. Pick another day.")
+                page.locator("#tempsDay").tap()
+                self.assertEqual(self.assert_temperature(page, "Dec 24", 69), point)
+
+    def test_current_picker_during_compact_navigation(self):
+        with self.chart((568, 320)) as page:
+            page.touchscreen.tap(284, 160)
+            page.locator("#goIt").tap()
+            page.locator("#navDashBtn").tap()
+            expect(page.locator("#navDash")).to_be_hidden()
+            shelf = self.open_picker(page)
+            shelf.locator('.dayRow [data-day="2026-12-26"]').tap()
+            expect(shelf.get_by_role("status")).to_have_text("Open Full map for earlier days.")
+            expect(shelf.locator(".dayRow .on")).to_have_attribute("data-day", "")
+            expect(page.locator("#tempsDay")).to_contain_text("Dec 24")
+            for selector in ("#navFull", "#navDashBtn", "#navEnd"):
+                page.locator(selector).tap(trial=True)
+
+    def test_current_color_heading(self):
+        with self.chart() as page:
+            page.locator("#btnLayers").tap()
+            page.locator('#ovPick [data-ov="chl"]').tap()
+            page.locator("#optClose").tap()
+            shelf = self.open_picker(page)
+            expect(shelf.locator(".colorActions b")).to_have_text("Water color")
+            expect(shelf.locator("[data-color-back]")).to_have_text("Latest")
+            expect(page.locator("#tempsDay")).to_have_accessible_name("Water color: Latest, Dec 26. Pick another day.")
+
     def test_forecast_returns_with_open_picker(self):
         with self.chart(wind=True) as page:
             page.locator('#modes [data-mode="wind"]').tap()
@@ -266,7 +344,7 @@ class TemperatureDayPicker(unittest.TestCase):
         self.check_blend_source_switch((844, 390))
 
     def test_blend_during_compact_navigation(self):
-        with self.chart((568, 320)) as page:
+        with self.chart((568, 320), legacy=True) as page:
             page.locator("#btnLayers").tap()
             page.locator('#srcPick [data-src="sat"]').tap()
             expect(page.locator("#dayLabel")).to_contain_text("Dec 26")
@@ -314,20 +392,20 @@ class TemperatureDayPicker(unittest.TestCase):
             expect(dash).to_have_attribute("aria-expanded", "false")
 
     def test_blend_with_no_satellite_days(self):
-        with self.chart(history=False) as page:
+        with self.chart(history=False, legacy=True) as page:
             shelf = self.open_picker(page)
             expect(shelf.get_by_role("status")).to_have_text("The days before aren’t available right now.")
             self.assert_buttons(shelf, ["Latest Dec 24"], "Latest Dec 24")
             self.assertEqual(shelf.locator("h6").inner_text(), "Latest = chart blend")
 
     def test_non_blend_keeps_satellite_heading(self):
-        with self.chart(blend=False) as page:
+        with self.chart(blend=False, legacy=True) as page:
             shelf = self.open_picker(page)
             self.assert_buttons(shelf, ["Tue Dec 22", "Wed Dec 23", "Latest Dec 24"], "Latest Dec 24")
             expect(shelf.locator("h6")).to_have_text("From satellites")
 
     def test_water_color_keeps_its_heading_on_a_blend_chart(self):
-        with self.chart() as page:
+        with self.chart(legacy=True) as page:
             page.locator("#btnLayers").tap()
             page.locator('#ovPick [data-ov="chl"]').tap()
             page.locator("#optClose").tap()

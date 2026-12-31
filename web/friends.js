@@ -528,17 +528,24 @@ window.sfcChatShareStart = B => {
     const j = JSON.stringify(o.a), had = [...new Set(mineNow(c).filter(m => m.a && JSON.stringify(m.a) === j).map(m => m.id))], top = B.chatGot(c.i) || 0;   // top: the newest message this phone had read, by the server's own clock
     const mineToo = t => t.id === o.id && t.j === j, before = triesNow().filter(mineToo), others = () => triesNow().filter(t => !mineToo(t)), at = Date.now();
     if (!triesSet(others().concat({ id: o.id, j, keys: o.keys, had, top, looks: 0, at })) || !store.set('shareOut', { w: nOf(o.a.k, o.a.l.length), at, post: 1, id: o.id, t: at })) { triesSet(others().concat(before)); stop('full'); return; }   // without them, the app closing now could mean a second one later, or a wrong word about this one
-    clearInterval(o.timer); o.posting = true; o.j = j; paint();
+    clearInterval(o.timer); o.posting = true; o.j = j; o.postAt = at; paint();
     try {
       const kept = await B.chatSend(c, words(o.a) + TAIL, null, o.a, del => { const why = away(o); if (why) throw Object.assign(new Error('stopped'), { why }); triesSet(triesNow().map(t => (mineToo(t) ? { ...t, dels: [...new Set(before.flatMap(b => b.dels || []).concat(del))] } : t))); }); out = null; store.set('shareOut', null); sent(o.id, o.keys); triesSet(others().map(t => (t.id === o.id && t.keys.some(k => o.keys.includes(k)) ? { ...t, looks: 3 } : t)));   // (these have gone now, so no more "may have gone" about them)
       toast(`Sent ${nOf(o.a.k, o.a.l.length)} to ${nameOf(c)}.${kept === false ? ' This phone’s storage for the app is full, so the chat here can’t show it.' : ''}`, kept === false ? 8000 : 4000); if (here(o)) { B.seen(o.id); B.chatPaint(c); paint(); B.toEnd(); } B.renderCrews();
     } catch (e) {
       if (e.why || (e.status >= 400 && e.status < 500)) triesSet(others().concat(before));   // this one didn't go; one from before may have
       if (e.why) { o.posting = false; stop(e.why); return; }   // left, hidden or out of signal in the last moment, with nothing sent
-      out = null; if (!closing) store.set('shareOut', null); const w = nOf(o.a.k, o.a.l.length);   // (closing: that's why there was no answer, so it's said at the next opening)
+      out = null;
+      const w = nOf(o.a.k, o.a.l.length), uncertain = !(e.status >= 400 && e.status < 500);
+      // A navigation can reject the POST before pagehide. Keep the receipt
+      // until the uncertainty notice has actually had a chance to paint.
+      if (uncertain) interrupted(o);
+      else if (pendingPost(o)) store.set('shareOut', null);
       if (e.status === 401) { B.gone(c); if (here(o)) { failed = { id: o.id, p: o.p, a: o.a, why: shutOut(w) }; B.crewChatOpen(o.id); } else toast(shutOut(w), 6000); return; }
       const why = e.status === 429 ? `The group is busy, so your ${w} didn’t go. Try again in a few minutes.` : e.status >= 400 && e.status < 500 ? `The server didn’t take your ${w}, so nothing was sent.` : `No answer, so your ${w} may or may not have gone. Look in the chat before you send ${o.a.l.length === 1 ? 'it' : 'them'} again.`;
-      failed = { id: o.id, p: o.p, why, a: o.a }; if (here(o)) paint(); else toast(why, 6000);
+      failed = { id: o.id, p: o.p, why, a: o.a, postAt: o.postAt };
+      if (here(o)) paint();
+      else { toast(why, 6000); if (uncertain) afterNotice(failed); }
     }
   }
   const turnedUp = new Set();   // what turned up while the app is open: a second word about the same one says nothing about a twin
@@ -562,6 +569,20 @@ window.sfcChatShareStart = B => {
       if (Array.isArray(t.dels) && t.dels.length === 1) { B.own(m.id, t.dels[0]); if (B.chatOn() && B.chatView === c.i) B.chatPaint(c); }   // its Delete, also after the hour sendTok keeps it (tried twice with two tokens: which one it is isn't known)
       say = wentAfterAll(c.i, JSON.parse(t.j)) || say; } return say;
   }
+  function pendingPost(o) {
+    const s = store.get('shareOut', null);
+    return s && s.post && s.id === o.id && s.t === o.postAt ? s : null;
+  }
+  function interrupted(o) {
+    const s = pendingPost(o);
+    if (s && !s.off) store.set('shareOut', { ...s, off: 1 });
+  }
+  function afterNotice(o) {
+    // A different group or a later attempt may now own the receipt.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!closing && document.visibilityState === 'visible' && pendingPost(o)) store.set('shareOut', null);
+    }));
+  }
   function paint() {   // the box above the message field
     const box = $('#chShare'); if (!box || !B.chatOn()) return; const id = B.chatView, c = group(id), was = box.dataset.show || '';
     const show = !c ? '' : out && out.id === id ? (out.posting ? 'post' : out.looking ? 'look' : 'count') : failed && failed.id === id ? 'fail' : '';
@@ -582,11 +603,15 @@ window.sfcChatShareStart = B => {
           p.all = now; const have = new Set(now.map(x => x.key)), n = p.on.size; p.on = new Set([...p.on].filter(k => have.has(k))); failed = null; const less = n - p.on.size; if (less) toast(`${less} of the ${n} you picked ${less === 1 ? 'was' : 'were'} changed or deleted, so ${less === 1 ? 'it’s' : 'they’re'} left out. Pick again to add ${less === 1 ? 'it' : 'them'}.`, 7000); if (p.on.size) check(p); else { P = p; pick(); } }
       };
     }
-    if (show === 'fail' && !closing && document.visibilityState !== 'hidden' && store.get('shareOut', null)) store.set('shareOut', null);   // it's been said
+    if (show === 'fail' && !closing && document.visibilityState === 'visible') {
+      const s = store.get('shareOut', null);
+      if (s?.post && pendingPost(failed)) afterNotice(failed);
+      else if (s && !s.post) store.set('shareOut', null);
+    }
     if (show === 'count') { box.querySelector('#shLeft').textContent = left; box.querySelector('.shbar i').style.width = `${Math.max(0, (out.end - performance.now()) / WAIT * 100)}%`; }
   }
   const quit = () => { if (out && !out.posting) stop('hidden'); };
-  const cut = () => { if (out && out.posting) store.set('shareOut', { ...store.get('shareOut', {}), off: 1 }); };   // closed on the way
+  const cut = () => { if (out?.posting) interrupted(out); };   // closed on the way
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') quit(); else paint(); }); window.addEventListener('pagehide', () => { closing = true; quit(); cut(); }); window.addEventListener('pageshow', () => { closing = false; paint(); });
   const lastTime = () => {   // one cut short by the app closing: said once. Still counting, as far as it says: another window may be, so wait it out
     const s = store.get('shareOut', null); if (!s || typeof s !== 'object' || typeof s.w !== 'string' || out || failed) return; const age = Date.now() - s.at;

@@ -4,7 +4,7 @@
      pipeline/landings.py gives them, Log a catch's species list, Trip plan's fish list and Layers › Target species (the rules list);
   2. the files: two WebP sizes per fish (longer side 96 and 360 px, with transparency), the folder under 2 MB, and every one of them in
      the service worker's list; with the worker installed and the phone offline, every drawing still loads (no 404, no broken image);
-  3. on screen, each drawing has its fish's common name as alt text, in the places a fish shows: Log a catch's chips, a Log book row
+  3. on screen, Log a catch chips name each fish once. Alt text names the drawings in a Log book row
      with no photo, the fish counts (the landing card, the Plan page's card, the label on the map), Trip plan's picker and title;
   4. Night: no plate behind a drawing (Kyle, 12:41 AM Dec 14: no white around the fish); a thin light edge round its own outline keeps it readable; Day has neither;
      Night vision keeps its red filter over them.
@@ -146,8 +146,8 @@ async def main():
         check("log_book_a_row_with_a_photo_keeps_the_photo", all(not r["alt"] for r in rows if r["photo"]) and any(r["photo"] for r in rows), [r for r in rows if r["photo"]][:2])
         await new_catch(pg); await settle(pg)
         chips = await pg.evaluate("[...document.querySelectorAll('#lfSpecies button[data-s]')].map(b => { const i = b.querySelector('img.fishart'), r = i && i.getBoundingClientRect(), br = b.getBoundingClientRect(); return { s: b.dataset.s, alt: i && i.alt, txt: b.textContent.trim(), h: r && Math.round(r.height), inside: !!r && r.left >= br.left && r.right <= br.right && r.top >= br.top && r.bottom <= br.bottom }; })")
-        badc = [c for c in chips if c["alt"] != c["s"] or c["txt"] != c["s"] or not c["inside"] or not (12 <= (c["h"] or 0) <= 30)]
-        check("log_a_catch_each_species_chip_shows_its_drawing_named_in_alt_inside_the_chip", chips and not badc, badc[:4])
+        badc = [c for c in chips if c["alt"] != "" or c["txt"] != c["s"] or not c["inside"] or not (12 <= (c["h"] or 0) <= 30)]
+        check("log_a_catch_drawings_fit_and_dont_repeat_the_species_label", chips and not badc, badc[:4])
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(900)
         await pg.evaluate("sfcT.map.setView([33.0, -117.45], 10, { animate: false }); 0"); await pg.wait_for_timeout(600)   # the fish's name joins its count from zoom 10

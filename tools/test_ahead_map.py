@@ -1,7 +1,7 @@
 """Predicted days on the Temps button (spec: "Prediction map, next 3 days", approved by Kyle Dec 22, 2026). Built switched off.
 The app only shows finished numbers from one file (plans/ahead-file.md). Every number in this test is made up.
     python3 tools/run_gate.py --only test_ahead_map.py"""
-import asyncio, base64, datetime, json, math, os, re, sys
+import asyncio, base64, datetime, json, math, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('AHEAD_SHOTS', '/tmp/ahead-shots'); os.makedirs(OUT, exist_ok=True)
@@ -43,7 +43,7 @@ STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && get
   const room = e => e.matches('#wbShelf .dayRow') && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth
     ? e.scrollWidth : e.getBoundingClientRect().width;
   const cut = q('#waterBtns *, #wbShelf *, #aheadNote *, .dnote, #credits *, #hud *, #stamp *, #sureCard li, #rdNums *').filter(e => wordsWide(e) > room(e) + 1 && getComputedStyle(e).display !== 'inline').map(e => (e.id || e.className || e.tagName) + ':' + e.innerText);
-  return { W: innerWidth, H: innerHeight, tDay: txt('#tempsDay'), tSay: (document.querySelector('#tempsDay').getAttribute('aria-label') || ''), cDay: txt('#curDay'), dif: txt('#difDays'), heads: q('#wbShelf h6').map(e => e.innerText), days: list('#wbShelf .days button, #wbShelf .dayRow button'), ahead: list('#wbShelf [data-ahead]'), parts: list('#wbShelf [data-part]'), shelfText: txt('#wbShelf'), shelf: one('#wbShelf'), temps: one('#wbT'), curs: one('#wbC'),
+  return { W: innerWidth, H: innerHeight, tDay: txt('#tempsDay'), tSay: (document.querySelector('#tempsDay').getAttribute('aria-label') || ''), cDay: txt('#curDay'), dif: txt('#difDays'), heads: q('#wbShelf h6, #wbShelf .colorActions > b').map(e => e.innerText), days: list('#wbShelf .days button, #wbShelf .dayRow button'), ahead: list('#wbShelf [data-ahead]'), parts: list('#wbShelf [data-part]'), shelfText: txt('#wbShelf'), shelf: one('#wbShelf'), temps: one('#wbT'), curs: one('#wbC'),
     note: txt('#aheadNote'), noteBox: one('#aheadNote'), miss: list('#aheadNote button')[0], notes: txt('.dnote'), stamp: txt('#stamp'), top: one('#stamp'), home: one('#brandHome'), modes: one('#modes'), legend: one('#legend'), key: txt('.keystrip'), hud: txt('#hud'), hudBox: one('#hud'), credits: txt('#credits'), credBox: one('#credits'), sure: txt('#sureCard'), sureBox: one('#sureCard'), read: txt('#readout'), nums: txt('#rdNums'),
     tools: q('#tools button').map(e => box(e)), tags: q('.buoytag').length, none: q('.nopred').map(e => ({ t: e.innerText.trim(), b: box(e) })), toast: txt('#toast'), over: document.documentElement.scrollWidth > innerWidth, cut }; })()"""
 def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
@@ -130,11 +130,6 @@ async def main():
             # Today's finer grid may finish loading after a different day was chosen.
             release = asyncio.Event()
             async def routes(pg):
-                async def enable(r):
-                    js = await (await r.fetch()).text()
-                    js, n = re.subn(r'fineGrid:\s*(?:false|!1)', 'fineGrid:true', js, count=1)
-                    assert n == 1
-                    await r.fulfill(body=js, content_type='application/javascript')
                 async def serve(r):
                     if not r.request.url.endswith('/main.json'):
                         await r.fulfill(status=404)
@@ -144,7 +139,6 @@ async def main():
                     await r.fulfill(json=dict(v=1, region='main', row=0, col=0, grid=grid,
                         day='2026-12-09', built='2026-12-11T19:35Z',
                         temp='t16:' + base64.b64encode(bytes([160]) * (649 * 568)).decode()))
-                await pg.route('**/app.js', enable)
                 await pg.route('**/data/fine/*', serve)
             ctx, pg, errs = await page(setup=routes)
             read = '([a,o]) => sfcT.layers.reading(a,o)'
@@ -223,7 +217,8 @@ async def main():
             await open_shelf(pg)
             s = await press(pg, "#wbShelf .dayChoices [data-day='']", 500)
             check("best_guess_leaves_it", s["tDay"].startswith("Best guess Dec 9") and not s["note"], s["tDay"])
-            await pick(pg, DAYS[0]); await pg.click("#btnLayers"); await pg.click("#ovPick [data-ov=chl]"); await pg.click("#optClose"); s = await st(pg, 500); check("water_color_has_no_predicted_days", not s["note"] and "redict" not in s["stamp"], [s["note"], s["stamp"]]); s = await open_shelf(pg); check("and_no_row", s["heads"] == ["Water color"], s["heads"])
+            await pick(pg, DAYS[0]); await pg.click("#btnLayers"); await pg.click("#ovPick [data-ov=chl]"); await pg.click("#optClose"); s = await st(pg, 500); check("water_color_has_no_predicted_days", not s["note"] and "redict" not in s["stamp"], [s["note"], s["stamp"]]); s = await open_shelf(pg)
+            check("and_no_row", s["heads"] == ["Water color"] and not s["ahead"] and not s["parts"], s["shelfText"])
             await close(ctx, "shelf", errs)
             ctx, pg, errs = await page(vp=(1280, 800)); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await st(pg, 800); await pg.focus(f"#wbShelf [data-ahead='{DAYS[1]}']"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(400)
             check("the_keyboard_stays_on_the_day", await pg.evaluate("document.activeElement.dataset.ahead") == DAYS[1]); await pg.focus("#wbShelf [data-part=pm]"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(400); check("and_on_the_time", await pg.evaluate("document.activeElement.dataset.part") == "pm"); await close(ctx, "keys", errs)
@@ -487,6 +482,14 @@ async def main():
             check(f"{k}_days_below_their_heading", order[0] == "Predicted" and order[1] <= order[2], order)
             check(f"{k}_shelf_fits", not clashes(s) and not s["cut"] and not s["over"] and len(s["ahead"]) == 3 and len(s["parts"]) == 2, [clashes(s), s["cut"], s["over"]])
             on = await pg.evaluate(ONTOP); check(f"{k}_no_button_under_another", not on, on)
+            if k == "320":
+                # A late crosshair reading can add two lines after the shelf opens.
+                await pg.evaluate("() => { const h = document.querySelector('#hud'); h.style.minHeight = (h.offsetHeight + 30) + 'px'; }")
+                await pg.wait_for_timeout(350)
+                on = await pg.evaluate(ONTOP)
+                check("320_late_reading_keeps_play_clear", await pg.locator("#wbShelf .dayPlay").is_visible() and not on, on)
+                await pg.evaluate("document.querySelector('#hud').style.removeProperty('min-height')")
+                await pg.wait_for_timeout(350)
             check(f"{k}_every_button_48", all(x["b"][3] - x["b"][1] >= 48 and x["b"][2] - x["b"][0] >= 48 for x in s["days"] + s["parts"]), s["parts"])
             await pg.keyboard.press("Escape"); s = await st(pg, 400); await pg.screenshot(path=f"{OUT}/{k}-map.png"); check(f"{k}_map_fits", not clashes(s) and not s["cut"] and not s["shelf"] and "±1.5 to 2°F" in s["note"], [clashes(s), s["cut"], s["note"]])
             tap = await pg.evaluate("(() => { const r = document.querySelector('#aheadNote u').getBoundingClientRect(), a = [];  for (let y = r.top - 30; y < r.bottom + 40; y++) { const e = document.elementFromPoint((r.left + r.right) / 2, y); if (e && e.closest('#aheadNote button')) a.push(y); } return a.length; })()"); check(f"{k}_the_miss_is_easy_to_tap", tap >= 43, tap)

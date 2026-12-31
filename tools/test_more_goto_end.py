@@ -346,7 +346,7 @@ async def blocked_catalog(page, check, reason):
     check(reason + '_catalog_explains_block', expected in message)
 
 
-async def own_mark_without_map(page, check):
+async def own_mark(page, check, available):
     # Same position as the blocked catalog card. Use the saved mark representation.
     mark = dict(id='mtest140', type='pin', name='Invented Buoy',
                 lat=DESTINATION[0], lon=DESTINATION[1], t=NOW.isoformat())
@@ -358,19 +358,67 @@ async def own_mark_without_map(page, check):
     await advance(page, 700)
     card = page.locator('#readout')
     notes = await card.locator('.mparow:visible').all_inner_texts()
-    check('own_mark_still_warns_without_map', MISSING_NOTE in ' '.join(' '.join(notes).split()))
+    check('own_mark_named_' + str(available), await card.locator('#rdName b').text_content() == mark['name'])
+    if not available:
+        check('own_mark_still_warns_without_map', MISSING_NOTE in ' '.join(' '.join(notes).split()))
+        check('own_mark_can_route_without_map', await card.locator('#routeIt:enabled').count() == 1)
     go = card.locator('#goIt')
     ready = (await card.locator('#rdName b').text_content() == mark['name']
              and await go.is_visible() and await go.is_enabled())
-    check('own_mark_can_go_without_map', ready)
+    check('own_mark_can_go_after_clear_check' if available else 'own_mark_can_go_without_map', ready)
     if not ready:
         return
     await click(page, '#readout #goIt')
     await advance(page, 300)
     course = await page.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))")
-    check('own_mark_started_named_course_without_map',
+    check('own_mark_started_named_course_after_clear_check' if available else 'own_mark_started_named_course_without_map',
           await page.locator('#navName').text_content() == mark['name'] and
           course and (course['lat'], course['lon']) == DESTINATION)
+
+
+async def reserve_mark(page, check, source, action, missing=False):
+    # A mooring can be inside a no-fishing reserve. Exercise the actual two entry points.
+    mark = dict(id='mtest141', type='pin', name='Test Mooring',
+                lat=DESTINATION[0], lon=DESTINATION[1], t=NOW.isoformat())
+    await page.evaluate('m => sfcT.as.mark(m)', mark)
+    await advance(page, 500)
+    if source == 'pin':
+        await page.evaluate('p => void sfcT.map.setView(p, 13, {animate:false})', DESTINATION)
+        await advance(page, 500)
+        await page.locator('.mk.pin').tap()
+    else:
+        for selector in ('#brandHome', '#tiles [data-go=log]', '#hlogTabs [data-lt=spots]',
+                         '#hlogSpots button[data-go="0"]'):
+            await page.locator(selector).tap()
+            await advance(page, 400)
+    await advance(page, 700)
+    card = page.locator('#readout')
+    label = f'reserve_mark_{source}_{action}'
+    if missing:
+        label += '_unchecked'
+    expected = MISSING_NOTE if missing else 'Inside Invented Reef Reserve: No fishing.'
+    notes = await card.locator('.mparow:visible').all_inner_texts()
+    check(label + '_warns', await card.is_visible() and
+          await card.locator('#rdName b').all_text_contents() == [mark['name']] and
+          expected in ' '.join(' '.join(notes).split()))
+    # The brief card offers Go to directly. Route here is under More.
+    if action == 'route' and await card.locator('#rdMore').is_visible():
+        await card.locator('#rdMore').tap()
+        await advance(page, 350)
+    ready = (await card.locator('#goIt:visible:enabled').count() == 1 and
+             await card.locator('#routeIt:enabled').count() == 1)
+    check(label + '_both_directions', ready)
+    if not ready:
+        return
+    await card.locator('#goIt' if action == 'go' else '#routeIt').tap()
+    await advance(page, 500)
+    if action == 'go':
+        course = await page.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))")
+        check(label + '_named_course', course and (course['lat'], course['lon']) == DESTINATION
+              and await page.locator('#navName').text_content() == mark['name'])
+    else:
+        stops = await page.evaluate('sfcT.labels.route()')
+        check(label + '_last_stop', stops and tuple(stops[-1]) == DESTINATION)
 
 
 async def repeated_target(page, case, check):
@@ -445,6 +493,9 @@ async def repeated_target(page, case, check):
         await state('before_undo', b, 'shown', when)
         await undo.tap()
     restored = await state('restored', a, 'gone', when)
+    # Undo starts a fresh navigation session so late callbacks can't change it.
+    before_id, after_id = original.pop('courseId', None), restored.pop('courseId', None)
+    check(f'repeat_{case}_new_session', bool(before_id and after_id and before_id != after_id))
     check(f'repeat_{case}_original_course', restored == original)
 
 
@@ -478,7 +529,20 @@ async def main():
                         await wait_for_reserve(page, CLOSED_MAP)
                     await blocked_catalog(page, check, reason)
             async with chart_page(browser, missing, page_errors) as page:
-                await own_mark_without_map(page, check)
+                await own_mark(page, check, False)
+            async with chart_page(browser, clear, page_errors) as page:
+                await wait_for_reserve(page, CLEAR_MAP)
+                await own_mark(page, check, True)
+
+            for source in ('pin', 'list'):
+                for action in ('go', 'route'):
+                    async with chart_page(browser, closed, page_errors) as page:
+                        await wait_for_reserve(page, CLOSED_MAP)
+                        await reserve_mark(page, check, source, action)
+
+            for action in ('go', 'route'):
+                async with chart_page(browser, missing, page_errors) as page:
+                    await reserve_mark(page, check, 'list', action, missing=True)
 
             catalog = json.loads(clear['data/spots.json'])
             catalog.update(boundary=[[32, -117], [32, -120]], spots=[

@@ -89,17 +89,30 @@ async def main():
 
         # old positions one after the other are still old: it's a fast clock only when each comes just as late, seconds apart
         async def hand(pg, at, ago=0, acc=5, wait=250): await pg.evaluate("([p, ago, acc]) => window.__pos(p, ago, acc)", [list(at), ago, acc]); await pg.wait_for_timeout(wait)
-        OLD2, NEXT = (32.79, -117.39), (32.90, -117.42)
-        for tag, olds in (("100_then_70_seconds_old", ((OLD, 100), (OLD2, 70))), ("40_then_20_seconds_old", ((OLD, 40), (OLD2, 20))), ("two_at_once_20_and_19_seconds_old", ((OLD, 20), (OLD2, 19)))):
+        # Keep consecutive measured positions within boating speed. The old
+        # 1.45 km step in 20 seconds is a GPS spike, not a usable start.
+        recent, recent2 = (32.799, START[1]), (32.79915, START[1])
+        NEXT = (32.90, -117.42)
+        for tag, olds in (("100_then_70_seconds_old", ((recent, 100), (recent2, 70))), ("40_then_20_seconds_old", ((recent, 40), (recent2, 20))), ("two_at_once_20_and_19_seconds_old", ((recent, 20), (recent2, 19)))):
             ctx, pg = await opened(START, gps=False, hand=True); await go(pg)
             for at, ago in olds: await hand(pg, at, ago)
-            await hand(pg, START); n = await pg.evaluate(saved); await hand(pg, OFF); n2 = await pg.evaluate(saved); check(f"8_{tag}_the_line_starts_at_the_first_new_one", near(n.get("from"), START) and near(n2.get("from"), START), [n, n2]); await ctx.close()
+            await hand(pg, START); n = await pg.evaluate(saved); await hand(pg, (32.80004, START[1])); n2 = await pg.evaluate(saved); check(f"8_{tag}_the_line_starts_at_the_first_new_one", near(n.get("from"), START) and near(n2.get("from"), START), [n, n2]); await ctx.close()
+
+        # The original long jumps must leave the provisional line alone.
+        ctx, pg = await opened(START, gps=False, hand=True)
+        await go(pg)
+        await hand(pg, OLD, 40)
+        await hand(pg, (32.79, -117.39), 20)
+        await hand(pg, START)
+        n = await pg.evaluate(saved)
+        check("8_jump_never_sets_the_start", n.get("soft") and near(n.get("from"), OLD), n)
+        await ctx.close()
 
         # a start from an old position, and then the app opens again, or another course is picked and undone: it isn't taken for the boat's
         ctx, pg = await opened(START, gps=False, hand=True); await go(pg); await hand(pg, OLD, 20); n0 = await pg.evaluate(saved); await again(pg); await hand(pg, OFF); n = await pg.evaluate(saved); t = await pg.evaluate(TILE)
         check("9_opened_again_the_old_start_goes_and_it_says_so", near(n0.get("from"), OLD) and near(n.get("from"), OFF) and SAID in t[2] and t[3] == "OFF NEW LINE", [n0, n, t]); await ctx.close()
         for tag, wait in (("no_new_one_yet", False), ("a_new_one_meanwhile", True)):
-            ctx, pg = await opened(START, gps=False, hand=True); await go(pg); await hand(pg, OLD, 20); await go(pg, NEXT)
+            ctx, pg = await opened(START, gps=False, hand=True); await go(pg); await hand(pg, recent, 20); await go(pg, NEXT)
             if wait: await hand(pg, START)
             await pg.wait_for_timeout(1000); await pg.click("#navAskDo"); await pg.wait_for_timeout(200); n0 = await pg.evaluate(saved); await hand(pg, START); n = await pg.evaluate(saved)
             check(f"9_undone_{tag}_it_starts_at_the_boat", abs(n["lat"] - SPOT[0]) < 1e-4 and near(n.get("from"), START), [n0, n]); check(f"9_undone_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()

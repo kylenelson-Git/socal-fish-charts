@@ -66,7 +66,7 @@ def exercise(browser):
     visible, spoken = stamp.inner_text(), stamp.get_attribute("aria-label")
     print("Offline with old chart", visible, spoken)
     yield "unchecked chart keeps the age of yesterday's color", all(
-        "Nov 29–Dec 10" in t and "1 day old" in t for t in (visible, spoken)) and "adv" in stamp.get_attribute("class").split()
+        "Color Dec 10" in t and "1 day old" in t for t in (visible, spoken)) and "adv" in stamp.get_attribute("class").split()
     yield "no page errors", not errors
     if errors:
         print(errors)

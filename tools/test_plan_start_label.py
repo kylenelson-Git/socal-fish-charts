@@ -239,6 +239,9 @@ def check_ended_wind(context, mode):
     page.clock.run_for(800)
     expect(page.locator("#toast")).to_be_visible()
     expect(page.locator("#toast")).to_contain_text("The wind forecast saved on this phone ended Sun 3 AM")
+    # The failed reserve check can arrive after the wind warning.
+    expect(page.locator("#toast")).to_contain_text("protected areas (MPAs) haven’t loaded")
+    expect(page.locator("#toast")).to_contain_text("ended Sun 3 AM")
     if page.locator("#wxSlider").is_hidden():
         page.locator("#btnFc").click()
     expect(page.locator("#wxSlider")).to_have_value("3")   # its last hour, called old: never the hour left on the slider

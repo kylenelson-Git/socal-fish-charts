@@ -214,7 +214,7 @@ async def main():
             f = await Phone(FIX + 10.25 * H).open(b); r = await f.plan('2026-12-11')
             # A known run after sunset has a minimum round trip, with no time to fish.
             check("5_after_dark_no_return_is_guessed_before_the_start",
-                  'From now 10:30 PM' in r['times'] and 'Est. return 10:39 PM' in r['times']
+                  'Plan start 10:30 PM' in r['times'] and 'Est. return 10:39 PM' in r['times']
                   and 'No fishing time included' in r['all'] and 'No daylight fishing time' in r['tide']
                   and 'tide table for that day' not in r['all'] and 'didn’t answer' not in r['all'],
                   [r['times'], r['tide'], r['gaps']]); await f.ctx.close()

@@ -317,7 +317,16 @@ async function holdUpdate(write) {
 const actionNotice = () => $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden])');
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
   b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
-const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
+const toast = (msg, ms = 2600, where = '') => { toast.mapNotes = null; const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
+// Opening Wind from a plan can also finish a reserve-map check. Whichever
+// arrives second, keep both warnings readable in the same live region.
+function mapNotice(kind, message, ms) {
+  const notes = !$('#toast').hidden && toast.mapNotes || {};
+  notes[kind] = message;
+  const both = notes.wind && notes.mpa && S.mode === 'wind' && S.mpa && !MPAS;
+  toast(both ? notes.wind + ' ' + notes.mpa : message, both ? 10000 : ms);
+  toast.mapNotes = both ? notes : { [kind]: message };
+}
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
@@ -4117,7 +4126,7 @@ const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout
 function showReadout(ll, spot = null, buoy = null, tripPort = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true', aheadAt = ahead ? r.scrollTop : 0, aheadKey = same && document.activeElement?.id === 'rdAhead'; baitClose(); rdArgs = [ll, spot, buoy, tripPort];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
-  const shut = () => !!(spot?.id || spot?.mine) && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // Built-in spots and saved marks use the same reserve check.
+  const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // Only built-in fishing spots block directions. A saved mark may be a mooring.
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(colorField(), 'chl', ll);
@@ -4641,7 +4650,7 @@ function tipsPlace() {
 function tapMark(m, e) {
   L.DomEvent.stopPropagation(e);
   const ll = L.latLng(m.lat, m.lon);
-  if (measuring) { pinRoute({ lat: m.lat, lon: m.lon, s: m.name || 'Mark' }); return; }
+  if (measuring) { addRoutePt(ll); return; }
   showReadout(ll, { ...markSpot(m), mark: m });
 }
 // Both forms save six decimal places. Match the saved point, never a name or a nearby pixel.
@@ -4693,16 +4702,7 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   const it = rowOf.get(b.closest('li')), mi = marks.indexOf(it), ri = routes.indexOf(it);
   if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000); return; }
-  if (ds.go) {
-    const m = marks[mi], ll = L.latLng(m.lat, m.lon);
-    if (!MPAS || areaIssue(ll, areaFish())) {
-      homeHook('show', 'map'); sheet(false);
-      map.setView(ll, Math.max(map.getZoom(), 12));
-      showReadout(ll, { ...markSpot(m), mark: m });
-      return;
-    }
-    startNav(ll, m.name);
-  }
+  if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
   if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); keptRows(drawMarks);
     const rest = marks.filter(m => m.lat === gone.lat && m.lon === gone.lon).map(m => ({ ...m })), isBack = () => !spotsNotIn(marks, [...rest, gone]).includes(gone);   // (it may be back already: a backup restored in another open copy)
@@ -5478,8 +5478,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.12', ['Print the map you’re looking at with your trip plan, in color or black and white.', 'Baja keeps its single satellite passes, up to 20 days.', 'Saved spots in closed areas show the closure from every list.']],
-    ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved pins in closed areas no longer offer directions.']],
+  const NEWS = [['0.37.12', ['Print the map you’re looking at with your trip plan, in color or black and white.']],
+    ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved spots in closed areas show the closure from the Spots list too.']],
                 ['0.37.10', ['A red line shows which way you’re moving in Go To or while recording a track.', 'If another window marked a catch Kept, the app asks before saving it as a released Coho.', 'Chart dates stay with their readings.']],
                 ['0.37.9', ['Choose true or magnetic bearings in Settings. True is still the default.', 'Turn on a latitude and longitude grid in Settings.', 'Compare two days of water temperature, browse earlier water colors and set your own color range.']],
                 ['0.37.8', ['Trip Plan shows when you’ll return after sunset and keeps the return time you entered for an overnight trip when you change boat speed.', 'Pick a home port to narrow regional marine warnings to your waters.', 'Home labels forecast waves and the next tide. Go To labels chart depth.']],
@@ -6559,10 +6559,23 @@ function fitDayShelf(el) {
   const r = el.getBoundingClientRect();
   const top = Math.min(...['#wbShelf', '#difDays', '#scaleNm'].map(s => $(s).getBoundingClientRect())
     .filter(b => b.height).map(b => b.top));
-  const above = ['#modes', '#seaNote', ...(S.legMini ? ['#legend'] : [])];
+  const above = ['#modes', '#seaNote', '#aheadNote', ...(S.legMini ? ['#legend'] : [])];
   const floor = Math.max(...above.map(s => $(s).getBoundingClientRect())
     .map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
   if (top < floor + 6) el.style.maxHeight = Math.max(60, r.height - (floor + 6 - top)) + 'px';
+}
+// A late reading can wrap the footer or move the prediction notice after the
+// shelf opens. Refit from the normal height so it can also grow back.
+function fitBelowSource() {
+  const shelf = $('#wbShelf');
+  if (!shelf.hidden && shelf.dataset.of === 'temps' && shelf.classList.contains('withDays')) {
+    shelf.style.maxHeight = '';
+    fitDayShelf(shelf);
+  }
+}
+if (window.ResizeObserver) {
+  const watch = new ResizeObserver(fitBelowSource);
+  for (const id of ['#low', '#stamp', '#seaNote', '#aheadNote', '#difDays', '#fcRow']) watch.observe($(id));
 }
 let hrHeld = false, hrLate = false;   // a thumb held on the slider: the shelf is drawn again once it's let go, or the slide would end there
 const hrFree = () => { if (!hrHeld) return; hrHeld = false; if (hrLate) { hrLate = false; shelfUI(); } };
@@ -6724,6 +6737,9 @@ function fcUI() {
   b.classList.toggle('away', !!at && !!at.hot && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || !at.back || fcOpen;
   let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
   const m = !fcOpen && at && at.hot && at.txt.match(/^(.+?),? (\d+(:\d+)? [AP]M(?: again)?)$/); if (m && (m[3] || (fcSmall && fcSmall.matches))) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : m[3] ? [`${m[1]} ▴`, m[2]] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it; a satellite pass, whose time has minutes, on every phone
+  // Keep the predicted day, time and Now within the row on narrow screens.
+  // The prediction notice above the map still names the source and uncertainty.
+  if (fcSmall?.matches && !fcOpen && at?.sub === 'Predicted' && aSel) two = [dayWord(aSel.day) + ' ▴', A_PART[aSel.part].button];
   b.classList.toggle('pass', !!(m && m[3])); b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
   b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') + (estShown() ? ', with the current estimated' : '') : at.color ? `water color of today, ${fmtClock.format(at.color.t)}${at.color.part ? ', on part of the map' : ''}` : at.sub === 'Part of map' ? 'water color of today on part of the map, older on the rest' : at.sub === 'Latest' ? `water color of ${old ? lab(old) : 'today'}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
   $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcNone').textContent = orNo('wind', 'The wind forecast isn’t loaded yet.'); $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
@@ -7621,7 +7637,7 @@ function wxAt(t) {   // wind map's slider to the frame nearest a time; false whe
 function wxGo(t) {   // the same, asked for by a plan's button: an hour the forecast doesn't have is said, over the hour nearest now, never a tap that does nothing
   if (!W || t == null || wxAt(t)) return;
   setWxF(wxNowIdx()); const end = W.T[W.T.length - 1];
-  toast(t > end ? `The wind forecast saved on this phone ended ${wxWhen(end)}.${navigator.onLine === false ? ' Connect for a newer one.' : ''}` : 'That time has passed. The map shows the wind forecast nearest to now.', 5000);
+  mapNotice('wind', t > end ? `The wind forecast saved on this phone ended ${wxWhen(end)}.${navigator.onLine === false ? ' Connect for a newer one.' : ''}` : 'That time has passed. The map shows the wind forecast nearest to now.', 5000);
 }
 // Trip length: how long each way you're willing to run. With the boat speed (set in the route tool) that becomes "Run up to".
 const TRIPS = { half: [.5, 'Half day'], full: [1.5, 'Full day'], long: [3, 'Long day'] };
@@ -13697,7 +13713,7 @@ let mpaMiss = 0, mpaTold = 0;   // tries that came to nothing, and the one the n
 const mpaLost = () => !MPAS && mpaMiss > 0 && S.mpa && S.mode !== 'wind';
 function mpaSay() {   // on the map only: opened later, it says so then
   if (MPAS || !S.mpa || mpaMiss === mpaTold || (document.body.dataset.sec || 'map') !== 'map') return; mpaTold = mpaMiss;
-  toast('⚠️ The protected areas (MPAs) haven’t loaded, so none are showing. Switch their layer off and on to try again.', 6500);
+  mapNotice('mpa', '⚠️ The protected areas (MPAs) haven’t loaded, so none are showing. Switch their layer off and on to try again.', 6500);
 }
 new MutationObserver(() => { if (mpaMiss && !MPAS && S.mpa && document.body.dataset.sec === 'map') loadMpa(true).then(mpaSay); }).observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
 window.addEventListener('online', () => { if (mpaMiss && !MPAS) loadMpa(true); });
@@ -14510,7 +14526,7 @@ function navFrame(bounds, acts = true, top = 13, retry = true) {   // acts: clea
   const hours = shelfHourRect();
   if (hours) over.push(hours);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
-  for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
+  for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 24) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
   const lim = map.options.maxBounds && L.latLngBounds(map.options.maxBounds), ends = [bounds.getSouthWest(), bounds.getNorthWest(), bounds.getNorthEast(), bounds.getSouthEast()];
   let refit = null;
@@ -18107,17 +18123,9 @@ function initSeaHeight() {
   const refresh = () => { if (enabled) draw(); };
   map.on('moveend resize',refresh);
   // The source can wrap or arrive late. A new key can also move it without resizing it.
-  function fitBelowSource() {
-    const shelf = $('#wbShelf');
-    if (!shelf.hidden && shelf.dataset.of === 'temps' && shelf.classList.contains('withDays')) {
-      shelf.style.maxHeight = '';
-      fitDayShelf(shelf);
-    }
-  }
   new ResizeObserver(() => {
     if (enabled) { draw(); fitBelowSource(); }
   }).observe($('#views'));
-  new ResizeObserver(fitBelowSource).observe(note);
   document.addEventListener('visibilitychange',refresh);
   setInterval(() => {
     const day=laDay(new Date());
