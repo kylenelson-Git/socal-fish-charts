@@ -106,10 +106,14 @@ def stations(s, now, end):
     if not st: raise RuntimeError("the station list is empty")
     if old and {x[0] for x in st} - {x[0] for x in old["st"]}: s["from"] = None   # a new station: its history comes with the station files
     # Active stations lists positions, not instruments. Keep evidence of
-    # water reports while the station stays listed, even during an outage.
+    # water reports by ID permanently, even after readings expire or the
+    # station temporarily disappears. On first sight an outage lasting the
+    # entire hourly window can look like a station without a thermometer.
+    # Baja still requires the main chart's check of the same crossing.
     prior = s.get("passList", {}).get("water", {})
+    listed = {x[0] for x in wide}
     s["passList"] = {"box": list(PASS_BOX), "list": {"at": now, "st": wide},
-                     "water": {k: prior[k] for k, *_ in wide if k in prior}}
+                     "water": {k: v for k, v in prior.items() if v is True or k in listed}}
     observe_water(s, s["rows"], now)
     s["list"] = {"at": now, "st": st}; save(s, now); return st   # (saved at once: ndbc.table() uses it if the rest fails)
 

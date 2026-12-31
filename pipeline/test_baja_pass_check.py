@@ -216,6 +216,13 @@ class Crossing(unittest.TestCase):
         self.assertFalse(absent())
         update('MM')
         self.assertFalse(absent())  # known thermometer silent
+        # History expires and even the station list may temporarily lose it.
+        with patch.object(n,"save"), patch.object(ndbc,"stations",return_value=[north]):
+            n.stations(s,clock+11*86400,time.monotonic()+5)
+        self.assertIs(s["passList"]["water"]["200"],True)
+        with patch.object(n,"save"), patch.object(ndbc,"stations",side_effect=listed):
+            n.stations(s,clock+13*86400,time.monotonic()+5)
+        self.assertIs(s["passList"]["water"]["200"],True)
 
     def test_inventory_age_and_empty(self):
         inv = self.inventory.return_value
