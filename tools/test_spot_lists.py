@@ -288,7 +288,7 @@ def no_go(box):
 
 
 def open_water(panel):
-    # The app suppresses all Go to buttons without a usable reserve map.
+    # A built-in spot needs a usable reserve map for Go to.
     can_go(row(panel, REEF))
     normal = row(panel, PIN)
     can_go(normal)
@@ -713,11 +713,78 @@ def accepted_position(ctx, page, panel, errors):
         expect(page.get_by_role("textbox", name="Latitude", exact=True)).to_have_value("33.22")
 
 
+def saved_navigation(ctx, page, panel, errors, missing, source):
+    name = PIN if missing else IN_AREA
+    target = MARKS[0 if missing else 2]
+    notice = "reserve map hasn’t loaded" if missing else "Invented Reserve"
+    if source == "button":
+        item = row(panel, name)
+        expect(panel if missing else item).to_contain_text(notice, use_inner_text=True)
+        can_go(item)
+        go_control(item).tap()
+        page.wait_for_function("() => !!localStorage.getItem('sfc.navTo')")
+        course = page.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))")
+        assert course["name"] == name and (course["lat"], course["lon"]) == (target["lat"], target["lon"])
+        return
+    if source == "pin":
+        page.evaluate("""point => {
+            window.sfcHome('show', 'map');
+            sfcT.map.setView(point, 13, {animate:false});
+        }""", [target["lat"], target["lon"]])
+        # Tap the actual pin at the map center, not a point on the underlying chart.
+        page.wait_for_function("""() => [...document.querySelectorAll('.leaflet-marker-icon .mk.pin')].some(e => {
+            const r = e.getBoundingClientRect();
+            return Math.abs(r.left + r.width/2 - innerWidth/2) < 12 && Math.abs(r.top + r.height/2 - innerHeight/2) < 12;
+        })""")
+        page.touchscreen.tap(195, 422)
+    else:
+        row(panel, name).locator("[data-spot]").tap()
+    card = page.locator("#readout")
+    expect(card.locator("#rdName")).to_contain_text(name)
+    expect(card).to_contain_text(notice, use_inner_text=True)
+    expect(card.locator("#goIt")).to_be_visible()
+    if not card.locator("#routeIt").is_visible():
+        card.locator("#rdMore").tap()
+    card.locator("#routeIt").tap()
+    expect(page.locator("#routebar")).to_be_visible()
+
+
+def blocked_navigation(ctx, page, panel, errors):
+    # A hazard and a built-in spot must not inherit the personal pin exception.
+    for label in (HAZ, REEF):
+        item = row(panel, label)
+        no_go(item)
+        item.locator("[data-spot]").tap()
+        card = page.locator("#readout")
+        expect(card.locator("#rdName")).to_contain_text(label)
+        expect(card.locator("#goIt, #routeIt")).to_have_count(0)
+        if label == HAZ:
+            expect(card).to_contain_text("Hazard", use_inner_text=True)
+            page, panel = reopen(ctx, page, errors)
+
+
+def run_saved_navigation(browser, web):
+    for missing in (False, True):
+        data = {"data/mpa.json": {"areas": []}} if missing else {}
+        with patch.dict(DATA, data), patch.dict(SEED, {"sfc.marks": MARKS, "sfc.test": 1}):
+            catalog = DATA["data/spots.json"]
+            reef, bank = catalog["spots"]
+            with patch.dict(catalog, {"spots": [dict(reef, lat=33.76, lon=-118.85), bank]}):
+                run(browser, web, blocked_navigation)
+                print("PASS blocked navigation", "missing" if missing else "reserve", flush=True)
+            for source in ("button", "list", "pin"):
+                def check(ctx, page, panel, errors):
+                    saved_navigation(ctx, page, panel, errors, missing, source)
+                run(browser, web, check)
+                print("PASS saved navigation", "missing" if missing else "reserve", source, flush=True)
+
+
 def main():
     web = Path(__file__).resolve().parents[1] / "web"
     with sync_playwright() as pw, patch.dict(DATA, {"data/currents.json": CURRENTS}):
         browser = pw.chromium.launch(headless=True)
         try:
+            run_saved_navigation(browser, web)
             run(browser, web, original, enabled=False)
             print("PASS disabled", flush=True)
             for check, marks in ((live, [MARKS[0]]), (filters, [MARKS[0]]),

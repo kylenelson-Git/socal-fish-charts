@@ -3753,7 +3753,10 @@ const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
-  const shut = () => (CFG.defaultSpots && spot?.mine && spot.hazard) || (!!(spot?.id || (CFG.defaultSpots && spot?.mine)) && (!MPAS || !!areaIssue(ll, areaFish()))), pinOff = shut();
+  // A saved mark may be a mooring. Keep the area warning independent of navigation.
+  const shut = () => CFG.defaultSpots && spot?.mine ? !!spot.hazard :
+    !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish()));
+  const pinOff = shut();
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(colorField(), 'chl', ll);
@@ -7551,8 +7554,9 @@ function renderSpots() {
   $('#spotList').innerHTML = rows.map(({ s, ll, d, t }) => { const o = areaIssue(ll, areaFish()), dep = spotDep(s), far = bayAt(s.lat, s.lon) ? ' · by water it’s farther' : '';
     const current = spotCurrent(s);
     spotCurrents.set(s, current);
+    const blocked = s.mine ? s.hazard : o || s.hazard || !MPAS;
     const lines = [s.edited && 'Edited by you', s.mine && (s.hazard ? 'Your spot · Hazard' : 'Your spot'), pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
-    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${o || s.hazard || !MPAS ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
+    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${blocked ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
   if (CFG.defaultSpots && !rows.length) {
     const empty = spotSearch.group === 'mine' && !ownMarks().length;
     $('#spotList').innerHTML = '<li class="spotEmpty">' + (empty ? 'Tap the map and choose Mark it to save a spot.' : 'No spot has that name.') + '</li>';
@@ -7569,7 +7573,7 @@ $('#spotList').addEventListener('click', e => { const n = e.target.closest('butt
   const s = CFG.defaultSpots ? spotSearch.items.get(id) : SP.spots.find(x => x.id === id);
   if (!b || !s) return;
   if (s.mine && (S.hide || !marks.includes(s.mark) || s.lat !== s.mark.lat || s.lon !== s.mark.lon || (n && s.mark.type === 'hazard'))) { renderSpots(); return; }
-  if (n && (!MPAS || areaIssue(L.latLng(s.lat, s.lon), areaFish()))) { renderSpots(); return; }
+  if (n && !s.mine && (!MPAS || areaIssue(L.latLng(s.lat, s.lon), areaFish()))) { renderSpots(); return; }
   homeHook('show', 'map');   // a step of its own, so Back returns to the list
   if (n) { startNav(L.latLng(s.lat, s.lon), s.s); return; }
   const card = s.mine ? { ...markSpot(s.mark), mark: s.mark } : s;
