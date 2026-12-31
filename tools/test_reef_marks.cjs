@@ -57,3 +57,55 @@ test('night vision tints both the structure symbols and their names',()=>{
   assert.ok(css.includes('.reefWord { color: #fff; background: #000; }'));
   assert.ok(src.includes("className: cls + ' reefWord'"));
 });
+
+test('Plan and its bait detour do not recommend a wreck as a fishing place', () => {
+  const deep = ['wreck', 33, -118, 'Test hull', 85, 'wreck', {plan: [1, '']}];
+  STRUCT.items = [deep, [...deep.slice(0, 6)], reef];
+  assert.deepEqual(get('planCharted')([]).map(c => c.raw), [reef[3]]);
+});
+
+// Project one chart unit per pixel. Exercise the renderer even for hazards
+// whose text is hidden at this zoom. The route tap must use the same point.
+function drawFixture(items) {
+  const points = [], tips = [], routes = [];
+  const marker = pos => {
+    points.push(pos);
+    return {
+      bindTooltip(text, opts) { tips.push([text, opts.direction]); },
+      on(event, click) { click({}); }
+    };
+  };
+  const tools = {
+    STRUCT: {items}, S: {struct: true}, SWORD, BLET: {}, structCv: {},
+    structL: {clearLayers() {}, addLayer() {}}, measuring: true,
+    addRoutePt: p => routes.push(p), esc: text => text, structureControls: () => [],
+    L: {marker, circleMarker: marker, divIcon() {}, DomEvent: {stopPropagation() {}}, latLng: p => p},
+    document: {createElement: () => ({
+      children: [], appendChild(c) { this.children.push(c); }, remove() {}, style: {},
+      getBoundingClientRect() { return {width: 90, height: 20}; }
+    })},
+    map: {
+      getZoom: () => 13, getBounds: () => ({contains: () => true, pad() { return this; }}),
+      getSize: () => ({x: 390, y: 640, divideBy() { return {}; }}),
+      getContainer: () => ({appendChild() {}}),
+      latLngToContainerPoint: ([x, y]) => ({x, y, distanceTo: () => 0})
+    }
+  };
+  const functions = ['structureLabel', 'structureWords', 'drawStruct'].map(name => get(name).toString());
+  Function(...Object.keys(tools), functions.join('\n') + '\ndrawStruct();')(...Object.values(tools));
+  return {points, routes, tips};
+}
+
+test('an unnamed hazard with no label still reserves its map position', () => {
+  for (const type of ['rock', 'obstruction', 'wreck!']) {
+    const row = [type, 205, 200, '', null, type, {harbor: true}];
+    const {tips} = drawFixture([['reef', 145, 200, 'Test reef', null, 'fish haven'], row]);
+    assert.deepEqual(tips, [['Test reef', 'left']], type);
+  }
+});
+
+test('reef tap, symbol and route stay on the chart point even with older display metadata', () => {
+  const {points, routes} = drawFixture([['reef', 140, 200, 'Test reef', 33, 'fish haven', {symbol: [155, 204]}]]);
+  assert.deepEqual(points, [[140, 200]]);
+  assert.deepEqual(routes, points);
+});
