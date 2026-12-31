@@ -7284,6 +7284,9 @@ function bringDefaults(spots) {
       if (rest.at || rest.name || rest.note) rows.set(s.id,rest);
       else rows.delete(s.id);
     }
+  }).then(() => {
+    // Only an explicit recovery should turn a deleted, retired edit into a pin.
+    if (spots.some(s => s.retired)) return retiredSpots();
   }).catch(()=>toast('Couldn’t bring back these spots. Check storage and try again.'));
 }
 function spotListEnd() {
@@ -7307,6 +7310,11 @@ function spotListEnd() {
     return;
   }
   const gone = localSpots(true);
+  // Keep personal edits recoverable even after their catalog entry disappears.
+  // A hidden catalog entry is still present and must stay hidden.
+  for (const c of retiredChoices(true)) {
+    gone.push({id:c.id, n:c.name || c.original, choice:c, retired:true});
+  }
   foot.innerHTML = '<h3>Deleted spots ('+gone.length+')</h3><p class="fine">Off your map and out of Trip Plan until you bring them back.</p>';
   for (const s of gone) {
     const row = document.createElement('div');
@@ -7473,13 +7481,18 @@ function editPlace(s) {
   document.body.append(box); box.showModal();
 }
 
+function retiredChoices(deleted) {
+  if (!CFG.defaultSpots || S.hide || !SP.spots.length || !spotChanges.size) return [];
+  const ids = new Set(SP.spots.map(x=>x.id));
+  return [...spotChanges.values()].filter(c =>
+    !ids.has(c.id) && !!c.deleted === deleted && (c.name || c.note || c.at));
+}
+
 // Preserve an edited default if a subsequent catalog no longer lists it.
 // Write the mark first. Only reuse a matching conversion on recovery: a
 // returning catalog ID can acquire new edits before it is retired again.
 async function retiredSpots() {
-  if (!CFG.defaultSpots || S.hide || !SP.spots.length || !spotChanges.size) return;
-  const ids = new Set(SP.spots.map(x=>x.id));
-  const retired = [...spotChanges.values()].filter(c=>!ids.has(c.id) && !c.deleted && (c.name || c.note || c.at));
+  const retired = retiredChoices(false);
   if (!retired.length) return;
   try {
     await serializedChange(() => {

@@ -611,6 +611,35 @@ def change_default(page, panel, label, latitude=None):
     expect(field).not_to_be_visible()
 
 
+def retired_recovery(ctx, page, panel, errors):
+    # The catalog changed while a personalized default was in Deleted spots.
+    catalog = DATA["data/spots.json"]
+    _, bank = catalog["spots"]
+    name = edit(page, panel, REEF)
+    name.fill(ALIAS)
+    page.get_by_role("textbox", name="Latitude", exact=True).fill("33.16")
+    page.get_by_role("textbox", name="Your note").fill("Invented note")
+    button(page, "Save changes").tap()
+    expect(name).not_to_be_visible()
+    page, panel = reopen(ctx, page, errors)
+    remove(page, panel, ALIAS)
+    with patch.dict(catalog, {"spots": [bank]}):
+        page, panel = reopen(ctx, page, errors)
+        names(panel, BANK, OWN)
+        gone = panel.locator("#spotListEnd")
+        expect(gone).to_contain_text(ALIAS)
+        button(gone, "Bring back").tap()
+        names(panel, BANK, OWN, ALIAS)
+        expect(gone).not_to_contain_text(ALIAS)
+        page, panel = reopen(ctx, page, errors)
+        names(panel, BANK, OWN, ALIAS)
+        saved = page.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))")
+        pins = [m for m in saved if m.get("fromDefault") == "cafe01"]
+        assert len(pins) == 1
+        pin = pins[0]
+        assert (pin["name"], pin["lat"], pin["lon"], pin["note"]) == (ALIAS, 33.16, -118.35, "Invented note")
+
+
 def catalog_cycle(ctx, page, panel, errors):
     # A catalog ID can return. An earlier conversion must not consume a new edit.
     catalog = DATA["data/spots.json"]
@@ -796,7 +825,7 @@ def main():
             with patch.dict(SEED, {"sfc.test": 1}):
                 for check in (personal, deletion, restore_all, conflict, owned, invalid,
                               storage, map_draft, near_label, round_trip, bad_file,
-                              catalog_cycle, catalog_move, interrupted_conversion, accepted_position):
+                              retired_recovery, catalog_cycle, catalog_move, interrupted_conversion, accepted_position):
                     run(browser, web, check)
                     print("PASS", check.__name__, flush=True)
                 with patch.dict(DATA["data/spots.json"]["spots"][0], {"note": "Keep the boat clear of the test post."}):
