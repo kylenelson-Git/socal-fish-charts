@@ -17,6 +17,7 @@ const CFG = {
   dayChange: true,               // two observed daily temperatures on the main chart
   bajaPass: true,
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
+  playPasses: false,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
   bearingChoice: true,         // display only, true by default
   latLonGrid: true,  // Optional Layers switch, grid starts off.
@@ -7216,9 +7217,101 @@ function passButtons(index, day) {
       '">' + esc((passAlone(index, p) ? dayWord(p.day) + ' ' : '') + fmtClock.format(p.t)) + '<small>' + p.seen + '% seen</small></button>';
   }).join('');
 }
-async function pickPass(t) {
+// Unlike a day loop, each step is a single crossing. The live file can
+// arrive before the index, or already be listed in it at the same time.
+function passSequence(index) {
+  const rows = new Map();
+  if (passArea(index)) for (const p of index.passes) {
+    if (passInWindow(p)) rows.set(p.t, p);
+  }
+  const live = PASS?.archived ? livePass : passNow();
+  if (live && live.region === loopRegion() && live.t <= Date.now() && Date.now() - live.t < PASS_MS) {
+    if (!rows.has(live.t)) rows.set(live.t, live);
+  }
+  return [...rows.values()].sort((a, b) => a.t - b.t);
+}
+
+function passPicker(index, selected, button) {
+  const rows = passSequence(index), run = dayLoop?.passes ? dayLoop : null;
+  const today = laDay(new Date()), crossings = new Set(rows.map(p => p.day));
+  // Keep days with only a daily map one tap away. Never play them as observations.
+  const daily = keptDays(index).map(row => row.day).filter(day => day < today);
+  const dates = [...new Set([...daily, ...crossings])].sort();
+  const chips = dates.map(day => {
+    if (!crossings.has(day)) return button(day, dayWord(day), false);
+    const on = day === selected.day;
+    return '<button type="button" data-pass-date="' + day + '" class="' + (on ? 'on' : '') +
+      '" aria-pressed="' + on + '">' + (day === today ? '<span class="passToday">Today</span> ' : '') + lab(day) + '</button>';
+  }).join('');
+  const best = daily.includes(selected.day) ? selected.day : '';
+  const play = navTo && !navHid() ? '' : '<button type="button" class="dayPlay"' +
+    (!run && rows.length < 2 ? ' disabled' : '') + '>' + (run ? '■ Stop' : '▶︎ Play passes') + '</button>';
+  let note = 'Play moves through single passes, oldest to newest. Stripes show clouds.';
+  if (run) {
+    const count = run.passes.findIndex(p => p.t === selected.t) + 1;
+    note = (run.offline ? 'Playing saved passes' : 'Playing passes') +
+      (count ? ' · ' + count + ' of ' + run.passes.length : '…') + '<br>Stripes show clouds.';
+    if (run.offline && run.passes.length < rows.length) note += ' Other passes need signal.';
+    if (run.skipped) note += ' Skipped unavailable passes.';
+  } else if (rows.length < 2) note = 'Only one pass available. Stripes show clouds.';
+  return '<div class="dayHeading passHeading"><h6>Passes</h6><button type="button" data-day="" class="backToday">Latest ›</button>' + play + '</div>' +
+    '<div class="dayRow passDates">' + chips + '</div><div class="dayChoices">' +
+    button(best, 'Best guess', false, 'daily map') + passButtons(index, selected.day) + '</div><p>' + note + '</p>';
+}
+
+async function startPassLoop() {
+  const index = HIST, today = laDay(new Date()), offline = navigator.onLine === false;
+  const run = dayLoop = { range: [...range], passes: passSequence(index), offline };
+  shelfSays = '';
+  shelfUI();
+  if (offline) {
+    // Check actual saved responses, including any downloaded since the shelf opened.
+    const saved = await Promise.all(run.passes.map(async row => !row.file ||
+      !!(window.caches && (await caches.match(loopPath(row.region) + row.file).catch(() => null))?.ok)));
+    if (dayLoop !== run) return;
+    // An index can arrive before the corresponding file is saved. Keep the
+    // loaded observation only when the archive confirms the same crossing.
+    const live = PASS?.archived ? livePass : passNow();
+    run.passes = run.passes.flatMap((row, i) => {
+      if (saved[i]) return [row];
+      return live && live.region === loopRegion() && row.region === live.region &&
+        row.day === live.day && row.t === live.t && row.seen === live.seen &&
+        passInWindow(live) && Date.now() - live.t < PASS_MS ? [live] : [];
+    });
+  }
+  let next = 0;
+  async function step() {
+    if (dayLoop !== run) return;
+    if (HIST !== index || today !== laDay(new Date()) || document.hidden || !tempsOn() ||
+        S.ov !== 'temp' || shelfOf !== 'temps' || dayIdx !== PASS_K || (navTo && !navHid())) {
+      stopDayLoop();
+      shelfUI();
+      return;
+    }
+    if (run.passes.length < 2) {
+      stopDayLoop();
+      shelfSays = offline ? 'Save two passes to play offline. Other passes need signal.' : 'Not enough passes available to play.';
+      shelfUI();
+      return;
+    }
+    const row = run.passes[next];
+    const shown = await pickPass(row.t, row);
+    if (dayLoop !== run) return;
+    if (shown) next++;
+    else {
+      run.skipped = true;
+      run.passes.splice(next, 1);
+    }
+    if (next >= run.passes.length) next = 0;
+    shelfUI();
+    run.timer = setTimeout(step, shown ? 1400 : 0);
+  }
+  step();
+}
+
+async function pickPass(t, crossing) {
   const index = HIST, current = ++dayPick;
-  const day = dayOn()?.day || laDay(new Date()), row = passesFor(index, day).find(p => p.t === t);
+  const day = dayOn()?.day || laDay(new Date()), row = crossing || passesFor(index, day).find(p => p.t === t);
   if (!row || (navTo && !navHid())) return;
   const late = () => current !== dayPick || index !== HIST || !tempsOn() || S.ov !== 'temp' ||
     shelfOf !== 'temps' || !!(navTo && !navHid());
@@ -7229,8 +7322,9 @@ async function pickPass(t) {
     if (!PASS?.archived) livePass = PASS;
     PASS = row.file ? { ...pass, archived: true } : pass;
     await pickDay('temps', 'pass');
+    return dayIdx === PASS_K && PASS?.t === t;
   } catch {
-    if (late()) return;
+    if (late() || dayLoop?.passes) return;
     shelfSays = fmtClock.format(t) + (navigator.onLine === false ? ' needs signal.' : ' couldn’t be loaded.');
     shelfUI();
   }
@@ -7340,6 +7434,7 @@ async function compareDays(iso) {
 
 function dayPicker(index, selected, latest, button) {
   const single = dayIdx === PASS_K, alone = single && passAlone(index, selected) ? selected : null;
+  if (CFG.playPasses && single && selected && !changeEdit) return passPicker(index, selected, button);
   if (alone || (single && selected?.day === laDay(new Date()))) selected = null;
   const today = laDay(new Date()), first = dayFrom(today, -20);
   const inWindow = day => day >= first && day <= today;
@@ -7449,6 +7544,10 @@ function shelfUI() {
       const offset = on.getBoundingClientRect().left - row.getBoundingClientRect().left;
       row.scrollLeft += offset - (row.clientWidth - on.offsetWidth) / 2;
     }
+    if (CFG.playPasses && dayIdx === PASS_K) {
+      const choices = el.querySelector('.dayChoices'), active = choices?.querySelector('[data-pass].on');
+      if (active) choices.scrollLeft += active.getBoundingClientRect().left - choices.getBoundingClientRect().left - (choices.clientWidth - active.offsetWidth) / 2;
+    }
     fitDayShelf(el);
     const older = el.querySelector('.dayHeading span'); if (older) older.hidden = row.scrollWidth <= row.clientWidth + 1;   // every day already shows
   }
@@ -7503,13 +7602,20 @@ $('#wbShelf').onclick = async e => {
   if (b.dataset.part) { if (aSel) await pickDay('temps', aSel.day, b.dataset.part); return; }
   if (b.dataset.ahead) { const q = aheadPart(b.dataset.ahead, aSel && aSel.part === 'pm' ? 14 : 5); if (q) await pickDay('temps', b.dataset.ahead, q); return; }   // it stays open for the time of day
   if (b.classList.contains('dayPlay')) {
-    if (dayLoop) { stopDayLoop(); shelfUI(); } else startDayLoop();
+    if (dayLoop) { stopDayLoop(); shelfUI(); }
+    else if (CFG.playPasses && dayIdx === PASS_K) startPassLoop();
+    else startDayLoop();
     return;
   }
   stopDayLoop();
   const iso = b.dataset.day || null;
   if (CFG.twentyDays && of === 'temps' && S.ov === 'temp') {
     shelfSays = '';
+    if (CFG.playPasses && b.dataset.passDate) {
+      const row = passSequence(HIST).filter(p => p.day === b.dataset.passDate).at(-1);
+      if (row) return pickPass(row.t, row);
+      return;
+    }
     if (b.dataset.pass) return pickPass(Number(b.dataset.pass));
     if (iso && navTo && !navHid()) { shelfSays = 'Open Full map for earlier days.'; shelfUI(); return; }
     await pickDay(of, iso);

@@ -173,6 +173,7 @@
   "test_delete_confirm.py": 40,
   "test_delete_integrity.py": 110,
   "test_spot_lists.py": 260,
+  "play_passes.py": 65,
   "test_iphone_icon.py": 44,
   "test_status_bar_clearance.py": 390,
   "test_v184_part5.py": 44,
