@@ -2326,3 +2326,62 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #gridToggle span { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 #gridToggle span::after { content: ''; width: 46px; height: 26px; border-radius: 16px; border: 1px solid; background: radial-gradient(circle at 13px center, currentColor 10px, transparent 11px); }
 #gridToggle[aria-checked=true] span::after { background: radial-gradient(circle at 33px center, var(--panel) 10px, transparent 11px) currentColor; }
+#deleteAsk {
+  position: fixed; inset: auto 0 calc(var(--safe-b, 0px) + 10px);
+  margin: auto auto 0; width: min(420px, calc(100% - 20px)); max-width: none;
+  max-height: calc(100dvh - var(--safe-b, 0px) - 24px); overflow: auto;
+  padding: 14px; background: #101c22; color: #fff; border: 2px solid #fff;
+  border-radius: 16px; box-shadow: 0 3px 16px #0004; text-align: center;
+}
+#deleteAsk::backdrop { background: #0002; }
+#deleteAsk h2 { margin: 0; color: inherit; font-family: inherit; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+#deleteAsk p { margin: 8px 0 13px; font-size: 16px; line-height: 1.3; }
+#deleteAsk div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#deleteAsk button { min-height: 52px; padding: 8px; border-radius: 10px; border: 2px solid #fff;
+  background: transparent; color: #fff; font: inherit; font-size: 17px; font-weight: 700; }
+#deleteAsk button[disabled] { opacity: .75; }
+#deleteAsk button:last-child { background: #fff; color: #101c22; }
+#deleteAsk button:focus-visible { outline: 3px solid #ffc772; outline-offset: 2px; }
+
+/* The controls stay mounted when the list redraws. */
+#spotFind { margin: 0 0 12px; }
+#spotFind input, #spotFind button {
+  min-width: 0; min-height: 48px; border: 1px solid var(--pg-line, var(--line));
+  border-radius: 9px; color: inherit; background: transparent; font: inherit;
+}
+#spotFind input { width: 100%; padding: 10px 13px; font-size: 17px; }
+#spotFind input::placeholder { color: inherit; opacity: .85; }
+#spotFind [role=group] { display: flex; gap: 6px; margin-top: 8px; }
+#spotFind button { flex: 1 1 auto; font-size: 15px; font-weight: 650; padding: 6px; }
+#spotFind button[aria-pressed=true] { background: var(--pg-accent, var(--navy)); color: var(--pg-on-accent, white); }
+#spotList .spotEmpty { padding: 14px 0; }
+
+#placeEditor {
+  width: min(420px, 94vw); max-height: 88dvh; padding: 16px; overflow-y: auto;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 15px; box-shadow: var(--shadow); font-size: 16px;
+}
+#placeEditor::backdrop { background: rgb(0 0 0 / .48); }
+#placeEditor header, #spotListEnd > div { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+#placeEditor h2 { font-size:21px; margin:0; overflow-wrap:anywhere; }
+#placeEditor label { display:block; font-weight:650; margin:10px 0; }
+#placeEditor :is(input,textarea,select) { box-sizing:border-box; display:block; width:100%; font:inherit; font-weight:400; margin-top:4px; min-height:46px; color:inherit; background:var(--panel); border:1px solid currentColor; padding:8px; border-radius:7px; }
+#placeEditor .btn, #spotListEnd button { min-height:46px; min-width:44px; white-space:normal; }
+#placeEditor .placeCoords, #placeEditor .placeActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+#placeEditor [data-move], #placeEditor [data-save] { width:100%; }
+#placeEditor [role=alert] { font-weight:650; }
+#placeEditor .placeActions { margin-top:10px; }
+#placeEditor [hidden] { display:none; }
+#placeMove { position:fixed; z-index:1960; bottom:calc(64px + var(--safe-b)); left:4%; right:4%; display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; padding:12px; background:var(--panel); color:var(--ink); border-radius:12px; }
+#placeCross { position:absolute; z-index:650; pointer-events:none; top:50%; left:50%; transform:translate(-50%,-50%); font:bold 42px/1 sans-serif; color:#171717; text-shadow:0 0 3px white, 0 0 3px white; }
+#spotListEnd { margin-top:18px; }
+#spotListEnd > div { border-top:1px solid var(--pg-line,var(--line)); padding:10px 0; }
+#spotListEnd strong, .choiceNote { overflow-wrap:anywhere; }
+#spotListEnd button { flex:none; }
+#spotListEnd > button { width:100%; }
+.choiceNote { margin:5px 0; }
+.choiceNote p { margin:3px 0; white-space:pre-wrap; }
+@media(max-width:359px) { #readout.brief #editPlace {display:none;} }
+/* Modal dialogs sit above the map's red overlay. Use the same filter as Log book. */
+html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdnv); }
+#placeEditor .placeActions [data-reset][hidden] + [data-del] { grid-column:1 / -1; }
