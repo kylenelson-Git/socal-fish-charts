@@ -14385,7 +14385,7 @@ function crossedLand(from, dest) {
   const names = [...new Set(hits.map(h => h[1]))];
   return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '';
 }
-function lineWords(good) {
+function landWords(good) {
   const land = good ? crossedLand(navFix.ll, navTo) : '';
   const strong = $('#straight strong');
   const title = land ? 'Line crosses ' + land : 'Straight line:';
@@ -14399,7 +14399,7 @@ function lineWords(good) {
 function lineNote() {
   const doubt = navDoubt(), good = !doubt && !navFix.seen && navFix.acc > 0, toggle = good && navTo.lineFolded === true;
   const mark = $('#straightMark'), note = $('#straight'), hide = toggle && !lineOpen;
-  if (!hide) lineWords(good);
+  if (!hide) landWords(good);
   const status = good ? '' : doubt?.kind || 'unconfirmed';
   if (status && status !== lineStatus) {   // Dash scrolls inside the panel until enlarged text moves scrolling to the outer panel.
     $('#navDash').scrollTop = 0;
