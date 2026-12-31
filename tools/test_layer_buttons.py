@@ -236,6 +236,32 @@ async def main():
             ctx, pg, errs = await page(); await day(pg, 'temps', 'Tue'); s = await press(pg, "#btnCur", 1500)
             check("turning_currents_on_joins_the_day_shown", s["cDay"]["t"].startswith("Tue"), s["cDay"]); await close(ctx, "join", errs)
 
+        async def windpaint():
+            ctx, pg, errs = await page()
+            for overlay in (False, True):
+                result = await pg.evaluate("""on => {
+                  const m = sfcT.map;
+                  sfcT.layers.S.wxTemps = on;
+                  let layer, repaint, repeats = 0;
+                  const added = e => {
+                    if (e.layer.options?.pane !== 'wind') return;
+                    layer = e.layer;
+                    repaint = layer.repaint;
+                    layer.repaint = function() { repeats++; return repaint.call(this); };
+                  };
+                  m.on('layeradd', added);
+                  try { document.querySelector('#modes [data-mode=wind]').click(); }
+                  finally { m.off('layeradd', added); if (layer) layer.repaint = repaint; }
+                  const tiles = Object.values(layer._tiles).map(t => t.el);
+                  const before = tiles.map(t => t.toDataURL());
+                  layer.repaint();
+                  return [tiles.length, repeats, tiles.every((t, i) => t.toDataURL() === before[i])];
+                }""", overlay)
+                check(f"wind_painted_once_with_temps_{overlay}", result[0] > 0 and result[1] == 0, result)
+                check(f"wind_same_pixels_as_repaint_with_temps_{overlay}", result[0] > 0 and result[2], result)
+                await press(pg, "#modes [data-mode=gray]")
+            await close(ctx, "windpaint", errs)
+
         async def wind():
             ctx, pg, errs = await page(state={"cur": "now"}); await pg.click("#modes [data-mode=wind]"); s = await st(pg, 800)
             check("wind_starts_with_both_off", not s["tBtn"]["on"] and not s["cBtn"]["on"] and "Wind" in s["key"], [s["tBtn"], s["cBtn"], s["key"]])
@@ -407,7 +433,7 @@ async def main():
             await pg.focus("#btnLayers"); await pg.keyboard.press("Enter"); s = await st(pg); check("keyboard_opens_the_panel", bool(s["opt"]) and await pg.evaluate("document.querySelector('#optPanel').contains(document.activeElement)"))
             await pg.keyboard.press("Escape"); s = await st(pg); check("escape_closes_the_panel", not s["opt"] and await pg.evaluate("document.activeElement.id") == "btnLayers"); await close(ctx, "keys", errs)
 
-        jobs = {**{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "temps": temps, "currents": currents, "together": together, "wind": wind, "options": options, "review": review, "review2": review2, **{f"anchor_{k}": (lambda k=k: anchor(k)) for k in ("320", "390", "side", "side_small")}, **{f"route_{k}": (lambda k=k: route(k)) for k in ("320", "390", "side", "side_small")}, "credits": credits, "scale": scale, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs = {**{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "temps": temps, "currents": currents, "together": together, "wind": wind, "windpaint": windpaint, "options": options, "review": review, "review2": review2, **{f"anchor_{k}": (lambda k=k: anchor(k)) for k in ("320", "390", "side", "side_small")}, **{f"route_{k}": (lambda k=k: route(k)) for k in ("320", "390", "side", "side_small")}, "credits": credits, "scale": scale, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:
