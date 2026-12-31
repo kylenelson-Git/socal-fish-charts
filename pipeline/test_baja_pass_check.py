@@ -73,6 +73,30 @@ class Crossing(unittest.TestCase):
         with patch.object(dp,'BAJA_PASS_CHECK',False):
             self.assertIsNone(self.build()['pass'])
 
+    def test_publish_main_only(self):
+        import check
+        main = self.build('main')
+        south = self.build()
+        def problems(data, baja=True):
+            return check.check_daypass(data, now=NOW, baja=baja)
+        self.assertEqual(problems(south), [])
+        for count, mid in ((0,None),(1,0),(2,0),(3,2.01),(3,-2.01),(3,float('nan'))):
+            bad = dict(south['pass'], buoys=dict(n=count,mid=mid))
+            self.assertTrue(problems({**south,'pass':bad}))
+        for data,baja in [(main,False),(south,True)]:
+            bad = dict(data['pass'],buoys=dict(n=3,mid=0,check='main-only'))
+            self.assertTrue(problems({**data,'pass':bad},baja))
+        self.assertTrue(problems({**south,'pass':dict(south['pass'],seen=95)}))
+        with patch.object(dp,'BAJA_PASS_CHECK',False):
+            self.assertTrue(problems(south))
+        proof = self.folder/'daypass'/'checked.json'
+        original = json.loads(proof.read_text())
+        original['approved'][0][NAMES[0]] = 'superseded'
+        proof.write_text(json.dumps(original))
+        self.assertTrue(problems(south))
+        proof.unlink()
+        self.assertTrue(problems(south))
+
     def saved(self):
         i={'region':'baja'}
         carry=self.root/'saved'

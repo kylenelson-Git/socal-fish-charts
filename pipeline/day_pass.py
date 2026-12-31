@@ -412,6 +412,7 @@ def checked_crossings(folder, st, now, rows, last_full, area=MAIN, review=None):
             checks = {"n": len(off), "mid": mid}
         if guarded:
             review["held"].discard(stamp(t))
+            review.setdefault("verified", {})[stamp(t)] = ids
             log_baja_difference(v, area, t)
         elif ids and len(parts) == len(names):
             review["approved"].append(ids)
@@ -419,6 +420,28 @@ def checked_crossings(folder, st, now, rows, last_full, area=MAIN, review=None):
         yield {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v, area)), "buoys": checks, "credit": CREDIT,
                 "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
     return None
+
+
+def pass_digest(result):
+    return hashlib.sha256(json.dumps(result, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def matched_baja(data):
+    """Only the exact grid checked in this build can borrow the northern decision."""
+    if not BAJA_PASS_CHECK:
+        return False
+    try:
+        with open(os.path.join(HERE, "in", "daypass-baja", "verified.json")) as f:
+            verified = json.load(f)
+        when = dt.datetime.fromisoformat(verified["built"])
+        ids = verified["ids"]
+        return (data["built"] == stamp(when) and data["pass"]["sat"] == SAT
+                and verified["digest"] == pass_digest(data["pass"])
+                and isinstance(ids, dict) and bool(ids)
+                and data["pass"]["t"] in [stamp(pass_time(k)) for k in ids]
+                and ids in main_decisions(os.path.join(HERE, "in", "daypass", "checked.json"), when))
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return False
 
 
 def publish_pass(base, now, result, held=None):
@@ -497,6 +520,12 @@ def run(now=None, env=None, http=None, budget=BUDGET_S, region="main"):
                 except OSError:
                     print("daypass: no decision available for Baja")
             if got and got["buoys"].get("check") == "main-only":
+                # Private to this build. Never copy file IDs to the public chart.
+                target = os.path.join(folder, "verified.json")
+                with open(target + ".tmp", "w") as f:
+                    json.dump(dict(built=now.isoformat(), ids=review["verified"][got["t"]],
+                                   digest=pass_digest(got)), f)
+                os.replace(target + ".tmp", target)
                 print(f"daypass: {got['t']}, no local buoys, checked on main")
             else:
                 print(f"daypass: {got['t']}, {got['seen']}% of the water, {got['buoys']['mid']:+.1f} F from {got['buoys']['n']} buoys" if got else "daypass: no pass to show this build")
