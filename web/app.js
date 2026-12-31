@@ -4444,7 +4444,6 @@ function routeBar() {
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
 function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
 function startMeasure(port = null) {
-  dismissToast('route');
   measuring = true; naming = false; rpts = []; routePort = port; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
@@ -4456,7 +4455,7 @@ $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); el
 $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = routePort || SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
-  if (!routeStartsAt(pp)) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
+  if (!routeStartsAt(pp)) { rpts.unshift(pp); routeDraw(); } dismissToast('route'); toast(`Route starts at ${port.n}`); };
 $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); renderSpots(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
@@ -4473,7 +4472,7 @@ $('#rbSave').onclick = () => {
     saveNewItem('routes',item,current,ok=>{
       if (!finishDraft(field,current)) return;
       if (!ok) { toast('Couldn’t save this route. Check storage and try again.',6000); return; }
-      shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); toast(`Saved ${name}`);
+      shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); dismissToast('route'); toast(`Saved ${name}`);
     });
     return;
   }
@@ -14281,7 +14280,7 @@ async function saveForm(quick, reviewed) {
 const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
-  if (CFG.safeDeletes) return deleteCatch(f);
+  if (CFG.safeDeletes && !NATIVE) return deleteCatch(f);   // the iPhone app has no Recently deleted yet: two taps, as before
   if (!f.deleteTimer || f.deleteId !== f.entry.id) {
     disarmDelete();
     f.deleteId = f.entry.id;

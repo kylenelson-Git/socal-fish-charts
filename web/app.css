@@ -2399,6 +2399,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #placeMove { position:fixed; z-index:1960; bottom:calc(64px + var(--safe-b)); left:4%; right:4%; display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; padding:12px; background:var(--panel); color:var(--ink); border-radius:12px; }
 #placeCross { position:absolute; z-index:650; pointer-events:none; top:50%; left:50%; transform:translate(-50%,-50%); font:bold 42px/1 sans-serif; color:#171717; text-shadow:0 0 3px white, 0 0 3px white; }
 #spotListEnd { margin-top:18px; }
+#spotListEnd .fine { font-size:15px; }
 #spotListEnd > div { border-top:1px solid var(--pg-line,var(--line)); padding:10px 0; }
 #spotListEnd strong, .choiceNote { overflow-wrap:anywhere; }
 #spotListEnd button { flex:none; }
