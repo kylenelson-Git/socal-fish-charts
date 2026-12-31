@@ -704,6 +704,7 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 /* One small line under the readings (Kyle, December 31), never a box. */
 #straight:not([hidden]) { display: flex; align-items: center; justify-content: center; margin: 3px 0 1px; padding: 0 4px; color: #ffe2a3; font: 500 13px/1.25 system-ui, sans-serif; text-align: center; text-wrap: pretty; }
 #straight svg { display: none; }
+@media (max-width: 359px) { #navbar:not(.largeCopy) #straight:not([hidden]) { font-size: 12px; padding-inline: 0; letter-spacing: -.1px; } }   /* one line on the smallest phones too */
 #straight svg, #straightMark svg { color: #ffd071; flex: none; }
 #straight strong { font-weight: 650; }
 /* Leave room for the map above Layers and the Bottom panel. */
