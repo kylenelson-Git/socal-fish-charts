@@ -1000,7 +1000,7 @@ body.navigating.routing :is(#optPanel, #mqP) { --bar: calc(var(--rbh, 130px) + 1
 .optrow button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
 #dayPlay { flex: none; width: 44px; height: 44px; border-radius: 22px; border: 0; background: #0b2239; color: #fff; font-size: 16px; }
 #daySlider { flex: 1; min-width: 60px; accent-color: #1d6fe0; height: 44px; }
-#dayLabel { flex: none; font-weight: 800; font-size: 14px; white-space: nowrap; }
+#dayLabel { flex: none; max-width: 52%; white-space: normal; text-align: right; font-weight: 800; font-size: 14px; text-wrap: balance; }
 
 /* feedback */
 .fbbtn, .setlink { display: block; width: 100%; margin-top: 16px; }
