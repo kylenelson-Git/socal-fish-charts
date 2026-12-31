@@ -35,6 +35,12 @@ def axes(region):
     return lat[(lat >= south) & (lat <= north)], lon[(lon >= west) & (lon <= east)]
 
 
+def has_cell(mm, nx):
+    """A contour needs four adjacent readings. Never bridge a gap."""
+    return any(i % nx != nx-1 and all(mm[k] is not None for k in (i, i+1, i+nx, i+nx+1))
+               for i in range(len(mm)-nx-1))
+
+
 def read(dataset, today, region):
     """Validate the decoded ADT coordinate grid and newest daily slice before packing."""
     lat, lon = axes(region)
@@ -58,6 +64,8 @@ def read(dataset, today, region):
         raise ValueError("invalid height in metres")
     # Missing cells remain holes. The two regions share a single set of readings.
     mm = [None if np.isnan(v) else int(v) for v in np.rint(field.astype(float).ravel() * 1000)]
+    if not has_cell(mm, len(lon)):
+        raise ValueError("no complete height cell")
     return dict(v=1, day=day.isoformat(), region=region, lat0=float(lat[0]), lon0=float(lon[0]),
                 ny=len(lat), nx=len(lon), res=STEP, mm=mm, credit=CREDIT)
 
@@ -77,7 +85,7 @@ def valid_grid(item, region, today):
                 and (item["lat0"], item["lon0"], item["ny"], item["nx"], item["res"])
                 == (lat[0], lon[0], len(lat), len(lon), STEP)
                 and isinstance(item["mm"], list) and len(item["mm"]) == len(lat) * len(lon)
-                and any(v is not None for v in item["mm"])
+                and has_cell(item["mm"], len(lon))
                 and all(v is None or (type(v) is int and abs(v) <= 1500) for v in item["mm"])):
             return item
     except (OSError, KeyError, TypeError, ValueError):
