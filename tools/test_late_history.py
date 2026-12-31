@@ -1083,9 +1083,13 @@ def region_days(browser, width, height):
 
     with page.expect_request(lambda r: '/main/2026-12-19.' in r.url):
         page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-19'); }")
-    page.evaluate('b=>historyTrial.south(b)', dict(v=1, t=south))
+    # On a first visit the south chart arrives after the gesture. Its pass
+    # switch must not leave the loading line above a completed row.
     move(31.92)
+    page.route(BASE + "data/baja.json*", lambda r: r.fulfill(json=dict(v=1, built=DAY.isoformat(), t=south)), times=1)
+    page.evaluate("historyTrial.loadBaja(true).then(() => 0)")
     row.locator('[data-day="2026-12-18"]').wait_for()
+    assert "Loading the days before" not in card.inner_text(), card.inner_text()
     route, data = held.pop()
     route.fulfill(body=data, content_type='application/json')
     page.evaluate("window.latePick")

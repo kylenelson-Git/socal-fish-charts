@@ -13608,6 +13608,10 @@ function refreshSpotWater() {
 }
 function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
   refreshHeight?.();
+  // As on moveend, switch passes before starting the new region's day
+  // request. A later pass switch would cancel the open row's completion.
+  const pending = crossingDay();
+  syncPassRegion();
   // Retire a superseded pass before deciding whether Latest needs a new day list.
   if (southPass && bajaView()) passCheck();
   // New Baja data can arrive without a new northern chart. Keep a selected
@@ -13618,8 +13622,7 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     HIST = histP = null;
     if (shelfOf === 'temps') shelfAgain();
     wbUI();
-  } else syncLoopRegion();
-  syncPassRegion();
+  } else syncLoopRegion(pending);
   wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
   if (D) { refreshSpotWater(); refreshPlanWarnings(); }
   if (D || BC || spotCurrents.size) renderSpots();   // The model can arrive or disappear without a northern chart.
@@ -13635,11 +13638,14 @@ function mexNote() {
   toast(baseView() === 'sat' ? 'The aerial photos stop at the border: down here the Satellite view has the seafloor relief only.' : 'NOAA’s charts stop at the border: down here you see the seafloor relief, not a nautical chart. Navigate with your plotter’s Mexican charts.', 7000, 'under');
 }
 let tbBaja = false;
-map.on('moveend', () => {
+function crossingDay() {
   // The pass switch cancels the old selection. Remember only a pending
   // chart day or an archived pass, never the live pass of the previous area.
-  const pending = loadingDay?.selection === dayPick ? loadingDay.day :
+  return loadingDay?.selection === dayPick ? loadingDay.day :
     dayIdx === PASS_K && PASS?.archived ? PASS.day : null;
+}
+map.on('moveend', () => {
+  const pending = crossingDay();
   syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
   syncLoopRegion(pending);
   if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
