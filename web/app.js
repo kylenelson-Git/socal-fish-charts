@@ -3014,13 +3014,20 @@ async function loadCurrentsNow() {
   legend(); wbUI(); shelfUI(); refreshTappedCurrent(); refreshPlanWarnings();
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
 }
+function currentMeaning(d) {
+  if (d?.way === 'up') return 'Uphill means the current runs along the coast toward Point Conception.';
+  if (d?.way === 'down') return 'Downhill means the current runs along the coast toward Mexico.';
+  return '';
+}
 function renderCurrent() {
   const port = SP.ports[S.port]; if (CFG.nowEst && !curThere()) $('#curBox').hidden = true;   // (the estimate has ended and there are no readings)
   if (!curThere() || !port) return; if (!C) $('#curBox').hidden = false;   // (carried to now without the readings' file)
   const hp = harborPoint(1.5), lat = hp.lat, lon = hp.lng;   // a mile and a half outside the harbor, toward open water
-  $('#curNote').textContent = `HF radar grids · ${gridSummary()}. Times refer to each grid, not every point. The app refreshes it every hour. Check the time shown for delays. Uphill means up the coast toward Point Conception. Downhill means toward Mexico.`
+  $('#curNote').textContent = `HF radar grids · ${gridSummary()}. Times refer to each grid, not every point. The app refreshes it every hour. Check the time shown for delays.`
     + (!gridIssue(curModel()) ? ` Hollow arrows outside radar coverage are NOAA ocean model estimates. ${modelNote('now')}` : '');
   const c0 = curNow(lat, lon, 3), now = curDesc(c0), daily = curAt(lat, lon, 'day', 3), day = curDesc(daily);
+  const meanings = [...new Set([currentMeaning(now), currentMeaning(day)].filter(Boolean))];
+  if (meanings.length) $('#curNote').textContent = meanings.join(' ') + ' ' + $('#curNote').textContent;
   if (c0 && c0.baja) {   // past the radar's reach (Ensenada and south): the Navy model's drift, said to be a model
     $('#curHead').textContent = `Current off ${port.n}`;
     $('#curNow').innerHTML = `<span class="cw">${esc(curLine(now))}</span><br><span class="fine">${esc(bajaCurNote())}</span>` + fcStrip(lat, lon);
@@ -3719,8 +3726,8 @@ const TIPS = {
   halibut: () => 'Green marks 20–80 ft, with fine contours from NOAA’s survey. Smooth gray reads as sand or mud and grainy or blotchy texture as rock and reef: drift the sand edges next to structure.\nCDFW: 5 fish south of Point Sur, 22 in minimum. ' + CHECK,
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
   bluefin: () => 'Bright water is 58–68°F; the rest is dimmed. Bluefin push along temperature breaks (white lines with dark edges) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW), on top of the 20-fish general limit. ' + CHECK,
-  yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south: work breaks, kelp paddies and porpoise schools in the bright water.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
-  albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (white lines with dark edges) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
+  yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south. Look for temperature breaks and kelp paddies.\nStay at least 50 yards from dolphins. Keep farther away where required. Don’t cross through the group.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
+  albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (white lines with dark edges) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\n“Clean” means less plankton here. It tells you nothing about pollution.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
   marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
   wahoo: () => 'Bright water is 72–80°F, the warmest water on the map. Wahoo are rare north of the border except in very warm years; most bite off Baja around islands, high spots and kelp paddies. Troll fast (12–16 kn) on wire leaders: they cut monofilament.\nCDFW has no wahoo-specific rule, so the general limit applies: 10 per person within the 20-fish general bag. South of the border, Mexican rules apply and each person needs a Mexican fishing permit. ' + CHECK,
   swordfish: () => 'Green marks bottom 1,000–2,500 ft: the slopes of banks, ridges, seamounts and canyon walls where daytime swordfish feed. By day they hold deep, mostly 700–1,400 ft, so deep-drop a bait to about 650–1,200 ft along those edges (calm days are easiest); at night they come up toward the surface. The local bite runs July through December and peaks in September. Flip to Temps for breaks over the deep edges.\nCDFW: 2 swordfish, no size limit, open all year. ' + CHECK,
@@ -3882,10 +3889,18 @@ function currentAtTap(ll) {
   if (bay) return `<strong>Bay: tide sets the flow</strong><div class="fine">Inside ${esc(bay.n)} the tide moves the water. Coastal radar is outside the bay.</div>`;
   if (onLand(lat,lon)) return '<div>On land · tap a point on the water.</div>';
   const parts = [], h = curShown() !== 'off' ? fcAhead() : 0;
+  const explained = new Set();
+  function explain(d) {
+    const text = currentMeaning(d);
+    if (!text || explained.has(text)) return;
+    explained.add(text);
+    parts.push('<div class="fine">' + text + '</div>');
+  }
   if (h) {
     const target = curSel.t, f = fcAt(lat, lon, target), projected = curDesc(f);
     parts.push(`<div><b>Map forecast +${Math.round(h)} h · ${esc(radarStamp.format(target))}</b></div>`);
     parts.push(projected ? `<div>${esc(projected.word==='Slack'?'Weak or slack (under 0.1 kn)':curLine(projected))} · ${esc(forecastLabel(f))}</div>` : '<div>No forecast here at this hour.</div>');
+    explain(projected);
     if(projected&&!f.baja){
       const score=Safety.score(FC,f);
       parts.push(`<div class="fine">${score==null?'No matching direction score for this sample.':score+'% direction agreement for this sample type.'}</div>`);
@@ -3897,6 +3912,7 @@ function currentAtTap(ll) {
   if (past) {   // the map shows a measured hour of the last days: that reading leads, by its day and hour
     const c = pastAt(lat, lon, past), was = curDesc(c);
     parts.push(`<div><b>Map shows ${esc(radarStamp.format(past))}</b></div>`, was ? `<div><strong>Measured then · ${esc(was.word === 'Slack' ? 'Weak or slack (under 0.1 kn)' : curLine(was))}</strong></div><div class="fine">HF radar ${esc(c.g)} · 3-hour average · ${esc(sampleLabel(c))}</div>` : '<div>No radar reading here at that hour. Flow is unknown.</div>');
+    explain(was);
   }
   const est = CFG.nowEst ? curNow(lat, lon) : null, ed = est && est.est ? curDesc(est) : null, slackE = ed && ed.word === 'Slack';   // the radar's newest hour carried to this one
   const now = ed ? `<div><strong>Now, estimated · ${esc(slackE ? 'Weak or slack · Under 0.1 kn' : curLine({ ...ed, est: false }))}</strong></div>${slackE ? '<div class="fine">No reliable direction at this speed.</div>' : ''}<div class="fine">${est.near ? esc(sampleLabel(est)) + '. ' : ''}${esc(estFrom(est))}</div>` : '';
@@ -3909,6 +3925,7 @@ function currentAtTap(ll) {
       const measured=n.allZero && !n.model && !n.baja && !n.near;
       const value=weak ? (measured ? 'Measured zero · 0 kn' : 'Weak or slack · Under 0.1 kn') : curLine(observed);
       parts.push(`<div><strong>${n.model || n.baja ? 'Model estimate' : 'Observed current'} · ${esc(value)}</strong></div>`);
+      explain(observed);
       if(weak)parts.push('<div class="fine">No reliable direction at this speed.</div>');
       parts.push(`<div class="fine">${esc(n.baja ? bajaCurNote() : observationLabel(n))}</div>`);
     } else parts.push('<div>No radar reading here.</div><div class="fine">Flow is unknown. Blank water does not mean slack.</div>');
@@ -3916,7 +3933,9 @@ function currentAtTap(ll) {
       parts.push(`<div>Radar grids · ${esc(gridSummary())}</div>`);
     if (now) parts.push(now);
   }
+  if (now) explain(ed);
   if (average && !daily.baja) parts.push(`<div class="fine">24-hour average (not a live reading) · ${esc(curShort(average))} · ${esc(observationLabel(daily, 'day'))}</div>`);
+  if (average && !daily.baja) explain(average);
   const hours = past ? '' : hbBox(lat, lon, h ? curSel.t : null);
   if (hours) parts.push(hours); else if(!h&&!past)parts.push(fcStrip(lat, lon));
   return parts.join('');
@@ -4007,7 +4026,9 @@ function rdColorOf(ll) {   // the water color's line under More, with the day it
   }
   if (rdSure) return '<span class="mut">on land</span>'; const [c, near] = paintedAt(colorField(), 'chl', ll), age = c != null && chlAge ? chlAgeAt(ll) : -1; if (c == null) return 'cloud or no reading';
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
-  return `<strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(mapColorDay(age))}` : ''}</span>`;
+  const color = cls(10 ** c);
+  const meaning = color === 'dirty green' ? '<br>“Dirty” means more plankton here. It tells you nothing about pollution.' : '';
+  return `<strong>${color}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(mapColorDay(age))}` : ''}${meaning}</span>`;
 }
 function rdNums(ll, t) {   // three numbers, each under its name; the water's date, and that wind and seas are a forecast, stay with them
   if (change) return rdSure ? 'On land' : '<div class="changeRead">' + changeReading(ll).html + '</div>';
