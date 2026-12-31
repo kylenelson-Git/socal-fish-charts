@@ -12743,6 +12743,25 @@ function structureLabel(row, z, ft) {
   return (t === 'wreck!' && name && z >= 14 ? SWORD[t] + ' · ' + name : name || SWORD[t]) + ft;
 }
 
+// Use the same coordinate space as latLngToContainerPoint, including in split view.
+const structureUI = '#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #fcRow, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #ndAct button, #routebar, #anchorBar, #navBack, #navDash, #top button, .leaflet-control';
+function structureControls() {
+  const origin = map.getContainer().getBoundingClientRect(), boxes = [];
+  for (const el of document.querySelectorAll(structureUI)) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    boxes.push({ left: r.left - origin.left - 5, right: r.right - origin.left + 5,
+      top: r.top - origin.top - 5, bottom: r.bottom - origin.top + 5 });
+  }
+  return boxes;
+}
+// Controls can appear, wrap or resize without a map move.
+if (window.ResizeObserver) {
+  const observer = new ResizeObserver(() => {
+    if (S.struct && STRUCT && map.hasLayer(structL)) drawStruct();
+  });
+  for (const el of document.querySelectorAll(structureUI)) observer.observe(el);
+}
 function structureWords(labels, size) {
   if (!labels.length) return;
   // Measure the actual styled text together. This includes wider fallback
@@ -12761,7 +12780,11 @@ function structureWords(labels, size) {
     item.w = Math.ceil(box.width); item.h = Math.ceil(box.height);
   });
   probe.remove();
-  const placed = [];
+  const placed = structureControls();
+  // A later anchor can otherwise sit on top of a nearby name.
+  for (const { pt, dot } of labels) {
+    if (!dot) placed.push({ left: pt.x - 15, right: pt.x + 15, top: pt.y - 15, bottom: pt.y + 15 });
+  }
   let small = 0;
   labels.sort((a, b) => a.priority - b.priority || a.dist - b.dist);
   for (const { m, pt, txt, cls, w, h, dot } of labels) {
@@ -12773,7 +12796,7 @@ function structureWords(labels, size) {
       if (placed.some(r => x <= r.right && x + w >= r.left && y <= r.bottom && y + h >= r.top)) continue;
       placed.push({ pt, txt, left: x - 5, right: x + w + 5, top: y - 5, bottom: y + h + 5 });
       if (dot) small++;
-      m.bindTooltip(esc(txt), { className: cls, direction: left ? 'left' : 'right', offset: [left ? -gap : gap, 0], permanent: true });
+      m.bindTooltip(esc(txt), { className: cls + ' reefWord', direction: left ? 'left' : 'right', offset: [left ? -gap : gap, 0], permanent: true });
       break;
     }
   }

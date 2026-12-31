@@ -41,3 +41,19 @@ test('four synthetic departure areas keep hazards, harbor-only wrecks and piles 
     assert.match(items[0].n,/Topanga/);
   }
 });
+const structureUI = 'fixture';
+const map = {getContainer:()=>({getBoundingClientRect:()=>({left:21,top:80})})};
+const document = {querySelectorAll:()=>[
+  {getBoundingClientRect:()=>({left:45,right:189,top:97,bottom:132,width:144,height:35})},
+  {getBoundingClientRect:()=>({width:0,height:0})}
+]};
+test('chart controls reserve map-relative space with a gap, ignoring hidden controls',()=>{
+  const boxes=get('structureControls')();
+  assert.deepEqual(boxes,[{left:19,right:173,top:12,bottom:57}]);
+});
+test('night vision tints both the structure symbols and their names',()=>{
+  const css=require('node:fs').readFileSync('web/app.css','utf8');
+  assert.ok(/html\[data-sd="nv"\] \.stk, html\[data-sd="nv"\] \.reefWord\s*\{\s*filter: url\(#sdnv\)/.test(css));
+  assert.ok(css.includes('.reefWord { color: #fff; background: #000; }'));
+  assert.ok(src.includes("className: cls + ' reefWord'"));
+});
