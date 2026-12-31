@@ -1,8 +1,8 @@
 """Check top rows in the app's installed iPhone layout, using invented data.
 
 Chromium's safe-area override exercises CSS geometry. It cannot show iOS's
-status-bar blur. The test models that blur as reaching 40 px beyond a positive
-top inset. Run with Python and Playwright. Pass --smoke to check one phone first.
+status-bar blur. Check the 16–20 px allowance above a positive native inset
+and no extra space in a tab or at a zero top inset. Run with Python and Playwright. Pass --smoke to check one phone first.
 """
 import argparse
 import asyncio
@@ -28,7 +28,7 @@ INSHORE, OFFSHORE = "PZZ740", "PZZ745"
 LOOKS = ("day", "sun", "night", "nv")
 PHONES = ((320, 568), (375, 667), (390, 844))
 INSETS = (0, 47, 59, 62)
-BLUR = 40
+MIN_CLEARANCE, MAX_CLEARANCE = 16, 20
 SHOT_ROWS = {"home", "map warning", "Go To", "Trip Plan", "Log book", "Settings", "Groups", "catch form", "feedback form"}
 DATA = {
     "spots": {"ports": [{"n": "Fixture Harbor", "lat": BOAT[0], "lon": BOAT[1], "z": [INSHORE, OFFSHORE]}], "spots": []},
@@ -78,6 +78,8 @@ READ = """async selectors => {
         'env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
     document.body.append(node);
     const inset = ['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(getComputedStyle(node)['padding' + side]));
+    node.style.top = 'var(--safe-content-top)';
+    const contentTop = parseFloat(getComputedStyle(node).top);
     node.remove();
     const rect = r => ['left', 'top', 'right', 'bottom'].map(side => Math.round(r[side] * 100) / 100);
     const items = selectors.map(selector => {
@@ -93,7 +95,7 @@ READ = """async selectors => {
     });
     const map = document.getElementById('map').getBoundingClientRect();
     return {
-        inset, size: [innerWidth, innerHeight], scroll: [scrollX, scrollY], items,
+        inset, contentTop, size: [innerWidth, innerHeight], scroll: [scrollX, scrollY], items,
         look: document.documentElement.dataset.sd,
         map: [map.top, map.bottom], clockStrip: parseFloat(getComputedStyle(document.querySelector('#top'), '::before').height),
         statusStyle: document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content
@@ -255,8 +257,12 @@ async def check_phone(browser, origin, results, size, look, sideways, standalone
             top, side = await change_insets(value)
             row = await page.evaluate(READ, selectors)
             label = f"{look}/{w}x{h}/{'icon' if standalone else 'tab'}/{value}/{name}"
-            blur_until = top + (BLUR if standalone and top else 0)
+            extra = row["contentTop"] - top
+            low, high = (MIN_CLEARANCE, MAX_CLEARANCE) if standalone and top else (0, 0)
+            minimum = row["contentTop"]
             problems = []
+            if not low <= extra <= high:
+                problems.append(f"content added {extra}px beyond native inset, expected {low} to {high}px")
             if row["inset"] != [top, side, 21 if sideways else 34, side] or row["size"] != [w, h]:
                 problems.append("viewport or reported inset differs from fixture")
             if row["look"] != look or row["scroll"] != [0, 0] or row["statusStyle"] != "black-translucent":
@@ -267,8 +273,8 @@ async def check_phone(browser, origin, results, size, look, sideways, standalone
                     problems.append(f"{selector} missing")
                     continue
                 for left, start, right, end in [item["box"]] + item["text"]:
-                    if left < side - 1 or start < blur_until - 1 or right > w - side + 1 or end > h + 1:
-                        problems.append(f"{selector} outside usable area at {left},{start},{right},{end}; minimum y {blur_until}")
+                    if left < side - 1 or start < minimum - 1 or right > w - side + 1 or end > h + 1:
+                        problems.append(f"{selector} outside usable area at {left},{start},{right},{end}; minimum y {minimum}")
                 if not item["hit"]:
                     problems.append(f"{selector} covered")
             anchor = row["items"][0].get("box")
@@ -323,7 +329,7 @@ async def check_spot_list(browser, origin, results, look):
                     if row["inset"] != [top, 0, bottom, 0] or row["size"] != [320, height]:
                         issues.append("incorrect test size or inset")
                     for item in row["items"]:
-                        if item.get("missing") or not item["hit"] or item["box"][1] < (top + BLUR if top else 0) - 1:
+                        if item.get("missing") or not item["hit"] or item["box"][1] < row["contentTop"] - 1:
                             issues.append(f"{item['selector']} outside usable area or covered")
                     await card.evaluate("el => el.scrollTop = el.scrollHeight")
                     button = (await page.evaluate(READ, ["#asAdd"]))["items"][0]
