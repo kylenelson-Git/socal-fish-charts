@@ -1607,6 +1607,8 @@ button.beta::after { inset: -13px -8px; }
 .plangaps li { display:flex; gap:7px; margin:0 0 5px; } .plangaps li:last-child { margin:0; } .plangaps .ic { flex:none; margin-top:1px; }
 .planseason { font-weight:500; } .planverdict.planseason b { display:block; margin-top:4px; }
 #planOut .planverdict { overflow-wrap:anywhere; padding:6px 8px; }
+#planOut .planentrance { margin: 12px 0; padding: 8px 12px; border-left: 3px solid currentColor; line-height: 1.4; overflow-wrap: anywhere; }
+#planOut .planentrance p { margin: 6px 0 2px; }
 #planOut .planjoin { margin-bottom:0; border-bottom:0; border-radius:10px 10px 0 0; padding-bottom:2px; }
 #planOut .planlead { margin-bottom:0; border-bottom:0; border-radius:10px 10px 0 0; padding-bottom:0; font-weight:600; }
 .planlead > b { display:block; font-size:22px; line-height:1.2; margin-bottom:2px; } .planlead > .dot { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }

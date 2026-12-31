@@ -7411,7 +7411,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
     try {
       const pr = await forecastGrid(p, still, take);
       const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
-      const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
+      const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellUnit: pr.primarySwellHeight?.uom, swellDir: ser('primarySwellDirection') };
       if (data.wind.some(([t, duration, speed]) => Number.isFinite(t) && duration > 0 && Number.isFinite(speed))) return take() ? publish(data) : undefined;
     } catch (e) { /* use the saved forecast */ } finally { clearTimeout(give); }
     kept();
@@ -9997,6 +9997,27 @@ function planRuleRow(P) {
   const rt = shut ? `It’s now ${lab(laDay(now))}. ${shut.txt}` : F.rule(P.day, home);
   return `<p class="fine planrule"><i class="ic ic-rules" aria-hidden="true"></i> ${P.season && rt.includes(P.season.txt) ? '' : esc(rt) + ' '}${cdfwLink(rt)}. ${esc(CHECK)}</p>`;
 }
+// The chart identifies ports by their canonical name. Never infer one from a
+// position or from the home port when the trip leaves from somewhere else.
+function planEntrance(P) {
+  const name = P.port?.n;
+  if (name !== 'Mission Bay' && name !== 'Oceanside Harbor') return '';
+  const mission = name === 'Mission Bay';
+  const note = mission ? 'Large swells from almost any direction can break across the entire entrance in any season.'
+    : 'Severe waves and shoaling can affect the entrance. Buoy positions can change.';
+  // Only primary swell at plan start, never combined seas or a stale time slot.
+  // Older saved forecasts omit units. Keep the reference even without a reading.
+  const f = P.fresh?.src;
+  const slot = f?.swellUnit === 'wmoUnit:m' && Number.isFinite(P.from) && Array.isArray(f.swell)
+    && f.swell.find(r => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]) &&
+      r[0] <= P.from && P.from < r[0] + r[1]);
+  const height = slot && slot[2];
+  const swell = Number.isFinite(height) && height >= 0
+    ? `Swell at plan start · ${(height * 3.28084).toFixed(1)} ft · forecast ${hrsOld(Math.max(0, fcAgeH(fcMade(f))))}`
+    : 'Swell unavailable';
+  return `<div class="planentrance"><b>${esc(swell)}</b><p class="fine">Entrance · NOAA Coast Pilot 7 ¶${mission ? 115 : 146}</p>${note}</div>`;
+}
+
 function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer warnings, not a new plan
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
   clearTimeout(seasonTimer);
@@ -10102,6 +10123,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   for (const line of later) h.push(`<div class="planverdict rough">${alertIc} ${esc(line)}</div>`);
   if (later.length) h.push('<p class="fine planchk">Check each stop. The top forecast covers the harbor and first spot.</p>');
   { const said = notes.filter(n => !n.startsWith('⚠') && (!isTimeNote(n) || (/^Marine alert window/.test(n) && !hoursSaid && !priorityAlert))); if (said.length) h.push(`<p class="fine planchk">${said.map(esc).join(' ')}</p>`); }   // when the warnings were checked, any that were cancelled, zones aren't the route
+  h.push(planEntrance(P));
   const gea = GEA_TARGETS.has(P.pick) ? 'Groundfish Exclusion Areas screened at spot coordinates only. Check the whole drift and current rules with CDFW.' : '';
   if (priorityAlert && gea) h.push(`<p class="fine planchk">${gea}</p>`);
   if (priorityAlert) h.push('<details class="planrow planning-details" data-row="details"><summary><b>Planning details</b> <span>times, places, backups</span></summary>');
