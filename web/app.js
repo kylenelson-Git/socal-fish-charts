@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.14';
+const VERSION = '0.37.15';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -6350,7 +6350,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
+  const NEWS = [['0.37.15', ['Edit or delete the spots that come with the app, and bring them back any time.', 'Deleting a spot, route, track or catch asks first. Deleted ones wait 30 days in Log book, under Recently deleted.', 'If something can’t be saved or deleted, the message stays up long enough to read.']],
+    ['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
     ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
     ['0.37.12', ['Print the temperature, water color or depth map you’re looking at with your trip plan, in color or black and white. Any other map prints as a trip sketch.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
     ['0.37.11', ['The Plan card shows winds every three hours and seas every six hours in Pacific time.', 'Readings over two hours from a catch show their own time.', 'Saved spots in closed areas show the closure from the Spots list too.']],
