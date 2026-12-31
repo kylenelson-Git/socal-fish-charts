@@ -158,6 +158,16 @@ body.tray-open #legend:not(.mini) { padding: 1px 9px 4px; overflow: hidden; } bo
 #readout { position: fixed; z-index: 950; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); bottom: var(--low); max-width: 460px; margin: 0 auto;
   background: var(--panel); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; }
 #readout { max-height: calc(100vh - 202px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 202px - var(--safe-t) - var(--low)); overflow-y: auto; overscroll-behavior: contain; }
+/* Allow the forecast button to scroll clear of both sticky rows. */
+body.navigating #readout:has(#rdAhead) { scroll-padding-top: 58px; }
+@media (min-height: 481px) and (max-height: 600px) {
+  body.navdash #readout.brief:has(#rdAhead) { scroll-padding-bottom: 54px; }
+  /* Leave a full tap target between the fixed name and action rows.
+     The lower dashboard tiles can scroll while the place is open. */
+  body.navdash.spot-open:has(#readout.brief #rdAhead) #navbar:not(.largeCopy) #navDash {
+    max-height: calc(100dvh - var(--tb, 57px) - var(--low) - var(--ndc) - var(--note-h, 0px) - 172px);
+  }
+}
 #readout .pos { display: flex; align-items: center; gap: 8px; font-weight: 600; font-variant-numeric: tabular-nums; position: sticky; top: -12px; z-index: 2; background: var(--panel); margin: -12px 0 0; padding: 12px 0 4px; }
 #readout .x { margin-left: auto; flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--chip); font-size: 20px; line-height: 1; }
 #readout dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0 10px; font-size: 15px; }
@@ -252,6 +262,8 @@ html[data-sd="nv"] #readout.me :is(.mest, .mewhy) { color: var(--ink); } html[da
 @media (max-height: 360px) and (max-width: 899px) {   /* the smallest phones on their side, with a warning at the top and wide letters: the position keeps to one line, and the panel's last line steps aside, since the card says the same about the GPS */
   body.navigating #readout.me:not([hidden]) { grid-template: "head pos pos x" auto "sub sub row row" auto / 172px 70px 1fr 44px; row-gap: 0; padding-top: 2px; padding-bottom: 3px; } body.navigating #readout.me :is(.mesub, .mewhy) { font-size: 12px; padding-block: 1px; }
   body.navigating #readout.me .mest { font-size: 16px; line-height: 1.2; } body.navigating #readout.me .mepos { font-size: 17px; } body.navigating:has(#readout.me:not([hidden])) #navSub { display: none; }
+  body.navigating:has(#readout.me:not([hidden])) #straight { grid-column: 1 / -1; }
+  body.navigating:not(.navdash) #readout.me:not([hidden]) { padding-block: 0 1px; }
 }
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
 #readout .mxrow .snote { display: inline; color: inherit; font-size: inherit; }
@@ -691,11 +703,11 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 #straight svg, #straightMark svg { color: #ffd071; flex: none; }
 #straight strong { color: #ffd071; font-weight: 750; }
 html[data-sd="nv"] #straight { background: #090706; }
-/* Leave room for the map above the Bottom panel's extra 3-D row. */
+/* Leave room for the map above Layers and the Bottom panel. */
 @media (orientation: portrait) and (min-height: 681px) and (max-width: 600px) {
-  body.navigating.opt-open:has(#optPanel #botBar:not([hidden]) #b3dMenu) #navbar:not(.largeCopy) #straight:not([hidden]) {
-    padding-block: 4px;
-    margin-block: 4px 2px;
+  body.navigating.opt-open #navbar:not(.largeCopy) #straight:not([hidden]) {
+    padding-block: 1px;
+    margin-block: 2px 1px;
   }
 }
 #straightMark:not([hidden]) { width: 44px; height: 44px; display: grid; place-items: center; flex: none; background: transparent; border: none; padding: 0; }
@@ -852,6 +864,14 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
 /* Waiting for a first fix puts the GPS message in the idle row itself.
    Keep it before the full caution without reserving space for a turn arrow. */
 @media (orientation: portrait) and (max-width: 340px) and (min-height: 481px) and (max-height: 600px) {
+  /* At double size on a short phone the final words “shallow water”
+     must be visible without scrolling, even beside the recording controls. */
+  body.navdash #navbar.largeCopy:has(#straight:not([hidden])) {
+    #straight { font-size: 12.5px; padding-inline: 2px; text-wrap: pretty; }
+    #straight svg { display: none; }
+    #navDash .nd-steer.idle .nd-big { font-size: 13px; }
+    #navDash .nd-msg:not([hidden]) { line-height: 1.03; }
+  }
   body.navdash:not(.navask) #navbar.largeCopy:not([hidden]):has(#straight:not([hidden])):has(.nd-msg[hidden] + .nd-steer.idle:not(.denied) .nd-t small:empty) {
     #navDash .nd-steer.idle { min-height: 0; padding-block: 0; }
     #navDash .nd-steer.idle .nd-t { line-height: 1.1; }
@@ -930,7 +950,7 @@ body.navigating.routing :is(#optPanel, #mqP) { --bar: calc(var(--rbh, 130px) + 1
 @media (max-height: 480px) and (min-width: 480px) {
   /* Share the row below the numbers when Layers, Route or the open forecast
      needs room. Keep 48px above the numbers for the End confirmation. */
-  body.navigating:not(.navdash):is(.opt-open, .routing,
+  body.navigating:not(.navdash):is(.opt-open, .routing, :has(#readout.me:not([hidden])),
       :where(:has(#btnFc[aria-expanded=true]):has(#straight:not([hidden])))) #navbar:not(.largeCopy) {
     padding-block: 5px 2px;
     #navNums { margin: 5px 0 0; grid-column: 1 / -1; }
@@ -1709,15 +1729,20 @@ body.spot-open #hud { display: none; }
 /* the hour slider: 44 px to hold, reaching over the hour's name and the marks so the row stays low */
 #wbShelf .hr.slide { grid-template-columns: 48px 1fr 48px; } .hrmid { display: grid; min-width: 0; } .hrname { font-size: 16px; line-height: 19px; }
 .hrmarks { position: relative; height: 13px; font-size: 12px; line-height: 13px; font-weight: 600; pointer-events: none; } .hrmarks i { position: absolute; transform: translateX(-50%); font-style: normal; white-space: nowrap; } .hrmarks i:first-child { left: 0 !important; transform: none; } .hrmarks i:last-child { left: auto !important; right: 0; transform: none; }
+@media (min-width: 341px) and (max-width: 389px) { .hrmarks i:is(:first-child, :last-child) { letter-spacing: -.45px; } }
 @media (max-width: 340px) { #wbShelf .hr.slide { gap: 3px; } .hrmarks i:nth-child(even) { display: none; } }
 #hrSlide { --off: #9aa3a8; -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: -8px 0 -7px; background: none; touch-action: none; }
 #hrSlide::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--off) var(--a), var(--ink) var(--a), var(--ink) var(--b), var(--off) var(--b)); } #hrSlide::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 13px; background: #d89a35; border: 2px solid var(--ink); }
 #hrSlide::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--off) var(--a), var(--ink) var(--a), var(--ink) var(--b), var(--off) var(--b)); } #hrSlide::-moz-range-thumb { box-sizing: border-box; width: 26px; height: 26px; border-radius: 13px; background: #d89a35; border: 2px solid var(--ink); }
-@media (max-width: 359px) and (max-height: 600px) { body:has(#aheadNote:not([hidden])):has(#wbShelf:not([hidden])) #aheadNote div.dnote { display: none; } }   /* the smallest phone: the open shelf needs that line's room, and the Currents button names the same hour */
+@media (max-width: 359px) and (max-height: 600px) {
+  body:has(#aheadNote:not([hidden])):has(#wbShelf:not([hidden])) #aheadNote div.dnote { display: none; }
+  body:has(#aheadNote:not([hidden])) #wbShelf:has(#hrSlide) { gap: 1px; padding-block: 2px; }
+  body:has(#aheadNote:not([hidden])) #wbShelf:has(#hrSlide) .days button { height: 44px; }
+}   /* the smallest phone: the open shelf needs that line's room, and the Currents button names the same hour */
 @media (min-height: 431px) and (max-height: 650px) { body:has(#wxBar:not([hidden])):has(#wbShelf:not([hidden]) #hrSlide) #hud { display: none; } }   /* a small phone with the wind's hours below: the slider's shelf needs the crosshair's lines, or its days end up under the key */
 @media (min-height: 431px) and (max-height: 680px) { body:has(#wxBar:not([hidden])) #wbShelf .hrmarks { display: none; } }   /* and room for Different days between them (the hour is named over the slider) */
 @media (max-height: 430px) { body:has(#aheadNote:not([hidden])):has(#wbShelf:not([hidden])) :is(#hud, #aheadNote div.dnote) { display: none; } }   /* a phone on its side: the open shelf needs their room, and its buttons name the same hours */
-@media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 5px; } #fcRow button { padding: 0 6px; } }
+@media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 3px; } #fcRow button { padding: 0 6px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
   #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: min-content; min-width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf { grid-column: 1 / -1; } #waterBtns { width: auto; order: 1; grid-column: 1; } #fcRow { order: 2; grid-column: 2; } #difDays { grid-column: 2; padding: 0 5px; font-size: 12.4px; letter-spacing: -.3px; }
@@ -1742,8 +1767,12 @@ body.spot-open #hud { display: none; }
     body.navigating:not(.navdash) #lowLeft:has(#difDays:not([hidden])) #fcRow:has(#fcNone:not([hidden])) {
       max-width: 224px;
     }
+    body.navigating:not(.navdash) #lowLeft:has(#difDays:not([hidden])) #fcRow button { padding-inline: 3px; }
     body.navigating:not(.navdash) #lowLeft:has(#btnFc[aria-expanded=true]) #difDays {
       position: fixed; right: calc(8px + var(--safe-r)); bottom: calc(var(--low) + 70px);
+      max-width: 108px; height: auto; min-height: 32px; line-height: 1.15;
+      white-space: normal; text-align: center; padding-inline: 3px; gap: 2px;
+      .ic { flex-shrink: 0; }
     }
     body.navigating:not(.navdash) #lowLeft:has(#btnFc[aria-expanded=true]):not(:has(#wbShelf:not([hidden]) .hr)) #difDays {
       bottom: calc(var(--low) + 18px);
@@ -1852,6 +1881,11 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
   body.navdash #navbar.largeCopy #navDash .nd-steer:not(.idle) { flex-wrap: nowrap; padding: 0; gap: 2px; align-items: flex-start; }
   body.navdash #navbar.largeCopy #navDash :is(.nd-steer .nd-t, .nd-big) { font-size: 13px; line-height: 1.07; }
   body.navdash #navbar.largeCopy #navDash .nd-msg { font-size: 12px; line-height: 1; }
+  /* The loss-of-signal warning is longer than the straight-line caution.
+     Keep both readable above the scrollable tiles, even at double size. */
+  body.navdash #navbar.largeCopy #navScroll:has(#straight:not([hidden])):has(.nd-msg:not([hidden])) {
+    grid-template-columns: minmax(0, 53fr) minmax(0, 47fr);
+  }
   body.navdash #navbar.largeCopy #straight svg { display: none; }
 }
 /* Narrow landscape windows can trigger the two-row header. Keep the name
@@ -1998,6 +2032,13 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; }
     #recPill { right: calc(76px + var(--safe-r)); max-width: 220px; gap: 6px; padding: 2px 6px 2px 11px; white-space: normal; line-height: 16px; }
     &:not(.spot-open, .opt-open) #mapAt:not([hidden]) { display: flex; gap: 8px; align-items: center; min-height: 32px; padding-block: 0; bottom: calc(var(--low) + 1px); left: calc(10px + var(--safe-l)); }
+  }
+}
+/* Reserve the folded Drift control's height in addition to the actions.
+   Tiles scroll inside the dashboard. The warning and recording stay in view. */
+@media (max-width: 340px) and (min-height: 481px) and (max-height: 600px) {
+  body.navdash:not(.routing):has(#driftBack:not([hidden])) #navbar:not(.largeCopy) #navDash {
+    max-height: calc(100dvh - var(--tb, 57px) - var(--low) - var(--nda) - var(--ndc) - var(--note-h, 0px) - 82px);
   }
 }
 /* Keep the folded button in the available strip above the actions. */

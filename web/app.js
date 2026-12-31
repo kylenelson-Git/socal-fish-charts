@@ -316,7 +316,16 @@ async function holdUpdate(write) {
 const actionNotice = () => $('#toast:not([hidden]) .undo, #toast.saveError:not([hidden])');
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
   b.onclick = () => { t.hidden = true; clearTimeout(toast.h); return holdUpdate(undo); }; t.append(' ', b); };
-const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
+const toast = (msg, ms = 2600, where = '') => { toast.mapNotes = null; const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.classList.toggle('saveError', where === 'saveError'); t.hidden = false; clearTimeout(toast.h); toast.h = ms ? setTimeout(() => { t.hidden = true; }, ms) : null; toastSpot(t); };
+// Opening Wind from a plan can also finish a reserve-map check. Whichever
+// arrives second, keep both warnings readable in the same live region.
+function mapNotice(kind, message, ms) {
+  const notes = !$('#toast').hidden && toast.mapNotes || {};
+  notes[kind] = message;
+  const both = notes.wind && notes.mpa && S.mode === 'wind' && S.mpa && !MPAS;
+  toast(both ? notes.wind + ' ' + notes.mpa : message, both ? 10000 : ms);
+  toast.mapNotes = both ? notes : { [kind]: message };
+}
 // 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
@@ -6537,7 +6546,7 @@ function fitDayShelf(el) {
   const r = el.getBoundingClientRect();
   const top = Math.min(...['#wbShelf', '#difDays', '#scaleNm'].map(s => $(s).getBoundingClientRect())
     .filter(b => b.height).map(b => b.top));
-  const above = ['#modes', '#seaNote', ...(S.legMini ? ['#legend'] : [])];
+  const above = ['#modes', '#seaNote', '#aheadNote', ...(S.legMini ? ['#legend'] : [])];
   const floor = Math.max(...above.map(s => $(s).getBoundingClientRect())
     .map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
   if (top < floor + 6) el.style.maxHeight = Math.max(60, r.height - (floor + 6 - top)) + 'px';
@@ -6702,6 +6711,9 @@ function fcUI() {
   b.classList.toggle('away', !!at && !!at.hot && !fcOpen); b.setAttribute('aria-expanded', fcOpen); $('#fcNow').hidden = !at || !at.back || fcOpen;
   let two = fcOpen ? ['Close ▾', 'Forecast'] : [`${at ? at.txt : 'Now'} ▴`, at ? at.sub : 'Forecast'];
   const m = !fcOpen && at && at.hot && at.txt.match(/^(.+?),? (\d+(:\d+)? [AP]M(?: again)?)$/); if (m && (m[3] || (fcSmall && fcSmall.matches))) two = at.sub === 'Old forecast' ? [`${m[1]} ▴`, at.sub] : m[3] ? [`${m[1]} ▴`, m[2]] : [m[1], `${m[2]} ▴`];   // the smallest phones: the day over the hour, so Now fits beside it; a satellite pass, whose time has minutes, on every phone
+  // Keep the predicted day, time and Now within the row on narrow screens.
+  // The prediction notice above the map still names the source and uncertainty.
+  if (fcSmall?.matches && !fcOpen && at?.sub === 'Predicted' && aSel) two = [dayWord(aSel.day) + ' ▴', A_PART[aSel.part].button];
   b.classList.toggle('pass', !!(m && m[3])); b.firstElementChild.textContent = two[0]; b.lastElementChild.textContent = two[1];
   b.setAttribute('aria-label', fcOpen ? 'Close the forecast' : `The map shows ${!at ? (old ? (c || wind ? 'now, with ' : '') + `temperatures of ${lab(old)}` : 'now') + (estShown() ? ', with the current estimated' : '') : at.color ? `water color of today, ${fmtClock.format(at.color.t)}${at.color.part ? ', on part of the map' : ''}` : at.sub === 'Part of map' ? 'water color of today on part of the map, older on the rest' : at.sub === 'Latest' ? `water color of ${old ? lab(old) : 'today'}, the latest` : at.sub === 'Currents' ? `currents: ${at.txt}` : at.sub === 'Old forecast' ? `an old forecast, ${at.txt}` : at.txt.startsWith('From ') ? `the wind forecast ${at.txt.replace('From', 'from')}` : `${at.txt}, ${at.sub.toLowerCase()}`}. Open the forecast and other days`);
   $('#fcWind').hidden = $('#fcCur').hidden = !none; $('#fcNone').hidden = !wind || !!W; $('#fcNone').textContent = orNo('wind', 'The wind forecast isn’t loaded yet.'); $('#fcRow').hidden = !fcOpen || !(t || c || none || !W);
@@ -7599,7 +7611,7 @@ function wxAt(t) {   // wind map's slider to the frame nearest a time; false whe
 function wxGo(t) {   // the same, asked for by a plan's button: an hour the forecast doesn't have is said, over the hour nearest now, never a tap that does nothing
   if (!W || t == null || wxAt(t)) return;
   setWxF(wxNowIdx()); const end = W.T[W.T.length - 1];
-  toast(t > end ? `The wind forecast saved on this phone ended ${wxWhen(end)}.${navigator.onLine === false ? ' Connect for a newer one.' : ''}` : 'That time has passed. The map shows the wind forecast nearest to now.', 5000);
+  mapNotice('wind', t > end ? `The wind forecast saved on this phone ended ${wxWhen(end)}.${navigator.onLine === false ? ' Connect for a newer one.' : ''}` : 'That time has passed. The map shows the wind forecast nearest to now.', 5000);
 }
 // Trip length: how long each way you're willing to run. With the boat speed (set in the route tool) that becomes "Run up to".
 const TRIPS = { half: [.5, 'Half day'], full: [1.5, 'Full day'], long: [3, 'Long day'] };
@@ -13275,7 +13287,7 @@ let mpaMiss = 0, mpaTold = 0;   // tries that came to nothing, and the one the n
 const mpaLost = () => !MPAS && mpaMiss > 0 && S.mpa && S.mode !== 'wind';
 function mpaSay() {   // on the map only: opened later, it says so then
   if (MPAS || !S.mpa || mpaMiss === mpaTold || (document.body.dataset.sec || 'map') !== 'map') return; mpaTold = mpaMiss;
-  toast('⚠️ The protected areas (MPAs) haven’t loaded, so none are showing. Switch their layer off and on to try again.', 6500);
+  mapNotice('mpa', '⚠️ The protected areas (MPAs) haven’t loaded, so none are showing. Switch their layer off and on to try again.', 6500);
 }
 new MutationObserver(() => { if (mpaMiss && !MPAS && S.mpa && document.body.dataset.sec === 'map') loadMpa(true).then(mpaSay); }).observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
 window.addEventListener('online', () => { if (mpaMiss && !MPAS) loadMpa(true); });
@@ -14088,7 +14100,7 @@ function navFrame(bounds, acts = true, top = 13, retry = true) {   // acts: clea
   const hours = shelfHourRect();
   if (hours) over.push(hours);
   let rooms = [{ l: m.left, t: m.top, r: m.right, b: m.bottom }];
-  for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 48) : [o]);
+  for (const k of over) { rooms = rooms.flatMap(o => k.left < o.r && k.right > o.l && k.top < o.b && k.bottom > o.t ? [{ ...o, b: k.top }, { ...o, t: k.bottom }, { ...o, r: k.left }, { ...o, l: k.right }].filter(x => x.r - x.l > 48 && x.b - x.t > 24) : [o]);
     rooms = rooms.filter((a, i) => !rooms.some((c, n) => n !== i && c.l <= a.l && c.t <= a.t && c.r >= a.r && c.b >= a.b && (n < i || c.l < a.l || c.t < a.t || c.r > a.r || c.b > a.b))); }
   const lim = map.options.maxBounds && L.latLngBounds(map.options.maxBounds), ends = [bounds.getSouthWest(), bounds.getNorthWest(), bounds.getNorthEast(), bounds.getSouthEast()];
   let refit = null;

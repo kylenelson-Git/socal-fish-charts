@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 web = Path(os.path.abspath(__file__)).parents[1] / 'web'
 origin = 'http://127.0.0.1:8129/'
 time = dt.datetime(2026, 12, 11, 20, 15, tzinfo=dt.timezone.utc)
+LOST = "GPS lost. Wait for a current position before using these numbers."
 NOTE = "Straight line. It can cross land, rocks or shallow water."
 GPS = """
 const watches = new Map();
@@ -304,7 +305,7 @@ def behavior(b, shots):
     fix(p, 33.4428)
     expect(p, False, True)
     p.evaluate("lost(3)")
-    expect(p, True, False, "Waiting for GPS")
+    expect(p, True, False, LOST)
     fix(p, 33.4427)
     p.clock.set_system_time(time+dt.timedelta(seconds=107))
     p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -435,7 +436,9 @@ def dash_geometry(b, shots):
               const q = s=>document.querySelector(s), d=q('#navDash'), tab=q('#navFull');
               const clip=d.getBoundingClientRect(), t=tab.getBoundingClientRect(), bad=[];
               const tiles=[...d.querySelectorAll('.nd')], more=q('.nd-more');
-              if(tiles.length!==9 || !more.innerText.includes('GPS') || !t.width ||
+              // Rough accuracy moves into the warning above the steering tiles.
+              const gps = q('.nd-msg').hidden ? more : q('.nd-msg');
+              if(tiles.length!==9 || !gps.innerText.includes('GPS') || !t.width ||
                  !tab.contains(document.elementFromPoint(t.x+t.width/2,t.y+t.height/2))) bad.push('missing control or readings');
               if(t.top<clip.bottom && t.bottom>clip.top && t.left<clip.right && t.right>clip.left)
                 bad.push('Full map overlaps the readings viewport');
@@ -492,11 +495,11 @@ def scrolled_gps(b, shots):
         for w, h in ((320, 568), (390, 844), (568, 320), (844, 390)):
             p.set_viewport_size(dict(width=w, height=h))
             p.wait_for_timeout(250)
-            for event, expected in (("lost", "Waiting for GPS…"), ("rough", "The GPS is rough: ±180 m")):
+            for event, expected in (("lost", LOST), ("rough", "The GPS is rough: ±180 m")):
                 fix(p, 33.452)
                 p.wait_for_timeout(200)
                 assert p.is_visible(".nd-grid") and not p.is_visible(".nd-msg")
-                assert p.inner_text(".nd:first-child b") == "170°"
+                assert p.inner_text(".nd:first-child b") == "170°T"
                 assert "Gale" in p.inner_text("#stamp")
                 before = p.evaluate("""() => {
                     const end = document.querySelector('#navEnd');

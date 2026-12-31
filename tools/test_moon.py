@@ -107,7 +107,11 @@ def moon_results(days, phases, midnights, phone_zone):
             ('esc=', ',icon='), ('TZ=', ',fmtClock='), ('partsFmt=', ',laMin='),
             ('dayNoon=', ',dayWk='),
         )) + ';'
-    plan_day = 'const ' + re.search(r'\bday\s*=\s*dayNoon\(planDay\).*?isToday\s*=\s*ahead\d*\s*===\s*0', source).group() + ';'
+    # The requested day is now captured before awaiting the forecast. The
+    # comparison with today is made separately, after the data arrives.
+    plan_day = 'const ' + re.search(r'\brequestedDay\s*=\s*planDay', source).group() + ';'
+    plan_day += 'const ' + re.search(r'\bday\s*=\s*dayNoon\(requestedDay\)', source).group() + ';'
+    plan_day += 'const ' + re.search(r'\bahead\d*\s*=\s*Math\.round\(\(day\s*-\s*dayNoon\(today\)\).*?isToday\s*=\s*ahead\d*\s*===\s*0', source).group() + ';'
     plan_moon = re.search(r'dayStr:\s*planDay,.*?\bmo:\s*(.*?),\s*pick,', source).group(1)
     output_start = next(mark for mark in ('const tideMoon', 'when.push(`<span id="planMoon"', 'when.push(`Moon:') if mark in source)
     plan_output = between(output_start, 'const bb')

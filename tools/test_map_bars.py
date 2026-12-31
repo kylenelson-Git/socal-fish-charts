@@ -299,7 +299,11 @@ async def main():
                     await press(pg, "#btnFc")
                 else:
                     await day(pg, "[data-day='2026-12-10']")
+                if both:
+                    check("11_old_temperature_selected", await pg.evaluate("sfcT.chart().day !== null"))
                 await go(pg)
+                if both:
+                    check("11_go_to_restores_latest_temperature", await pg.evaluate("sfcT.chart().day === null"))
                 await pg.evaluate("document.querySelector('#btnTrack').click()")
                 await pg.wait_for_selector("body.tracking #recPill")
                 await ctx.set_offline(True)
@@ -314,10 +318,11 @@ async def main():
                     track, nav = await pg.locator("#recPill").bounding_box(), await pg.locator("#navbar").bounding_box()
                     check(f"11_gale_track_200_{layers}_{font}", track["y"] + track["height"] <= nav["y"] and not bad and "Gale" in await pg.inner_text("#stamp") and
                           clear(t, o, vp) and ("Currents " if both else "Currents Thu") in t["t"] and
-                          ("Temps " in t["t"]) == both and "Show now" in t["t"], [bad, t, o])
+                          "Temps " not in t["t"] and "Show now" in t["t"], [bad, t, o])
                 if both:
                     # Returning to portrait used to reopen a tall Wind slider over
-                    # the panel. Keep both dates through rotation and stopping Track.
+                    # the panel. Go To restores the latest whole temperature map.
+                    # Keep the selected current through rotation and stopping Track.
                     for width, height in [(844, 390), (667, 375), (480, 320), (375, 667), (320, 568), vp]:
                         await pg.set_viewport_size(dict(width=width, height=height))
                         shown, other = await tag(pg, 900), await others(pg)

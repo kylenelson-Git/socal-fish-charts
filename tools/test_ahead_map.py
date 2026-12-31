@@ -1,7 +1,7 @@
 """Predicted days on the Temps button (spec: "Prediction map, next 3 days", approved by Kyle Dec 22, 2026). Built switched off.
 The app only shows finished numbers from one file (plans/ahead-file.md). Every number in this test is made up.
     python3 tools/run_gate.py --only test_ahead_map.py"""
-import asyncio, base64, datetime, json, math, os, re, sys
+import asyncio, base64, datetime, json, math, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('AHEAD_SHOTS', '/tmp/ahead-shots'); os.makedirs(OUT, exist_ok=True)
@@ -130,11 +130,6 @@ async def main():
             # Today's finer grid may finish loading after a different day was chosen.
             release = asyncio.Event()
             async def routes(pg):
-                async def enable(r):
-                    js = await (await r.fetch()).text()
-                    js, n = re.subn(r'fineGrid:\s*(?:false|!1)', 'fineGrid:true', js, count=1)
-                    assert n == 1
-                    await r.fulfill(body=js, content_type='application/javascript')
                 async def serve(r):
                     if not r.request.url.endswith('/main.json'):
                         await r.fulfill(status=404)
@@ -144,7 +139,6 @@ async def main():
                     await r.fulfill(json=dict(v=1, region='main', row=0, col=0, grid=grid,
                         day='2026-12-09', built='2026-12-11T19:35Z',
                         temp='t16:' + base64.b64encode(bytes([160]) * (649 * 568)).decode()))
-                await pg.route('**/app.js', enable)
                 await pg.route('**/data/fine/*', serve)
             ctx, pg, errs = await page(setup=routes)
             read = '([a,o]) => sfcT.layers.reading(a,o)'

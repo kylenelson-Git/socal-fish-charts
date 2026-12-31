@@ -310,7 +310,12 @@ async def spot_updates(app, spots, rows):
     check("15_no_route_stop_on_unchecked_pin", await pg.evaluate("sfcT.plan.routeTap('double')") == 0)
     for name, spot in [("place", "null"), ("own_mark", "sfcT.short.mark({name:'My reef', type:'reef'})")]:
         await pg.evaluate(f"sfcT.short.tap(33.57, -118.26, {spot})")
-        check("15_unchanged_" + name, await pg.locator("#readout #goIt, #readout #routeIt").count() == 2)
+        count = await pg.locator("#readout #goIt, #readout #routeIt").count()
+        if name == "own_mark":
+            check("15_own_mark_waits_for_reserves", count == 0 and
+                  "reserve map hasn’t loaded" in await pg.locator("#readout").inner_text())
+        else:
+            check("15_unchanged_place", count == 2)
         await pg.locator("#readout .x").tap()
     check("15_pin_no_errors", not pg.errs, pg.errs)
     await pg.context.close()

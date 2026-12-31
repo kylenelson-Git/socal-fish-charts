@@ -296,7 +296,7 @@ async def scenario(ctx, files, case, now):
         expected = [int(case == "tomorrow"), 1, 1, 1]
         assert c["day"] == SAT and c["pace"] == ["up to 25 nm · 10 kn"], c
         assert c["notices"] == shared == expected, (c["labels"], c["times"], c["notices"], shared)
-        assert ("From now" if case == "tomorrow" else "Calc. start") in c["labels"], c
+        assert ("Plan start" if case == "tomorrow" else "Calc. start") in c["labels"], c
         if case == "tomorrow":
             assert c["times"][0] == "12:00 AM", c["times"]
         return

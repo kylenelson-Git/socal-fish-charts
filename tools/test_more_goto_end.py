@@ -346,7 +346,7 @@ async def blocked_catalog(page, check, reason):
     check(reason + '_catalog_explains_block', expected in message)
 
 
-async def own_mark_without_map(page, check):
+async def own_mark(page, check, available):
     # Same position as the blocked catalog card. Use the saved mark representation.
     mark = dict(id='mtest140', type='pin', name='Invented Buoy',
                 lat=DESTINATION[0], lon=DESTINATION[1], t=NOW.isoformat())
@@ -358,17 +358,21 @@ async def own_mark_without_map(page, check):
     await advance(page, 700)
     card = page.locator('#readout')
     notes = await card.locator('.mparow:visible').all_inner_texts()
-    check('own_mark_still_warns_without_map', MISSING_NOTE in ' '.join(' '.join(notes).split()))
+    check('own_mark_named_' + str(available), await card.locator('#rdName b').text_content() == mark['name'])
+    if not available:
+        check('own_mark_still_warns_without_map', MISSING_NOTE in ' '.join(' '.join(notes).split()))
+        check('own_mark_waits_for_reserve_map', await card.locator('#goIt, #routeIt').count() == 0)
+        return
     go = card.locator('#goIt')
     ready = (await card.locator('#rdName b').text_content() == mark['name']
              and await go.is_visible() and await go.is_enabled())
-    check('own_mark_can_go_without_map', ready)
+    check('own_mark_can_go_after_clear_check', ready)
     if not ready:
         return
     await click(page, '#readout #goIt')
     await advance(page, 300)
     course = await page.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))")
-    check('own_mark_started_named_course_without_map',
+    check('own_mark_started_named_course_after_clear_check',
           await page.locator('#navName').text_content() == mark['name'] and
           course and (course['lat'], course['lon']) == DESTINATION)
 
@@ -445,6 +449,9 @@ async def repeated_target(page, case, check):
         await state('before_undo', b, 'shown', when)
         await undo.tap()
     restored = await state('restored', a, 'gone', when)
+    # Undo starts a fresh navigation session so late callbacks can't change it.
+    before_id, after_id = original.pop('courseId', None), restored.pop('courseId', None)
+    check(f'repeat_{case}_new_session', bool(before_id and after_id and before_id != after_id))
     check(f'repeat_{case}_original_course', restored == original)
 
 
@@ -478,7 +485,10 @@ async def main():
                         await wait_for_reserve(page, CLOSED_MAP)
                     await blocked_catalog(page, check, reason)
             async with chart_page(browser, missing, page_errors) as page:
-                await own_mark_without_map(page, check)
+                await own_mark(page, check, False)
+            async with chart_page(browser, clear, page_errors) as page:
+                await wait_for_reserve(page, CLEAR_MAP)
+                await own_mark(page, check, True)
 
             catalog = json.loads(clear['data/spots.json'])
             catalog.update(boundary=[[32, -117], [32, -120]], spots=[

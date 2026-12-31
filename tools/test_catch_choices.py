@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+from display_assets import local_asset
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 ORIGIN = "https://catch.test"
@@ -21,8 +22,9 @@ def serve(route):
         return route.fulfill(json=CHART)
     if u.path == "/data/spots.json":
         return route.fulfill(json={"ports": [dict(n="Example", lat=33, lon=-118, out=0)], "spots": []})
-    path = (WEB / u.path.lstrip("/")).resolve()
-    if path.is_relative_to(WEB) and path.suffix in (".html", ".js", ".css", ".woff2", ".webp") and path.is_file():
+    name = u.path.lstrip("/")
+    path = WEB / name
+    if path.suffix in (".html", ".js", ".css", ".woff2", ".webp") and local_asset(WEB, name):
         return route.fulfill(path=path, content_type="text/javascript" if path.suffix == ".js" else None)
     return route.abort()
 
