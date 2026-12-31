@@ -95,6 +95,12 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .htrow svg { fill: none; stroke: var(--hink3); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 /* Keep readings together when larger type needs another row. */
 .hcells { display: flex; flex-wrap: wrap; gap: 12px 6px; }
+/* Keep all four readings inside the tile when phone text grows. */
+.homeChart { container-type: inline-size; }
+@container (width < 10lh) {
+  #home .hcells { display: grid; grid-template-columns: 1fr 1fr; row-gap: 12px; }
+  #home .hcells .hrule { display: none; }
+}
 .hcells .hrule { width: 1px; background: var(--hrule); }
 .hcells .hcell { display: flex; flex-direction: column; gap: 3px; flex: 1 0 min-content; }
 .hcells .hcell:first-child { flex-grow: 1.6; }   /* direction, speed and unit */
@@ -378,6 +384,10 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hpgbtn svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hpgtabs { display: flex; gap: 0; margin: 12px auto 14px; padding: 4px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
 .hpgtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 16px/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; white-space: nowrap; }
+.hpgtabs { container-type: inline-size; }
+@container (width < 10lh) {
+  .hpgtabs button { white-space: normal; line-height: 1.15; padding-block: 4px; }
+}
 .hpgtabs button.on { background: var(--pg-accent); color: var(--pg-on-accent); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 @media (max-width: 360px) { .hpgtabs button { font-size: 14px; letter-spacing: .03em; } #hpgTitle { font-size: 30px; } }
 
@@ -398,7 +408,8 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hcard { grid-column: 1 / -1; display: flex; flex-direction: column; --c: 12px; padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%); }
 .hcard[hidden] { display: none; }
 .hcard.half:not(.open) { grid-column: auto; }
-.hcard > .hcbtn { display: block; flex: 1 0 auto; width: 100%; padding: 0; margin: 0; border: 0; background: var(--pg-panel); color: var(--pg-ink); text-align: left; font: inherit; cursor: pointer; min-height: 44px;
+.hcard > .hcbtn { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch;
+  flex: 1 0 auto; width: 100%; padding: 0; margin: 0; border: 0; background: var(--pg-panel); color: var(--pg-ink); text-align: left; font: inherit; cursor: pointer; min-height: 44px;
   clip-path: inherit; }
 .hcard.open > .hcbtn { clip-path: none; }
 .hcard > .hcbtn:disabled { cursor: default; }
@@ -421,10 +432,42 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hccl { font: 600 13px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-3); }
 .hccv { font: 700 24px/1.1 var(--pg-head); letter-spacing: .02em; overflow-wrap: anywhere; }   /* a long reading wraps, never cut */
 .hccs { font-size: 14.5px; line-height: 1.25; color: var(--pg-ink-2); }
-.hcbars { display: flex; align-items: flex-end; gap: 4px; height: 64px; margin-top: 4px; border-bottom: 2px solid var(--pg-line); }
-.hcbars i { flex: 1 1 0; display: block; background: var(--pg-chart); }
+.hcmorning + .hcline { text-wrap: balance; }
+.hcmorning { color: var(--pg-ink-2); font: 600 14px/1.25 var(--pg-head); letter-spacing: .06em; }
+.hcgraph { display: block; container-type: inline-size; color: var(--pg-ink); font-size: 14px; font-variant-numeric: tabular-nums; margin: 5px 0 2px; }
+.hclegend { display: flex; justify-content: space-between; gap: 4px; flex-wrap: wrap; align-items: center; }
+.hclegend b, .hcseaslab { font-weight: 700; }
+.hclegend span { font-size: 13px; color: var(--pg-ink-2); }
+.hclegend span::before { content: ""; display: inline-block; background: var(--pg-accent-soft); width: 10px; height: 10px; margin-right: 5px; }
+.hcbars { display: grid; grid-template-columns: repeat(16,minmax(0,1fr)); align-items: end; height: 72px; margin-top: 26px; border-bottom: 2px solid var(--pg-line); }
+.hcbars i { position: relative; margin: 0 2px; background: var(--pg-chart); }
 .hcbars i.hi { background: var(--pg-accent-soft); }
-.hcaxis { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--pg-ink-2); }
+.hcbars i[data-empty] { background: transparent; color: var(--pg-ink-2); }
+.hcbars b { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); font: 600 14px/1.1 var(--pg-head); }
+.hcaxis, .hcdays { display: block; position: relative; color: var(--pg-ink-2); font-size: 13px; line-height: 1.1; }
+.hcaxis { height: 39px; }
+.hcaxis span, .hcdays span { position: absolute; left: 0; }
+.hcaxis span { padding-top: 8px; }
+.hcaxis span + span { transform: translateX(-50%); width: min-content; text-align: center; }
+.hcaxis span + span::before { content: ""; position: absolute; top: 0; left: 50%; height: 5px; border-left: 1px solid var(--pg-ink-3); }
+.hcdays { margin-top: 3px; height: 18px; font: 600 13px/1.2 var(--pg-head); }
+.hcdays [data-midnight]::before { content: ""; display: inline-block; width: 2px; height: 11px; margin-right: 5px; vertical-align: middle; background: var(--pg-accent-soft); }
+/* Size the ticks to the card itself: a two-column Plan can be narrower than a phone. */
+@container (min-width: 300px) {
+  .hcaxis { height: 25px; }
+  .hcaxis span + span { width: max-content; white-space: nowrap; }
+}
+.hcseaslab { display: block; margin: 10px 0 5px; }
+.hcseas { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); text-align: center; padding: 3px 0; }
+@media (max-width: 400px) {
+  .hcbars b { font-size: 12px; letter-spacing: -.05em; }
+  .hcbars i { margin: 0 1.5px; }
+  .hcaxis, .hcdays { font-size: 12px; }
+  #hch-wind .hclab { letter-spacing: .05em; font-size: 14px; }
+}
+@media (max-width: 350px) {
+  #hch-wind .hclab { letter-spacing: .02em; font-size: 13px; }
+}
 .hcard.red { background: var(--pg-warn); }
 .hcard.red > .hcbtn { background: var(--pg-warn-bg); }
 .hcard.red .hclab { color: var(--pg-warn-ink); font-size: 20px; font-weight: 700; letter-spacing: .05em; }
@@ -540,7 +583,7 @@ html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-ac
 html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
 html[data-sd]:not([data-sd="nv"]) #readout { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) #readout .btn.go { background: var(--sd-accent); color: var(--sd-accent-ink); }
-html[data-sd]:not([data-sd="nv"]) :is(#optPanel, #credCard) { border-color: var(--sd-line); }
+html[data-sd]:not([data-sd="nv"]) :is(#optPanel, #credCard, #sureCard) { border-color: var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) #credits { border-top: var(--sd-edge) solid var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) .leg { background: var(--sd-top); color: var(--sd-top-ink); }
 /* a note */
@@ -587,7 +630,7 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #mapAt, #low, #optPanel, #credCard, #mqP, #topLeft > #mqCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #mapAt, #low, #optPanel, #credCard, #sureCard, #mqP, #topLeft > #mqCard, #sheet, #readout, #toast, #navbar, #ndAct, #navAsk, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
 /* the views inside Layers, while Go To runs: the filter goes on the panel's other parts, so the color scale still matches the map and the views aren't dimmed twice */
@@ -942,5 +985,5 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 #home #warnChip.multiple .advisory{background:var(--hadvisory-bg);color:var(--hadvisory-ink);border-left:5px solid var(--hadvisory-edge)}
 #home #warnChip.multiple .warning{background:var(--hwarning-bg);color:var(--hwarning-ink);border-left:5px solid var(--hwarning-edge)}
 /* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
-html[data-sd="nv"] #legend .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
+html[data-sd="nv"] :is(#legend, #aheadNote) .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
 html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }

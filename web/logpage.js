@@ -509,7 +509,7 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogPat').onclick = guard(ev => { const b = ev.target.closest('[data-pf]'); if (!b) return; patFish = b.dataset.pf; drawPat(); const again = $(`#hlogPat [data-pf="${CSS.escape(patFish)}"]`); if (again) again.focus({ preventScroll: true }); });
 
   // ---------- slice 5: My spots, with Spot match moved here (Kyle Dec 12) ----------
-  let spotQ = '', smSeq = 0, smRows = [], spMs = [];   // spMs: the spots as listed, so a tap opens the one it shows
+  let spotQ = '', spotGo = 0, smSeq = 0, smRows = [], spMs = [];   // spMs: the spots as listed, so a tap opens the one it shows
   function drawSpots() {
     const box = $('#hlogSpots'); if (blocked(box)) return;
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
@@ -528,7 +528,7 @@ window.sfcLogPage = (A, H, K) => {
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
       return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth(x.last))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth(saved))}` : ''}`}</small></span>
-        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
+        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Map</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
       <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>
@@ -545,7 +545,7 @@ window.sfcLogPage = (A, H, K) => {
       smRows = (r && r.rows) || [];
       if (!smRows.length) { box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Log two or more times at a spot (catches, and the stops with no bite) and this ranks your spots against the current, tide and water. Current direction matters most: lots of spots only bite on one.</p>`; return; }
       const mark = ok => ok === true ? '<b class="hlok">Matches:</b> ' : ok === false ? '<b class="hlno">Differs:</b> ' : '';
-      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against the current${r.when ? ` (radar to ${esc(r.when)})` : ''}, tide and water, from your own log.</p>
+      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against ${r.from}, tide and water, from your own log.</p>
         ${smRows.map((x, i) => `<div class="hlsmrow sm-${esc(x.verdict)}"><p class="hlsmv"><b>${esc(x.word)}</b> · ${esc(x.n)} <small>${plural(x.fish, 'fish', 'fish')}${x.none ? ` · ${x.none} no-bite` : ''}</small></p>
           <ul>${x.why.map(w => `<li>${mark(w.ok)}${esc(noEmoji(w.txt))}</li>`).join('') || '<li>No current, tide or water reading here right now.</li>'}</ul>
           <div class="hlogacts"><button type="button" class="hlogbtn" data-smshow="${i}">Show on chart</button><button type="button" class="hlogbtn" data-smnone="${i}">No bite here now</button></div></div>`).join('')}`;
@@ -558,8 +558,16 @@ window.sfcLogPage = (A, H, K) => {
     if (d.sa === 'save') { H.go('map'); setTimeout(guard(() => LG.saveSpot()), 60); }
     else if (d.sa === 'add') LG.addSpots();
     else if (d.sa === 'more') { want = 'spots'; tab('marks'); }   // the old panel: routes, tracks, hide, rename and delete
-    else if (d.go != null) { const m = spMs[+d.go]; if (m) { LG.chartAt(m.lat, m.lon); if (H.cur === 'log') H.go('map'); } }
-    else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
+    else if (d.go != null) {
+      const m = spMs[+d.go];
+      if (!m || LG.hidden || !LG.marks.includes(m)) return;
+      const seq = ++spotGo, card = LG.reserveCard(m);
+      LG.chartAt(m.lat, m.lon);
+      // Closing the sheet can switch to the map immediately or start a history step.
+      if (H.cur === 'log') { if (card) H.toMap(() => { if (seq === spotGo) card(); }); else H.go('map'); }
+      else if (card && H.cur === 'map') card();
+    }
+    else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { ++spotGo; LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
     else if (d.smnone != null) { const r = smRows[+d.smnone]; if (r) LG.noBite(r.lat, r.lon); }
   });
 

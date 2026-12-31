@@ -104,7 +104,7 @@ class TideClock(unittest.TestCase):
             const store = {get:k=>k.startsWith('tg.') ? rows : harbor};
             const homeHook = () => {}, renderBoat = () => {};
             const SP={ports:[{n:'Test harbor',lat:33,lon:-118}]}, S={port:0}, tideStation=()=>['mock','Test harbor'];
-            const els={}, $=s=>els[s]??={}, esc=String;
+            const els={}, $=s=>els[s]??={dataset:{}}, esc=String;
             let A; (async () => {
             if (later) {
               await loadTides();
@@ -181,7 +181,7 @@ class BookClock(unittest.TestCase):
             const store = {get:(k,d)=>rows.get('sfc.'+k) ?? d, set:(k,v)=>rows.set('sfc.'+k,v)};
             const homeHook = () => {}, renderBoat = () => {};
             const SP={ports:[{n:'Test harbor',lat:33,lon:-118}]}, S={port:0}, tideStation=()=>['mock','Test harbor'];
-            const els={}, $=s=>els[s]??={hidden:true}, esc=String;
+            const els={}, $=s=>els[s]??={hidden:true,dataset:{}}, esc=String;
             let A;
             (async () => {
               // Minutes from the start, then six-hour deltas. Index 8 is the repeated-hour high.

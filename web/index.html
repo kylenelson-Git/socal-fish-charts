@@ -90,6 +90,7 @@
 <div id="legend" tabindex="0" hidden></div>
 <div id="tempWarning" hidden><span role="status"><b>Mostly outside your color range</b><br>Less than 10% of the water here is inside it.</span><button type="button">Use Auto</button></div>
 <div id="chlWarning" role="status" hidden><b>Most water is outside your range.</b><button type="button">Auto</button></div>
+<div id="aheadNote" hidden></div>
 </div>
   <section id="chlScale" role="dialog" aria-label="Water color scale" hidden>
   <div class="colorsHead"><b>Water color scale</b><button data-chl-close aria-label="Close water color scale">×</button></div>
@@ -200,12 +201,16 @@
   <div id="credits"><span id="crSrc"></span><span class="nfn">not for navigation</span><button type="button" id="crAll" aria-haspopup="dialog" aria-expanded="false" aria-controls="credCard" aria-label="All credits">All credits</button></div>
 </div>
 <section id="credCard" role="dialog" aria-label="Map credits" hidden></section>
+<section id="sureCard" role="dialog" aria-label="How sure is the prediction?" hidden></section>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
-  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navFull" aria-label="Full map: hide Go To, keep the course line"><span><i aria-hidden="true">▴</i> Full map</span></button><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
-  <div class="navnums" id="navNums"></div>
-  <div class="navsub" id="navSub"></div>
-  <div class="navdash" id="navDash" hidden></div>
+  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="straightMark" aria-label="Straight line information" aria-controls="straight" aria-expanded="false" hidden><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 7.5v.2"/></svg></button><button type="button" id="navFull" aria-label="Full map: hide Go To, keep the course line"><span><i aria-hidden="true">▴</i> Full map</span></button><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
+  <div id="navScroll">
+    <div class="navnums" id="navNums"></div>
+    <div class="navsub" id="navSub"></div>
+    <div class="navdash" id="navDash" hidden></div>
+    <div id="straight" aria-live="off"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 7.5v.2"/></svg><span><strong>Straight line.</strong> It can cross land, rocks or shallow water.</span></div>
+  </div>
 </section>
 <!-- on Go To's big screen, where the map's own buttons are away: the same two, large -->
 <div id="ndAct" role="group" aria-label="Log catch, Save spot"><button type="button" id="ndCatch" class="catchbtn"><i class="ic ic-catch" aria-hidden="true"></i><span>Log catch</span></button><button type="button" id="ndSpot"><i class="ic ic-mark" aria-hidden="true"></i><span>Save spot</span></button></div>
@@ -215,6 +220,7 @@
 <button type="button" id="driftBack" hidden><i class="ic ic-boat" aria-hidden="true"></i><b></b></button>
 <button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <span id="navSaid" role="status"></span>
+<span id="straightSaid" role="status"></span>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <article id="readout" hidden aria-live="polite"></article>

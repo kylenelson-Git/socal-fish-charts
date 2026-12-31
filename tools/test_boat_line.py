@@ -62,6 +62,165 @@ async def main():
         async def back(p, name):   # each cause is tried from a line that shows
             await p.clock.fast_forward(1100); await fix(p, 8, 90); await on(p, name, 90)
 
+        async def steering():
+            ctx, p, errs = await page()
+            await goto(p)
+            await p.locator("#navDashBtn").tap()
+            async def sample(lat,kn,deg):
+                await p.clock.fast_forward(2000)
+                await p.evaluate('c => deliver(c)',dict(latitude=lat,longitude=-117.692,accuracy=6,speed=None if kn is None else kn/1.94384,heading=deg))
+                return await p.evaluate("""() => {
+                  const q = s=>document.querySelector(s);
+                  return {turn:q('.nd-big').textContent,tiles:[...document.querySelectorAll('.nd-grid b')].map(e=>e.textContent),eta:q('#navNums .nb:last-child b').textContent,
+                          warning:q('.nd-msg').innerText, more:q('.nd-more').textContent, from:JSON.parse(localStorage['sfc.navTo']).from,
+                          toast:q('#toast').hidden ? '' : q('#toast').textContent};
+                }""")
+            dest=33.4115
+            s=await sample(dest+.05,12,120)
+            check('closing_speed_6kn_not_boat_speed_12kn',s['tiles'][4]=='30' and '30 min' in s['eta'] and 'right' in s['turn'],s)
+            for i,(lat,kn,head) in enumerate([(dest,73,100),(dest+.04,80,110)]):
+                s=await sample(lat,kn,head)
+                check(f'jump_{i}_reject_guidance',s['turn']=='—' and 'Rough GPS' in s['warning'] and 'Current' not in s['more'] and all(s['tiles'][n]=='—' for n in [0,2,4,5,6,7,8]) and s['eta']=='—' and 'You’re at' not in s['toast'],s)
+                await gone(p,f'jump_{i}_no_line')
+            s=await sample(dest+.05,12,120)
+            check('turn_recovers_after_spikes',s['tiles'][4]=='30' and 'right' in s['turn'],s)
+            for i,lat in enumerate([dest,dest+.05]):
+                s=await sample(lat,None,None)
+                check(f'inferred_jump_{i}',s['turn']=='—' and s['tiles'][4]=='—' and s['eta']=='—' and 'You’re at' not in s['toast'],s)
+            await p.evaluate("sfcT.say('Test notice', 0)")
+            s=await sample(dest,0,None)
+            check('arrival_preserves_pending_notice',s['toast']=='Test notice',s)
+            await p.evaluate("sfcT.say('Test warning', 8000, 'saveError')")
+            s=await sample(dest,0,None)
+            check('arrival_preserves_save_warning',s['toast']=='Test warning',s)
+            await p.clock.fast_forward(9000)
+            await end(p)
+            await goto(p)
+            s=await sample(dest,0,None)
+            check('confirmed_arrival', 'You’re at' in s['toast'],s)
+            await end(p)
+            check('end_clears_arrival',await p.locator('#toast').is_hidden())
+            check('steering_page_clean', not errs, errs)
+            await ctx.close()
+
+        async def instruments(p):
+            return await p.evaluate("""() => {
+              const q = s => document.querySelector(s);
+              return {dash:q('.nd-big').textContent, course:q('.nd-grid b').textContent,
+                      warning:q('.nd-msg').textContent, compact:q('#navSub').textContent,
+                      eta:q('#navNums .nb:last-child b').textContent,
+                      toast:q('#toast').hidden ? '' : q('#toast').textContent};
+            }""")
+
+        async def headings():
+            ctx, p, errs = await page()
+            await goto(p)
+            await p.locator("#navDashBtn").tap()
+            # Bare first fix, then stationary repeats so no direction can be inferred.
+            for h in ('-1', '360', 'Infinity', '0'):
+                await p.clock.fast_forward(2000)
+                await p.evaluate("""h => deliver({latitude:33.4, longitude:-117.692, accuracy:6, speed:5, heading:Number(h)})""", h)
+                s = await instruments(p)
+                if h == '0':
+                    check('north_is_valid', s['dash']=='On course' and 'On course' in s['compact'], s)
+                else:
+                    check(f'dash_unknown_heading_{h}', s['course']=='—' and s['dash'].startswith('Steer '), s)
+                    check(f'compact_unknown_heading_{h}', s['eta']=='—' and 'course' not in s['compact'] and 'Steer' not in s['compact'], s)
+            check('headings_clean', not errs, errs)
+            await ctx.close()
+
+        async def replay():
+            # Replaying a bad measurement with a plausible speed cannot announce arrival.
+            for track_first in (True, False):
+                ctx, p, errs = await page()
+                if track_first:
+                    await track(p)
+                await goto(p)
+                if not track_first:
+                    await track(p)
+                await p.locator("#navDashBtn").tap()
+                await p.clock.fast_forward(9000)
+                await p.evaluate("""() => {
+                  window.point = (meters, speed, heading, timestamp = Date.now()) => {
+                    const coords = {latitude:33.4115+(meters-400)/111200, longitude:-117.692, accuracy:6, speed, heading};
+                    for (const i of [0,1]) oneFix(i, {coords, timestamp});
+                    return timestamp;
+                  };
+                  point(0,5,0);
+                }""")
+                await p.clock.fast_forward(3000)
+                stamp = await p.evaluate("point(230,48,90)")
+                await p.clock.fast_forward(500)
+                await p.evaluate("t => point(230,5,0,t)", stamp)
+                s = await instruments(p)
+                check(f'dash_spike_tie_{track_first}', s['dash']=='—' and 'Rough GPS' in s['warning'], s)
+                check(f'compact_spike_tie_{track_first}', s['eta']=='—' and 'Rough GPS' in s['compact'] and 'You’re at' not in s['toast'], s)
+                red = await p.evaluate(LINE)
+                # The recorded track still has its own white casing.
+                check(f'no_line_on_replay_{track_first}', red['n']==0 and red['white']==1, red)
+                await p.clock.fast_forward(3000)
+                await p.evaluate("point(30,5,0)")
+                s = await instruments(p)
+                check(f'new_fix_recovers_{track_first}', s['dash']=='On course' and 'On course' in s['compact'], s)
+                await p.clock.fast_forward(40000)
+                await p.evaluate("point(230,5,0)")
+                s = await instruments(p)
+                check(f'new_fix_arrives_{track_first}', s['eta']=='Here' and 'You’re at' in s['toast'], s)
+                check(f'replay_clean_{track_first}', not errs, errs)
+                await ctx.close()
+
+        async def origin():
+            ctx,p,errs=await page()
+            await goto(p)
+            await fix(p,84,35,north=5000)
+            get_from="() => JSON.parse(localStorage['sfc.navTo']).from"
+            start=await p.evaluate(get_from)
+            check('spike_cannot_start_course',start is None,start)
+            await p.clock.fast_forward(2000)
+            await fix(p,6,120)
+            start=await p.evaluate(get_from)
+            check('first_reliable_position_starts_course',start==[LAT,LON],start)
+            await p.clock.fast_forward(2000)
+            await fix(p,93,35,north=5000)
+            await p.clock.fast_forward(2000)
+            await fix(p,6,None,north=50)
+            check('no_heading_inferred_from_spike', 'Steer' not in await p.inner_text('#navSub') and 'course ' not in await p.inner_text('#navSub'),await p.inner_text('#navSub'))
+            await p.clock.fast_forward(2000)
+            await fix(p,6,120)
+            await p.clock.fast_forward(2000)
+            await fix(p,93,35,north=5000)
+            await end(p)
+            await goto(p)
+            start=await p.evaluate(get_from)
+            check('jump_not_reused_as_new_trip_start',not start or start==[LAT,LON],start)
+            await p.clock.fast_forward(2000)
+            await fix(p,84,35,north=50)
+            await p.clock.fast_forward(2000)
+            await fix(p,6,None)
+            await gone(p, 'no_projected_course_from_spike')
+            check('origin_page_clean', not errs, errs)
+            await ctx.close()
+
+        async def shared_origin():
+            # Both GPS consumers get the same jump. Neither delivery order
+            # may put it in the cache used by a new course.
+            for track_first in (True, False):
+                ctx, p, errs = await page()
+                if track_first:
+                    await track(p)
+                await goto(p)
+                if not track_first:
+                    await track(p)
+                await fix(p, 8, 90)
+                await p.clock.fast_forward(2000)
+                await fix(p, None, None, north=5000)
+                await end(p)
+                await goto(p)
+                start = await p.evaluate("JSON.parse(localStorage['sfc.navTo']).from")
+                check(f'shared_jump_track_first_{track_first}', not start or start == [LAT, LON], start)
+                check(f'shared_jump_clean_{track_first}', not errs, errs)
+                await ctx.close()
+
         async def goes():
             ctx, p, errs = await page(); await goto(p); await gone(p, "nothing_before_the_first_position")
             await fix(p); await gone(p, "stopped_at_the_dock_no_line")
@@ -148,7 +307,7 @@ async def main():
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])
         # Eight simultaneous page loads can use up the navigation timeout before the first GPS fix.
-        for case in (goes, doubt, tracks, one_check, bare, last_seen, rough, delayed):
+        for case in (goes, doubt, tracks, one_check, bare, last_seen, rough, delayed, steering, origin, shared_origin, headings, replay):
             await run(case)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed"); print("\n".join(fails)); return bool(fails)

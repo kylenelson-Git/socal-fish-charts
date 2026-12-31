@@ -95,6 +95,7 @@ def publish_baja(data):
                 ("wrong day", {"pass":dict(p, day="2026-12-23")}),
                 ("24 hours old", {"pass":dict(p, t=P.stamp(NOW-dt.timedelta(days=1)), day="2026-12-21")}),
                 ("future", {"pass":dict(p, t=P.stamp(NOW+dt.timedelta(minutes=1)))}),
+                ("stray character in readings", {"pass":dict(p, t16=p["t16"][:12]+"!"+p["t16"][12:])}),
                 ("short grid", {"pass":dict(p, t16="t16:AA==")}),
                 ("two buoys", {"pass":dict(p, buoys=dict(p["buoys"], n=2))}),
                 ("too little water", {"pass":dict(p, seen=19)})]:
@@ -373,6 +374,7 @@ t("check: one second before expiry is usable", not spoil(lambda x: None, now=exp
 t("check: at exactly 24 hours the pass expires", spoil(lambda x: None, now=expires))
 t("check: over 24 hours old fails", spoil(lambda x: None, now=at("12-23 21:45"))); t("check: a time ahead fails", spoil(lambda x: x.update(t="2026-12-23T02:00Z", day="2026-12-22")))
 t("check: a day that isn't the time's fails", spoil(lambda x: x.update(day="2026-12-21"))); t("check: a cut-off map fails", spoil(lambda x: x.update(t16=x["t16"][:4000])))
+t("check: stray character in main pass readings fails", spoil(lambda x: x.update(t16=x["t16"][:12]+"!"+x["t16"][12:])))
 t("check: too little water fails", spoil(lambda x: x.update(seen=12))); t("check: a file that says 47 and holds nothing fails", spoil(lambda x: x.update(t16="t16:" + base64.b64encode(b"\xff" * (NY * NX)).decode())))
 t("check: a map somewhere else fails", spoil(lambda x: x["grid"].update(lat0=20))); t("check: too few buoys fails", spoil(lambda x: x["buoys"].update(n=2))); t("check: too far off the buoys fails", spoil(lambda x: x["buoys"].update(mid=2.4)))
 t("check: impossible temperatures fail", spoil(lambda x: x.update(t16="t16:" + base64.b64encode(np.where(cells(x) == 255, 255, 250).astype("u1").tobytes()).decode())))

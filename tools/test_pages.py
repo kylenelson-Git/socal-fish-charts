@@ -73,6 +73,30 @@ MAPLOOK = """(() => { const r = s => { const e = document.querySelector(s); if (
     mapBg: getComputedStyle(document.querySelector('#map')).backgroundColor, sheet: document.querySelector('#sheet').dataset.state,
     bar: !!document.querySelector('#hbar') && !document.querySelector('#hbar').hidden }; })()"""
 
+async def check_card_tops(pg, stage):
+    # Stretch the row from each side in turn, leaving the original summaries in place.
+    rows = await pg.evaluate("""() => {
+      const cases = [];
+      for (const pair of [['cur', 'bait'], ['counts', 'offline']]) {
+        const cards = pair.map(k => document.querySelector('#hpage [data-card="' + k + '"]'));
+        for (const taller of cards) {
+          const extra = document.createElement('span');
+          extra.style.height = '180px';
+          taller.querySelector('.hcsum').append(extra);
+          try {
+            const [a, b] = cards.map(c => c.getBoundingClientRect());
+            const [x, y] = cards.map(c => c.querySelector('.hctop').getBoundingClientRect().top);
+            cases.push({taller: taller.dataset.card, paired: a.width > 0 && b.left >= a.right && a.top === b.top,
+                        gap: Math.abs(x - y)});
+          } finally { extra.remove(); }
+        }
+      }
+      return cases;
+    }""")
+    for row in rows:
+        check(f"level_headings_{stage}_{row['taller']}_taller", row["paired"] and row["gap"] <= 1, row)
+
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
@@ -163,12 +187,14 @@ async def main():
         last = await pg.evaluate("""(() => { const p = document.querySelector('#hpage'); p.scrollTop = p.scrollHeight; const c = [...p.querySelectorAll('.hcard:not([hidden])')].pop();
           return { card: Math.round(c.getBoundingClientRect().bottom), bar: Math.round(document.querySelector('#hbar').getBoundingClientRect().top) }; })()"""); await pg.evaluate("document.querySelector('#hpage').scrollTop = 0")
         check("the_bar_never_covers_the_last_card", last["card"] <= last["bar"], last)
+        await check_card_tops(pg, 'closed')
         await pg.screenshot(path=f"{OUT}/plan-page.png")
         # a card opens the details the app already has, in place
         await tap(pg, '[data-card=now] .hcbtn', 400); await tap(pg, '[data-card=wind] .hcbtn', 600)
         o = await pg.evaluate("""(() => ({ now: document.querySelector('[data-card=now] .hcbtn').getAttribute('aria-expanded'), nowBox: document.querySelector('#nowBox').offsetParent !== null && !!document.querySelector('#nowBox').closest('#hpage'),
           wind: document.querySelector('#fcBox').closest('[data-card=wind]') !== null, facts: document.querySelector('#nowFacts').innerText.length }))()""")
         check("a_card_opens_todays_details_in_place", o["now"] == "true" and o["nowBox"] and o["wind"] and o["facts"] > 10, o)
+        await check_card_tops(pg, 'open')
         await pg.screenshot(path=f"{OUT}/plan-page-open.png", full_page=False)
         await tap(pg, '[data-card=now] .hcbtn', 300)
         check("and_closes_again", await pg.evaluate("document.querySelector('#nowBox').offsetParent === null"))

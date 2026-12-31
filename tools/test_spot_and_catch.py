@@ -33,7 +33,10 @@ DATA = {
                           stats=dict(fromSharp="2026-12-28"),
                           headline=dict(h1="Test", lede="", buoyEnd="Dec 28")),
     "data/pipes.json": dict(pipes=[]),
-    "data/mpa.json": dict(areas=[]),
+    "data/mpa.json": {"areas": [{
+        "name": "Invented Outer Reserve", "type": "Reserve", "noTake": True, "rule": "No fishing.",
+        "rings": [[[31.49, -118.76], [31.49, -118.74], [31.51, -118.74], [31.49, -118.76]]],
+    }]},
     "data/storms.json": dict(v=1, built=NOW.isoformat(), storms=[]),
 }
 FISH = ["Calico bass", "Yellowtail", "Sand bass"]

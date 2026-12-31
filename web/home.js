@@ -24,7 +24,7 @@ window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, screenApply, crewApi, grpNew,
-    harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curNow, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
@@ -409,19 +409,29 @@ window.sfcHomeStart = A => {
     return t.weekday ? [t.weekday,t.clock,t.kind,t.height].join(' ') : [t.kind,t.height,t.clock].join(' ');
   }
   function nextMorning(f, now) {   // Plan's wind card passes the same current forecast and clock as the detail.
-    const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
+    const at = (ser, t) => (ser || []).find(v => t >= v[0] && t < v[0] + v[1]);
     const today = laDay(new Date(now)), late = (+laParts(new Date(now)).hour % 24) >= 9;
+    const spans = [];
     let day = null, kn = null, dir = null, ft = null;
     for (let t = Math.ceil(now / 36e5) * 36e5; t < now + 48 * 36e5; t += 36e5) {
       const d = new Date(t), h = +laParts(d).hour % 24, k = laDay(d);
       if (h < 6 || h > 11 || (k === today && late)) continue;
       if (day && k !== day) break;
-      const w = at(f.wind, t); if (w == null) continue;
-      day = k; if (kn == null || w / 1.852 > kn) { kn = w / 1.852; dir = at(f.dir, t); }
-      const wv = at(f.wave, t); if (wv != null) ft = Math.max(ft == null ? 0 : ft, wv * 3.28084);
+      const wind = at(f.wind, t);
+      if (wind?.[2] == null) continue;
+      // Only name hours actually sampled. Never bridge a missing hour or round a short interval up.
+      const end = Math.min(t + 36e5, wind[0] + wind[1]), last = spans[spans.length - 1];
+      if (last && last[1] === t) last[1] = end;
+      else spans.push([t, end]);
+      day = k;
+      if (kn == null || wind[2] / 1.852 > kn) { kn = wind[2] / 1.852; dir = at(f.dir, t)?.[2]; }
+      const wv = at(f.wave, t)?.[2]; if (wv != null) ft = Math.max(ft == null ? 0 : ft, wv * 3.28084);
     }
     if (day == null) return null;
-    return `${day === today ? 'This' : fmtWkd.format(new Date(day + 'T20:00:00Z'))} AM: ${dir != null ? fromDir(dir) + ' ' : ''}${Math.round(kn)} kn${ft != null ? `, ${Math.round(ft)} ft` : ''}`;
+    const clock = t => fmtClock.format(t).replace(':00', '').replace('12 PM', 'NOON');
+    const hours = fmtWkd.format(spans[0][0]).toUpperCase() + ', ' + spans.map(([a, b]) => clock(a) + ' TO ' + clock(b)).join(', ');
+    return { hours, text: 'Wind up to ' + Math.round(kn) + ' kn' + (dir != null ? ' from the ' + fromDir(dir) : '')
+      + (ft != null ? ', seas ' + Math.round(ft) + ' ft' : '') };
   }
   // A trip can leave from a different harbor. Keep Home observations tied to Home.
   const planMade = () => { const P = A.lastPlan; return !!(P && P.pick && P.port && laDay(P.day) >= laDay(new Date())); };
@@ -652,14 +662,14 @@ window.sfcHomeStart = A => {
         words.push('next tide unavailable');
       }
     }else{
-      const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
+      const c = curNow(hp.lat, hp.lng), d = c ? curDesc(c) : null;
       if (d) {
         const bound = d.word === 'Slack' ? (d.kn === 0 ? 'No direction' : 'Under 0.1 kn') : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
         // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
         // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
         const ch = A.curAgeH ? A.curAgeH(c) : null, old = ch != null && ch > (A.CUR_OLD_H || 6);   // (app.js's own, through its exports: home.js can't see inside app.js)
-        cells.push({ label: 'Current', value: c.allZero && !c.baja && !c.model && !c.near ? '0 KN' : d.word.toUpperCase(), sub: c.baja || c.model ? 'Model' : old ? ageWords(ch) : c.near ? 'Nearby' : bound, old });
-        words.push(`current ${c.allZero && !c.baja && !c.model && !c.near ? 'measured zero knots, no direction' : d.word.toLowerCase()}${A.observationLabel ? `, ${A.observationLabel(c)}` : old ? `, ${ageWords(ch)}` : ''}`);
+        cells.push({ label: 'Current', value: c.allZero && !c.baja && !c.model && !c.near ? '0 KN' : d.word.toUpperCase(), est: !!c.est, sub: c.baja || c.model ? 'Model' : old ? ageWords(ch) : c.near ? 'Nearby' : bound, ...(c.est ? { sub2: 'Estimated' } : {}), old });
+        words.push(`current ${c.allZero && !c.baja && !c.model && !c.near ? 'measured zero knots, no direction' : d.word.toLowerCase()}${c.est ? `, ${A.observationLabel(c).replace(/^E/, 'e')}` : A.observationLabel ? `, ${A.observationLabel(c)}` : old ? `, ${ageWords(ch)}` : ''}`);
       } else {
         const why = A.C && A.radarGap ? A.radarGap(hp.lat, hp.lng) : notIn('currents') || (p.mx ? 'None here' : 'Didn’t load');
         none('Current', why);
@@ -667,7 +677,7 @@ window.sfcHomeStart = A => {
       }
     }
     const s = words.length ? words.join(', ') : 'no readings near the harbor right now';
-    return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1)}.` };
+    return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1).replace(/\.$/, '')}.` };
   }
   function drawLine() {
     const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;

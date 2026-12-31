@@ -20,7 +20,7 @@ Plain Python on made-up inputs: no network, no browser (the app's unpack() is ru
     a source left out at the end asked once of the other source; a grid's axes nonempty, finite, 1-D and the record's, cached or
     incoming; NDBC's reply times its axes' own seconds (plans/radar-axis-check.md)
 (8, wind.py's fog and thunder reach, is in tools/test_wind_waves.py.)      usage: python3 tools/test_pipeline_fixes.py"""
-import base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
+import time, base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import numpy as np, pandas as pd
 
@@ -377,6 +377,23 @@ h0, U, sv, calls = run_record(499290, 499270, 499271)
 check("10l a kept record ending in the future (past now + 2 h) isn't kept past the source", h0 + len(U) - 1 == 499270, h0 + len(U) - 1)
 h0, U, sv, calls = run_record(499270, 499272, 499273, ds="ucsdHfrW2")
 check("10m 2 km with a fresher source: extended as before", h0 + len(U) - 1 == 499272 and at(h0, U, 499272)[0] == 60, h0 + len(U) - 1)
+# 10n: the record says which hours a reply held this run, and when (past_currents.freshen trusts only those; plans/radar-late-reading.md)
+def marks(cache_end, src_end, fail=False, gap=None):
+    tmp = tempfile.mkdtemp(); saved = (FC.IN, FC.newest_hour, FC.fetch, list(FC.SKIP), list(FC.SERVERS)); h0c = cache_end - TT + 1; u = np.full((TT, 9), 7, "int8")
+    np.savez_compressed(os.path.join(tmp, "hfr_ucsdHfrW6.npz"), h0=h0c, lat=FLAT, lon=FLON, u=u, v=u, got=[1, 2], at=3)   # (an earlier run's marks)
+    def fk(ds_, la, lo, a, b):
+        if fail: raise RuntimeError("no answer")
+        hrs = np.arange(a, b + 1); x = np.full((len(hrs), 3, 3), 9, "float32"); x[-1] = np.nan; k = hrs != gap; return hrs[k], FLAT, FLON, x[k], x[k].copy()   # (its newest hour sent empty: held, and blank)
+    FC.IN, FC.newest_hour, FC.fetch = tmp, (lambda d: src_end), fk; FC.SKIP.append("dods.ndbc.noaa.gov"); FC.SERVERS[:] = FC.SERVERS or ["https://coastwatch.pfeg.noaa.gov/erddap"]
+    try:
+        FC.record("ucsdHfrW6", LA2, LO2, cache_end + 3); z = np.load(os.path.join(tmp, "hfr_ucsdHfrW6.npz")); return ([int(x) for x in z["got"]], float(z["at"])) if "got" in z else None
+    finally:
+        FC.IN, FC.newest_hour, FC.fetch = saved[0], saved[1], saved[2]; FC.SKIP[:] = saved[3]; FC.SERVERS[:] = saved[4]; shutil.rmtree(tmp, ignore_errors=True)
+t_was = time.time(); m = marks(499270, 499272)
+check("10n the saved record says which hours were read, and when", bool(m) and m[0] == list(range(499265, 499273)) and t_was - 1 <= m[1] <= time.time() + 1, m)
+m = marks(499270, 499268); check("10n a source behind the record: only up to the hour it held", bool(m) and m[0][-1] == 499268, m)
+m = marks(499270, 499272, gap=499268); check("10n an hour the reply leaves out isn't claimed", bool(m) and m[0] == [h for h in range(499265, 499273) if h != 499268], m)
+check("10n nobody answered: the saved record claims no reading, not even the run's before", marks(499270, 499272, fail=True) is None)
 
 # 10n-10p: review HOLD on 09256d88 (Dec 16, 2026)
 # 10n: a kept 1-hour 2 km window and a fresh 3-hour 6 km window both end at the same hour. The model's "now" (su) is the 6 km window's
@@ -665,6 +682,38 @@ for name, last, age in (("one cell in the newest hour", [1], 1), ("one cell in t
     check(f"12b {name}: what the water is doing now is still in it", r[2] is not None and r[2] > .5 * full[2], (r[2], full[2]))
 r = run_start([31]); check("12c over a quarter of the cells is an hour like any other", r[:2] == (0, 0), r)
 r = run_start([1] * 19); check("12d no covered hour in the last 18: no forecast at all, not one that says it's fresh", r[0] is None, r)
+
+# ---------- 13. how long each place has been silent when the forecast starts (spec: "Current arrows carried to the present hour") ----------
+# One radar grid has one start hour, but a place in it may not have been heard for hours. The app needs to know, so the file says it per place.
+def run_ago(silent):
+    """main() on a made-up 2 km record of 120 cells; silent = {cell: hours since its last reading}. Returns (the hours by cell, which cells have a forecast, what the publish check says)."""
+    lat, lon = np.round(np.linspace(32.5, 33.4, 10), 4), np.round(np.linspace(-118.6, -117.28, 12), 4); T = FC.KEEP_DAYS * 24 + 1; now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // FC.H); h0 = now_h - T + 1
+    U = (10 * np.cos(2 * np.pi * (h0 + np.arange(T)) / FC.TIDES[0])[:, None] + np.random.default_rng(1).normal(0, 3, (T, 120)) + 5).astype("float32"); V = U * .5 + 3
+    for c, h in silent.items(): U[T - h:, c] = np.nan; V[T - h:, c] = np.nan
+    real = FC.record, FC.GRIDS, FC.OUT
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            FC.record = lambda ds, la, lo, nh: (h0, lat, lon, U.copy(), V.copy()); FC.GRIDS = [("2 km", "test", (32.4, 33.6), (-118.7, -117.0))]; FC.OUT = os.path.join(d, "curfc.json"); FC.main(); j = json.load(open(FC.OUT))
+        finally: FC.record, FC.GRIDS, FC.OUT = real
+    g = j["grids"][0]; ago = np.frombuffer(base64.b64decode(g["ago"]), "int8") if "ago" in g else None; return ago, np.frombuffer(base64.b64decode(g["p"]), "int8").reshape(-1, 26)[:, 0] != -128, j
+import check as CK
+quiet = {3: 1, 7: 5, 20: 12, 33: 13, 50: 30}; ago, has, j = run_ago(quiet); ok13 = ago is not None and len(ago) == 120
+check("13a each place says how many hours it had been silent", ok13 and all(ago[c] == h for c, h in quiet.items() if has[c]) and all(ago[c] == 0 for c in range(120) if c not in quiet), ago is not None and ago.tolist())
+check("13b (a place silent over a day has no forecast, one silent 13 hours still does)", has[33] and not has[50] and has[7], [bool(has[c]) for c in quiet])
+bad = lambda v: [p for p in CK.check_curfc({**j, "grids": [{**j["grids"][0], "ago": v}]}) if "silent" in p]
+check("13c the publish check takes it, and an older file without it", not [p for p in CK.check_curfc(j) if "silent" in p] and not [p for p in CK.check_curfc({**j, "grids": [{k: v for k, v in j["grids"][0].items() if k != "ago"}]}) if "silent" in p])
+check("13d and refuses one of the wrong size, or that can't be read", bad(base64.b64encode(b"\0" * 119).decode()) and bad(5) and bad(base64.b64encode(b"\xff" * 120).decode()))
+word = j["grids"][0]["ago"]   # Python skips a character outside the alphabet; the phone's atob() throws, and the app then has no hours at all
+check("13e nor one the phone can't read, though Python can", bad(word[:4] + "*" + word[4:]) and bad(word[:4] + "-_" + word[4:]) and bad(word + "=" * 4) and bad(word[:4] + "\u00a0" + word[4:]))
+the_p = j["grids"][0]["p"]; stray = CK.check_curfc({**j, "grids": [{**j["grids"][0], "p": the_p[:4] + "*" + the_p[4:]}]})
+check("13f the forecast's own numbers the same", any("cell data" in x for x in stray) and not any("cell data" in x for x in CK.check_curfc(j)), stray)
+# what the phone's setFc drops a grid for, the check refuses (review, Dec 28, 2026)
+g0 = j["grids"][0]; N = g0["nx"] * g0["ny"]; B = lambda a: base64.b64encode(bytes(a)).decode(); wind = {"g": B([1] * (N * 8)), "grp": B([1] * N), "gq": .01, "w": [[[1.0, 2.0, 3.0, 4.0]] * 73]}
+said = lambda **k: [x for x in CK.check_curfc({**j, "grids": [{**g0, "wind": wind, **k}]}) if "wind" in x or "cell data" in x]; okp = bytearray(base64.b64decode(the_p)); c0 = next(i for i in range(N) if okp[i * 26] != 128); holed = bytearray(okp); holed[c0 * 26 + 5] = 128
+check("13g a good wind part passes", not said(), said())
+for name, w in {"a stray character in g": {"g": wind["g"][:4] + "*" + wind["g"][4:]}, "one in grp": {"grp": wind["grp"][:4] + "*" + wind["grp"][4:]}, "a blank number": {"g": B([128] + [1] * (N * 8 - 1))}, "a group there is no wind for": {"grp": B([2] + [1] * (N - 1))}, "a null wind": {"w": [[[1.0, 2.0, None, 4.0]] * 73]}, "a short row": {"w": [[[1.0, 2.0]] * 73]}, "no scale": {"gq": 0}}.items():
+    check(f"13g a wind part with {name} doesn't", bool(said(wind={**wind, **w})), said(wind={**wind, **w}))
+check("13h a place with half its numbers doesn't pass, nor a wrong count of places", bool(said(p=B(holed))) and bool(said(cells=g0["cells"] + 1)), [said(p=B(holed)), said(cells=g0["cells"] + 1)])
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)

@@ -152,7 +152,8 @@ async def printable(b):
         info = await canvas.get_attribute('aria-label')
         check("paper canvas never contradicts its warning", "Marine warnings checked" not in " ".join(info.split()))
         check("paper includes uncertainty and navigation limit",
-              "not checked" in info and "Not for navigation" in info and "Read time unavailable" in info,info)
+              "not checked" in info and "Not for navigation" in info and "Predicted tides" in info
+              and ("Forecast read" in info or "Read time unavailable" in info), info)
         await pg.locator('#paperShare').click()
         await pg.wait_for_function("calls.length>0",timeout=5000)
         check("one US Letter PDF", await pg.evaluate("calls[0]") == ["application/pdf", True, True, True, True])
@@ -188,6 +189,71 @@ async def printable(b):
     await pg.context.close()
 
 
+async def paper_refresh(b):
+    # The peak and warning stay the same. Only the low end and read time move.
+    pg = await open_plan(b, DEC)
+    await pg.select_option("#planPort", value=await pg.evaluate("String(sfcT.layers.S.port)"))
+    await pg.evaluate("sfcT.plan.enablePrint()")
+    await pg.evaluate(choose("Halibut"))
+    await pg.wait_for_selector("#planPrint", state="attached", timeout=30000)
+    for minute, low in [(12, 8), (14, 10)]:
+        paper = await pg.evaluate("""([minute,low])=>{
+            const at=Date.UTC(2026,11,11,20,minute), h=3600000;
+            const hourly=f=>Array.from({length:72},(_,i)=>[Date.UTC(2026,11,11)+i*h,h,f(i)]);
+            const fc={at,updated:new Date(at).toISOString(),wind:hourly(i=>(i%2?22:low)*1.852),
+                      gust:hourly(()=>26*1.852),wave:hourly(()=>1),dir:hourly(()=>270),per:hourly(()=>12)};
+            localStorage.setItem('sfc.'+sfcT.plan.fcKey(),JSON.stringify(fc));
+            const p=sfcT.plan.paper();
+            return [p.weather,p.forecastRead];
+        }""", [minute, low])
+        check(f"second forecast keeps wind and time together at 12:{minute}",
+              f"{low}–22 kn" in paper[0] and paper[1] == f"Forecast read Fri, Dec 11, 12:{minute} PM PT", paper)
+    await pg.context.close()
+
+
+async def paper_age(b):
+    # The read times belong to the file used by the trip, not the print clock.
+    names = ["Gale Warning", "Small Craft Advisory", "Storm Warning"]
+    alerts = {"features": []}
+    for i, name in enumerate(names):
+        item = gale(DEC, ["PZZ745", "PZZ750"], 2+i, 40)["features"][0]
+        item["properties"].update(event=name, id=str(i), headline=name)
+        alerts["features"].append(item)
+    for width, wind, waves, expected in [
+            (320, "19:45", "18:31", "Forecast read Fri, Dec 11, 10:31 AM PT"),
+            (375, "18:40", "19:55", "Forecast read Fri, Dec 11, 10:40 AM PT"),
+            (390, "19:05", None, "Forecast read Fri, Dec 11, 11:05 AM PT"),
+            (390, None, None, "Read time unavailable")]:
+        async def stamped(route):
+            data = await (await route.fetch()).json()
+            data["built"] = f"2026-12-11T{wind}:00Z" if wind else None
+            data["wbuilt"] = f"2026-12-11T{waves}:00Z" if waves else None
+            await route.fulfill(json=data)
+        pg = await open_plan(b, DEC, alerts=alerts)
+        await pg.set_viewport_size({"width":width, "height":700})
+        await pg.route("**/data/wind.json*", stamped)
+        await pg.reload(wait_until="domcontentloaded")
+        await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+        await T.to_plan(pg)
+        await pg.evaluate("f=>sfcT.plan.fix(f)", CALM)
+        await pg.select_option("#planPort", label="Dana Point Harbor")
+        await pg.evaluate("sfcT.plan.enablePrint()")
+        await pg.evaluate(choose("Halibut"))
+        await pg.wait_for_selector("#planPrint", state="attached", timeout=25000)
+        await pg.evaluate("document.querySelector('#planPrint').click()")
+        canvas = pg.locator("#tripPaper canvas")
+        text = " ".join((await canvas.get_attribute("aria-label", timeout=10000)).split())
+        weather = text.split("WIND & SEAS")[-1].split("TIDES")[0]
+        check(f"paper {width} forecast time {expected}", expected in weather and
+              ("Forecast read" in weather) == bool(wind), weather)
+        check(f"paper {width} labels tide predictions", "Predicted tides" in text, text[:900])
+        check(f"paper {width} three warnings on one Letter page",
+              all(text.count(n) == 1 for n in names) and "1 of 1" in text and
+              await canvas.evaluate("c=>c.width*11===c.height*8.5 && c.getBoundingClientRect().width<=innerWidth"),
+              text[:650])
+        await pg.context.close()
+
+
 async def paper_cancellation(b):
     """A time range, caution and cancellation can share one visible paragraph."""
     feed = gale(DEC, ["PZZ740", "PZZ745"], 2, 40)
@@ -215,7 +281,7 @@ async def paper_cancellation(b):
     await pg.evaluate("document.querySelector('#planPrint').click()")
     info = await pg.locator('#tripPaper canvas').get_attribute('aria-label', timeout=5000)
     text = ' '.join(info.split())
-    weather = text.split("WIND & SEAS")[-1].split("Read time unavailable")[0]
+    weather = re.split("Read time unavailable|Forecast read", text.split("WIND & SEAS")[-1])[0]
     check("paper fixture includes Gale cancellation", "Cancelled for" in " ".join(source), source)
     check("paper keeps both alert times separate from a cancellation",
           bool(re.search(r'\d+:\d\d [AP]M to .*?\d+:\d\d [AP]M', weather)) and "Cancelled" not in weather,
@@ -362,9 +428,10 @@ async def warned(b):
     now, tag = DEC, "a gale over the trip"
     pg = await open_plan(b, now, alerts=gale(now, ["PZZ740", "PZZ745", "PZZ750", "PZZ775"], 2, 40))
     r = await plan(pg, "gale", choose("Yellowtail", "25"))
+    check("the timing note stops after the purpose of the times", "no departure is recommended" not in r["plan"].lower())
     first = r["seen"].strip()[:160]
     check(f"KEEP {tag}: the warning is the first thing in the plan", "Gale Warning" in first, first)
-    shows(tag, r, {"when": r"\d:\d\d [AP]M", "the wind in the bulletin": r"25 to 35 kt", "the area": r"(nm|San Mateo Point|Mexico)", "no departure is recommended": r"no departure is recommended",
+    shows(tag, r, {"when": r"\d:\d\d [AP]M", "the wind in the bulletin": r"25 to 35 kt", "the area": r"(nm|San Mateo Point|Mexico)", "what the times mean": r"times are for checking conditions only\.",
                    "that the exact route isn't checked": r"exact route not checked", "Planning details": r"planning details", "the last check": r"(last complete check|warnings (last )?checked)"})
     check(f"KEEP {tag}: no place, start time or best bet shows until Planning details is opened", not any(s["n"] in r["seen"] for s in r["P"]["spots"])
           and not re.search(r"calculated start|calc\. start|best bet", r["seen"], re.I), r["seen"][:900])
@@ -632,7 +699,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (paper_refresh, paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:

@@ -123,7 +123,7 @@ window.sfcPagesStart = (A, H) => {
     if (head) head.after(grid); else pt.prepend(grid);
     const bodyOf = {};
     const CARDS = [
-      ['warn', 'Warnings', ['#headsBox', '#alertBox']], ['now', 'Now', ['#nowBox']], ['wind', 'Wind and seas · 48 h', ['#fcBox', '#upBox']],
+      ['warn', 'Warnings', ['#headsBox', '#alertBox']], ['now', 'Now', ['#nowBox']], ['wind', 'Wind and seas · next 48 h', ['#fcBox', '#upBox']],
       ['tides', 'Tides', ['#p-today .tidebox']], ['cur', 'Current', ['#curBox'], 1], ['bait', 'Live bait', ['#baitBox'], 1],
       ['counts', 'Fish counts', ['#landBox'], 1], ['offline', 'Offline', ['#boatBox', '#anchorBox'], 1], ['chart', 'Water temperature chart', null],
     ];
@@ -484,7 +484,7 @@ window.sfcPagesStart = (A, H) => {
   function drawCur() {
     const st = state(); if (st !== 'ok') { setCard('cur', line('', WAIT[st]), ''); return; }
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
-    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
+    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.est ? `${c.sub} · estimated` : c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
   const windClock = new Intl.DateTimeFormat('en-US', {
     timeZone: fmtClock.resolvedOptions().timeZone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
@@ -492,6 +492,42 @@ window.sfcPagesStart = (A, H) => {
   let windTimer;
   document.addEventListener('visibilitychange', drawWind);
   undo.push(() => { clearTimeout(windTimer); document.removeEventListener('visibilitychange', drawWind); });
+  function windGraph(f, now, t0, bars, top) {
+    const columns = bars.map(kn => {
+      const n = kn == null ? null : Math.round(kn);
+      const height = n == null ? 2 : Math.max(6, Math.round(kn / top * 100));
+      return `<i class="${n >= 15 ? 'hi' : ''}" style="height:${height}%"${n == null ? ' data-empty' : ''}><b>${n ?? '—'}</b></i>`;
+    });
+    // A bar is three elapsed hours. Find the local clock boundaries rather than adding 24 h for each day.
+    const ticks = ['<span>Now</span>'], days = [];
+    const left = i => `left:${100 * i / 48}%`;
+    for (let i = 0; i < 48; i++) {
+      const t = new Date(t0 + i * 36e5), hour = +A.laParts(t).hour % 24;
+      if (!i || !hour) days.push({ start: i, midnight: !hour, name: fmtWkd.format(t).toUpperCase() });
+      if (i < 8 || i > 45 || hour % 6) continue;   // leave room for Now and the last half-label
+      const label = hour === 12 ? 'Noon' : fmtClock.format(t).replace(':00', '');
+      ticks.push(`<span style="${left(i)}">${esc(label)}</span>`);
+    }
+    const dates = days.map(({ start, midnight, name }, j) => (days[j + 1]?.start ?? 48) - start < 10 ? ''
+      : `<span style="${left(start)}"${midnight ? ' data-midnight' : ''}>${esc(name)}</span>`);
+    const seas = [];
+    for (let i = 0; i < 8; i++) {
+      const t = t0 + i * 6 * 36e5, from = i ? t : now;
+      let ft = null;
+      for (const [start, duration, height] of f.wave || []) {
+        if (height == null || !(duration > 0 && start < t + 6 * 36e5 && start + duration > from)) continue;
+        ft = Math.max(ft ?? 0, height * 3.28084);
+      }
+      seas.push(ft == null ? null : Math.round(ft));
+    }
+    const waves = seas.some(n => n != null) ? `<span class="hcseaslab">Seas, feet</span>
+      <span class="hcseas">${seas.map(n => `<span>${n ?? '—'}</span>`).join('')}</span>` : '';
+    return `<span class="hcgraph" aria-hidden="true">
+      <span class="hclegend"><b>Wind, knots</b><span>15 kn or more</span></span>
+      <span class="hcbars">${columns.join('')}</span>
+      <span class="hcaxis">${ticks.join('')}</span>
+      <span class="hcdays">${dates.join('')}</span>${waves}</span>`;
+  }
   function drawWind() {
     clearTimeout(windTimer);
     if (dead || !page || page.hidden || $('#p-today').hidden || document.hidden) return;
@@ -527,11 +563,10 @@ window.sfcPagesStart = (A, H) => {
       peakTime = label === hrs(t - 36e5) || label === hrs(t + 36e5)
         ? `${fmtWkd.format(t)} ${windClock.format(t)}` : label;
     }
-    const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
-      <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
-    const [big, ...rest] = (m || '').split(': ');
-    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + (h > A.FC_SAY_H ? `<span class="hcsub old">Forecast, ${esc(H.ageWords(h))}</span>` : '') + chart
-      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(peakTime)}. Orange bars: 15 kn or more.</span>` : ''), '');
+    const chart = windGraph(f, now, t0, bars, top);
+    const lead = m ? `<span class="hcmorning">${esc(m.hours)}</span>` + line('', m.text) : line('', 'No morning wind in the forecast yet');
+    setCard('wind', lead + (h > A.FC_SAY_H ? `<span class="hcsub old">Forecast, ${esc(H.ageWords(h))}</span>` : '') + chart
+      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(peakTime)}.</span>` : ''), '');
     windTimer = setTimeout(drawWind, Math.max(0, next - Date.now()));
   }
   function drawTides() {
