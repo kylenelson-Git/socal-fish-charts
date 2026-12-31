@@ -43,6 +43,9 @@ async def plan_first(ctx):
     await sim.until(p, "document.body.dataset.ready === '1' && sfcT.wx.at > 0")
     await sim.until(p, "document.querySelector('#hpage [data-card=now]')?.innerText.includes('Pick your home port on Home first')")
     warn = p.locator(WARN)
+    # The page draws its cards a moment after the feed arrives, so wait for the card that has it. On a slow machine
+    # the card from before the first answer ("Warnings not checked", no check time) was still there, and was read as the next one.
+    await sim.until(p, "/Checked .+ PT/.test(document.querySelector('#hpage [data-card=warn]').innerText)")
     text = (await warn.text_content()).strip()
     sim.check("fresh empty feed gives no all-clear before a choice",
               "No marine warnings" not in text and not await p.evaluate("sfcT.home.portSet()"), text)

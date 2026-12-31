@@ -155,7 +155,7 @@ def reserve(env, get, clock):
 def permitted(content):
     """Require an explicit policy. Skip ambiguous syntax the standard parser might ignore."""
     lines = [s.split('#', 1)[0].strip() for s in content.decode('utf-8-sig').splitlines()]
-    rules = set()
+    rules, agents = set(), set()
     for line in filter(None, lines):
         key, sep, value = line.partition(':')
         key, value = key.lower().strip(), value.strip()
@@ -164,11 +164,15 @@ def permitted(content):
         if key in ('allow', 'disallow') and (any(ch in value for ch in '*$') or value and not value.startswith('/')):
             return False
         rules.add(key)
+        if key == 'user-agent':
+            agents.add(value.lower())
     if 'user-agent' not in rules or not rules.intersection({'allow', 'disallow'}):
         return False
     policy = urllib.robotparser.RobotFileParser()
     policy.parse(lines)
-    if not policy.default_entry and not any(e.applies_to(polite.UA) for e in policy.entries):
+    # A policy that names neither everyone nor us says nothing about us. Read from the file itself:
+    # Python 3.13.18 keeps '*' in another place than 3.12 does.
+    if not agents & {'*', polite.UA.split('/')[0].lower()}:
         return False
     return all(policy.can_fetch(polite.UA, 'https://' + HOST + path) for path in PATHS)
 
