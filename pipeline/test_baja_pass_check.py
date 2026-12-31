@@ -220,6 +220,9 @@ class Crossing(unittest.TestCase):
         with patch.object(n,"save"), patch.object(ndbc,"stations",return_value=[north]):
             n.stations(s,clock+11*86400,time.monotonic()+5)
         self.assertIs(s["passList"]["water"]["200"],True)
+        self.inventory.return_value = s["passList"]
+        self.inventory.return_value["list"]["at"] = clock
+        self.assertFalse(absent(), "a missing thermometer is still inside Baja")
         with patch.object(n,"save"), patch.object(ndbc,"stations",side_effect=listed):
             n.stations(s,clock+13*86400,time.monotonic()+5)
         self.assertIs(s["passList"]["water"]["200"],True)

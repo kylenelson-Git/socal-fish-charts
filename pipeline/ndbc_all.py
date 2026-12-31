@@ -110,9 +110,16 @@ def stations(s, now, end):
     # station temporarily disappears. On first sight an outage lasting the
     # entire hourly window can look like a station without a thermometer.
     # Baja still requires the main chart's check of the same crossing.
-    prior = s.get("passList", {}).get("water", {})
+    previous = s.get("passList", {})
+    prior = previous.get("water", {})
+    # A station missing from a fresh list has not moved out of range.
+    positions = dict(previous.get("positions", {}))
+    for k, _, lat, lon in previous.get("list", {}).get("st", []) + wide:
+        if prior.get(k) is True:
+            positions[k] = [lat, lon]
     listed = {x[0] for x in wide}
     s["passList"] = {"box": list(PASS_BOX), "list": {"at": now, "st": wide},
+                     "positions": positions,
                      "water": {k: v for k, v in prior.items() if v is True or k in listed}}
     observe_water(s, s["rows"], now)
     s["list"] = {"at": now, "st": st}; save(s, now); return st   # (saved at once: ndbc.table() uses it if the rest fails)

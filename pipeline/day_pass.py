@@ -272,6 +272,14 @@ def no_local_buoys(folder, now, area):
         if not (left <= west and bottom <= south and right >= east and top >= north
                 and stations["st"] and 0 <= now.timestamp() - stations["at"] <= LIST_MAX_S):
             return False
+        present = {row[0] for row in stations["st"] if row}
+        for sid, known in inventory.get("water", {}).items():
+            if known is True and sid not in present:
+                lat, lon = inventory["positions"][sid]
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    return False
+                if west <= lon <= east and south <= lat <= north:
+                    return False
         for station, _, lat, lon in stations["st"]:
             if not station or not (-90 <= lat <= 90 and -180 <= lon <= 180):
                 return False
