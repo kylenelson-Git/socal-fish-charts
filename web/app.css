@@ -2396,3 +2396,92 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* Modal dialogs sit above the map's red overlay. Use the same filter as Log book. */
 html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdnv); }
 #placeEditor .placeActions [data-reset][hidden] + [data-del] { grid-column:1 / -1; }
+
+/* Keep time selection distinct from the live 3-D control. */
+#dpSeg:has([data-dp="m15"]) { gap: 4px; }
+#dpSeg button[data-dp^="m"] { border: 1px solid var(--sub); border-radius: 8px; padding-inline: 3px; }
+#dpSeg button[aria-pressed="true"] { color: var(--panel); background: var(--ink); border-color: var(--ink); text-decoration: none; }
+#readout.dp summary { min-height: 44px; }
+.dpParts { margin: 3px 0 8px; color: var(--sub); font-size: 14px; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dpPart { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--sub); }
+.dpPart:last-child { border-bottom: 1px solid var(--sub); }
+.dpPart > div:last-child { text-align: right; }
+.dpPart strong { display: block; color: var(--ink); font-weight: 600; font-size: 16px; }
+@media (max-width: 359px), (max-height: 600px) {
+  .dpParts { font-size: 13px; margin: 2px 0 4px; }
+  .dpPart { padding: 2px 0; }
+  .dpPart strong { font-size: 14px; }
+  #readout.dp:has(#dpSeg .see3d) #dpS:not(.keep):not([hidden]) { display: block; }
+}
+/* In low landscape keep the notices ahead of the plot and estimates. */
+@media (min-height: 341px) and (max-height: 460px) and (orientation: landscape) {
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .dpc { display: flex; flex-direction: column; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) :is(#dpParts, #dpC, #dpS, #dpA, #dpF) { order: 1; flex: none; }
+}
+/* Narrow portrait plan only. Use the text's intrinsic width so regular
+   labels still fit in one header and the minutes wrap as one group. */
+@media (max-width: 359px) and (orientation: portrait) {
+  #readout.dp:has(#dpSeg [data-dp="m15"]) {
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .pos {
+    position: relative;
+    top: auto;
+    flex-wrap: wrap;
+    padding-right: 50px; /* Close plus the existing 6px gap */
+    min-height: 46px;
+    line-height: 1.4;
+  }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .pos .x {
+    position: absolute;
+    right: 0;
+    top: calc(50% + 1px);
+    transform: translateY(-50%);
+    height: auto;
+    min-height: 44px;
+    padding: 0;
+    line-height: 1.4;
+  }
+  #readout.dp #dpSeg:has([data-dp="m15"]) {
+    flex: 0 0 max-content;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  #readout.dp #dpSeg [data-dp^="m"] {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    height: auto;
+    line-height: 1.45;
+    white-space: nowrap;
+  }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .nums :is(div, b) {
+    max-width: 100%;
+    white-space: normal;
+    line-height: 1.4;
+  }
+  /* No floating footer over the warning or the last lines of sources. */
+  #readout.dp:has(#dpSeg [data-dp="m15"]) #dpA { position: static; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .row { flex-wrap: wrap; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .row .btn {
+    min-width: 44px;
+    min-height: 46px;
+    height: auto;
+    padding-block: 5px;
+    line-height: 1.45;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+/* Keep the first-guess warning in view on short phones, including when a
+   land or reserve notice adds another line. Never float actions over it. */
+@media (orientation: portrait) and (max-height: 768px) {
+  #readout.dp:has(#dpSeg [data-dp="m15"]) #dpA { position: static; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]) #dpC { height: 74px; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]):has(#dpR .stop) .dpc { display: flex; flex-direction: column; }
+  #readout.dp:has(#dpSeg [data-dp="m15"]):has(#dpR .stop) :is(#dpC, #dpS, #dpO, #dpA, #dpF) { order: 1; flex: none; }
+}
+@media (orientation: portrait) and (min-width: 360px) and (max-height: 700px) {
+  #readout.dp:has(#dpSeg [data-dp="m15"]) .dpPart { padding-block: 2px; }
+}
