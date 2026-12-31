@@ -76,8 +76,11 @@ async def every_way_in(b):
     await pg.wait_for_selector("#toast:not([hidden]) .undo")
     gone = await saved(pg)
     await pg.evaluate("document.querySelector('#toast .undo').click()")
-    await pg.wait_for_function("sfcT.marks.length === 4")
-    m = await saved(pg)
+    # Wait for Undo to persist without evaluating a script under the page CSP.
+    for _ in range(80):
+        m = await saved(pg)
+        if len(m) == len(was): break
+        await pg.wait_for_timeout(100)
     check("undo_brings_back_the_same_id", len(gone) == 3 and good(m) and ids(m) == ids(was), (gone, m)); await ctx.close()
     link = base64.urlsafe_b64encode(json.dumps({"v": 1, "s": [["Pal", 32.66, -117.36, "fish"], ["Pal 2", 32.67, -117.37, "pin"]]}).encode()).decode().rstrip("=")
     ctx, pg = await page(b, hash_="#spots=" + link)
