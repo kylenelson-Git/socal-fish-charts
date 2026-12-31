@@ -1115,6 +1115,7 @@ const setChart = c => {
   if (!hasChart(c)) throw new Error('Incomplete chart');
   const sample = sampler(unpack(c.depth), 1, -1);
   CH = c; G = c.grid; depth = sample;
+  if (navTo) lineNote();
 };
 const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
   if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
@@ -14323,9 +14324,82 @@ function lineProgress() {
   if (meters < 185.2 || meters <= lineOrigin.acc + navFix.acc || seconds <= 0 || meters / seconds * 1.94384 > 60) return;
   if (saveLine({ lineFolded: true })) { navTo.lineFolded = true; delete navTo.lineOrigin; }
 }
+// Go To's straight line can name land on the loaded chart, never promise open water.
+// The island order can change between charts. Unknown islands stay unnamed.
+const islandCenters = [
+  [33.389,-118.454,'Catalina'], [32.919,-118.479,'San Clemente'],
+  [34.019,-119.725,'Santa Cruz'], [33.966,-120.109,'Santa Rosa'],
+  [34.045,-120.379,'San Miguel'], [33.250,-119.506,'San Nicolas'],
+  [33.476,-119.037,'Santa Barbara'], [34.010,-119.426,'Anacapa'],
+  [34.006,-119.393,'Anacapa'], [34.015,-119.369,'Anacapa']
+];
+function islandName(ring) {
+  let left = 180, right = -180, bottom = 90, top = -90;
+  for (const [x, y] of ring) {
+    left = Math.min(left, x); right = Math.max(right, x);
+    bottom = Math.min(bottom, y); top = Math.max(top, y);
+  }
+  const mid = islandCenters.find(([lat, lon]) =>
+    Math.abs((bottom + top) / 2 - lat) <= .01 && Math.abs((left + right) / 2 - lon) <= .01);
+  return mid ? mid[2] + ' Island' : 'land';
+}
+function crossedLand(from, dest) {
+  if (!CH || !Array.isArray(CH.land) || !Array.isArray(CH.rings)) return '';
+  const dx = dest.lon - from.lng, dy = dest.lat - from.lat, norm = dx*dx + dy*dy;
+  const nm = map.distance(from, [dest.lat, dest.lon]) / 1852;
+  if (!norm || !(nm >= .7)) return '';
+  const hits = [];
+  for (const ring of [CH.land, ...CH.rings]) {
+    if (!Array.isArray(ring) || ring.length < 4 || !ring.every(p => Array.isArray(p) &&
+        okNum(p[0], -180, 180) && okNum(p[1], -90, 90))) return '';
+    if (ring[0][0] !== ring[ring.length-1][0] || ring[0][1] !== ring[ring.length-1][1]) return '';
+    // Intersect the infinite line first so a start inside a ring has its entry behind the boat.
+    const cuts = [], edges = [];
+    let prevSide, prevAlong;
+    for (const point of ring) {
+      const x = point[0] - from.lng, y = point[1] - from.lat;
+      const side = dx*y - dy*x, along = (x*dx + y*dy) / norm;
+      // Following the shore itself does not establish a crossing in either direction.
+      if (Math.abs(prevSide) <= 1e-12 && Math.abs(side) <= 1e-12 && prevAlong !== along)
+        edges.push([nm * Math.min(prevAlong, along), nm * Math.max(prevAlong, along)]);
+      if (prevSide !== undefined && (prevSide > 0) !== (side > 0)) {
+        cuts.push(nm * (prevAlong + (along - prevAlong) * prevSide / (prevSide - side)));
+      }
+      prevSide = side; prevAlong = along;
+    }
+    cuts.sort((a, b) => a - b);
+    edges.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < cuts.length; i += 2) {
+      const leave = Math.min(nm - .25, cuts[i + 1]);
+      let enter = Math.max(.25, cuts[i]);
+      for (const [start, end] of edges) {
+        if (start >= leave || start - enter >= .2) break;
+        enter = Math.max(enter, end);
+      }
+      if (leave - enter < .2) continue;
+      hits.push([enter, ring === CH.land ? 'the mainland' : islandName(ring)]);
+      break;
+    }
+  }
+  hits.sort((a, b) => a[0] - b[0]);
+  const names = [...new Set(hits.map(h => h[1]))];
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '';
+}
+function lineWords(good) {
+  const land = good ? crossedLand(navFix.ll, navTo) : '';
+  const strong = $('#straight strong');
+  const title = land ? 'This straight line crosses ' + land + '.' : 'Straight line.';
+  if (strong.textContent === title) return;
+  $('#straight').classList.toggle('crossing', !!land);
+  strong.textContent = title;
+  strong.nextSibling.textContent = land ? ' It can also cross rocks or shallow water.' : ' It can cross land, rocks or shallow water.';
+}
+
+
 function lineNote() {
   const doubt = navDoubt(), good = !doubt && !navFix.seen && navFix.acc > 0, toggle = good && navTo.lineFolded === true;
   const mark = $('#straightMark'), note = $('#straight'), hide = toggle && !lineOpen;
+  if (!hide) lineWords(good);
   const status = good ? '' : doubt?.kind || 'unconfirmed';
   if (status && status !== lineStatus) {   // Dash scrolls inside the panel until enlarged text moves scrolling to the outer panel.
     $('#navDash').scrollTop = 0;
@@ -14368,7 +14442,6 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   const keepUndo = again && !back && !!$('#navAsk.undo:not([hidden])');
   $('#readout').hidden = true; rdAside(); if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); optShow(false); if (!hid) aheadBack();   // (rdAside now, not a moment later: the course below is framed around the buttons it brings back)
   navShow(keepUndo); $('#navScroll').scrollTop = 0;
-  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
   if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; boatTrouble('lost'); }   // a refused watch is over: ask again, and trust nothing until it answers
@@ -14379,6 +14452,7 @@ function startNav(ll, name, hid = false, back = false, open = null) {   // hid: 
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50, seen: true }; if (!navTo.from && Date.now() - lastFix.t < 5000) { navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; saveNav(navTo); } }   // (seen longer ago, the boat has moved on: 119 seconds is 0.66 nm at 20 knots. The line waits for the GPS)
   else map.setView(T, Math.max(map.getZoom(), 11), { animate: false });   // (never gliding: a position that lands meanwhile couldn't move the map)
   navHud();
+  if (!open && !back) $('#straightSaid').textContent = $('#straight').textContent;
   // Choosing the same place again must not restart Undo's guard or expiry.
   if (keepUndo) {
     $('#navAskQ').textContent = S.hide ? 'Destination changed' : 'Changed to ' + navSay();
@@ -17400,7 +17474,7 @@ function chartFirst() {   // boot.js asked right after the first paint; if that 
 }
 const chartWater = c => JSON.stringify([c.temp15 || c.temp, c.brk, c.chl && c.chl.now, c.chl && c.chl.cbrk]);   // what a plan ranks on
 var ovBack = false;   // Water color was the saved view, and the kept chart has none: back to it with a chart that has
-const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else CH = depth = null; };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
+const noChart = base => { resetColor(); D = temp = chlNow = chlAge = null; if (base) { setChart(base); buildLines(); } else { CH = depth = null; if (navTo) lineNote(); } };   // it couldn't be drawn: back to the chart without the day's water, where that was up (base)
 let chartN = 0, chartSeen = 0;   // chartN: each asking has a number, and only the last one asks again; chartSeen: when the newest chart that has come was built (a past day can hold it back)
 async function load({ refresh = false, automatic = false, again = null } = {}) {   // again: the site's answer, waited for after all because the saved chart couldn't be drawn
   clearTimeout(dayTimer); dayDue = 0;

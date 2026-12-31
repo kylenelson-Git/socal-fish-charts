@@ -712,6 +712,13 @@ html[data-sd="nv"] #straight { background: #090706; }
     margin-block: 2px 1px;
   }
 }
+/* Leave room for the map above the Bottom panel's extra 3-D row. */
+@media (orientation: portrait) and (min-height: 681px) and (max-width: 600px) {
+  body.navigating.opt-open:has(#optPanel #botBar:not([hidden]) #b3dMenu) #navbar:not(.largeCopy) #straight:not([hidden]) {
+    padding-block: 4px;
+    margin-block: 4px 2px;
+  }
+}
 #straightMark:not([hidden]) { width: 44px; height: 44px; display: grid; place-items: center; flex: none; background: transparent; border: none; padding: 0; }
 #straightMark svg { width: 25px; height: 25px; }
 .navtop:has(#straightMark:not([hidden])) { gap: 4px; }
@@ -754,6 +761,7 @@ html[data-sd="nv"] #straight { background: #090706; }
   /* Move two pixels from below the panel to above it while End or Undo covers the top row. */
   body.navask.navdash #navbar:not(.largeCopy):has(#straight:not([hidden])) { padding-block: 5px 1px; }
   #navbar:not(.largeCopy) #straight:not([hidden]) { padding-block: 1px; margin-top: 0; }
+  #navbar:not(.largeCopy) #straight.crossing:not([hidden]) { line-height: 1.1; }
   #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash { margin-top: 1px; }
   #navbar:not(.largeCopy):has(#straight:not([hidden])) #navDash .nd-grid { row-gap: 1px; }
   /* Show now sits just below the straight-line warning on the shortest phones. */
@@ -937,6 +945,10 @@ body.navdash #navbar.largeCopy:not([hidden]) { max-height: calc(100dvh - var(--t
     height: 44px;
     padding-block: 0;
   }
+}
+/* A long island name must not shift the steering instruction below the scroll port. */
+@media (min-width: 480px) and (max-height: 370px) {
+  body.navdash #navbar.largeCopy #navScroll:has(#straight.crossing:not([hidden])) { align-items: start; }
 }
 #navbar.largeCopy #navDash .nd { padding: 6px; }
 #navbar.largeCopy::after { display: none; }
