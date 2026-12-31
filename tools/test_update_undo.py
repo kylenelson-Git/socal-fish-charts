@@ -155,7 +155,7 @@ def save_catch(page):
     assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
 
 
-def undo_refused(page):
+def undo_refused(page, *, with_status=False):
     page.set_viewport_size({"width": 320, "height": 568})
     click(page, "#btnCatch")
     page.clock.run_for(1500)
@@ -175,15 +175,54 @@ def undo_refused(page):
     page.clock.run_for(8200)
     assert page.evaluate("visit === 1 && typeof refuseDelete === 'function'")
     page.evaluate("refuseDelete()")
-    page.clock.run_for(4500)
+    if with_status:
+        error = page.locator("#toast.saveError")
+        assert "Couldn’t undo" in error.inner_text()
+        page.clock.run_for(100)
+        page.evaluate("sfcT.say('Refreshing…', 700)")
+        assert "Couldn’t undo" in page.locator("#toast").inner_text(), "routine status erased the error"
+        page.clock.run_for(4899)
+        assert "Refreshing…" not in error.inner_text()
+    else:
+        page.clock.run_for(4500)
     assert page.evaluate("visit") == 1, "update hid the failed Undo warning"
     assert "Couldn’t undo" in page.locator("#toast").inner_text()
     assert page.locator("#toast").is_visible()
-    page.clock.run_for(1100)
+    page.clock.run_for(100 if with_status else 1100)
     updated(page)
     page.clock.run_for(8000)
     assert page.evaluate("visit") == 2
     assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
+
+
+def undo_refused_with_status(page):
+    undo_refused(page, with_status=True)
+
+
+def longer_status_during_error(page):
+    # A later status must neither cut short nor extend the save warning.
+    page.evaluate("sfcT.say('Not saved', 5000, 'saveError'); updateApp()")
+    page.clock.run_for(1500)
+    page.evaluate("sfcT.say('Still checking…', 10000, 'under')")
+    page.clock.run_for(3499)
+    assert page.evaluate("visit") == 1, "status released a waiting update"
+    assert "Not saved" in page.locator("#toast.saveError").inner_text()
+    page.clock.run_for(100)
+    updated(page)
+
+
+def error_alone_until_timeout(page):
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.evaluate("sfcT.say('Save failed', 5000, 'saveError')")
+    page.clock.run_for(500)
+    page.evaluate("sfcT.say('New reading', 6000)")
+    toast = page.locator("#toast")
+    assert toast.inner_text() == "Save failed"
+    page.clock.run_for(4501)
+    assert not page.locator("#toast.saveError").count()
+    assert toast.is_hidden()
+    page.evaluate("updateApp()")
+    updated(page)
 
 
 def catch_deleted(page):
@@ -310,6 +349,13 @@ def track_restore(page, update_first=True):
     assert page.evaluate("sfcT.trk.db.all()")["tracks"] == []
     assert page.evaluate("JSON.parse(localStorage.getItem('sfc.tracks') || '[]')") == []
     page.evaluate("recover()")
+    # Storage recovers before the 12-second storage warning has finished.
+    # Verify the write now and again after the waiting update reloads.
+    page.clock.run_for(7500)
+    assert page.evaluate("visit") == 1
+    assert page.locator("#toast.saveError").inner_text() == warning
+    assert [t["id"] for t in page.evaluate("sfcT.trk.db.all()")["tracks"]] == ["test-track"]
+    page.clock.run_for(900)
     updated(page)
     tracks = page.evaluate("sfcT.trk.db.all()")["tracks"]
     assert [(t["id"], len(t["pts"])) for t in tracks] == [("test-track", 2)]
@@ -332,6 +378,65 @@ def during_write(page):
     page.clock.run_for(1999)
     pending(page, "Retry")
     page.clock.run_for(501)
+    updated(page)
+
+
+def routine_during_undo(page):
+    # A status can end first. It must not take away the action or let an update through.
+    route(page)
+    page.evaluate("updateApp(); sfcT.say('Refreshing…', 700)")
+    page.clock.run_for(200)
+    pending(page, "Closed without saving the route.")
+    assert "Refreshing…" not in page.locator("#toast").inner_text()
+    page.clock.run_for(800)
+    pending(page, "Closed without saving the route.")
+    assert "Refreshing…" not in page.locator("#toast").inner_text()
+    page.locator("#toast .undo").tap()
+    page.clock.run_for(600)
+    assert page.locator("#routebar").is_visible()
+    assert "1 leg" in page.locator("#rbTotal").inner_text()
+
+
+def consecutive_warnings(page):
+    page.evaluate("""sfcT.say('Not saved', 3000, 'saveError');
+        sfcT.say('Storage full', 2000, 'saveError');
+        sfcT.say('Storage full', 2000, 'saveError');
+        sfcT.say('Map unavailable', 1500, 'warning'); updateApp()""")
+    notice = page.locator("#toast")
+    page.clock.run_for(2999)
+    assert notice.inner_text() == "Not saved"
+    page.clock.run_for(2000)
+    assert notice.inner_text() == "Storage full"
+    page.clock.run_for(100)
+    page.evaluate("sfcT.say('Refreshing…', 700)")
+    page.clock.run_for(1400)
+    assert page.evaluate("visit") == 1
+    assert notice.is_visible() and notice.inner_text() == "Map unavailable"
+    page.clock.run_for(100)
+    updated(page)
+
+
+def save_failure_before_undo(page):
+    page.evaluate("""sfcT.say('Not saved', 3000, 'saveError');
+        sfcT.sayUndo('Try again', () => {}, 1000); updateApp()""")
+    page.clock.run_for(2999)
+    assert page.locator("#toast.saveError").inner_text() == "Not saved"
+    assert not page.locator("#toast .undo").count()
+    page.clock.run_for(500)
+    pending(page, "Try again")
+    assert "Not saved" not in page.locator("#toast").inner_text()
+    page.clock.run_for(1000)
+    updated(page)
+
+
+def failed_save_replaces_undo(page):
+    page.evaluate("""sfcT.sayUndo('First', () => {}, 1000);
+        sfcT.say('Not saved', 3000, 'saveError'); updateApp()""")
+    page.clock.run_for(1100)
+    assert page.evaluate("visit") == 1
+    assert not page.locator("#toast .undo").count()
+    assert page.locator("#toast.saveError").inner_text() == "Not saved"
+    page.clock.run_for(2400)
     updated(page)
 
 
@@ -376,9 +481,10 @@ def idle(page):
 
 
 def main(screenshot):
-    cases = [idle, ordinary_busy, route_expires, route_restored, spot, second,
+    cases = [consecutive_warnings, routine_during_undo, save_failure_before_undo, failed_save_replaces_undo, idle, ordinary_busy, route_expires, route_restored, spot, second,
              catch_deleted, catch_card, during_write, replaced, busy,
-             undo_refused, one_more_refused, one_more, track_restore, track_update_after_failure]
+             undo_refused, undo_refused_with_status, longer_status_during_error,
+             error_alone_until_timeout, one_more_refused, one_more, track_restore, track_update_after_failure]
     failed = 0
     with sync_playwright() as pw, pw.chromium.launch(args=[
         "--disable-background-networking", "--disable-component-update", "--disable-quic",
@@ -418,7 +524,7 @@ def main(screenshot):
                         case(page, screenshot)
                     else:
                         case(page)
-                    expected = 1 if case in (ordinary_busy, route_restored) else 2
+                    expected = 1 if case in (ordinary_busy, route_restored, routine_during_undo) else 2
                     assert documents == [ORIGIN + "/index.html"] * expected, documents
                     assert not errors, errors
                     print("PASS", case.__name__, flush=True)
