@@ -27,7 +27,7 @@ CASES = [
 def expected(label):
     if not label:
         return phone.NOTE
-    return f'This straight line crosses {label}. It can also cross rocks or shallow water.'
+    return f'Line crosses {label}'
 
 
 def select(p, dest, name='Blue Rock'):
@@ -77,7 +77,7 @@ def longest(b):
                 p.wait_for_timeout(300)
                 p.evaluate("""() => {
                   document.querySelector('#straight strong').textContent =
-                    'This straight line crosses the mainland and Santa Barbara Island.';
+                    'Line crosses the mainland and Santa Barbara Island';
                   document.querySelector('#straight').style.letterSpacing = '.025em';
                 }""")
                 p.wait_for_timeout(160)

@@ -14388,11 +14388,11 @@ function crossedLand(from, dest) {
 function lineWords(good) {
   const land = good ? crossedLand(navFix.ll, navTo) : '';
   const strong = $('#straight strong');
-  const title = land ? 'This straight line crosses ' + land + '.' : 'Straight line.';
+  const title = land ? 'Line crosses ' + land : 'Straight line:';
   if (strong.textContent === title) return;
   $('#straight').classList.toggle('crossing', !!land);
   strong.textContent = title;
-  strong.nextSibling.textContent = land ? ' It can also cross rocks or shallow water.' : ' It can cross land, rocks or shallow water.';
+  strong.nextSibling.textContent = land ? '' : ' can cross land, rocks or shallows';
 }
 
 
