@@ -1119,10 +1119,14 @@ const setChart = c => {
 const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
   if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
 // a water-color day's label: "Dec 13", or "Dec 13 (Aqua, estimated calibration)" when that day is mostly from a satellite on its usual match (chl.est, big_chl.py, Dec 15, 2026)
-// Copernicus asks for the year of the data in its credit: the newest water color day's, and the kelp map's own (before it's loaded, the chart's)
+// Credit each composite independently. Water days are in order, without years, and cover only a few weeks.
 function copyYears() {
-  const c = colorLook(), y = s => +(/^20\d\d/.exec(s || '') || [0])[0], now = (D && y(D.built)) || new Date().getFullYear();
-  for (const [id, n] of [['#cyear', c && c.year], ['#cyear2', KELP && y(KELP.to)]]) { const el = $(id); if (el) el.textContent = n || now; }
+  const built = Date.parse(D?.built), at = laParts(Number.isFinite(built) ? new Date(built) : new Date());
+  const days = D?.chl?.days || [], year = day => +at.year - (MON.indexOf((day || '').slice(0, 3)) >= +at.month ? 1 : 0);
+  const isoYear = s => +(/^20\d\d/.exec(s || '') || [0])[0];
+  const span = (a, b) => a && b && a < b ? `${a}–${b}` : b || a || at.year;
+  const water = span(year(days[0]), year(days[days.length - 1])), kelp = span(isoYear(KELP?.from), isoYear(KELP?.to));
+  for (const [id, years] of [['#cyear', water], ['#cyear2', kelp]]) { const el = $(id); if (el) el.textContent = years; }
 }
 // the newest water color look's age by the temperatures' own rule (tempsLook). Its days come without a year ("Dec 19"): the last one that isn't ahead of today
 // Color history is a display layer. Plans and catches always use the current chart.

@@ -374,6 +374,15 @@ async def main():
         web = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web'); src = {}
         for n in ("privacy", "terms", "licenses"):
             f = os.path.join(web, n + ".html"); src[n] = open(f, encoding="utf-8").read() if os.path.exists(f) else ""
+        # USGS lists Danielson first for this particular CoNED release.
+        coned = [item for item in re.findall(r"<li\b[^>]*>(.*?)</li>", src["licenses"], re.S)
+                 if 'href="https://doi.org/10.5066/P9UZIYI8"' in item]
+        check("coned_authors_in_usgs_order", len(coned) == 1 and
+              "Danielson, J.J., and Tyler, D.J., 2018" in " ".join(coned[0].split()))
+        canyons = next((item for item in re.findall(r"<li\b[^>]*>(.*?)</li>", src["licenses"], re.S)
+                        if "Canyon labels" in item), "")
+        check("canyon_sources_and_local_label", all(name in canyons for name in
+              ("NOAA", "Board on Geographic Names", "Normark", "2009", "Box Canyon", "local")))
         tm = src["terms"]; txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", tm[tm.find("<main>"):]))
         check("the_terms_say_who_runs_it_and_when_they_changed", "Saltwater Dashboard is run by Kyle Nelson." in txt and re.search(r"last updated [A-Z][a-z]+ \d{1,2}, 20\d\d", txt) is not None, txt[:200])
         parts = ("doesn't tell you whether to go", "The skipper decides", "Not for navigation", "National Weather Service marine forecast", "Department of Fish and Wildlife", "Mexican waters",
