@@ -17976,8 +17976,9 @@ function initSeaHeight() {
   }
   let lastDay = laDay(new Date()), pending = null;
   function request() {
+    if (pending) return pending;   // yesterday's request cannot consume today's check
     lastDay = laDay(new Date());
-    if (!pending) pending = fetchHeight().finally(() => { pending = null; });
+    pending = fetchHeight().finally(() => { pending = null; });
     return pending;
   }
   async function fetchHeight() {

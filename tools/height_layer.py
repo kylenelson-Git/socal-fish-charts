@@ -82,7 +82,7 @@ def saved_refresh(browser):
     page.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
         state:{port:2,mode:'temps',under:'gray',speed:20,cur:'off',ov:'temp'}}))
         localStorage.setItem('sfc.'+k,JSON.stringify(v))""")
-    calls, errors = [], []
+    calls, errors, held = [], [], []
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
     def serve(r):
@@ -90,6 +90,8 @@ def saved_refresh(browser):
         if len(calls)==1: r.fulfill(json=dict(grid(),day='2026-12-10'),headers={'X-SFC-Saved':'1'})
         elif len(calls)==2: r.fulfill(json=grid())
         elif len(calls)==3: r.fulfill(json=dict(grid(),day='2026-12-12'))
+        elif len(calls)==5: held.append(r)
+        elif len(calls)==6: r.fulfill(json=dict(grid(),day='2026-12-13'))
         else: r.fulfill(json=grid())  # successful response, older than the retained map
     page.route('**/data/sea-height.json',serve)
     page.goto(BASE,wait_until='domcontentloaded')
@@ -121,6 +123,22 @@ def saved_refresh(browser):
     page.evaluate(refresh)
     page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
     assert len(calls)==4 and not errors, (len(calls),errors)
+    # A request starting before midnight must not count as tomorrow's check.
+    page.clock.set_fixed_time(CLOCK.replace(day=13,hour=7,minute=59))
+    with page.expect_request('**/data/sea-height.json'):
+        page.evaluate(toggle)
+    page.clock.set_fixed_time(CLOCK.replace(day=13,hour=8,minute=1))
+    page.evaluate(wake)
+    page.evaluate(wake)
+    assert len(calls)==5
+    with page.expect_event("requestfailed",predicate=lambda r:r.url.endswith('/data/sea-height.json')):
+        held[0].abort()
+    page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))")
+    page.evaluate(wake)
+    page.evaluate(wake)
+    page.wait_for_timeout(650)
+    assert len(calls)==6 and 'Dec 13' in note.inner_text(), (len(calls),note.inner_text())
+    assert not errors, errors
     ctx.close()
     print('PASS saved height, one request per refresh and Pacific midnight',flush=True)
 
