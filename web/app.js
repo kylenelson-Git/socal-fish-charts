@@ -4114,7 +4114,7 @@ const farAgain = () => { const z = $('#rdZone'); if (z && rdArgs && !$('#readout
 function showReadout(ll, spot = null, buoy = null, tripPort = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true', aheadAt = ahead ? r.scrollTop : 0, aheadKey = same && document.activeElement?.id === 'rdAhead'; baitClose(); rdArgs = [ll, spot, buoy, tripPort];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
-  const shut = () => !!(spot?.id || spot?.mine) && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // Built-in spots and saved marks use the same reserve check.
+  const shut = () => !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish())), pinOff = shut();   // Only built-in fishing spots block directions. A saved mark may be a mooring.
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = tempBy(ll), [c] = paintedAt(colorField(), 'chl', ll);
@@ -6550,6 +6550,19 @@ function fitDayShelf(el) {
   const floor = Math.max(...above.map(s => $(s).getBoundingClientRect())
     .map(k => k.width && k.left < r.right && r.left < k.right ? k.bottom : 0));
   if (top < floor + 6) el.style.maxHeight = Math.max(60, r.height - (floor + 6 - top)) + 'px';
+}
+// A late reading can wrap the footer or move the prediction notice after the
+// shelf opens. Refit from the normal height so it can also grow back.
+function fitBelowSource() {
+  const shelf = $('#wbShelf');
+  if (!shelf.hidden && shelf.dataset.of === 'temps' && shelf.classList.contains('withDays')) {
+    shelf.style.maxHeight = '';
+    fitDayShelf(shelf);
+  }
+}
+if (window.ResizeObserver) {
+  const watch = new ResizeObserver(fitBelowSource);
+  for (const id of ['#low', '#stamp', '#seaNote', '#aheadNote', '#difDays', '#fcRow']) watch.observe($(id));
 }
 let hrHeld = false, hrLate = false;   // a thumb held on the slider: the shelf is drawn again once it's let go, or the slide would end there
 const hrFree = () => { if (!hrHeld) return; hrHeld = false; if (hrLate) { hrLate = false; shelfUI(); } };
@@ -17697,17 +17710,9 @@ function initSeaHeight() {
   const refresh = () => { if (enabled) draw(); };
   map.on('moveend resize',refresh);
   // The source can wrap or arrive late. A new key can also move it without resizing it.
-  function fitBelowSource() {
-    const shelf = $('#wbShelf');
-    if (!shelf.hidden && shelf.dataset.of === 'temps' && shelf.classList.contains('withDays')) {
-      shelf.style.maxHeight = '';
-      fitDayShelf(shelf);
-    }
-  }
   new ResizeObserver(() => {
     if (enabled) { draw(); fitBelowSource(); }
   }).observe($('#views'));
-  new ResizeObserver(fitBelowSource).observe(note);
   document.addEventListener('visibilitychange',refresh);
   setInterval(() => {
     const day=laDay(new Date());
@@ -17738,6 +17743,14 @@ if (typeof window.sfcHomeStart === 'function') try {
       lastBackupAt: () => store.get('lastBackup', 0), get marks() { return marks; }, get nRoutes() { return routes.length; }, get nTracks() { return tracks.length; },
       csv: () => catchCsv(), gpx: () => plotterSend('gpx'), addSpots: () => $('#mineAdd').onclick(), saveSpot: () => { sheet(false); saveSpotHere(); },
       chartAt: (lat, lon) => { map.setView([lat, lon], Math.max(map.getZoom(), 13)); sheet(false); },
+      reserveCard: m => {
+        const ll = L.latLng(m.lat, m.lon);
+        if (MPAS && !areaIssue(ll, areaFish())) return null;
+        return () => {   // The map may have opened a history step later.
+          if (S.hide || !marks.includes(m) || m.lat !== ll.lat || m.lon !== ll.lng) return;
+          showReadout(ll, { ...markSpot(m), mark: m });
+        };
+      },
       noBite: (lat, lon) => { openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
       spotMatch: sp => spotMatchRows(sp), SPOT_R, nm: (a, b) => nmBetween(L.latLng(a[0], a[1]), L.latLng(b[0], b[1])),
       fill: () => bookFill(), pastNote, pastOn, filledText, gapText, sstTxt, sstChart, pastDone, pastOk, seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
