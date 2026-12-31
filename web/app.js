@@ -7206,7 +7206,9 @@ const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
 const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
 // Baja's own map on screen: its day and age for the label at the top, by the chart's rules (tempsLook), or null (Dec 26, 2026: the label kept the chart's day down there)
 const southLook = () => {
-  if (dayIdx != null || !tempsOn() || S.ov !== 'temp' || !bajaView()) return null;
+  // Wind and the base maps keep a temperature stamp even when the
+  // temperature overlay is hidden. Use the day for the area in view.
+  if (dayIdx != null || !bajaView()) return null;
   if (!validReportDay(BT.day)) return { days: null, late: true, words: 'an unknown day', label: 'Baja temps · an unknown day' };
   const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
   return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
@@ -7221,6 +7223,9 @@ function waterStamp() {
   return { color: true, late: look.late || unchecked, label: `Water color ${period}${aged ? ` · ${daysOld(look.days)}` : ''}` };
 }
 let stampLayer = '';
+function refreshBaseStamp() {
+  if (D && layerSaid(southLook()) !== stampLayer) paintStamp();
+}
 const layerSaid = t => t ? `${t.label}|${t.late}` : '';
 const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${t.day ? lab(t.day) : t.words}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
@@ -13623,7 +13628,7 @@ function bajaRedraw() {   // everything Baja adds to: temps, lines, the color sc
     if (shelfOf === 'temps') shelfAgain();
     wbUI();
   } else syncLoopRegion(pending);
-  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); }
+  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (tempsOn()) dayUI(); else refreshBaseStamp(); }
   if (D) { refreshSpotWater(); refreshPlanWarnings(); }
   if (D || BC || spotCurrents.size) renderSpots();   // The model can arrive or disappear without a northern chart.
   if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
@@ -13648,7 +13653,8 @@ map.on('moveend', () => {
   const pending = crossingDay();
   syncPassRegion(); if (CFG.bajaColorDays) syncColorArea(); if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
   syncLoopRegion(pending);
-  if (tempsOn() && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
+  if (!tempsOn()) refreshBaseStamp();
+  else if (bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
 // On the map whenever one is within about 900 nm of the app's waters: where it is, its forecast track and the cone of
