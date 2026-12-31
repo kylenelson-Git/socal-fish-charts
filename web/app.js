@@ -9812,6 +9812,15 @@ const LURE = { 'Calico bass': 'swimbaits on a leadhead and surface iron work wit
   'Yellowfin tuna': 'troll feathers and cedar plugs, and throw poppers on breaking fish.', 'Bluefin tuna': 'troll, and throw poppers or sinker jigs on breaking fish.', 'Albacore': 'troll feathers and cedar plugs.',
   'Dorado': 'troll feathers past the kelp paddies and throw small jigs.', 'Wahoo': 'fast-trolled lures and jigs work without it.', 'Halibut': 'drag swimbaits or plastics along the bottom.', 'White seabass': 'yo-yo iron and big swimbaits; the tackle shop has fresh-dead squid.',
   'Bonito': 'small jigs, feathers and spoons work without it.', 'Sculpin': 'cut squid from the tackle shop is the usual bait anyway.', 'Skipjack': 'they come on trolled feathers more than on bait.', 'Whitefish': 'cut squid from the tackle shop is the usual bait anyway.', 'Barracuda': 'chrome jigs and surface iron work without it.', 'Spotted bay bass': 'plastics are the usual way anyway.' };
+function baitFallback(fish, stop) {
+  const first = stop?.k === 'mackerel'
+    ? 'Try a sabiki rig at the mackerel stop under Tides, light and bait. Squid is another option if it’s around.'
+    : stop?.k === 'squid'
+      ? 'Check the squid report under Tides, light and bait. Try catching mackerel with a sabiki rig near a harbor mouth or over hard bottom.'
+      : 'Try catching mackerel first with a sabiki rig near a harbor mouth or over hard bottom. Squid is another option if it’s around.';
+  const next = fish === 'Yellowtail' ? 'try surface iron or yo-yo iron.' : LURE[fish] || 'try frozen squid or shrimp from the tackle shop.';
+  return first + ' If that doesn’t work, ' + next;
+}
 function planBackups(ctx, all, main, ctxFor, evidence) {
   if (!main) return [];
   const apart = s => nmBetween(s.ll, main.ll) >= 1.5 && !inGroundfishArea(s.ll), suits = (F, s) => s.kg || s.brk || s.mine || !F.hab || F.hab.test(s.txt || '');   // a place that's merely in range isn't a backup: the bottom has to suit the fish
@@ -10435,7 +10444,6 @@ async function makePlan(id, speedEdit) {
   const harborWx = wx;
   wx = planVerdict(wx, spots[0], advs, !!S.planSmall);   // v0.22.0: one flag line
   const gea = spots.some(s => inGroundfishArea(s.ll)), skipped = season ? [] : skippedPlaces(ctx);
-  const baitLine = CFG.planBait ? planBaitLine(port, harbor, spots[0], ctx.name, ahead, day) : null;
   const signal = firstStop?.current;
   const currentNote = firstStop ? `First spot · ${signal?.fc ? forecastLabel(signal) : signal ? observationLabel(signal, signal.est ? 'dated' : 'now') : 'No current used here.'}` : '';
   // Alternatives are measured from port. Even the direct run to the first stop takes time.
@@ -10446,7 +10454,7 @@ async function makePlan(id, speedEdit) {
   const atFirstLight = firstDawn != null && arrival >= firstDawn && arrival - firstDawn < 60000;
   // Use the same stop for the leg home. Estimates and warnings still cover all alternatives.
   const fishUntil = travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
-  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), estAt: spots.some(q => q.current && q.current.est) ? nowHour() : null, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), sun.dusk, fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
+  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), estAt: spots.some(q => q.current && q.current.est) ? nowHour() : null, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), sun.dusk, fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
@@ -10457,7 +10465,12 @@ const MACK_FT = 200;   // a bait stop is shallow structure: none deeper than thi
 function planBaitLine(port, harbor, first, fish, ahead, day) {
   const bb = ahead <= 1 ? baitFor(port) : null, fresh = bb && bb.asofIso && Math.abs(+day - Date.parse(bb.asofIso)) < 3 * 864e5;   // Dec 13 review: a report with no date can't say squid is around now
   const sq = fresh ? (bb.bait || []).find(x => /squid/i.test(x)) : null;
-  if (sq) return { k: 'squid', txt: `🦑 Bait stop: the ${bb.name} lists ${baitTxt({ bait: [sq] })}, as of ${baitWhen(bb)} (${(BAIT && BAIT.source) || 'the bait report'}).` };
+  if (sq) {
+    // Preserve the other items from this same report when a warning redraws the plan.
+    const others = [...new Set(bb.bait)].filter(item => item !== sq);
+    return { k: 'squid', txt: `🦑 Bait stop: the ${bb.name} lists ${baitTxt({ bait: [sq] })}, as of ${baitWhen(bb)} (${(BAIT && BAIT.source) || 'the bait report'}).`,
+      otherBait: others.length ? baitTxt({ bait: others }) : '' };
+  }
   if (!first || !MACK_FOR.has(fish) || planInBay(first) || first.nm < 2) return null;
   const k = Math.cos(harbor.lat * Math.PI / 180), ax = harbor.lng * k, ay = harbor.lat, bx = first.ll.lng * k - ax, by = first.ll.lat - ay, l2 = bx * bx + by * by;
   const pub = visibleSpots().filter(sp => !sp.private && (/artificial reef/i.test(sp.n) || /reef coordinates/i.test(sp.src || ''))).map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, art: true }));
@@ -11532,6 +11545,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules apply there, not California’s, and each person needs a Mexican fishing permit. ' + MX_PAPERS + '</p>');
   // ---- the rows
   h.push('<div class="planrows">');
+  // A newer report may have replaced the squid listing since the plan was made.
+  // Use the same report for the stop and the fallback on every redraw.
+  const stop = CFG.planBait && !P.season ? planBaitLine(P.port, L.latLng(P.port.lat, P.port.lon), P.spots[0], P.pick, P.ahead, P.day) : null;
+  P.baitLine = stop;
   { let body = '';
     if (P.backups && P.backups.length) {   // v0.19.0: one line each; a backup is always a different place
       const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${planPlaceNote(s.ll)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
@@ -11544,7 +11561,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       <li><i class="ic ic-wind" aria-hidden="true"></i> <b>If the wind comes up early:</b> ${B.wind ? `${plH(B.wind, 'wind')}. ${closer(B.wind)}` : mainIn ? 'your first spot is already inside the bay, the most sheltered water in range.' : 'No wind alternative selected for this plan.'}</li>
       <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the ${esc(P.pick.toLowerCase())} won’t bite:</b> ${B.bite ? `${B.bite.fish === P.pick ? 'move to ' : ''}${plH(B.bite, 'bite')}. ${B.bite.fish === P.pick ? `It’s the next-best place for them ${dayW}.` : 'A different fish on different ground.'}` : `no other place in range suits them ${dayW}. A longer run opens more.`}</li>
       <li><i class="ic ic-temps" aria-hidden="true"></i> <b>If the water is off</b> (colder or dirtier than the chart showed): ${B.water ? `${plH(B.water, 'water')}. It’s ${apartNm(B.water)} nm from your first spot, so different water.` : 'make the plan again that morning. It reads the water fresh each time.'}</li>
-      <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the barge has no bait:</b> ${esc(LURE[P.pick] || 'frozen squid or shrimp from the tackle shop does the job.')}</li></ul>`;
+      <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the barge has no bait:</b> ${esc(baitFallback(P.pick, stop))}</li></ul>`;
     }
     if (P.alts.length) body += `<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`;
     h.push(row('change', 'If things change', P.backups?.length ? 'wind, bite, water, bait' : 'other fish', body)); }
@@ -11567,8 +11584,18 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   { const { near } = P.mo;
     if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
-  const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
-  if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
+  const bb = P.ahead <= 1 ? baitFor(P.port) : null;
+  if (bb && stop?.k !== 'squid') when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
+  if (stop) {
+    const squid = stop.k === 'squid';
+    let line = esc(stop.txt);
+    if (FA) line = line.replace(/^(🦑|🐟) /, () => fishImg(squid ? 'Squid' : 'Mackerel', 30, 'blart'));
+    if (squid) {
+      if (stop.otherBait) line += ' Also listed: ' + esc(stop.otherBait) + '.';
+      line += ' It can change during the day.';
+    }
+    when.push(line);
+  }
   { const e = P.tides.day[0];
     h.push(row('tides', 'Tides, light and bait', e ? `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}` : P.tides.none === 'table' ? 'no tide table yet' : 'no tide times', `<ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`)); }
   { let body = HOW[P.pick] && !P.season && !noHalibutBay(P) ? `<p class="planhow"><i class="ic ic-fishing" aria-hidden="true"></i> <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>` : '';
