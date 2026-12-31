@@ -6240,6 +6240,8 @@ async function shelf(of, crossedDay) {   // one at a time; the days that need a 
     stopColor();
     if (colorShelfOn()) { shelfUI(); await openColorShelf(); return; }
   }
+  if (of === 'temps' && CFG.twentyDays && HIST && S.ov === 'temp' && navigator.onLine === false)
+    syncSavedDays();
   if (of === 'temps' && S.ov === 'temp' && !HIST) {
     const selection = dayPick;
     shelfSays = 'Loading the days before…';
@@ -6370,10 +6372,30 @@ function startDayLoop() {
   shelfUI();
   step();
 }
-function loopConnection() {
-  if (!CFG.twentyDays || shelfOf !== 'temps') return;
-  stopDayLoop();
+// A worker write can finish after the index arrived. A phone can also
+// evict a day while the shelf is closed. Check names only, not the grids.
+let savedScan = 0;
+async function syncSavedDays() {
+  const color = colorShelfOn(), rows = color ? colorIndex : HIST?.days;
+  if (!rows || navigator.onLine !== false) return;
+  const scan = ++savedScan;
+  const saved = await Promise.all(rows.map(async row => {
+    try {
+      const hit = color ? await colorCache(row.file) : await window.caches?.match(loopPath(row.region) + row.file);
+      return !!hit?.ok;
+    } catch { return false; }
+  }));
+  if (scan !== savedScan || navigator.onLine !== false || shelfOf !== 'temps' ||
+      color !== colorShelfOn() || rows !== (color ? colorIndex : HIST?.days)) return;
+  rows.forEach((row,i) => { row.saved = saved[i]; });
   shelfUI();
+}
+function loopConnection() {
+  if (shelfOf !== 'temps' || (!CFG.twentyDays && !colorShelfOn())) return;
+  stopDayLoop();
+  if (colorShelfOn() && colorIndex) { stopColor(); colorMessage = ''; }
+  shelfUI();
+  syncSavedDays();
 }
 addEventListener('online', loopConnection);
 addEventListener('offline', loopConnection);
@@ -14698,7 +14720,7 @@ async function historyIndex(region) {
   if (index.days.length && !previous) throw new Error('history day');
   // Look up immutable day names without reading any grids into memory.
   if (window.caches) await Promise.all(days.map(async row => {
-    try { row.saved = !!(await caches.match(loopPath(region) + row.file)); } catch { row.saved = false; }
+    try { row.saved = !!(await caches.match(loopPath(region) + row.file))?.ok; } catch { row.saved = false; }
   }));
   const passRows = rows => (Array.isArray(rows) ? rows : []).filter(p =>
     p && loopDate(p.day) && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) &&
