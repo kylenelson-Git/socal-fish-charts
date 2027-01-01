@@ -428,6 +428,7 @@ async def part_g(b):
     async def one(look, w):
         tag = f"{look}_{w}"; a = await phone(b, "Skipper", marks, w=w, h=844 if w == 390 else 568, look=LOOKS[look]); await ready(a); await a.evaluate("l => document.querySelector(`[data-sd-pick=${l}]`).click()", look); await a.wait_for_timeout(300); check(f"g_{tag}_is_the_look", await a.evaluate("document.documentElement.dataset.sd") == look, await a.evaluate("document.documentElement.dataset.sd")); await put_log(a, [fish(i) for i in range(1, 4)]); await make(a, "Saturday crew with a long name"); await chat(a); bad = {}
         async def see(name, sel=None):
+            await a.wait_for_timeout(250)
             await still_boxes(a, "#crewCard", sel or (".shgot" if name == "card" else "#shBody"))
             r = await a.evaluate(FIT); r += (await a.evaluate(RED) if look == "nv" else [])
             if sel: v = await a.evaluate("s => { const e = document.querySelector(s), r = e.getBoundingClientRect(), x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.contains(x) || (x && x.closest(s)) ? 1 : [r.top, r.bottom, innerHeight, x && (x.id || x.className)]; }", sel); r += [] if v == 1 else [["not in reach", sel, v]]

@@ -88,7 +88,9 @@ async def main():
                 if vp[1] > 480:   # Go to stands low on the screen too: its second tap neither undoes the change nor takes the way back away
                     for gap in (300, 700):
                         for turn in range(5):   # (the app ignores the card's buttons for one second after Go to. Taps that a slow machine set further apart than that are no wet finger: once more)
-                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await still_boxes(pg, "#goIt"); g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
+                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await pg.wait_for_timeout(700)
+                            await still_boxes(pg, "#goIt")
+                            g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
                             await pg.evaluate("window.__taps || addEventListener('touchstart', () => __taps.push(performance.now()), true); window.__taps = []")
                             await pg.touchscreen.tap(*g); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*g); s = await st(pg, 300); apart = await pg.evaluate("__taps[1] - __taps[0]")
                             if apart < 950 or turn == 4: break

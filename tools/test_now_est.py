@@ -216,7 +216,9 @@ async def main():
                 for look, st in LOOKS.items():
                     if look not in ("day", "sun") and size not in ("320", "390", "side"): continue
                     ctx, pg, errs = await page({"curfc": fc(-1, only="6 km")}, vp=vp, state=st, dsf=2)
-                    if await pg.evaluate("document.querySelector('#legend').getAttribute('aria-expanded') === 'false'"): await pg.evaluate("document.querySelector('#legend').click()")
+                    if await pg.evaluate("document.querySelector('#legend').getAttribute('aria-expanded') === 'false'"):
+                        await pg.evaluate("document.querySelector('#legend').click()")
+                        await pg.wait_for_timeout(200)
                     await still_boxes(pg, "#legend")
                     k = await pg.evaluate("(() => { const l = document.querySelector('#legend'), r = l.getBoundingClientRect(), bad = [...l.querySelectorAll('.lg')].filter(e => { const q = e.getBoundingClientRect(); return q.right > r.right + .5 || e.scrollWidth > e.clientWidth + 1; }).map(e => e.textContent); return { b: [r.left, r.top, r.right, r.bottom], bad, t: l.textContent }; })()")
                     check(f"{size}_{look}_the_key_fits", not k["bad"] and k["b"][0] >= 0 and k["b"][2] <= vp[0] and "estimated for now" in k["t"], k); await pg.screenshot(path=f"{OUT}/key-{size}-{look}.png")
