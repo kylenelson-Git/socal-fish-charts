@@ -36,6 +36,28 @@ async def early_warning_tap(br):
         await ctx.close()
 
 
+async def harbor_first(br):
+    """No notice waits behind the harbor question: it moved the tiles just as the question was answered, and a tap opened the wrong one."""
+    for checked in (True, False):   # a gale, and warnings that can't be checked
+        ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles", viewport=dict(width=390, height=844))
+        page = await open_home(ctx, [alert(GALE, -2, 1, IN)])
+        # open_home's own script says a harbor was picked, or an old version that never asked; the two scripts can run in either order
+        await page.add_init_script("""
+            for (const k of ['sfc.portSet', 'sfc.ver', 'sfc.alerts']) localStorage.removeItem(k);
+            const set = Storage.prototype.setItem;
+            Storage.prototype.setItem = function(k, v) { if (!['sfc.portSet', 'sfc.ver', 'sfc.alerts'].includes(k) || document.body) set.call(this, k, v); };
+        """)
+        if not checked:
+            await page.route("https://api.weather.gov/**", lambda route: route.abort())
+        await page.reload(wait_until="domcontentloaded")
+        await page.wait_for_function("() => document.body.dataset.ready === '1' && !document.querySelector('#ports').hidden")
+        await page.wait_for_timeout(500)
+        assert await page.locator("#warnChip").is_hidden(), (checked, "a notice behind the harbor question")
+        await page.locator("#portList button").first.click()
+        await page.wait_for_function("() => !document.querySelector('#warnChip').hidden")
+        await ctx.close()
+
+
 async def check(br):
     async def load(*rows):
         ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
@@ -206,6 +228,7 @@ async def main():
         br = await pw.chromium.launch()
         await four_at_once(br, os.environ.get("SHOTS"))
         await early_warning_tap(br)
+        await harbor_first(br)
         await check(br)
         await br.close()
     print("PASS Home notices, areas, offline, gaps, uncertainty and phone sizes")

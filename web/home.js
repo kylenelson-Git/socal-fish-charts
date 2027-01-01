@@ -716,6 +716,7 @@ window.sfcHomeStart = A => {
   // Summary only. The button opens the complete area notices.
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
+    if (!portSet()) { chip.hidden = true; return; }   // the harbor question comes first: a notice behind it moves the tiles just as it's answered
     let storms = [], rows = [], failed = false;
     try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
     try { rows = A.homeNotices(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
@@ -730,14 +731,14 @@ window.sfcHomeStart = A => {
       const saved = A.alertsAt && !A.watersLost && !failed;
       if (!rows.length) {
         if (!saved || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
-        chip.hidden = !portSet();
+        chip.hidden = false;
         chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
         chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
       }
       rows.unshift({ warn: false, title: 'Warnings couldn’t be checked',
         detail: saved ? `Saved ${when(A.alertsAt)} PT · Check NWS` : 'Open Plan and check NWS' });
     }
-    chip.hidden = !rows.length || !portSet();
+    chip.hidden = !rows.length;
     if (chip.hidden) return;
     if (A.alertsPartial) rows = [...rows, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' }];
     chip.className = `hchip multiple ${rows.some(r => r.warn) ? 'warn' : 'adv'}`;
