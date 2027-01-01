@@ -67,7 +67,7 @@ def run():
         assert 'Harbor saved.' in page.locator('#departureNote').text_content()
         finish('app', chart())
         page.wait_for_selector('body[data-ready="1"]', timeout=5000)
-        page.wait_for_function("document.querySelector('#line').textContent.includes('Checking the next tide')")
+        expect(page.locator('#line')).to_contain_text('Checking the next tide', timeout=30000)
         assert 'Satellite blend' in page.locator('#line').text_content()
         assert 'Dec 25' in page.locator('#line').text_content()
         assert page.locator('#departureNote').is_hidden()
