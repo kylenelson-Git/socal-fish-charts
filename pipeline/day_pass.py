@@ -35,6 +35,7 @@ CREDIT = "NOAA/STAR, NASA PO.DAAC"
 NAME = re.compile(r"(\d{14})-STAR-L3U_GHRSST-SSTsubskin-VIIRS_N20-ACSPO_V2\.80-v02\.0-fv01\.0")
 MAX_AGE_H, MIN_SHARE = 24, 0.20
 F_MIN, F_MAX, ODD_SHARE = 46.0, 82.0, 0.01     # a reading outside is dropped; more than 1% of them outside refuses the pass
+BAJA_PASS_CHECK = False  # Allow the explicitly marked, remote-checked case only.
 MIN_BUOYS, MAX_OFF_F, BUOY_MIN = 3, 2.0, 60    # buoys read within an hour of the pass
 JOIN_MIN, SCRAP = 11, 0.01                     # two files of one crossing; a file that saw less than this share isn't kept
 BUDGET_S, MAX_NEW, MAX_TRIES = 100, 8, 3       # seconds for NASA; downloads a build; a damaged or missing file is asked for this often
@@ -195,8 +196,12 @@ def collect(folder, st, now, env, http, budget, area=MAIN):
             def wanted(e):
                 x = st.get(e["name"])
                 return x is None or x["updated"] != e["updated"] or 0 < x.get("tries", 0) < MAX_TRIES or (x.get("kept") and not os.path.exists(os.path.join(folder, e["name"] + ".npz")))
-            todo = [e for e in catalog(now, http, clock, area) if wanted(e)][:MAX_NEW]
-            if not todo: return
+            entries = catalog(now, http, clock, area)
+            revisions = {e["name"]: e["updated"] for e in entries}
+            if len(revisions) != len(entries) or len(entries) >= 30:
+                revisions = {}  # duplicate or possibly incomplete catalog
+            todo = [e for e in entries if wanted(e)][:MAX_NEW]
+            if not todo: return revisions
             N.ensure_h5py(clock); tok = pace.get_token(user, pw, http, clock)
             gone = 0
             with tempfile.TemporaryDirectory() as tmp:
@@ -209,7 +214,12 @@ def collect(folder, st, now, env, http, budget, area=MAIN):
                             if re.match(r"NASA answered HTTP 4(?!01|03|08|29)", str(err)): raise N.Damaged(f"listed, but {err}") from None
                             raise
                         v = read_pass(p, e["t"], area); x["share"] = round(share_of(v, area), 4)
-                        if share_of(v, area) >= SCRAP: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True
+                        if share_of(v, area) >= SCRAP:
+                            np.savez_compressed(keep, f=np.round(v, 2).astype("f4"))
+                            x["kept"] = True
+                            if BAJA_PASS_CHECK:
+                                with open(keep, "rb") as f:
+                                    x["revisionHash"] = hashlib.sha256(f.read()).hexdigest()
                         print(f"daypass: {stamp(e['t'])} saw {100 * x['share']:.0f}% of the water")
                     except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "off", "offRevision") if old.get("kept") and os.path.exists(keep) and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
                     except pace.PaceError as err:   # a server error on this one: the others may do, and it is asked for again next build
@@ -220,6 +230,7 @@ def collect(folder, st, now, env, http, budget, area=MAIN):
                     except N.NasaError as err: x["why"] = str(err); print(f"daypass: {stamp(e['t'])} refused: {err}")   # for what is in it: asked for again only when NASA posts it again
                     if not x.get("kept") and os.path.exists(keep): os.remove(keep)
                     st[e["name"]] = x
+            return revisions
     except Exception as e:  # noqa: BLE001
         raise N.NasaError(N.why(e, user, pw, tok)) from None
 
@@ -243,19 +254,134 @@ def crossings(names):
     return out
 
 
-def choose(folder, st, now, rows, last_full, area=MAIN, archive=None):
-    candidates = checked_crossings(folder, st, now, rows, last_full if archive is None else "", area)
+def station_inventory():
+    # Read the existing local store only. Never refresh the station list here.
+    import ndbc_all
+    return ndbc_all.load().get("passList")
+
+
+def no_local_buoys(folder, now, area):
+    """Empty readings alone cannot establish that an area has no buoys."""
+    try:
+        import pandas as pd
+        from ndbc_all import LIST_MAX_S, H, REACH_H
+        inventory = station_inventory()
+        west, south, east, north = area.bounds
+        left, right, bottom, top = inventory["box"]
+        stations = inventory["list"]
+        if not (left <= west and bottom <= south and right >= east and top >= north
+                and stations["st"] and 0 <= now.timestamp() - stations["at"] <= LIST_MAX_S):
+            return False
+        present = {row[0] for row in stations["st"] if row}
+        for sid, known in inventory.get("water", {}).items():
+            if known is True and sid not in present:
+                lat, lon = inventory["positions"][sid]
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    return False
+                if west <= lon <= east and south <= lat <= north:
+                    return False
+        for station, _, lat, lon in stations["st"]:
+            if not station or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                return False
+            if west <= lon <= east and south <= lat <= north:
+                reports = inventory.get("water", {}).get(station)
+                top = int(now.timestamp() // H)
+                if not isinstance(reports, list) or not set(range(top-REACH_H, top)).issubset(reports):
+                    return False
+        for name in ("m_buoy.csv", "now_buoy.csv"):
+            d = pd.read_csv(os.path.join(folder, name), skiprows=[1], low_memory=False)
+            times = pd.to_datetime(d.time, utc=True, errors="raise")
+            if (d.empty or d[["station", "latitude", "longitude", "time"]].isna().any().any()
+                    or not d.latitude.between(-90, 90).all() or not d.longitude.between(-180, 180).all()):
+                return False
+            valid = pd.to_numeric(d.WTMP, errors="raise").between(4.45, 32.22)
+            if (valid & d.longitude.between(west, east) & d.latitude.between(south, north)).any():
+                return False
+            if not valid.any() or not dt.timedelta(0) <= now - times[valid].max() <= dt.timedelta(hours=6):
+                return False
+        return True
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        return False
+
+
+def crossing_ids(names, st, catalog):
+    """Use provider revisions, not the local grid hashes (the areas differ)."""
+    if not catalog or not names:
+        return None
+    group = next((g for g in crossings(catalog) if names[0] in g), None)
+    if group != names or any(not catalog[k] or st[k].get("updated") != catalog[k]
+                             or st[k].get("why") or st[k].get("tries") for k in names):
+        return None
+    return {k: catalog[k] for k in names}
+
+
+def main_decisions(path, now):
+    try:
+        with open(path) as f:
+            proof = json.load(f)
+        with open(os.path.join(DATA, "daypass.json")) as f:
+            main = json.load(f)
+        when = dt.datetime.fromisoformat(proof["built"])
+        if (proof["sat"] == SAT and main["built"] == stamp(when)
+                and dt.timedelta(0) <= now - when <= dt.timedelta(minutes=BUOY_MIN)
+                and isinstance(proof["approved"], list)):
+            return proof["approved"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return []
+
+
+def log_baja_difference(v, area, when):
+    """Diagnostics only. Compare clear cells to the nearest daily cell, south of the border adjustment."""
+    try:
+        with open(os.path.join(DATA, "baja.json")) as f:
+            daily = json.load(f)["t"]
+        day = dt.date.fromisoformat(daily["day"])
+        if not 0 <= (when.astimezone(PT).date() - day).days <= 1:
+            return
+        if not daily["temp"].startswith("t15:") or not daily["res"] > 0:
+            return
+        data = np.frombuffer(base64.b64decode(daily["temp"][4:], validate=True), "u1").reshape(daily["ny"], daily["nx"])
+        y = np.rint((area.lat - daily["lat0"]) / daily["res"]).astype(int)
+        x = np.rint((area.lon - daily["lon0"]) / daily["res"]).astype(int)
+        iy = np.where((area.lat < LAT0 - 1.5) & (y >= 0) & (y < data.shape[0]))[0]
+        ix = np.where((x >= 0) & (x < data.shape[1]))[0]
+        cells = data[np.ix_(y[iy], x[ix])]
+        mask = area.water[np.ix_(iy, ix)] & (cells != 255)
+        diff = (v[np.ix_(iy, ix)] - (50 + .15 * cells))[mask]
+        diff = diff[np.isfinite(diff)]
+        if diff.size:
+            q1, mid, q3 = np.percentile(diff, [25, 50, 75])
+            print(f"daypass: Baja {stamp(when)} minus daily {day}, {diff.size} cells, median {mid:+.2f} F, IQR {q3-q1:.2f} F")
+    except Exception:  # A bad comparison file never changes the pass decision.
+        print("daypass: Baja comparison unavailable")
+
+
+def choose(folder, st, now, rows, last_full, area=MAIN, archive=None, review=None):
+    candidates = checked_crossings(folder, st, now, rows, last_full if archive is None else "", area, review)
     if archive is None:
+        if review is not None:
+            # Visit older crossings too, even after choosing the newest.
+            chosen = next(candidates, None)
+            for _ in candidates:
+                pass
+            return chosen
         return next(candidates, None)
     archive.extend(candidates)
     return next((p for p in archive if p["day"] > last_full), None)
 
 
-def checked_crossings(folder, st, now, rows, last_full, area=MAIN):
+def checked_crossings(folder, st, now, rows, last_full, area=MAIN, review=None):
     """Verified passes, newest first. A pass checked against the buoys once stays checked."""
     LAT, LON, WATER = area.lat, area.lon, area.water
     for names in crossings(k for k, x in st.items() if x.get("kept")):
         parts = {}
+        ids = crossing_ids(names, st, review["catalog"]) if review else None
+        guarded = review is not None and area.name == "baja"
+        if guarded:
+            review["held"].update(stamp(pass_time(k)) for k in names)
+            if not ids or ids not in review["approved"]:
+                continue
         for name in names:
             kept = os.path.join(folder, name + ".npz")
             try:
@@ -267,6 +393,9 @@ def checked_crossings(folder, st, now, rows, last_full, area=MAIN):
                 with np.load(io.BytesIO(raw)) as z: v = z["f"].astype(float)
                 if v.shape != WATER.shape: raise ValueError("size")
                 item = st[name]
+                if ids and item.get("revisionHash") != revision:
+                    # A replaced grid must not inherit the previous source ID.
+                    ids = None
                 prior = item.get("off", {}) if item.get("offRevision") == revision else {}
                 off = {**prior, **against_buoys(v, pass_time(name), rows, area)}
                 item.update(off=off, offRevision=revision)
@@ -275,27 +404,67 @@ def checked_crossings(folder, st, now, rows, last_full, area=MAIN):
             except Exception as e:  # noqa: BLE001 - a damaged copy: fetched again next build
                 print(f"daypass: the kept copy of {stamp(pass_time(name))} can't be read ({type(e).__name__})")
                 if os.path.exists(kept): os.remove(kept)
-        if not parts: continue
+        if not parts or (guarded and (not ids or len(parts) != len(names))): continue
         main = max(parts, key=lambda k: share_of(parts[k],area)); v, t = parts[main], pass_time(main)   # its time: the part that saw the most
         for name in parts: v = np.where(np.isnan(v), parts[name], v)
         day = t.astimezone(PT).date().isoformat()
-        if share_of(v, area) < MIN_SHARE or day <= last_full or now - t >= dt.timedelta(hours=MAX_AGE_H): continue
+        if share_of(v, area) < MIN_SHARE or now - t >= dt.timedelta(hours=MAX_AGE_H): continue
+        if day <= last_full:
+            if guarded:
+                review["held"].discard(stamp(t))
+            continue
         off = {k: d for name in parts for k, d in st[name]["off"].items()} | st[main]["off"]
-        if len(off) < MIN_BUOYS: print(f"daypass: {stamp(t)} waits: only {len(off)} buoys to check it with"); continue
-        mid = round(statistics.median(off.values()), 2)
-        if abs(mid) > MAX_OFF_F: continue
+        if guarded and not off and review["absent"]:
+            checks = {"n": 0, "mid": None, "check": "main-only"}
+        else:
+            if len(off) < MIN_BUOYS:
+                print(f"daypass: {stamp(t)} waits: only {len(off)} buoys to check it with")
+                continue
+            mid = round(statistics.median(off.values()), 2)
+            if abs(mid) > MAX_OFF_F: continue
+            checks = {"n": len(off), "mid": mid}
+        if guarded:
+            review["held"].discard(stamp(t))
+            review.setdefault("verified", {})[stamp(t)] = ids
+            log_baja_difference(v, area, t)
+        elif ids and len(parts) == len(names):
+            review["approved"].append(ids)
         q = np.where(np.isnan(v), 255, np.clip(np.rint((v - 45) / 0.16), 0, 254)).astype("u1")[::-1]   # big_export.py's T16, south row first
-        yield {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v, area)), "buoys": {"n": len(off), "mid": mid}, "credit": CREDIT,
+        yield {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v, area)), "buoys": checks, "credit": CREDIT,
                 "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
     return None
 
 
-def publish_pass(base, now, result):
+def pass_digest(result):
+    return hashlib.sha256(json.dumps(result, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def matched_baja(data):
+    """Only the exact grid checked in this build can borrow the northern decision."""
+    if not BAJA_PASS_CHECK:
+        return False
+    try:
+        with open(os.path.join(HERE, "in", "daypass-baja", "verified.json")) as f:
+            verified = json.load(f)
+        when = dt.datetime.fromisoformat(verified["built"])
+        ids = verified["ids"]
+        return (data["built"] == stamp(when) and data["pass"]["sat"] == SAT
+                and verified["digest"] == pass_digest(data["pass"])
+                and isinstance(ids, dict) and bool(ids)
+                and data["pass"]["t"] in [stamp(pass_time(k)) for k in ids]
+                and ids in main_decisions(os.path.join(HERE, "in", "daypass", "checked.json"), when))
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def publish_pass(base, now, result, held=None):
     """Replace the public pass only after a complete, readable sibling is ready."""
     os.makedirs(DATA, exist_ok=True)
     data = {"v": 1, "built": stamp(now), "pass": result}
     if base == "daypass-baja":
         data["region"] = "baja"
+        if held:
+            data["held"] = sorted(held)
     pending = tempfile.NamedTemporaryFile(mode="w", dir=DATA, prefix="."+base+"-", suffix=".tmp", delete=False)
     try:
         with pending as f:
@@ -317,6 +486,15 @@ def run(now=None, env=None, http=None, budget=BUDGET_S, region="main"):
     baja = region == "baja"
     base = "daypass-baja" if baja else "daypass"
     switch = "SFC_BAJA_PASS" if baja else SWITCH
+    proof = os.path.join(HERE, "in", "daypass", "checked.json")
+    review = None
+    if BAJA_PASS_CHECK and not baja:
+        try:
+            os.remove(proof)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            print("daypass: could not invalidate the local decision")
     if baja:
         # Invalidate a carried result before any slow work. A retry can
         # still use the independently checked grids in in/daypass-baja.
@@ -326,22 +504,49 @@ def run(now=None, env=None, http=None, budget=BUDGET_S, region="main"):
         else:
             area = baja_area() if baja else MAIN
             folder = os.path.join(HERE, "in", base); os.makedirs(folder, exist_ok=True); st = load(folder)
-            try: collect(folder, st, now, env, http, budget, area)
+            catalog_ids = {}
+            try: catalog_ids = collect(folder, st, now, env, http, budget, area)
             except N.NasaError as e: print(f"::warning::Same-day pass: NASA wasn't any help ({e}); a pass in hand stands until it is {MAX_AGE_H} hours old")
             for k in [k for k in st if not now - dt.timedelta(hours=MAX_AGE_H, minutes=JOIN_MIN) < pass_time(k) <= now]: del st[k]   # (a crossing's first half stays as long as its second)
             for f in os.listdir(folder):
                 if f.endswith(".npz") and not st.get(f[:-4], {}).get("kept"): os.remove(os.path.join(folder, f))
             archive = [] if not baja and env.get("SFC_PASS_ROW") == "1" else None
-            got = choose(folder, st, now, buoy_rows(os.path.join(HERE, "in"), area) if any(x.get("kept") for x in st.values()) else [], full_day(DATA, area), area, archive=archive)
+            if BAJA_PASS_CHECK:
+                review = dict(catalog=catalog_ids, approved=[], held=set())
+                if baja:
+                    review["held"].update(stamp(pass_time(k)) for k in (catalog_ids or {}))
+                    review["approved"] = main_decisions(proof, now)
+                    review["absent"] = no_local_buoys(os.path.join(HERE, "in"), now, area)
+            rows = buoy_rows(os.path.join(HERE, "in"), area) if any(x.get("kept") for x in st.values()) else []
+            got = choose(folder, st, now, rows, full_day(DATA, area), area, archive=archive, review=review)
             if archive is not None:
                 # Local handoff only. The small public same-day file stays unchanged.
                 with open(os.path.join(folder, "row.json"), "w") as f:
                     json.dump({"v": 1, "built": stamp(now), "passes": archive}, f, separators=(",", ":"))
-            json.dump(st, open(os.path.join(folder, "status.json"), "w"), indent=1)
-            print(f"daypass: {got['t']}, {got['seen']}% of the water, {got['buoys']['mid']:+.1f} F from {got['buoys']['n']} buoys" if got else "daypass: no pass to show this build")
+            with open(os.path.join(folder, "status.json"), "w") as f:
+                json.dump(st, f, indent=1)
+            if review and not baja:
+                try:
+                    with open(proof + ".tmp", "w") as f:
+                        json.dump(dict(built=now.isoformat(), sat=SAT, approved=review["approved"]), f)
+                    os.replace(proof + ".tmp", proof)
+                except OSError:
+                    print("daypass: no decision available for Baja")
+            if got and got["buoys"].get("check") == "main-only":
+                # Private to this build. Never copy file IDs to the public chart.
+                target = os.path.join(folder, "verified.json")
+                with open(target + ".tmp", "w") as f:
+                    json.dump(dict(built=now.isoformat(), ids=review["verified"][got["t"]],
+                                   digest=pass_digest(got)), f)
+                os.replace(target + ".tmp", target)
+                print(f"daypass: {got['t']}, no local buoys, checked on main")
+            else:
+                print(f"daypass: {got['t']}, {got['seen']}% of the water, {got['buoys']['mid']:+.1f} F from {got['buoys']['n']} buoys" if got else "daypass: no pass to show this build")
     except Exception as e:  # noqa: BLE001 - one extra choice on the map never costs the build
         got = None; print(f"::warning::Same-day pass: left out this build ({type(e).__name__})")
-    if not baja or got is not None:
+    if baja and review:
+        publish_pass(base, now, got, review["held"])
+    elif not baja or got is not None:
         publish_pass(base, now, got)
     return 0
 

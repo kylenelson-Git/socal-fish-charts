@@ -227,7 +227,8 @@ class TemperatureDayPicker(unittest.TestCase):
         expect(water).to_contain_text(day)
         reading = water.locator("b")
         expect(reading).to_be_in_viewport()
-        expect(reading).to_have_text(f"{fahrenheit:.1f}°F")
+        # 152D shows a whole degree without a trailing decimal on the chart.
+        expect(reading).to_have_text(f"{fahrenheit:g}°F")
         point = page.locator("#rdName .lg").text_content()
         page.locator("#readout .x").tap()
         return point
@@ -350,7 +351,7 @@ class TemperatureDayPicker(unittest.TestCase):
             expect(page.locator("#dayLabel")).to_contain_text("Dec 26")
             page.locator("#optClose").tap()
             page.touchscreen.tap(284, 160)
-            expect(page.locator("#rdNums .nm b").first).to_have_text("61.0°F")
+            expect(page.locator("#rdNums .nm b").first).to_have_text("61°F")
             page.locator("#goIt").tap()
             dash = page.locator("#navDashBtn")
             expect(dash).to_have_attribute("aria-expanded", "true")
