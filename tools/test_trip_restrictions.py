@@ -280,8 +280,10 @@ async def season_rollover(b):
             }""", attr)
             check(f"Dec 31 has an active {attr} control", armed)
             await pg.clock.set_fixed_time(midnight)
-            state = await pg.evaluate("""() => {
-              const old = window.__oldPlace, wasHere = !!old?.isConnected;
+            # The wake above can draw the same Dec 31 plan once more, late on a slow machine (seen on GitHub, Dec 31, 2026). A finger
+            # lands on the control that is there now, so tap that one; the first one counts when none is left.
+            state = await pg.evaluate("""attr => {
+              const old = document.querySelector('#planOut [data-plan-' + attr + ']') || window.__oldPlace, wasHere = !!old?.isConnected;
               old?.click();
               const panel = document.querySelector('#planOut');
               return { wasHere, mapOpen: !document.querySelector('#readout').hidden,
@@ -289,7 +291,7 @@ async def season_rollover(b):
                 closed: panel.querySelector('.planseason')?.innerText || '',
                 disabled: !!panel.querySelector('#planShare:disabled'),
                 gale: panel.innerText.includes('Gale Warning') };
-            }""")
+            }""", attr)
             if left and not state["wasHere"] and not state["mapOpen"] and not state["places"] and state["disabled"] \
                     and "closed" in state["closed"].lower() and state["gale"]:
                 print(f"(the app closed the season before the {attr} tap: once more)")
@@ -466,7 +468,7 @@ async def gales(b, zones, fish, nm, port, start=-2, end=48, matters=True):
         check(f"gale ({tag}) {i}: no Best bet on the plan, card or tile", not any("best bet" in r[k].lower() for k in ("plan", "card", "tile", "share")),
               (r["card"], r["tile"]))
         check(f"gale ({tag}) {i}: card and tile name the gale, and the card names no spot", "Gale Warning" in r["card"] and "Gale Warning" in r["tile"]
-              and "Times are for checking conditions only." in r["card"]
+              and "Trip times are suggestions. You decide whether and when to leave." in r["card"]
               and all("No departure is recommended" not in r[k] for k in ("card", "plan", "share")) and not any(s["n"] in r["card"] for s in r["P"]["spots"]), (r["card"], r["tile"]))
     if fish == "best" and zones == ["PZZ740"]:
         await shot(pg, "gale-card", "#planOut")

@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.15';
+const VERSION = '0.37.16';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -16,6 +16,7 @@ const CFG = {
   colorDays: true,              // archived water color, only loaded from the day picker
   dayChange: true,               // two observed daily temperatures on the main chart
   bajaPass: true,
+  bajaPassCheck: true,           // Mark passes checked only on the northern chart
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
   playPasses: false,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
@@ -3103,13 +3104,20 @@ async function loadCurrentsNow() {
   legend(); wbUI(); shelfUI(); refreshTappedCurrent(); refreshPlanWarnings();
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
 }
+function currentMeaning(d) {
+  if (d?.way === 'up') return 'Uphill means the current runs along the coast toward Point Conception.';
+  if (d?.way === 'down') return 'Downhill means the current runs along the coast toward Mexico.';
+  return '';
+}
 function renderCurrent() {
   const port = SP.ports[S.port]; if (CFG.nowEst && !curThere()) $('#curBox').hidden = true;   // (the estimate has ended and there are no readings)
   if (!curThere() || !port) return; if (!C) $('#curBox').hidden = false;   // (carried to now without the readings' file)
   const hp = harborPoint(1.5), lat = hp.lat, lon = hp.lng;   // a mile and a half outside the harbor, toward open water
-  $('#curNote').textContent = `HF radar grids · ${gridSummary()}. Times refer to each grid, not every point. The app refreshes it every hour. Check the time shown for delays. Uphill means up the coast toward Point Conception. Downhill means toward Mexico.`
+  $('#curNote').textContent = `HF radar grids · ${gridSummary()}. Times refer to each grid, not every point. The app refreshes it every hour. Check the time shown for delays.`
     + (!gridIssue(curModel()) ? ` Hollow arrows outside radar coverage are NOAA ocean model estimates. ${modelNote('now')}` : '');
   const c0 = curNow(lat, lon, 3), now = curDesc(c0), daily = curAt(lat, lon, 'day', 3), day = curDesc(daily);
+  const meanings = [...new Set([currentMeaning(now), currentMeaning(day)].filter(Boolean))];
+  if (meanings.length) $('#curNote').textContent = meanings.join(' ') + ' ' + $('#curNote').textContent;
   if (c0 && c0.baja) {   // past the radar's reach (Ensenada and south): the Navy model's drift, said to be a model
     $('#curHead').textContent = `Current off ${port.n}`;
     $('#curNow').innerHTML = `<span class="cw">${esc(curLine(now))}</span><br><span class="fine">${esc(bajaCurNote())}</span>` + fcStrip(lat, lon);
@@ -3808,8 +3816,8 @@ const TIPS = {
   halibut: () => 'Green marks 20–80 ft, with fine contours from NOAA’s survey. Smooth gray reads as sand or mud and grainy or blotchy texture as rock and reef: drift the sand edges next to structure.\nCDFW: 5 fish south of Point Sur, 22 in minimum. ' + CHECK,
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
   bluefin: () => 'Bright water is 58–68°F; the rest is dimmed. Bluefin push along temperature breaks (white lines with dark edges) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more, only with a multi-day declaration filed with CDFW), on top of the 20-fish general limit. ' + CHECK,
-  yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south: work breaks, kelp paddies and porpoise schools in the bright water.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
-  albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (white lines with dark edges) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
+  yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south. Look for temperature breaks and kelp paddies.\nStay at least 50 yards from dolphins. Keep farther away where required. Don’t cross through the group.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
+  albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (white lines with dark edges) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\n“Clean” means less plankton here. It tells you nothing about pollution.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
   marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
   wahoo: () => 'Bright water is 72–80°F, the warmest water on the map. Wahoo are rare north of the border except in very warm years; most bite off Baja around islands, high spots and kelp paddies. Troll fast (12–16 kn) on wire leaders: they cut monofilament.\nCDFW has no wahoo-specific rule, so the general limit applies: 10 per person within the 20-fish general bag. South of the border, Mexican rules apply and each person needs a Mexican fishing permit. ' + CHECK,
   swordfish: () => 'Green marks bottom 1,000–2,500 ft: the slopes of banks, ridges, seamounts and canyon walls where daytime swordfish feed. By day they hold deep, mostly 700–1,400 ft, so deep-drop a bait to about 650–1,200 ft along those edges (calm days are easiest); at night they come up toward the surface. The local bite runs July through December and peaks in September. Flip to Temps for breaks over the deep edges.\nCDFW: 2 swordfish, no size limit, open all year. ' + CHECK,
@@ -3971,10 +3979,18 @@ function currentAtTap(ll) {
   if (bay) return `<strong>Bay: tide sets the flow</strong><div class="fine">Inside ${esc(bay.n)} the tide moves the water. Coastal radar is outside the bay.</div>`;
   if (onLand(lat,lon)) return '<div>On land · tap a point on the water.</div>';
   const parts = [], h = curShown() !== 'off' ? fcAhead() : 0;
+  const explained = new Set();
+  function explain(d) {
+    const text = currentMeaning(d);
+    if (!text || explained.has(text)) return;
+    explained.add(text);
+    parts.push('<div class="fine">' + text + '</div>');
+  }
   if (h) {
     const target = curSel.t, f = fcAt(lat, lon, target), projected = curDesc(f);
     parts.push(`<div><b>Map forecast +${Math.round(h)} h · ${esc(radarStamp.format(target))}</b></div>`);
     parts.push(projected ? `<div>${esc(projected.word==='Slack'?'Weak or slack (under 0.1 kn)':curLine(projected))} · ${esc(forecastLabel(f))}</div>` : '<div>No forecast here at this hour.</div>');
+    explain(projected);
     if(projected&&!f.baja){
       const score=Safety.score(FC,f);
       parts.push(`<div class="fine">${score==null?'No matching direction score for this sample.':score+'% direction agreement for this sample type.'}</div>`);
@@ -3986,6 +4002,7 @@ function currentAtTap(ll) {
   if (past) {   // the map shows a measured hour of the last days: that reading leads, by its day and hour
     const c = pastAt(lat, lon, past), was = curDesc(c);
     parts.push(`<div><b>Map shows ${esc(radarStamp.format(past))}</b></div>`, was ? `<div><strong>Measured then · ${esc(was.word === 'Slack' ? 'Weak or slack (under 0.1 kn)' : curLine(was))}</strong></div><div class="fine">HF radar ${esc(c.g)} · 3-hour average · ${esc(sampleLabel(c))}</div>` : '<div>No radar reading here at that hour. Flow is unknown.</div>');
+    explain(was);
   }
   const est = CFG.nowEst ? curNow(lat, lon) : null, ed = est && est.est ? curDesc(est) : null, slackE = ed && ed.word === 'Slack';   // the radar's newest hour carried to this one
   const now = ed ? `<div><strong>Now, estimated · ${esc(slackE ? 'Weak or slack · Under 0.1 kn' : curLine({ ...ed, est: false }))}</strong></div>${slackE ? '<div class="fine">No reliable direction at this speed.</div>' : ''}<div class="fine">${est.near ? esc(sampleLabel(est)) + '. ' : ''}${esc(estFrom(est))}</div>` : '';
@@ -3998,6 +4015,7 @@ function currentAtTap(ll) {
       const measured=n.allZero && !n.model && !n.baja && !n.near;
       const value=weak ? (measured ? 'Measured zero · 0 kn' : 'Weak or slack · Under 0.1 kn') : curLine(observed);
       parts.push(`<div><strong>${n.model || n.baja ? 'Model estimate' : 'Observed current'} · ${esc(value)}</strong></div>`);
+      explain(observed);
       if(weak)parts.push('<div class="fine">No reliable direction at this speed.</div>');
       parts.push(`<div class="fine">${esc(n.baja ? bajaCurNote() : observationLabel(n))}</div>`);
     } else parts.push('<div>No radar reading here.</div><div class="fine">Flow is unknown. Blank water does not mean slack.</div>');
@@ -4005,7 +4023,9 @@ function currentAtTap(ll) {
       parts.push(`<div>Radar grids · ${esc(gridSummary())}</div>`);
     if (now) parts.push(now);
   }
+  if (now) explain(ed);
   if (average && !daily.baja) parts.push(`<div class="fine">24-hour average (not a live reading) · ${esc(curShort(average))} · ${esc(observationLabel(daily, 'day'))}</div>`);
+  if (average && !daily.baja) explain(average);
   const hours = past ? '' : hbBox(lat, lon, h ? curSel.t : null);
   if (hours) parts.push(hours); else if(!h&&!past)parts.push(fcStrip(lat, lon));
   return parts.join('');
@@ -4085,8 +4105,8 @@ function rdOldNote(ll, t) {   // old data says so without a tap, and under More 
 function rdWaterOf(ll, t) {   // the water's line under More: the number, its day and where it comes from
   if (change) return rdSure ? 'On land' : 'Satellite observations only. Stripes mean one or both days were not seen.';
   if (aSel) return rdSure ? `${aheadHtml(ll)} <span class="mut">nearest water (this spot is on land)</span>` : aheadHtml(ll);
-  if (rdSure) return t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
-  return `<span class="big">${t != null ? t.toFixed(1) + '°F' : cloudAt(ll) ? 'Cloud, not seen' : '—'}</span>${t != null || cloudAt(ll) ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx === PASS_K ? `one NOAA-20 satellite pass, top-quality readings only${t != null && passPM() ? `. ${PM_WORDS}` : ''}` : dayOn() ? `on the ${esc(lab(dayOn().day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(validReportDay(BT.day) ? lab(BT.day) : 'an unknown day')}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
+  if (rdSure) return t != null ? `<span class="big">${chartDegrees(t)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
+  return `<span class="big">${t != null ? chartDegrees(t) + '°F' : cloudAt(ll) ? 'Cloud, not seen' : '—'}</span>${t != null || cloudAt(ll) ? ` <span class="rdday">${esc(tapDay(ll))}</span>` : ''} <span class="fine">${dayIdx === PASS_K ? `one NOAA-20 satellite pass, top-quality readings only${t != null && passPM() ? `. ${PM_WORDS}` : ''}` : dayOn() ? `on the ${esc(lab(dayOn().day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(validReportDay(BT.day) ? lab(BT.day) : 'an unknown day')}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span>`;
 }
 function rdColorOf(ll) {   // the water color's line under More, with the day it was seen
   if (southColor) {
@@ -4096,7 +4116,9 @@ function rdColorOf(ll) {   // the water color's line under More, with the day it
   }
   if (rdSure) return '<span class="mut">on land</span>'; const [c, near] = paintedAt(colorField(), 'chl', ll), age = c != null && chlAge ? chlAgeAt(ll) : -1; if (c == null) return 'cloud or no reading';
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
-  return `<strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(mapColorDay(age))}` : ''}</span>`;
+  const color = cls(10 ** c);
+  const meaning = color === 'dirty green' ? '<br>“Dirty” means more plankton here. It tells you nothing about pollution.' : '';
+  return `<strong>${color}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${near ? ' · nearest water' : ''}${age >= 0 && D.chl ? ` · seen ${esc(mapColorDay(age))}` : ''}${meaning}</span>`;
 }
 function rdNums(ll, t) {   // three numbers, each under its name; the water's date, and that wind and seas are a forecast, stay with them
   if (change) return rdSure ? 'On land' : '<div class="changeRead">' + changeReading(ll).html + '</div>';
@@ -4106,7 +4128,7 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
   const when = [ah ? `${aheadName(ah)}, ${dayWord(ah.day)} ${lab(ah.day)}, ${A_PART[ah.part].says}` : '', b && b.f != null ? `Buoy read ${b.f.toFixed(1)}°F${Number.isFinite(bt) ? ` ${fmtStamp.format(bt)}` : ''}` : '', t != null && passPM() ? 'Surface, afternoon' : '', t != null && !hist && age > 0 && !(baja ? age >= 3 : k && k.late) ? `Water ${daysOld(age)}` : '', p ? `<span class="ws">Wind and seas: </span><span class="wn">wind </span>forecast ${[`for ${Math.abs(at - Date.now()) > 6 * 864e5 ? fmtStamp.format(at) : wxWhen(at)}`, Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '', ...also].filter(Boolean).join(', ')}` : W ? 'No wind forecast here' : noSea() || noSea('wind') || 'No wind forecast on this phone yet'].filter(Boolean);
   const its = ah && p ? `${dayWord(laDay(new Date(at)))} ` : '';   // beside another day's water, the wind and seas name theirs
   const wet = ah ? `<span>${ar ? `${rdLand || rdNear ? 'Nearest water' : 'Predicted'}, ${esc(day)}<b>${half(ar.lo)}–${half(ar.hi)}°F</b>` : `No prediction here, ${esc(day)}<b>—</b>`}</span>` : '';
-  return `<div class="nm${CFG.bearingChoice && S.magnetic === true && p && p.kt >= 1 ? ' trueWind' : ''}">${wet || `<span>${rdLand || rdNear ? 'Nearest water' : `${b ? 'Chart' : hist && hist === PASS ? '<i class="wtr">Water, </i>' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${(t != null || cloud) && day ? `${!rdLand && !rdNear && !b && hist && hist === PASS ? '' : ', '}${esc(day)}` : ''}<b${cloud ? ' class="cloud"' : ''}>${t != null ? t.toFixed(1) + '°F' : cloud ? 'Cloud, not seen' : '—'}</b></span>`}<span>${its ? `${its}wind` : 'Wind'}${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>${its ? `${its}seas` : 'Seas'}<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
+  return `<div class="nm${CFG.bearingChoice && S.magnetic === true && p && p.kt >= 1 ? ' trueWind' : ''}">${wet || `<span>${rdLand || rdNear ? 'Nearest water' : `${b ? 'Chart' : hist && hist === PASS ? '<i class="wtr">Water, </i>' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${(t != null || cloud) && day ? `${!rdLand && !rdNear && !b && hist && hist === PASS ? '' : ', '}${esc(day)}` : ''}<b${cloud ? ' class="cloud"' : ''}>${t != null ? chartDegrees(t) + '°F' : cloud ? 'Cloud, not seen' : '—'}</b></span>`}<span>${its ? `${its}wind` : 'Wind'}${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>${its ? `${its}seas` : 'Seas'}<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
 }
 // ---------- one line of predicted water on the two spots that show it (spec: "Next 2 days of water at a spot"; switch: CFG.ahead.line) ----------
@@ -4327,7 +4349,7 @@ function hud() {
       : cd ? `<i class="cw">Current </i>${avg ? '24 h avg ' : ''}${esc(short)}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}`
       : avg ? '24 h avg unavailable' : at ? `No current reading${at}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
-    const ar = aSel && aheadRange(ll.lat, ll.lng, aSel.day, aSel.part), deg = aSel ? (ar ? `Predicted ${half(ar.lo)}–${half(ar.hi)}°F` : 'No prediction here') : change ? changeReading(ll).label : t != null ? `${t.toFixed(1)}°F${day}` : cloudAt(ll) ? `Cloud, not seen${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
+    const ar = aSel && aheadRange(ll.lat, ll.lng, aSel.day, aSel.part), deg = aSel ? (ar ? `Predicted ${half(ar.lo)}–${half(ar.hi)}°F` : 'No prediction here') : change ? changeReading(ll).label : t != null ? `${chartDegrees(t)}°F${day}` : cloudAt(ll) ? `Cloud, not seen${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
     hudEl.classList.toggle('wx', !!w);
     const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg && aSel ? `${deg}, ${dayWord(aSel.day)} ${A_PART[aSel.part].button}` : deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
       : aSel ? `<div class="d">${line([dTxt, deg])}</div><div class="s ah">${line([`${aSel.part === 'pm' ? 'Surface, ' : ''}${dayWord(aSel.day)} ${A_PART[aSel.part].strip}`, cur])}</div><div class="s">${line(where)}</div>`   // a predicted range, then the day and hours it's for
@@ -6544,7 +6566,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.15', ['Edit or delete the spots that come with the app, and bring them back any time.', 'Deleting a spot, route, track or catch asks first. Deleted ones wait 30 days in Log book, under Recently deleted.', 'If something can’t be saved or deleted, the message stays up long enough to read.']],
+  const NEWS = [['0.37.16', ['Trip Plan says when wind picks up or seas build during your trip, and suggests mackerel for bait before squid.', 'Temperature maps show their date and age on the map. Readings are rounded to half a degree.', 'Single satellite passes now show for Baja, marked “No buoys here to check it.”']],
+    ['0.37.15', ['Edit or delete the spots that come with the app, and bring them back any time.', 'Deleting a spot, route, track or catch asks first. Deleted ones wait 30 days in Log book, under Recently deleted.', 'If something can’t be saved or deleted, the message stays up long enough to read.']],
     ['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
     ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
     ['0.37.12', ['Print the temperature, water color or depth map you’re looking at with your trip plan, in color or black and white. Any other map prints as a trip sketch.', 'The chart’s bottom is wrong in 22 places from the Coronados to Punta Banda. Those now say “Depth uncertain” instead of a number. Mexican waters: each person needs a Mexican fishing permit.']],
@@ -7123,6 +7146,7 @@ function fitLabels() {
         const c = [o.a, o.b].map(s => { const q = at(s.la, s.lo), d = Math.hypot(q.x - p.x, q.y - p.y) || 1, ux = (q.x - p.x) / d, uy = (q.y - p.y) / d, off = Math.abs(ux) * w / 2 + Math.abs(uy) * h / 2 + 7; return [p.x + ux * off - w / 2, p.y + uy * off - h / 2]; });
         if (!c.every((q, i) => { const m = map.containerPointToLatLng([q[0] + w / 2, q[1] + h / 2]), t = temp(m.lat, m.lng); return t != null && Math.abs(t - [o.a, o.b][i].t) <= .5 && !onLand(m.lat, m.lng) && free(q[0], q[1], w, h); })) continue;   // (zoomed out the box stands miles from the line: only where the water under it reads the same, within half a degree)
         for (const q of c) take(q[0], q[1], w, h); had.push(p); n++;
+        // Paired labels compare the two sampled sides of a break. Keep tenths here.
         [o.a, o.b].forEach((s, i) => { const warm = s.t > (i ? o.a : o.b).t; add(brkN, o.ll, 'brkt', `<span class="${warm ? 'w' : 'c'}" style="left:${Math.round(c[i][0] - p.x)}px;top:${Math.round(c[i][1] - p.y)}px">${s.t.toFixed(1)}°</span>`, { pane: 'tags', side: { warm, ...s, g: o.g } }); }); break; } } });
   // Only what changed is touched: a mark keeps its place on the page, so a finger, a keyboard or a drag on it is never cut off
   labBusy = true; part(() => aheadWords(clear, take)); labBusy = false;
@@ -7453,7 +7477,7 @@ function passesFor(index, day) {
   // Today's live pass can arrive before the region has an archive.
   const choices = passArea(index) ? index.passes.filter(p => p.day === day && passInWindow(p)) : [];
   const live = PASS?.archived ? livePass : passNow();
-  if (live && live.region === region && (live.day === day || day === laDay(new Date()) && passAlone(index, live)) && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
+  if (live && !passHeld(live) && live.region === region && (live.day === day || day === laDay(new Date()) && passAlone(index, live)) && Date.now() - live.t < PASS_MS && live.t <= Date.now() && !choices.some(p => p.t === live.t)) choices.push(live);
   return choices.sort((a, b) => b.t - a.t);
 }
 function passButtons(index, day) {
@@ -7477,12 +7501,13 @@ function passSequence(index) {
     if (passInWindow(p)) rows.set(p.t, p);
   }
   const live = PASS?.archived ? livePass : passNow();
-  if (live && live.region === loopRegion() && live.t <= Date.now() && Date.now() - live.t < PASS_MS) {
+  if (live && !passHeld(live) && live.region === loopRegion() && live.t <= Date.now() && Date.now() - live.t < PASS_MS) {
     if (!rows.has(live.t)) rows.set(live.t, live);
   }
   return [...rows.values()].sort((a, b) => a.t - b.t);
 }
 
+const BAJA_PASS_NOTE = 'No buoys here to check it.';
 function passPicker(index, selected, button) {
   const rows = passSequence(index), run = dayLoop?.passes ? dayLoop : null;
   const today = laDay(new Date()), crossings = new Set(rows.map(p => p.day));
@@ -7506,6 +7531,10 @@ function passPicker(index, selected, button) {
     if (run.offline && run.passes.length < rows.length) note += ' Other passes need signal.';
     if (run.skipped) note += ' Skipped unavailable passes.';
   } else if (rows.length < 2) note = 'Only one pass available. Stripes show clouds.';
+  if (selected.noLocalBuoys) {
+    if (run) note = note.replace('Stripes show clouds.', BAJA_PASS_NOTE);
+    else note = 'Baja · ' + BAJA_PASS_NOTE + ' Stripes show clouds.';
+  }
   return '<div class="dayHeading passHeading"><h6>Passes</h6><button type="button" data-day="" class="backToday">Latest ›</button>' + play + '</div>' +
     '<div class="dayRow passDates">' + chips + '</div><div class="dayChoices">' +
     button(best, 'Best guess', false, 'daily map') + passButtons(index, selected.day) + '</div><p>' + note + '</p>';
@@ -7608,7 +7637,7 @@ function changeCell(lat, lon) {
 function changeReading(ll) {
   const i = changeCell(ll.lat, ll.lng);
   const [a, b] = change.cells.map(v => v[i] ?? -1);
-  const value = n => n < 0 ? 'Not seen' : (n / 10).toFixed(1) + '°F';
+  const value = n => n < 0 ? 'Not seen' : chartDegrees((n / 10)) + '°F';
   const label = a < 0 || b < 0 ? 'No comparison here' : a === b ? 'No change' :
     (Math.abs(b - a) / 10).toFixed(1) + '°F ' + (b > a ? 'warmer' : 'colder');
   return { label, html: '<strong>' + label + '</strong>' + [a, b].map((v, k) =>
@@ -7706,7 +7735,7 @@ function dayPicker(index, selected, latest, button) {
     const age = daysSince(selected?.day || latest);
     notes.push('Baja · ' + (age === 1 ? 'a day behind' : daysOld(age)) + '. No buoys here to check it.');
   }
-  if (single) notes.push('Stripes show clouds. No temperatures filled in.');
+  if (single) notes.push(PASS?.noLocalBuoys ? 'Baja · ' + BAJA_PASS_NOTE + ' Stripes show clouds.' : 'Stripes show clouds. No temperatures filled in.');
   if (selected && selected.clear != null) notes.push(selected.clear + '% clear, clouds filled with that day’s blend.');
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
@@ -8519,7 +8548,7 @@ function renderSpots() {
     spotCurrents.set(s, current);
     const blocked = s.mine ? s.hazard : o || s.hazard || !MPAS;
     const lines = [s.edited && 'Edited by you', s.mine && (s.hazard ? 'Your spot · Hazard' : 'Your spot'), pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
-    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${blocked ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
+    return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? chartDegrees(t) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${blocked ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
   if (CFG.defaultSpots && !rows.length) {
     const empty = spotSearch.group === 'mine' && !ownMarks().length;
     $('#spotList').innerHTML = '<li class="spotEmpty">' + (empty ? 'Tap the map and choose Mark it to save a spot.' : 'No spot has that name.') + '</li>';
@@ -8784,9 +8813,9 @@ const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D
 // Baja's own map on screen: its day and age for the label at the top, by the chart's rules (tempsLook), or null (Dec 26, 2026: the label kept the chart's day down there)
 const southLook = () => {
   if (dayIdx != null || !tempsOn() || S.ov !== 'temp' || !bajaView()) return null;
-  if (!validReportDay(BT.day)) return { days: null, late: true, words: 'an unknown day', label: 'Baja temps · an unknown day' };
+  if (!validReportDay(BT.day)) return { days: null, late: true, words: 'an unknown day', label: 'Baja · Temperature date unknown' };
   const days = Math.max(0, daysSince(BT.day)), unsure = !!(tempsLook() || {}).unchecked;
-  return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${lab(BT.day)}${days >= 2 || (unsure && days > 0) ? ` · ${daysOld(days)}` : ''}` };
+  return { days, late: days >= 3 || unsure, words: `${lab(BT.day)}, ${daysOld(days)}`, label: `Baja temps ${chartDate(BT.day)}` };
 };
 function waterStamp() {
   if (!tempsOn() || S.ov !== 'chl') return southLook();
@@ -8799,7 +8828,13 @@ function waterStamp() {
 }
 let stampLayer = '';
 const layerSaid = t => t ? `${t.label}|${t.late}` : '';
-const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${t.day ? lab(t.day) : t.words}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
+const chartDegrees = t => Number.isFinite(t) ? half(t) : '—';
+function chartDate(day, clear = null) {
+  if (!validReportDay(day)) return 'Temperature date unknown';
+  const age = daysSince(day);
+  return `${lab(day)}${Number.isFinite(clear) ? ` · ${clear}% clear` : ''}${age >= 0 ? ` · ${daysOld(age)}` : ''}`;
+}
+const tempsLabel = () => { const t = tempsLook(); return t ? `${t.day ? 'Temps ' : ''}${chartDate(t.day)}${tempsBlend() ? ' · blend' : ''}` : null; };
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
 let NOW = null, nowPending = 0, nowTried = false, nowSaved = false;
@@ -9642,7 +9677,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       // it counts in full only with a temperature break near the spot or their own catches near it
       const roam = F.pel && (F.min || F.floor || 0) >= 300, backed = !roam || (bN && bN.d < 3) || (cN && cN.d < 3) || x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 3);
       wf = Math.max(0, 1 - off / 4); sc += (backed ? 2 : .8) * wf;
-      why.push(off < .05 ? `${t.toFixed(1)}°F, right in ${x.mine ? 'your' : 'its'} range` : `${t.toFixed(1)}°F, ${off.toFixed(1)}° ${t < r[0] ? 'cooler' : 'warmer'} than ${x.mine ? 'you usually catch them' : 'ideal'}`);
+      why.push(off < .05 ? `${chartDegrees(t)}°F, right in ${x.mine ? 'your' : 'its'} range` : `${chartDegrees(t)}°F, ${off.toFixed(1)}° ${t < r[0] ? 'cooler' : 'warmer'} than ${x.mine ? 'you usually catch them' : 'ideal'}`);
     } else sc += (F.min || 0) >= 900 ? .8 : 1.6;   // v0.18.4: fish that live on the spot all year (rockfish, sheephead) are a surer bet than 1 point said; deep roamers (swordfish) aren't
     const artBk = !!(F.struct && c.art);   // Kyle, Dec 12: for yellowtail an artificial reef is a backup, below real structure, and not "the right kind of bottom"
     if (c.kg) sc += .8;
@@ -9652,7 +9687,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (F.pel && rules) {   // R1: a break near a bank or high spot lifts most; the same break away from one, half of what it did. Temperature or color, the larger counts
       const at = d => d < .5 ? 'across' : `${d.toFixed(1)} nm from`, cap = w => w[0].toUpperCase() + w.slice(1); let tl = null, cl = null;
       if (bN && bN.d < 3) { const g = bN.g != null ? bN.g : BRK_FLOOR, w = brkWord(g), v = bank ? BRK_ON_BANK * tierF(g) * bankF(bN.d) : BRK_OFF_BANK * bN.f * (3 - bN.d) / 3;
-        const rg = bN.a != null && bN.b != null ? ` (${span(Math.min(bN.a, bN.b).toFixed(1), Math.max(bN.a, bN.b).toFixed(1))}°F)` : '';
+        const rg = bN.a != null && bN.b != null ? ` (${span(chartDegrees(Math.min(bN.a, bN.b)), chartDegrees(Math.max(bN.a, bN.b)))}°F)` : '';
         tl = [v, bank && bankF(bN.d) > 0 ? `${cap(w)} temperature break${rg} ${at(bN.d)} ${c.n}` : bN.d < .5 ? `right on a ${w} temperature break` : `${bN.d.toFixed(1)} nm from a ${w} temperature break`]; lf.brk = +v.toFixed(4); }
       if (cN && cN.d < 3) { const v = bank ? BRK_ON_BANK * (cN.w === 'sharp' ? 1 : .6) * bankF(cN.d) : BRK_OFF_BANK * (cN.w === 'sharp' ? 1 : .75) * (3 - cN.d) / 3;
         cl = [v, bank && bankF(cN.d) > 0 ? `${cap(cN.w)} water color break ${at(cN.d)} ${c.n}: ${chlWord(cN.hi)} to ${chlWord(cN.lo)}` : `${cN.d.toFixed(1)} nm from a ${cN.w} water color break`]; lf.cbrk = +v.toFixed(4); }
@@ -9680,7 +9715,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (c.kg) { if (mp) why.unshift(`inside ${mp.name} (${mp.rule})`); why.unshift(`a known ${kgName(x.name)} ground`); }   // first, so the three reasons shown always carry them
     if (inMexico(ll)) why.unshift(`🇲🇽 ${MX_PERMIT}`);   // first: the list shows three reasons, and this one must never be cut
     const tier = c.kg && (!F.t || t >= x.rng[0]) ? 0 : artBk ? 2 : 1;   // a known ground in water at or above the fish's lower bound ranks first; a backup ranks last
-    if (c.kg && tier === 1 && CFG.rankGrounds && F.t && t != null) why.splice(why.indexOf(`a known ${kgName(x.name)} ground`) + (mp ? 2 : 1), 0, `moved down: ${t.toFixed(1)}°F, below the ${+x.rng[0].toFixed(1)}°F low end of its range`);   // v0.32.2: says why it is below the other grounds
+    if (c.kg && tier === 1 && CFG.rankGrounds && F.t && t != null) why.splice(why.indexOf(`a known ${kgName(x.name)} ground`) + (mp ? 2 : 1), 0, `moved down: ${chartDegrees(t)}°F, below the ${+x.rng[0].toFixed(1)}°F low end of its range`);   // v0.32.2: says why it is below the other grounds
     out.push({ ...c, ll, nm, t, cd, current, sc: sc - nm / x.range * .4, why, tier, bk: tier === 2, lf: rules ? { ...lf, bank } : null });
   }
   if (F.pel && x.brk && x.temp && !x.bay) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
@@ -9710,10 +9745,10 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       const d = 1 / 60, around = best.str && best.str.a != null && best.str.b != null ? [best.str.a, best.str.b] : [[d, 0], [-d, 0], [0, d], [0, -d]].map(([a, b]) => x.temp(best.ll.lat + a, best.ll.lng + b / Math.cos(best.ll.lat * Math.PI / 180))).filter(v => v != null);
       const lo = Math.min(best.t, ...around), hi = Math.max(best.t, ...around), dir = COMPASS[Math.round(bearing(x.harbor, best.ll) / 22.5) % 16];
       const where = best.bank ? `near ${best.bank.n}` : `${best.nm.toFixed(0)} nm ${dir}`;
-      const why = rank ? [`${best.g.toFixed(2)}°F a nm at its sharpest: a ${brkWord(best.g)} break`, ...(best.bank ? [`${best.bank.d.toFixed(1)} nm from ${best.bank.n}`] : []), `${span(lo.toFixed(1), hi.toFixed(1))}°F across it in 2 nm`]
-        : [`${span(lo.toFixed(1), hi.toFixed(1))}°F across it`];
+      const why = rank ? [`${best.g.toFixed(2)}°F a nm at its sharpest: a ${brkWord(best.g)} break`, ...(best.bank ? [`${best.bank.d.toFixed(1)} nm from ${best.bank.n}`] : []), `${span(chartDegrees(lo), chartDegrees(hi))}°F across it in 2 nm`]
+        : [`${span(chartDegrees(lo), chartDegrees(hi))}°F across it`];
       out.push({ n: `Temperature break ${where}`, lat: best.ll.lat, lon: best.ll.lng, ll: best.ll, nm: best.nm, t: best.t, sc: best.sc + .3, brk: true, tier: F.struct ? 2 : 1, bk: !!F.struct, str: rank ? +best.g.toFixed(2) : null, bank: best.bank ? best.bank.n : null,
-        why: [...why, ...(CFG.planRules && !best.bank ? ['not near a bank'] : []), ...(F.struct ? ['open water with no structure: a backup'] : []), gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${span(lo.toFixed(1), hi.toFixed(1))}°F across the break` } });
+        why: [...why, ...(CFG.planRules && !best.bank ? ['not near a bank'] : []), ...(F.struct ? ['open water with no structure: a backup'] : []), gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${span(chartDegrees(lo), chartDegrees(hi))}°F across the break` } });
     }
   }
   if (CFG.rankGrounds) {   // v0.32.2 (Kyle, Dec 12, as read on Dec 13): his order is the starting order; the day moves a ground only for a clear reason, said in words
@@ -9795,6 +9830,59 @@ function planReturn(sun, from, radius, speed, bayOnly, planDay, entry, keepOvern
   const back = Math.ceil(Math.max(sun.set + run, from + 2 * run) / 60000) * 60000;
   return { back, nextDay: laDay(new Date(back)) > planDay, runOnly: from + run >= sun.set };
 }
+// Describe a change inside the trip only. The broader warning checks stay separate.
+const SEA_RISE_FT = 1, SEA_HOLD_MS = 2 * 36e5;
+function tripChange(f, travel, bay, small, map, made, verdict) {
+  const { departure, back, trip } = travel;
+  if (!trip || !f || !(made > 0 && made <= Date.now()) || verdict?.cls === 'rough') return null;
+  // The last map frame is a point, not proof of another three hours.
+  if (map && !(f.frameEnd >= back)) return null;
+  const q = bay ? { ...f, wave:null, per:null } : f;
+  const check = planWeather(q, departure, back, false, false, false, true);
+  if (!check || check.cls === 'rough') return null;
+  const hours = check.hrs;
+  const morning = hours.filter(h => +laParts(new Date(h.t)).hour < 11);
+  const wind = !small && new Set(hours.map(h => Math.floor(h.t / 36e5))).size >= 3 && check.cls === 'early' && !check.missing &&
+    morning.length && morning.every(h => h.g != null && h.g >= 0) &&
+    hours.every(h => h.kn != null && h.kn >= 0) && hours.find(h => h.kn >= 12)?.t;
+  let sea = null, since = null;
+  const samples = Safety.segments(q.wave);
+  const edges = new Set([departure, back]);
+  for (const [t, span] of samples) {
+    for (const edge of [t, t + span]) if (edge > departure && edge < back) edges.add(edge);
+  }
+  const times = [...edges].sort((a,b) => a-b);
+  let start;
+  for (let i=0; i<times.length-1; i++) {
+    const t = times[i];
+    const level = Math.max(...samples.filter(([at,d]) => at <= t && t < at+d).map(r => r[2])) * 3.28084;
+    if (!(level >= 0)) break;
+    if (!i) start = level;
+    if (level < start + SEA_RISE_FT) since = null;
+    else {
+      since ??= t;
+      if (times[i+1] - since >= SEA_HOLD_MS) { sea = since; break; }
+    }
+  }
+  const first = wind && (!sea || wind <= sea);
+  const at = first ? wind : sea;
+  return at ? { at, wind:!!first, map, made, departure } : null;
+}
+function changeText(P, shared, now) {
+  const c = P.fresh.change;
+  if (!c || P.fresh.news || c.made > now || c.at < now || P.harborWx?.cls === 'rough') return '';
+  const clock = fmtClock.format(c.at);
+  const day = laDay(new Date(c.at)) === laDay(new Date(c.departure)) ? '' : fmtWkd.format(c.at) + ' ';
+  const when = day + clock.replace(':00 ', ' ') + ' PT';
+  const said = P.summary.includes('until about '+clock) || P.summary.includes('limit at '+clock);
+  const what = said ? '' : (c.wind ? 'Wind picks up' : 'Seas build') + ' around ' + when + ' off the harbor. ';
+  const hours = Math.floor((now-c.made)/36e5);
+  const age = hours ? hours + (hours === 1 ? ' hour old' : ' hours old') : 'less than an hour old';
+  const source = c.map ? 'wind map' : 'forecast';
+  return what + (shared ? (c.map ? 'Wind map built ' : 'Forecast issued ') + fmtStamp.format(c.made) + ' PT.' :
+    'The ' + source + ' used for this plan is ' + age + '.');
+}
+
 function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left, and with its hours and flags (planNews)
   if (start >= set) return null;
   f = Object.fromEntries(['wind','wave','gust','per'].map(k=>[k,Safety.segments(f?.[k])]));
@@ -10026,6 +10114,15 @@ const LURE = { 'Calico bass': 'swimbaits on a leadhead and surface iron work wit
   'Yellowfin tuna': 'troll feathers and cedar plugs, and throw poppers on breaking fish.', 'Bluefin tuna': 'troll, and throw poppers or sinker jigs on breaking fish.', 'Albacore': 'troll feathers and cedar plugs.',
   'Dorado': 'troll feathers past the kelp paddies and throw small jigs.', 'Wahoo': 'fast-trolled lures and jigs work without it.', 'Halibut': 'drag swimbaits or plastics along the bottom.', 'White seabass': 'yo-yo iron and big swimbaits; the tackle shop has fresh-dead squid.',
   'Bonito': 'small jigs, feathers and spoons work without it.', 'Sculpin': 'cut squid from the tackle shop is the usual bait anyway.', 'Skipjack': 'they come on trolled feathers more than on bait.', 'Whitefish': 'cut squid from the tackle shop is the usual bait anyway.', 'Barracuda': 'chrome jigs and surface iron work without it.', 'Spotted bay bass': 'plastics are the usual way anyway.' };
+function baitFallback(fish, stop) {
+  const first = stop?.k === 'mackerel'
+    ? 'Try a sabiki rig at the mackerel stop under Tides, light and bait. Squid is another option if it’s around.'
+    : stop?.k === 'squid'
+      ? 'Check the squid report under Tides, light and bait. Try catching mackerel with a sabiki rig near a harbor mouth or over hard bottom.'
+      : 'Try catching mackerel first with a sabiki rig near a harbor mouth or over hard bottom. Squid is another option if it’s around.';
+  const next = fish === 'Yellowtail' ? 'try surface iron or yo-yo iron.' : LURE[fish] || 'try frozen squid or shrimp from the tackle shop.';
+  return first + ' If that doesn’t work, ' + next;
+}
 function planBackups(ctx, all, main, ctxFor, evidence) {
   if (!main) return [];
   const apart = s => nmBetween(s.ll, main.ll) >= 1.5 && !inGroundfishArea(s.ll), suits = (F, s) => s.kg || s.brk || s.mine || !F.hab || F.hab.test(s.txt || '');   // a place that's merely in range isn't a backup: the bottom has to suit the fish
@@ -10502,14 +10599,14 @@ async function makePlan(id, speedEdit) {
       const where = planReasonPlace(yt.sp, spots);
       const report = boats >= 5 ? `${reportedCatch(ytReport)}, and ` : '';
       if (yt.sp.mine) return `Why yellowtail: ${report}the water at ${where} suits them.`;
-      return `Why yellowtail: ${report}at ${where} the current is moving${cd.est ? ' (estimated)' : ''}, the water is ${yt.sp.t.toFixed(1)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.`;
-    }, why: `Why yellowtail: ${boats >= 5 ? reportedCatch(ytReport) : `you logged ${own} this week`}, and at ${yt.sp.n} the current is moving${cd.est ? ' (estimated)' : ''}, the water is ${yt.sp.t.toFixed(1)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.` };
+      return `Why yellowtail: ${report}at ${where} the current is moving${cd.est ? ' (estimated)' : ''}, the water is ${chartDegrees(yt.sp.t)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.`;
+    }, why: `Why yellowtail: ${boats >= 5 ? reportedCatch(ytReport) : `you logged ${own} this week`}, and at ${yt.sp.n} the current is moving${cd.est ? ' (estimated)' : ''}, the water is ${chartDegrees(yt.sp.t)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.` };
     else if (ws && wsOn && ws.off <= 3) lead = { kind: 'wsb', n: 'White seabass', shareWhy: spots => {
       const where = planReasonPlace(ws.sp, spots);
       const report = wsBoats >= 5 ? `${reportedCatch(wsReport)}. The` : 'the';
       if (ws.sp.mine) return `Why white seabass: ${report} water at ${where} suits them.`;
-      return `Why white seabass: ${report} water at ${where} is ${ws.sp.t.toFixed(1)}°F${squid ? `, and there’s squid at ${squid.name}: a good sign` : ''}.`;
-    }, why: `Why white seabass: ${wsBoats >= 5 ? reportedCatch(wsReport) : `you logged ${wsOwn} this week`}. The water at ${ws.sp.n} is ${ws.sp.t.toFixed(1)}°F${squid ? `, and there’s squid at the ${squid.name}: a good sign` : ''}.` };   // counts say what's biting out of this port, never where (Kyle, Dec 12)
+      return `Why white seabass: ${report} water at ${where} is ${chartDegrees(ws.sp.t)}°F${squid ? `, and there’s squid at ${squid.name}: a good sign` : ''}.`;
+    }, why: `Why white seabass: ${wsBoats >= 5 ? reportedCatch(wsReport) : `you logged ${wsOwn} this week`}. The water at ${ws.sp.n} is ${chartDegrees(ws.sp.t)}°F${squid ? `, and there’s squid at the ${squid.name}: a good sign` : ''}.` };   // counts say what's biting out of this port, never where (Kyle, Dec 12)
     else if (hb && bayOnly) lead = { kind: 'halibut', n: 'Halibut', shareWhy: () => hasMark ? '' : lead.why, why: 'Why halibut: in the bay it’s the fish to target. Spotted bay bass live there too, if the halibut won’t bite.' };
     else if (hb) lead = { kind: 'halibut', n: 'Halibut', shareWhy: () => hasMark || yt?.sp.mine || ws?.sp.mine ? 'Why halibut: on the coast it leads unless yellowtail or white seabass look really good.' : lead.why, why: `Why halibut: on the coast it leads unless yellowtail or white seabass look really good. ${yt ? `Yellowtail is missing ${and(miss)}` : 'Yellowtail has no place in range'}${!ws ? '; the app has no white seabass spots in range' : !wsOn ? '; there’s too little recent evidence for white seabass' : '; the water is more than 3° off what white seabass like'}.` };
   } else if (fishSel === 'best' && searchOffshore) {
@@ -10627,6 +10724,7 @@ async function makePlan(id, speedEdit) {
   // v0.18.4: a forecast saved days ago used to drive this line with no age shown (a calm day from one the Weather Service had since changed).
   // Past 6 hours it says how old it is and is never marked as calm (harborWxAged). The plan keeps what it said, to age it again later.
   const fresh = { wx, at: fAt, made: src === f ? fcMade(f) : fcTime(fAt), tried: fcAgeH(fAt) > FC_OLD_H, mapAt: W ? fcTime(Date.parse(W.built)) : 0, mapTried: false };
+  fresh.change = tripChange(src, travel, bayOnly, small, src !== f || src?.src === 'grid', fresh.made, wx);
   fresh.mapTried = fcAgeH(fresh.mapAt) > FC_OLD_H;
   Object.assign(fresh, { src, fcAt: f ? f.made || f.at : 0, judge, map0: wxAsForecast(harborPoint(3, port)), end: Math.max(sun.set, ...travel.ranges.map(x => x[1])), news: null });
   wx = harborWxAged(wx, fresh.at, fresh.tried, fresh.made);
@@ -10648,7 +10746,6 @@ async function makePlan(id, speedEdit) {
   const harborWx = wx;
   wx = planVerdict(wx, spots[0], advs, !!S.planSmall);   // v0.22.0: one flag line
   const gea = spots.some(s => inGroundfishArea(s.ll)), skipped = season ? [] : skippedPlaces(ctx);
-  const baitLine = CFG.planBait ? planBaitLine(port, harbor, spots[0], ctx.name, ahead, day) : null;
   const signal = firstStop?.current;
   const currentNote = firstStop ? `First spot · ${signal?.fc ? forecastLabel(signal) : signal ? observationLabel(signal, signal.est ? 'dated' : 'now') : 'No current used here.'}` : '';
   // Alternatives are measured from port. Even the direct run to the first stop takes time.
@@ -10659,7 +10756,7 @@ async function makePlan(id, speedEdit) {
   const atFirstLight = firstDawn != null && arrival >= firstDawn && arrival - firstDawn < 60000;
   // Use the same stop for the leg home. Estimates and warnings still cover all alternatives.
   const fishUntil = travel.trip ? Math.min(sun.dusk, back - firstRun) : sun.dusk;
-  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), estAt: spots.some(q => q.current && q.current.est) ? nowHour() : null, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), sun.dusk, fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
+  renderPlan({ firstDawn, atFirstLight, hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, fresh, coverage, miss, all, port, harborWx, currentNote, speed, waterAt, radarState: radarSignature(), estAt: spots.some(q => q.current && q.current.est) ? nowHour() : null, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), sun.dusk, fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null, arrival, firstDawn) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
@@ -10670,7 +10767,12 @@ const MACK_FT = 200;   // a bait stop is shallow structure: none deeper than thi
 function planBaitLine(port, harbor, first, fish, ahead, day) {
   const bb = ahead <= 1 ? baitFor(port) : null, fresh = bb && bb.asofIso && Math.abs(+day - Date.parse(bb.asofIso)) < 3 * 864e5;   // Dec 13 review: a report with no date can't say squid is around now
   const sq = fresh ? (bb.bait || []).find(x => /squid/i.test(x)) : null;
-  if (sq) return { k: 'squid', txt: `🦑 Bait stop: the ${bb.name} lists ${baitTxt({ bait: [sq] })}, as of ${baitWhen(bb)} (${(BAIT && BAIT.source) || 'the bait report'}).` };
+  if (sq) {
+    // Preserve the other items from this same report when a warning redraws the plan.
+    const others = [...new Set(bb.bait)].filter(item => item !== sq);
+    return { k: 'squid', txt: `🦑 Bait stop: the ${bb.name} lists ${baitTxt({ bait: [sq] })}, as of ${baitWhen(bb)} (${(BAIT && BAIT.source) || 'the bait report'}).`,
+      otherBait: others.length ? baitTxt({ bait: others }) : '' };
+  }
   if (!first || !MACK_FOR.has(fish) || planInBay(first) || first.nm < 2) return null;
   const k = Math.cos(harbor.lat * Math.PI / 180), ax = harbor.lng * k, ay = harbor.lat, bx = first.ll.lng * k - ax, by = first.ll.lat - ay, l2 = bx * bx + by * by;
   const pub = visibleSpots().filter(sp => !sp.private && (/artificial reef/i.test(sp.n) || /reef coordinates/i.test(sp.src || ''))).map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, art: true }));
@@ -10717,7 +10819,7 @@ function refreshPlanWarnings() {
     if (sp.gap0 === undefined) sp.gap0 = sp.fcGap; sp.fcGap = sp.news ? spotFcGap(sp.ll, sp.news.wx, P.travel.trip ? P.travel.back : P.sun.set) : sp.gap0;   // a stop with no forecast until the newer map had one
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
-  const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, harborWx?.sum, planNotice(next, Date.now()), planFcOld(next), news, planWaterSame(next), laDay(new Date())]);
+  const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, harborWx?.sum, planNotice(next, Date.now()), planFcOld(next), news, planWaterSame(next), laDay(new Date()), changeText(next, false, Date.now())]);
   if (P.warningState !== state || (!P.warningStops && planClosedToday(P))) { renderPlan(next, true); homeHook('draw'); }
 }
 // The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this lists every
@@ -11615,7 +11717,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The shorter plan (Kyle picked version A, Dec 22, 2026; spec "A shorter Trip Plan"). On screen without a tap: warnings, the season, the conditions, what couldn't
   // be checked, the times, the places with their own notes and forecast, and the rules lines. Everything else is in a row that opens on a tap. Nothing is left out.
   const isTimeNote = n => /^(Marine alert window|Estimated return|Planned return)/.test(n);
-  const timedNote = 'Times are for checking conditions only.';
+  const timedNote = 'Trip times are suggestions. You decide whether and when to leave.';
   const row = (key, label, hint, body) => body ? `<details class="planrow" data-row="${key}"><summary><b>${label}</b> <span>${hint}</span></summary><div class="planrowin">${body}</div></details>` : '';
   const alertIc = '<i class="ic ic-alert" aria-hidden="true"></i>';
   // What couldn't be checked, one line each, in one box. Forecast gaps over the same hours are named together.
@@ -11644,7 +11746,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (priorityAlert) {   // the warning leads: its name and waters, then when, how strong and when it was last checked
     const a = priorityAlert, at = P.summary.indexOf(a.event), end = at + a.event.length;
     h.push(`<div class="planverdict ${style} planlead">${esc(P.summary.slice(0, at))}<b>${esc(a.event)}</b><span class="dot"> · </span>${esc(P.summary.slice(end).replace(/^ · /, ''))}</div>`);
-    h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div><p class="planbite plannodep">${esc(timedNote)}</p>`);
+    h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div>`);
     showDarkReturn();
   }
   // The flags name the first stop: in Mexican waters or a protected area its note goes with the name.
@@ -11656,7 +11758,6 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     const cut = P.wx && P.summary === P.wx.txt && /^Forecast, /.test(P.summary) ? P.summary.indexOf(': ') + 1 : 0, inside = style === 'unk', more = (inside ? gapList : '') + wxBtn; hoursSaid = !!cut;
     h.push(`<div class="planverdict ${style} plancond${more ? ' planjoin' : ''}">${cut ? `<span class="planspan">${esc(P.summary.slice(0, cut))}</span> <b>${esc(P.summary.slice(cut + 1))}</b>` : `<b>${esc(noted(P.summary))}</b>`}</div>`);
     if (more) h.push(`<div class="planverdict ${style} planmore">${more}</div>`);
-    if (cautionFirst) h.push(`<p class="planbite plannodep">${esc(timedNote)}</p>`);
     if (!inside && gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
   // An advisory the box above already names, with its times: only what's left to say about it.
@@ -11670,9 +11771,12 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     if (P.wx?.cls === 'rough' && P.wx.own) h.push('<div class="planverdict rough">' + esc(noted(P.wx.own)) + '</div>');   // the forecast's own flags: the warning is already above
     if (gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
+  h.push(`<p class="planbite plannodep">${esc(timedNote)}</p>`);
+  const shift = changeText(P, false, Date.now());
+  if (shift) h.push(`<p class="fine planchange">${esc(shift)}</p>`);
   if (!seasonFirst) h.push(seasonBox);
   if (cautionFirst) h.push(title);
-  P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, P.harborWx?.sum, notes, planFcOld(P), P.news || null, planWaterSame(P), laDay(new Date())]);
+  P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, P.harborWx?.sum, notes, planFcOld(P), P.news || null, planWaterSame(P), laDay(new Date()), shift]);
   if (P.gea) h.push('<div class="planverdict rough">' + esc(geaCaution) + '</div>');
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const later = laterSpotCautions(P, false);
@@ -11743,9 +11847,13 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules apply there, not California’s, and each person needs a Mexican fishing permit. ' + MX_PAPERS + '</p>');
   // ---- the rows
   h.push('<div class="planrows">');
+  // A newer report may have replaced the squid listing since the plan was made.
+  // Use the same report for the stop and the fallback on every redraw.
+  const stop = CFG.planBait && !P.season ? planBaitLine(P.port, L.latLng(P.port.lat, P.port.lon), P.spots[0], P.pick, P.ahead, P.day) : null;
+  P.baitLine = stop;
   { let body = '';
     if (P.backups && P.backups.length) {   // v0.19.0: one line each; a backup is always a different place
-      const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${planPlaceNote(s.ll)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
+      const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${chartDegrees(s.t)}°F` : ''}${planPlaceNote(s.ll)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
       // v0.20.0 (Kyle, Dec 9): one line plus why, from what the app knows: how much closer, whether it's the same fish, how far from the first spot
       // Dec 14 review, item 7 (Kyle: tap a place to open it on the map): the place's name is a button, like the Where list's
       const plH = (s, k) => { const t = pl(s), pre = s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''; return `${esc(pre)}<button type="button" class="planspot" data-plan-bk="${k}">${esc(s.n)}</button>${esc(t.slice(pre.length + s.n.length))}`; };
@@ -11755,7 +11863,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       <li><i class="ic ic-wind" aria-hidden="true"></i> <b>If the wind comes up early:</b> ${B.wind ? `${plH(B.wind, 'wind')}. ${closer(B.wind)}` : mainIn ? 'your first spot is already inside the bay, the most sheltered water in range.' : 'No wind alternative selected for this plan.'}</li>
       <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the ${esc(P.pick.toLowerCase())} won’t bite:</b> ${B.bite ? `${B.bite.fish === P.pick ? 'move to ' : ''}${plH(B.bite, 'bite')}. ${B.bite.fish === P.pick ? `It’s the next-best place for them ${dayW}.` : 'A different fish on different ground.'}` : `no other place in range suits them ${dayW}. A longer run opens more.`}</li>
       <li><i class="ic ic-temps" aria-hidden="true"></i> <b>If the water is off</b> (colder or dirtier than the chart showed): ${B.water ? `${plH(B.water, 'water')}. It’s ${apartNm(B.water)} nm from your first spot, so different water.` : 'make the plan again that morning. It reads the water fresh each time.'}</li>
-      <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the barge has no bait:</b> ${esc(LURE[P.pick] || 'frozen squid or shrimp from the tackle shop does the job.')}</li></ul>`;
+      <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the barge has no bait:</b> ${esc(baitFallback(P.pick, stop))}</li></ul>`;
     }
     if (P.alts.length) body += `<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`;
     h.push(row('change', 'If things change', P.backups?.length ? 'wind, bite, water, bait' : 'other fish', body)); }
@@ -11778,8 +11886,18 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   { const { near } = P.mo;
     if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
-  const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
-  if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
+  const bb = P.ahead <= 1 ? baitFor(P.port) : null;
+  if (bb && stop?.k !== 'squid') when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
+  if (stop) {
+    const squid = stop.k === 'squid';
+    let line = esc(stop.txt);
+    if (FA) line = line.replace(/^(🦑|🐟) /, () => fishImg(squid ? 'Squid' : 'Mackerel', 30, 'blart'));
+    if (squid) {
+      if (stop.otherBait) line += ' Also listed: ' + esc(stop.otherBait) + '.';
+      line += ' It can change during the day.';
+    }
+    when.push(line);
+  }
   { const e = P.tides.day[0];
     h.push(row('tides', 'Tides, light and bait', e ? `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}` : P.tides.none === 'table' ? 'no tide table yet' : 'no tide times', `<ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`)); }
   { let body = HOW[P.pick] && !P.season && !noHalibutBay(P) ? `<p class="planhow"><i class="ic ic-fishing" aria-hidden="true"></i> <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>` : '';
@@ -11858,7 +11976,8 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       : 'Snapshot only. Warning feed time unknown.';
     const shareNotice = snapshot+' Warnings may have changed. Check NWS. '+timedNote;
     const warningLines = warningGroups(advsOut).flatMap(([title,items])=>[title,...items.map(item => advTxt(item, P.port))]);
-    const leadLines = cautionOut ? [leadOut||sharedHeading+scopeOut, ...warningLines, shareNotice, leadOut && roughOut?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeOut, snapshot+' Warnings may have changed. Check NWS.', ...warningLines];
+    const leadLines = cautionOut ? [leadOut||sharedHeading+scopeOut, ...warningLines, shareNotice, leadOut && roughOut?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeOut, ...warningLines, shareNotice];
+    if (!hidden) leadLines.push(changeText(P, true, Date.now()));
     // Rules come after any warning and before the plan's title, so whoever is sent this reads them before a fish or a place.
     const rules = P.season ? [`${P.season.txt} No spots shared.`] : [pub.some(s => inGroundfishArea(s.ll)) ? geaCaution : '', P.noMpa ? 'The reserve map didn’t load. These places aren’t checked against the no-fishing reserves.' : ''];
     leadLines.splice(cautionOut && leadOut ? 1 + warningLines.length : 0, 0, ...rules);   // before any line that can name a stop
@@ -12422,7 +12541,7 @@ function paintStamp() {
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), ah = aSel ? AHEAD.start[aSel.part] : null, one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = ah || (!one && dayOn() ? dayOn().day : null), heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = ah ? `Predicted from ${dayWord(ah)} ${lab(ah)}` : bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${lab(past)}` : layer ? layer.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = ah ? `Predicted from ${dayWord(ah)} ${lab(ah)}` : bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${chartDate(past)}` : layer ? layer.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt && !(CFG.bajaPassCheck && one && PASS.region === 'baja') ? [`${map} · ${stampTxt}`, map] : [map];
   const ageSaid = ah ? `The map shows our estimate for ${dayWord(aSel.day)} ${lab(aSel.day)}, ${A_PART[aSel.part].says}, starting from satellite readings through ${dayWord(ah)} ${lab(ah)}.` : bad ? `${bad.replace('…', '')}.` : southColor || shownColor ? map+'.' : change ? 'Water temperature change, ' + changeDates() + '.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : layer?.color ? layer.label + '.' : t && t.late ? `${layer ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
@@ -12887,7 +13006,7 @@ new MutationObserver(() => wxUI()).observe($('#routebar'), { attributes: true, a
 // the tap readout: this spot's forecast at the chosen time, and in Wind mode every frame from now on (tap one to show it on the map)
 let wxLL = null;
 // a tapped spot's temperature says its day before More is tapped: the satellite day picked, Baja's own map, or the chart's (tempsLook)
-const tapDay = ll => (aSel ? `${dayWord(aSel.day)} ${lab(aSel.day)}, ${A_PART[aSel.part].says}` : dayOn() ? dayTag(dayOn()) : bajaTempHere(ll.lat, ll.lng) ? (validReportDay(BT.day) ? `${lab(BT.day)}, ${daysOld(Math.max(0, daysSince(BT.day)))}` : 'an unknown day') : (tempsLook() || { words: '' }).words);
+const tapDay = ll => (aSel ? `${dayWord(aSel.day)} ${lab(aSel.day)}, ${A_PART[aSel.part].says}` : dayOn() ? (dayIdx === PASS_K ? passStamp(PASS) : chartDate(dayOn().day)) : bajaTempHere(ll.lat, ll.lng) ? (validReportDay(BT.day) ? `${lab(BT.day)}, ${daysOld(Math.max(0, daysSince(BT.day)))}` : 'Temperature date unknown') : chartDate(tempsDay()));
 function wxRow(ll) {
   if (!W) return '';
   const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
@@ -12949,7 +13068,7 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
   // Keep the file times with the actual forecast, even if a newer map loads before printing.
   const read = [W.built, W.wbuilt].filter(t => typeof t === 'string' && /^\d{4}-\d\d-\d\dT/.test(t))
     .map(t => fcTime(Date.parse(t))).filter(Boolean);
-  return wind.length ? { wind, wave, gust, dir, per, readAt: read.length ? Math.min(...read) : 0 } : null;
+  return wind.length ? { wind, wave, gust, dir, per, frameEnd: W.T[W.T.length-1], readAt: read.length ? Math.min(...read) : 0 } : null;
 }
 
 // ---------- live bait at the bait barges (data/bait.json: Everingham Bros. Bait Co.'s report, read every 2 hours) ----------
@@ -14653,7 +14772,7 @@ async function todayVsPattern(list, pt) {
   const best = list.filter(hasPos).sort((a, b) => (b.count || 1) - (a.count || 1) || b.t.localeCompare(a.t))[0]; if (!best) return '';
   const ll = L.latLng(best.lat, best.lon), out = [];
   const t = todayTemp() ? todayTemp()(best.lat, best.lon) : null;
-  if (t != null && pt.sst) { const ok = t >= pt.sst[0] - .3 && t <= pt.sst[2] + .3; out.push(`<li class="${ok ? 'ok' : 'no'}">Water ${t.toFixed(1)}°F <span class="fine">your range ${pt.sst[0].toFixed(1)}–${pt.sst[2].toFixed(1)}°F</span></li>`); }
+  if (t != null && pt.sst) { const ok = t >= pt.sst[0] - .3 && t <= pt.sst[2] + .3; out.push(`<li class="${ok ? 'ok' : 'no'}">Water ${chartDegrees(t)}°F <span class="fine">your range ${pt.sst[0].toFixed(1)}–${pt.sst[2].toFixed(1)}°F</span></li>`); }
   const cn = curThere() ? curDesc(curNow(best.lat, best.lon)) : null;
   if (cn && pt.cur.length) { const ok = curSimple(cn.word) === pt.cur[0][0]; out.push(`<li class="${ok ? 'ok' : 'no'}">Current ${esc(curShort(cn))} <span class="fine">you do best ${esc(pt.cur[0][0])}</span></li>`); }
   try { const td = await tideAt(best.lat, best.lon, Date.now()); if (td && pt.tide.length) { const ok = tideWord(td) === pt.tide[0][0]; out.push(`<li class="${ok ? 'ok' : 'no'}">Tide ${esc(tideWord(td))} now <span class="fine">you do best ${esc(pt.tide[0][0])}</span></li>`); } } catch (e) { /* offline */ }
@@ -14782,7 +14901,7 @@ function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a sco
   }
   if (n.f != null && t.ff.length >= 2) {
     const lo = Math.min(...t.ff), hi = Math.max(...t.ff), ok = n.f >= lo - .5 && n.f <= hi + .5 ? true : t.ff.length >= 3 && (n.f < lo - 1.5 || n.f > hi + 1.5) ? false : null;   // two readings aren't enough to rule a temperature out
-    why.push({ ok, txt: `${n.f.toFixed(1)}°F ${spotWaterWhen(n.days)} · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
+    why.push({ ok, txt: `${chartDegrees(n.f)}°F ${spotWaterWhen(n.days)} · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
     if (ok === true) score += 1; else if (ok === false) score -= 1;
   }
   const blind = !n.dir && why.length && why[0].ok === null && /^No current reading/.test(why[0].txt);   // can't see the thing that matters most
@@ -14834,7 +14953,7 @@ $('#logSpots').onclick = e => {
 };
 async function thenVsNow(e) {
   const c = e.cond || {}, rows = [], now = Date.now(); if (!hasPos(e)) return rows;   // nowhere to compare
-  const tNow = todayTemp() ? todayTemp()(e.lat, e.lon) : null; if (c.sst || tNow != null) rows.push(['Water', c.sst ? sstTxt(c, Date.parse(e.t)) : '—', tNow != null ? tNow.toFixed(1) + '°F' : '—', c.sst && tNow != null ? Math.abs(tNow - c.sst.f) <= 1 : null]);
+  const tNow = todayTemp() ? todayTemp()(e.lat, e.lon) : null; if (c.sst || tNow != null) rows.push(['Water', c.sst ? sstTxt(c, Date.parse(e.t)) : '—', tNow != null ? chartDegrees(tNow) + '°F' : '—', c.sst && tNow != null ? Math.abs(tNow - c.sst.f) <= 1 : null]);
   const cn = curThere() ? curDesc(curNow(e.lat, e.lon)) : null;
   if (c.cur || cn) rows.push(['Current', c.cur ? curSimple(c.cur.word) : '—', cn ? curSimple(cn.word) + (cn.est ? ' (est.)' : '') : '—', c.cur && cn ? curSimple(c.cur.word) === curSimple(cn.word) : null]);
   let td = null; try { td = await tideAt(e.lat, e.lon, now); } catch (x) { /* offline */ }
@@ -16537,7 +16656,7 @@ function navDash(msg) {
   // Keep bearing and distance. Offset and depth describe the old position.
   if (msg) for (const i of [0, 2, 4, 5, 6, 7, 8]) readings[i] = ['—', ''];
   tiles(readings);
-  set(E.more, [!msg && wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${wt.toFixed(1)}°F` : '', !msg && cd ? `Current ${curShort(cd)}` : '', msg ? '' : `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
+  set(E.more, [!msg && wt != null ? `${dayIdx === PASS_K ? 'Latest map' : 'Water'} ${chartDegrees(wt)}°F` : '', !msg && cd ? `Current ${curShort(cd)}` : '', msg ? '' : `GPS ±${Math.round(navFix.acc)} m`, navTo.again ? 'Off line counts from where the app reopened' : ''].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { if ($('#navDash').hidden && $('#rdAhead')) aheadLineOpen(false); $('#navScroll').scrollTop = 0; S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); shelfCourse(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
@@ -16597,9 +16716,15 @@ async function historyIndex(region) {
     Number.isFinite(p.seen) && p.seen >= 20 && p.seen <= 100 &&
     typeof p.file === 'string' && p.file.startsWith(p.day + '.') && /^\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(p.file) &&
     Number.isSafeInteger(p.bytes) && p.bytes > 0
-  ).map(p => ({ region, day: p.day, t: Date.parse(p.t), file: p.file, seen: p.seen, bytes: p.bytes }));
+  ).map(p => ({ region, day: p.day, t: Date.parse(p.t), file: p.file, seen: p.seen, bytes: p.bytes, sourceBuilt: Date.parse(p.sourceBuilt) }));
   const passDays = Array.isArray(index.passDays) ? index.passDays.filter(loopDate) : [];
   const passes = passRows(index.passes);
+  if (CFG.bajaPassCheck && region === 'baja') {
+    const approved = passes.map(p => [p.t, p.sourceBuilt, false]);
+    const held = Object.entries(index.passHeld || {}).map(([t,b]) => [Date.parse(t), Date.parse(b), true]);
+    rememberBaja([...approved, ...held]);
+    if (PASS && passHeld(PASS)) passCheck();
+  }
   const repairDays = passRows(index.passRepair).map(p => p.day);
   return { region, days, missing: [...missing].sort(), passes, passDays, repairDays };
 }
@@ -16667,7 +16792,37 @@ function loadHist() {   // (an answer that a newer chart has already replaced is
 // A file that is not exactly as expected leaves the choice out, and so does a full map of that day or a later one.
 const PASS_K = -1, PASS_MS = 864e5, PM_WORDS = 'Surface, afternoon: on calm, sunny days it can be warmer than a boat’s gauge';
 let livePass = null;
-const passInWindow = p => p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
+// Live and archived decisions can arrive in either order, including on
+// reopening offline. Newer builds win, with a veto first on a tie.
+let bajaDecisions;
+function bajaChecks() {
+  if (!bajaDecisions) {
+    bajaDecisions = new Map();
+    const saved = store.get('bajaPassDecisions', []);
+    if (Array.isArray(saved)) for (const row of saved) {
+      if (Array.isArray(row) && Number.isFinite(row[0]) && Number.isFinite(row[1]) &&
+          row[0] <= row[1] && typeof row[2] === 'boolean') bajaDecisions.set(row[0], row);
+    }
+  }
+  return bajaDecisions;
+}
+function rememberBaja(rows) {
+  const decisions = bajaChecks();
+  let changed = false;
+  for (const [t, built, veto] of rows) {
+    if (!Number.isFinite(t) || !Number.isFinite(built) || t > built) continue;
+    const old = decisions.get(t);
+    if (old && (old[1] > built || (old[1] === built && (old[2] || !veto)))) continue;
+    decisions.set(t, [t, built, veto]);
+    changed = true;
+  }
+  if (!changed) return;
+  const first = dayFrom(laDay(new Date()), -19);
+  for (const t of decisions.keys()) if (laDay(new Date(t)) < first) decisions.delete(t);
+  store.set('bajaPassDecisions', [...decisions.values()]);
+}
+const passHeld = p => CFG.bajaPassCheck && p.region === 'baja' && bajaChecks().get(p.t)?.[2];
+const passInWindow = p => !passHeld(p) && p.day >= dayFrom(laDay(new Date()), -19) && p.t <= Date.now();
 let PASS = null, passWhy = '';   // passWhy: why the one on the map went (a refresh by hand says it with its own news)
 // A crossing and its cloud mask belong to exactly one region. Restore
 // Latest on a crossing of the map boundary, even with a fetch in flight.
@@ -16696,17 +16851,33 @@ function passFrom(j, archivedRegion) {
   const p = j && j.v === 1 && j.pass, g = p && p.grid, t = p && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) ? Date.parse(p.t) : NaN;
   if (!Number.isFinite(t) || p.sat !== 'NOAA-20' || typeof p.credit !== 'string' || !p.credit || !Number.isFinite(p.seen) || p.seen < 20 || p.seen > 100 || typeof p.t16 !== 'string' || !p.t16.startsWith('t16:')) return null;
   if (!g || ![g.lat0, g.lon0, g.res].every(Number.isFinite) || !(g.res > 0) || ![g.nx, g.ny].every(n => Number.isInteger(n) && n > 1 && n < 1000)) return null;
+  const noLocalBuoys = CFG.bajaPassCheck && south && p.buoys?.check === 'main-only' &&
+    p.buoys.n === 0 && p.buoys.mid === null && Object.keys(p.buoys).length === 3;
+  if (p.buoys && Object.hasOwn(p.buoys, 'check') && !noLocalBuoys) return null;
   // it has to reach across the whole chart, or water it doesn't cover would be striped as cloud
   if (south) {
     if (g.nx !== 497 || g.ny !== 504 || g.res !== .02 || g.lat0 !== 21.89 || g.lon0 !== -118.81 ||
-        p.day !== laDay(new Date(t)) || !Number.isInteger(p.buoys?.n) || p.buoys.n < 3 ||
-        !Number.isFinite(p.buoys.mid) || Math.abs(p.buoys.mid) > 2) return null;
+        p.day !== laDay(new Date(t))) return null;
+    if (!noLocalBuoys && (!Number.isInteger(p.buoys?.n) || p.buoys.n < 3 ||
+        !Number.isFinite(p.buoys.mid) || Math.abs(p.buoys.mid) > 2)) return null;
   } else if (g.lat0 > G.lat0 + g.res || g.lon0 > G.lon0 + g.res || g.lat0 + g.res * (g.ny - 1) < G.lat0 + G.res * (G.ny - 1) - g.res || g.lon0 + g.res * (g.nx - 1) < G.lon0 + G.res * (G.nx - 1) - g.res) return null;
-  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { region, t, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g, true) } : null; } catch (e) { return null; }
+  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { region, t, noLocalBuoys, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g, true) } : null; } catch (e) { return null; }
 }
-const passNow = () => { if (!PASS || !D) return null; if (PASS.archived) return passInWindow(PASS) ? PASS : null; const age = Date.now() - PASS.t, full = southPass ? BT?.day : (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
+const passNow = () => { if (!PASS || !D || passHeld(PASS)) return null; if (PASS.archived) return passInWindow(PASS) ? PASS : null; const age = Date.now() - PASS.t, full = southPass ? BT?.day : (D.sdays || [])[(D.sdays || []).length - 1]; return age < PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
 const dayOn = () => dayIdx === PASS_K ? PASS : dayIdx != null && HIST ? HIST.days[dayIdx] : null;   // the day or pass on the map; null: Latest
 const passDay = p => p.archived ? lab(p.day) : p.day === laDay(new Date()) ? 'Today' : dayWord(p.day), dayTag = d => d === PASS ? `${passDay(d)} ${fmtClock.format(d.t)}` : lab(d.day);
+// Only passFrom's unfilled single crossing has an acquisition time.
+// Skip twilight and allow for the time it takes to cross the chart.
+function passLight(p) {
+  const g = p.f?.raw?.grid;
+  if (!g || !Number.isFinite(p.t) || !validReportDay(p.day)) return '';
+  const day = new Date(p.day + 'T20:00:00Z'), margin = 15 * 60000;
+  const corners = [g.lat0, g.lat0 + (g.ny - 1) * g.res].flatMap(lat =>
+    [g.lon0, g.lon0 + (g.nx - 1) * g.res].map(lon => sunTimes(day, lat, lon)));
+  if (corners.every(s => p.t > +s.rise + margin && p.t < +s.set - margin)) return ' · Day';
+  return corners.every(s => p.t < +s.dawn - margin || p.t > +s.dusk + margin) ? ' · Night' : '';
+}
+const passStamp = p => `${chartDate(p.day)} · ${fmtClock.format(p.t)}${passLight(p)}`;
 const passPM = () => { if (dayIdx !== PASS_K) return false; const h = hourOf(PASS.t); return h >= 12 && h < 18; };
 const cloudAt = ll => dayIdx === PASS_K && PASS.f(ll.lat, ll.lng) == null && (PASS.region === 'baja'
   ? BT?.f(ll.lat, ll.lng) != null && !inBajaLand(ll.lat, ll.lng)
@@ -16725,11 +16896,34 @@ async function loadPass() {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
   let j; try { const r = await fetch(southPass ? 'data/daypass-baja.json' : 'data/daypass.json', { cache: 'no-cache', signal: ctl.signal }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
   finally { clearTimeout(timer); }
-  if (!D || request !== passRequest) return; const was = PASS, p = passFrom(j), on = dayIdx === PASS_K; if (!p && !was) return;
+  if (!D || request !== passRequest) return;
+  let p = passFrom(j);
+  if (CFG.bajaPassCheck && southPass && j?.v === 1 && j.region === 'baja') {
+    const built = Date.parse(j.built);
+    const rows = Array.isArray(j.held) ? j.held.map(time => [Date.parse(time), built, true]) : [];
+    if (p) rows.push([p.t, built, false]);
+    rememberBaja(rows);
+    if (p && passHeld(p)) p = null;
+    // A stale withdrawal has no pass payload. Do not let that empty
+    // response clear a newer approved pass already loaded on the phone.
+    const live = PASS?.archived ? livePass : PASS;
+    if (!p && live?.region === 'baja' && !passHeld(live) &&
+        bajaChecks().get(live.t)?.[1] > built) p = live;
+    if (PASS && passHeld(PASS)) {
+      stopDayLoop();
+      dayPick++;
+      if (dayIdx === PASS_K) await setDay(null);
+      PASS = null;
+      livePass = null;
+      shelfUI();
+    }
+  }
+  const was = PASS, on = dayIdx === PASS_K;
+  if (!p && !was) return;
   if (on && PASS?.archived) { livePass = p; passCheck(); shelfUI(); return; }
   if (p) {
     // Keep the selected sampler and its cloud mask together across an unchanged refresh.
-    const same = was && p.t === was.t && p.raw === was.raw && p.seen === was.seen && p.credit === was.credit
+    const same = was && p.t === was.t && p.raw === was.raw && p.seen === was.seen && p.credit === was.credit && p.noLocalBuoys === was.noLocalBuoys
       && ['nx', 'ny', 'lat0', 'lon0', 'res'].every(k => p.f.raw.grid[k] === was.f.raw.grid[k]);
     PASS = same ? was : p;
     if (on && passNow() && !same) { await setDay(PASS_K); hud(); }
@@ -16805,23 +16999,23 @@ function dayUI() {
     const alone = colorData()?.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
     $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : mapColorDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ${one ? `Today ${fmtClock.format(one.t)}: ${one.pct}% of the map. ` : c.days === 0 && chlShare() < 50 ? `Today: ${chlShare()}% of the map. ` : ''}` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
   } else if (one) {
-    $('#tbNote').textContent = `One NOAA-20 satellite pass, ${dayTag(PASS)}. It saw ${Math.round(PASS.seen)}% of the chart’s water. Striped gray is cloud: not seen, and never filled in. Break lines are off, because the edge of a cloud can look like one.${passPM() ? ` ${PM_WORDS}.` : ''}`;
+    $('#tbNote').textContent = (PASS.noLocalBuoys ? 'Baja · ' + BAJA_PASS_NOTE + ' ' : '') + `One NOAA-20 satellite pass, ${passStamp(PASS)}. It saw ${Math.round(PASS.seen)}% of the chart’s water. Striped gray is cloud: not seen, and never filled in. Break lines are off, because the edge of a cloud can look like one.${passPM() ? ` ${PM_WORDS}.` : ''}`;
   } else if (change) {
     $('#tbNote').textContent = 'Water temperature change, ' + changeDates() + '. Stripes mean one or both days were not seen.';
   } else if (aSel) {
     $('#tbNote').textContent = `${aheadName(aSel)}: our estimate for ${dayWord(aSel.day)} ${lab(aSel.day)}, ${A_PART[aSel.part].says}, not a measurement. Tap the number under the color key for how sure it is.`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
-    $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
+    $('#dayLabel').textContent = chartDate(d.day, d.clear);
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
     if (HIST.region === 'baja') {
       const age = daysSince(d.day);
-      $('#tbNote').textContent = `Baja · ${d.source} for ${lab(d.day)}, ${age === 1 ? 'a day behind' : daysOld(age)}. No buoys here to check it.`;
-    } else $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
+      $('#tbNote').textContent = `Baja · ${d.source} for ${validReportDay(d.day) ? lab(d.day) : 'Temperature date unknown'}${age >= 0 ? ', ' + daysOld(age) : ''}. No buoys here to check it.`;
+    } else $('#tbNote').textContent = `NOAA and NASA satellites on ${validReportDay(d.day) ? lab(d.day) : 'Temperature date unknown'}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
     const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
-    const from = old ? `Temps ${look.words}${tempsBlend() ? ', NASA’s gap-free blend' : D.sharpVia ? ', from NASA’s copy' : ''}` : tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${look.words})` : ''}` : `${D.sharpVia ? 'Temps from NASA’s copy,' : 'Temperatures from'} ${look.words}`;
+    const from = old ? `${look.day ? 'Temps ' + look.words : 'Temperature date unknown'}${tempsBlend() ? ', NASA’s gap-free blend' : D.sharpVia ? ', from NASA’s copy' : ''}` : tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${look.words})` : ''}` : `${D.sharpVia ? 'Temps from NASA’s copy,' : 'Temperatures from'} ${look.words}`;
     const hd = headsList(), at = look.late && look.why ? 0 : hd.findIndex(x => /sharp (satellite|temperature)|chart couldn’t be built/i.test(x)), why = !old ? '' : look.late && look.why ? look.why : hd[at] || '';
     const more = hd.length - (look.late ? 1 : 0) - (why && !(look.late && look.why) ? 1 : 0);   // (the age is always said here, and so is why)
     setIc($('#tbNote'), why ? `⚠️ ${from}. ${why}${more ? ` (${more} more in Plan)` : ''}`
@@ -20100,7 +20294,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
-    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, chartDegrees, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,

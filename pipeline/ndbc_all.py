@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STORE = os.path.join(os.environ.get("SFC_BUOY_DIR") or os.path.join(HERE, "buoys"), "store.json.gz")
 BASE = "https://www.ndbc.noaa.gov/data/"
 BOX = (-120.7, -115.7, 30.2, 34.6)          # now.py's box, the larger one
+PASS_BOX = (BOX[0], -108.9, 21.9, BOX[3])  # station inventory only, never the readings box
 WIND = ("46086", "46025", "46047", "46069") # forecast_currents.py's STATIONS
 COLS = ("WDIR", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP")
 KEEP_D, KEEP_WIND_D = 9, 46
@@ -96,13 +97,52 @@ def stations(s, now, end):
     old = s["list"]
     if old and 0 <= now - old["at"] < LIST_S: return old["st"]
     end = min(end, time.monotonic() + 2 * FILE_S)
-    try: st = [list(x) for x in ndbc.by(end, lambda: ndbc.stations(*BOX, FILE_S, end))]
+    try:
+        wide = [list(x) for x in ndbc.by(end, lambda: ndbc.stations(*PASS_BOX, FILE_S, end))]
+        st = [x for x in wide if BOX[2] <= x[2] <= BOX[3] and BOX[0] <= x[3] <= BOX[1]]
     except Exception as e:  # noqa: BLE001
         if not old or now - old["at"] > LIST_MAX_S: raise
         print(f"NDBC: the station list failed ({e}); using the one from {(now - old['at']) / H:.0f} h ago"); return old["st"]
     if not st: raise RuntimeError("the station list is empty")
     if old and {x[0] for x in st} - {x[0] for x in old["st"]}: s["from"] = None   # a new station: its history comes with the station files
+    # Active stations lists positions, not instruments. Keep evidence of
+    # water reports by ID permanently, even after readings expire or the
+    # station temporarily disappears. On first sight an outage lasting the
+    # entire hourly window can look like a station without a thermometer.
+    # Baja still requires the main chart's check of the same crossing.
+    previous = s.get("passList", {})
+    prior = previous.get("water", {})
+    # A station missing from a fresh list has not moved out of range.
+    positions = dict(previous.get("positions", {}))
+    for k, _, lat, lon in previous.get("list", {}).get("st", []) + wide:
+        if prior.get(k) is True:
+            positions[k] = [lat, lon]
+    listed = {x[0] for x in wide}
+    s["passList"] = {"box": list(PASS_BOX), "list": {"at": now, "st": wide},
+                     "positions": positions,
+                     "water": {k: v for k, v in prior.items() if v is True or k in listed}}
+    observe_water(s, s["rows"], now)
     s["list"] = {"at": now, "st": st}; save(s, now); return st   # (saved at once: ndbc.table() uses it if the rest fails)
+
+
+def observe_water(s, reports, now):
+    """Keep capabilities only. One missing WTMP does not prove a wind-only station."""
+    if "passList" not in s: return
+    water = s["passList"]["water"]
+    for sid, rows in reports.items():
+        if water.get(sid) is True: continue
+        hours = set(water.get(sid, []))
+        for minute, values in rows.items():
+            if minute * 60 > now + H: continue
+            if values[COLS.index("WTMP")] is not None:
+                water[sid] = True
+                break
+            if not any(v is not None for v in values): continue
+            hours.add(minute // 60)
+        else:
+            # Retain hour numbers only. Require every completed hour in the
+            # existing hourly window before treating a station as non-water.
+            water[sid] = sorted(h for h in hours if h >= now // H - REACH_H)
 
 
 def due(s, now, days):
@@ -142,12 +182,15 @@ def read(days, deadline, now=None):
         for x, rows in zip(again, ndbc._within(again, 45, min(deadline, time.monotonic() + 2 * FILE_S))):
             if isinstance(rows, ndbc.Gap): print(f"NDBC: {x[0]}'s own file failed again ({rows.why})")
             else: own(s, x[0], rows); s["gaps"].remove(x[0])
+    wide_ids = ids | {x[0] for x in s.get("passList", {}).get("list", {}).get("st", [])}
     need = due(s, now, days); must = set() if full else {h for h in need if h >= top - 1 or s["from"] is None}
     def get(p): return ndbc.by(deadline, lambda: ndbc._get_again(BASE + p, max(1.0, min(FILE_S, deadline - time.monotonic())), deadline))
     n = 0
     for h in need:
         try:
-            got, share = parse(get(f"hourly2/hour_{h % 24:02d}.txt"), ids, hour=h); had = sum(any(t // 60 == h for t in r) for r in s["rows"].values())
+            reports, share = parse(get(f"hourly2/hour_{h % 24:02d}.txt"), wide_ids, hour=h)
+            got = {k: v for k, v in reports.items() if k in ids}
+            had = sum(any(t // 60 == h for t in r) for r in s["rows"].values())
             # yesterday's hour still (each is redone from about 8 minutes past), or a file cut short: not read, whatever it answers
             if (h < top or now % H > 2100) and share < (.95 if h < top - 1 else .2 if h < top else 1e-9): raise RuntimeError("it still holds yesterday's hour: NDBC's files have stopped")
             if h < top - 1 and len(got) < .8 * had: raise RuntimeError(f"only {len(got)} of {had} stations in it")
@@ -158,10 +201,14 @@ def read(days, deadline, now=None):
             continue
         for k, r in s["rows"].items():   # what NDBC has withdrawn goes: a row the file skips, in a settled hour the last one too. (A station it lacks altogether keeps its rows: the file may be cut short. NDBC mostly blanks a bad value and leaves the row, and that comes through)
             for t in [t for t in r if t // 60 == h and got.get(k) and t not in got[k] and (h < top - 1 or t < max(got[k]))]: del r[t]
+        observe_water(s, reports, now)
         put(s, got, now); s["hours"][h] = now; n += 1
     if s["from"] is None and need: s["from"], s["sure"] = min(need), min(need) - 1
     if now - s["latest"] >= AGAIN_NEW_S:
-        try: put(s, parse(get("latest_obs/latest_obs.txt"), ids, latest=True), now, fill=True); s["latest"] = now; n += 1
+        try:
+            reports = parse(get("latest_obs/latest_obs.txt"), wide_ids, latest=True)
+            observe_water(s, reports, now)
+            put(s, {k: v for k, v in reports.items() if k in ids}, now, fill=True); s["latest"] = now; n += 1
         except Exception as e: print(f"NDBC: the newest-reading file failed ({e}); going by the hours")  # noqa: BLE001
     new = max((t for k in ids for t in s["rows"].get(k, ())), default=0)
     if now / 60 - new > FROZEN_MIN and not full: raise RuntimeError(f"nothing newer than {(now / 60 - new) / 60:.1f} hours in the whole box")

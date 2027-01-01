@@ -5,7 +5,7 @@ are read back:
     old style; past 12 hours the buoy is dropped: Wind and Waves show "—", "Over 12 h old", and Water falls back to the temperature map at the harbor
     ("Satellite, <day>"), old when the temps are (tempsOld);
   - Tide: the next predicted high or low, including day on rollover, unavailable when exhausted.
-  - the Map card's chip (#ageChip): "Temps <day>", old once the day is before yesterday or the chart (D.asof) is over 24 hours old.
+  - the Map card's chip (#ageChip): "Temps <day>", ages in Pacific days. A verified look from yesterday is still fresh.
 Point Loma: its buoys are fresh at the pinned moment (0.5 to 1.5 h) and its current 3 h old. data/app.json is served with today's sharp map
 (stats.fromSharp = the pinned day, no build notes) so the chip starts fresh; its asof (10:55 UTC) makes the chart 9.3 h old at the pinned moment.
 Waits are plain polls on page.evaluate: frame-based waits stall under a pinned clock.
@@ -76,7 +76,7 @@ async def main():
         # at load: every reading fresh, plain; the chip fresh
         for k in ('Wind', 'Waves', 'Water', 'Tide'):
             check(f"at_load_{k.lower()}_is_plain", c[0][k]['value'] != '—' and not c[0][k]['old'] and age(c[0][k]) is None, c[0][k])
-        check("at_load_the_map_cards_chip_says_todays_temps_and_is_not_old", st[0]['chip'] and st[0]['chip']['text'] == 'TEMPS DEC 11' and not st[0]['chip']['old'], st[0]['chip'])
+        check("at_load_the_map_cards_chip_says_todays_temps_and_is_not_old", st[0]['chip'] and st[0]['chip']['text'] == 'TEMPS DEC 11 · TODAY' and not st[0]['chip']['old'], st[0]['chip'])
 
         # +1 h: the buoys past 1.5 h say their age, old style; the next tide has changed
         for k in ('Wind', 'Waves', 'Water'):
@@ -98,7 +98,7 @@ async def main():
             check(f"plus_30h_{k.lower()}_reading_over_12h_is_dropped", c[30][k]['value'] == '—' and c[30][k]['sub'] == 'Over 12 h old' and c[30][k]['old'], c[30][k])
         check("plus_30h_water_falls_back_to_the_map_and_yesterdays_look_is_not_old", c[30]['Water']['value'] != '—' and c[30]['Water']['sub'] == 'Satellite, Dec 11' and not c[30]['Water']['old'], c[30]['Water'])
         check("plus_30h_past_or_malformed_predictions_cannot_be_a_zero_tide", c[30]['Tide']['value']=='—' and c[30]['Tide']['sub']=='No data' and 'next tide unavailable' in st[30]['line'], st[30])
-        check("plus_30h_chip_counts_from_the_look_not_the_build", st[30]['chip'] and st[30]['chip']['text'] == 'TEMPS DEC 11' and not st[30]['chip']['old'], [st[0]['chip'], st[30]['chip']])
+        check("plus_30h_chip_counts_from_the_look_not_the_build", st[30]['chip'] and st[30]['chip']['text'] == 'TEMPS DEC 11 · 1 DAY OLD' and not st[30]['chip']['old'], [st[0]['chip'], st[30]['chip']])
         check("the_clock_moved_as_asked", all(abs(st[h]['now'] - (FIX.timestamp() * 1000 + h * 3600000)) < 120000 for h in st), {h: st[h]['now'] for h in st})
         # Delay the first harbor until after the second has saved a real zero.
         # Use the normal harbor selector. Nothing leaves the offline fixture.

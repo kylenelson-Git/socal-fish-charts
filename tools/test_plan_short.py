@@ -13,6 +13,8 @@ import re
 
 import test_trip_restrictions as T
 from playwright.async_api import async_playwright
+
+from map_waits import until_async
 import patient   # waits count the page's own time
 
 check, errors, choose, gale = T.check, T.errors, T.choose, T.gale
@@ -155,7 +157,7 @@ async def printable(b):
               "not checked" in info and "Not for navigation" in info and "Predicted tides" in info
               and ("Forecast read" in info or "Read time unavailable" in info), info)
         await pg.locator('#paperShare').click()
-        await pg.wait_for_function("calls.length>0",timeout=5000)
+        await until_async(pg, "calls.length>0",timeout=5000)
         check("one US Letter PDF", await pg.evaluate("calls[0]") == ["application/pdf", True, True, True, True])
         await pg.locator('#paperPrint').click()
         check("print only by tap", await pg.evaluate("calls[1]") == "print")
@@ -431,7 +433,7 @@ async def warned(b):
     check("the timing note stops after the purpose of the times", "no departure is recommended" not in r["plan"].lower())
     first = r["seen"].strip()[:160]
     check(f"KEEP {tag}: the warning is the first thing in the plan", "Gale Warning" in first, first)
-    shows(tag, r, {"when": r"\d:\d\d [AP]M", "the wind in the bulletin": r"25 to 35 kt", "the area": r"(nm|San Mateo Point|Mexico)", "what the times mean": r"times are for checking conditions only\.",
+    shows(tag, r, {"when": r"\d:\d\d [AP]M", "the wind in the bulletin": r"25 to 35 kt", "the area": r"(nm|San Mateo Point|Mexico)", "what the times mean": r"Trip times are suggestions\. You decide whether and when to leave\.",
                    "that the exact route isn't checked": r"exact route not checked", "Planning details": r"planning details", "the last check": r"(last complete check|warnings (last )?checked)"})
     check(f"KEEP {tag}: no place, start time or best bet shows until Planning details is opened", not any(s["n"] in r["seen"] for s in r["P"]["spots"])
           and not re.search(r"calculated start|calc\. start|best bet", r["seen"], re.I), r["seen"][:900])
@@ -448,7 +450,7 @@ async def warned(b):
     await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=more, headers={"Access-Control-Allow-Origin": "*"}))
     await pg.clock.set_fixed_time(now + dt.timedelta(minutes=40))
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")   # back to the app after a while
-    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    await until_async(pg, "n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
     await pg.wait_for_timeout(200)
     still = await pg.evaluate("document.querySelector('#planOut details').open")
     check(f"SHORT {tag}: Planning details stays open when the warnings refresh", still, still)
@@ -479,7 +481,7 @@ async def refresh_rows(b):
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")   # back to the app after a while
     # The old feed can expire and redraw the plan before the replacement
     # arrives. Require both a redraw and the new warning before inspecting it.
-    await pg.wait_for_function("""n => sfcT.plan.stamp() > n &&
+    await until_async(pg, """n => sfcT.plan.stamp() > n &&
         document.querySelector('#planOut').textContent.includes('Small Craft Advisory')""", arg=n, timeout=20000)
     await pg.wait_for_timeout(200)
     open_ = await pg.evaluate("n => { const d = (%s)(n); return d ? d.open : null; }" % row_js, ROWS[1])
@@ -670,7 +672,7 @@ async def gale_arrives(b):
     await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=gale(DEC, ["PZZ740", "PZZ745", "PZZ655"], 2, 40), headers={"Access-Control-Allow-Origin": "*"}))
     await pg.clock.set_fixed_time(DEC + dt.timedelta(minutes=40))
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    await pg.wait_for_function("n => sfcT.plan.stamp() > n && !!document.querySelector('.planning-details')", arg=n, timeout=20000)   # the plan with the gale in it: on a slow machine one is drawn before the warnings' answer is in
+    await until_async(pg, "n => sfcT.plan.stamp() > n && !!document.querySelector('.planning-details')", arg=n, timeout=20000)   # the plan with the gale in it: on a slow machine one is drawn before the warnings' answer is in
     await pg.wait_for_timeout(200)
     r = await pg.evaluate("n => ({ on: document.activeElement.textContent.trim().slice(0, 30), tag: document.activeElement.tagName, kept: (%s)(n).open, shut: !document.querySelector('.planning-details').open })" % row_js, ROWS[0])
     check("SHORT a gale arrives: the keyboard moves to Planning details", r["tag"] == "SUMMARY" and r["on"].startswith("Planning details"), r)
