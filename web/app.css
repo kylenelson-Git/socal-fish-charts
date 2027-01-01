@@ -2417,3 +2417,14 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* Modal dialogs sit above the map's red overlay. Use the same filter as Log book. */
 html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdnv); }
 #placeEditor .placeActions [data-reset][hidden] + [data-del] { grid-column:1 / -1; }
+
+#views #legend > .speedKey { display: block; font-size: 13px; line-height: 1.22; padding: 3px 0; }
+.speedKey > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 5px; }
+.speedKey .bar { height: 10px; margin: 3px 0; border: 1px solid currentColor; border-radius: 3px; }
+@media (max-width:359px) {
+  #views:has(.speedKey) #modes, body:has(.speedKey) #waterBtns {
+    max-width:100%; overflow-x:auto; flex-wrap:nowrap; pointer-events:auto!important;
+  }
+  #topLeft #views:has(.speedKey) #modes button { min-width:max-content; }
+  #views #legend > .speedKey { font-size:12px; line-height:1.14; }
+}
