@@ -541,21 +541,28 @@ def main():
                                ("daypass-baja.json", check_baja_daypass, False), ("baja.json", check_baja, False), ("storms.json", check_storms, False),
                                ("tides.json", check_tides, False)):
         path = os.path.join(DATA, name)
-        if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
+        missing = not os.path.exists(path)
+        if missing and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
             got = restore_wind(path)
             if got: warn(f"wind.json: not built this run; restored the last good copy ({got[0]}, built {got[1]})"); continue
             warn("wind.json: not built this run, and no good copy to restore (cache copy or live site): the app goes without the wind forecast this update"); continue
-        if not os.path.exists(path):
-            print(f"{name}: not built this run"); continue
         current = None
-        try:
-            with open(path) as src:
-                current = json.load(src)
-            problems = fn(current)
-        except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
-        if not problems: print(f"{name}: passed"); continue
-        failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
-        if dry: continue
+        if missing:
+            if dry or name != "currents.json":
+                print(f"{name}: not built this run"); continue
+            # No new radar rows to compare. Only carry forward the currently published
+            # file, never an archive that could reintroduce a dropped grid or hour.
+            # This cannot detect a new withdrawal during the outage: reuse_currents
+            # marks every grid reused and removes any earlier keptNewer evidence.
+        else:
+            try:
+                with open(path) as src:
+                    current = json.load(src)
+                problems = fn(current)
+            except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
+            if not problems: print(f"{name}: passed"); continue
+            failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
+            if dry: continue
         if name == "wind.json":
             got = restore_wind(path)
             if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
@@ -584,15 +591,18 @@ def main():
                 if old_ok:
                     old = json.dumps(fallback, separators=(",", ":")).encode()
         except Exception: old_ok = False  # noqa: BLE001
+        reason = "not built this run; " if missing else ""
         if old_ok:
             with open(path, "wb") as out: out.write(old)
-            warn(f"{name}: kept the last good copy from the live site")
+            warn(f"{name}: {reason}kept the last good copy from the live site")
             if name == "app.json":
                 live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
                 day = chart_day(json.loads(old))[1]; days = hours_old(day + "T12:00") / 24
                 if days > 10: warn(f"app.json: the chart's newest satellite day is {day}, {days:.0f} days old. It stays up with its age, and everything else in this update goes out")
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
-        else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
+        else:
+            if not missing: os.remove(path)
+            warn(f"{name}: {reason}left out of this update; the app hides it until a good copy arrives")
     if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart(refused=os.path.exists("gate_kept_app"))   # (those lanes took both files from the live site already: lanes.py)
     print(f"publish checks done: {failed} file(s) failed")
     if stop: sys.exit(1)   # fails the build before the deploy step

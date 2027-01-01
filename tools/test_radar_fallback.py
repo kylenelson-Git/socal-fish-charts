@@ -54,6 +54,69 @@ class RadarGate(unittest.TestCase):
             if dry: fetch.assert_not_called()
         return json.loads(self.path.read_bytes()) if self.path.exists() else None
 
+    def missing_run(self, payload, *, dry=False, now=NOW):
+        log = io.StringIO()
+        with patch.object(check, "NOW", now), patch.object(check, "DATA", self.temp.name), \
+             patch.object(check, "live_copy", return_value=payload) as fetch, \
+             patch.object(check, "restore_wind", return_value=None), \
+             patch.object(sys, "argv", ["check.py"] + (["--dry"] if dry else [])), \
+             contextlib.redirect_stdout(log):
+            check.main()
+        return fetch, log.getvalue()
+
+    def test_missing_uses_only_live_grids_with_original_times(self):
+        # One radar already absent from the published copy. Never fill it from older history.
+        self.old["grids"].remove(grid(self.old, "6 km"))
+        near = grid(self.old, "2 km")
+        near.update(reused=True, keptNewer=True, freshEnd=grid(self.current, "6 km")["nowEnd"])
+        fetch, log = self.missing_run(json.dumps(self.old).encode())
+        self.assertTrue(self.path.exists(), "missing currents.json was not restored")
+        fetch.assert_called_once_with("currents.json")
+        pub = json.loads(self.path.read_bytes())
+        expected = copy.deepcopy(self.old)
+        for g in expected["grids"]:
+            g["reused"] = True
+            g.pop("keptNewer", None)
+            g.pop("freshEnd", None)
+        self.assertEqual(pub, expected)
+        with patch.object(check, "NOW", NOW):
+            self.assertFalse(check.check_currents(pub))
+        self.assertIn("currents.json: not built this run", log)
+        self.assertIn("kept the last good copy", log)
+
+    def test_missing_respects_live_limit(self):
+        for g in self.old["grids"]:
+            at(self.old, g["name"], 48)
+        limit = NOW.replace(minute=0, second=0)
+        payload = json.dumps(self.old).encode()
+        self.missing_run(payload, now=limit)
+        self.assertTrue(self.path.exists(), "48 hours should pass")
+        self.path.unlink()
+        _, log = self.missing_run(payload, now=limit + dt.timedelta(seconds=1))
+        self.assertFalse(self.path.exists())
+        self.assertIn("left out", log)
+
+    def test_missing_unusable_live_file_warns_and_stays_missing(self):
+        at(self.old, "2 km", 49)
+        for payload in (None, b"{", b"null", b'{"grids":[]}', json.dumps(self.old).encode()):
+            with self.subTest(payload=payload and payload[:10]):
+                fetch, log = self.missing_run(payload)
+                self.assertFalse(self.path.exists())
+                fetch.assert_called_once_with("currents.json")
+                self.assertRegex(log, r"(?i)warning.*currents\.json: not built this run.*left out")
+
+    def test_missing_dry_and_normal_build_need_no_rescue(self):
+        payload = json.dumps(self.old).encode()
+        fetch, _ = self.missing_run(payload, dry=True)
+        fetch.assert_not_called()
+        self.assertFalse(self.path.exists())
+        at(self.current, "6 km", 3)
+        fresh = json.dumps(self.current).encode()
+        self.path.write_bytes(fresh)
+        fetch, _ = self.missing_run(payload)
+        fetch.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), fresh)
+
     def test_late_offshore_keeps_nearshore_and_models(self):
         grid(self.old, "model")["src"] = "old"
         pub = self.publish()
