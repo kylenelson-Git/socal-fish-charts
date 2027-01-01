@@ -158,9 +158,34 @@ async def main():
             check("on_a_full_phone_delete_still_works_in_every_copy", no and m == ["Bravo", "Coral"] and s == [m, m] and "Deleted Alpha" in t, (no, m, s, t)); await one.evaluate("localStorage.removeItem('filler')"); await two.close()
             await one.evaluate("window.__full = 'sfc.gone.*'"); await row(one, "Bravo", "del"); t = await toast(one); await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400)
             m = N(await saved(one)); check("nor_does_it_need_the_note", m == ["Coral"] and "Deleted Bravo" in t, (m, t))
+            two = await copy(ctx)
             await one.evaluate("window.__full = 'sfc.marks'"); await row(one, "Coral", "del"); await one.wait_for_timeout(100); t = await toast(one); g = await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))"); m = N(await saved(one))
             check("a_delete_that_didnt_save_leaves_no_note", "Coral" in m and not [x for x in g if x.endswith(ID_C)] and "Not saved" in t, (m, g, t[:50]))
-            await one.evaluate("window.__full = ''"); await new(one, 33.44); m = N(await saved(one)); check("and_goes_with_the_next_save", "Coral" not in m and len(m) >= 1, m); await ctx.close()
+            await one.evaluate("window.__full = ''")
+            await new(one, 33.44)
+            await one.wait_for_timeout(600)
+            kept = await saved(one)
+            both = [await shows(x) for x in (one, two)]
+            check("new_spot_does_not_retry_a_failed_delete", len(kept) == 2 and dict(C, id=ID_C) in kept
+                  and any(r["lat"] == 33.44 for r in kept) and both == [N(kept)] * 2, (kept, both))
+            await one.close()
+            await two.close()
+            one, two = await copy(ctx), await copy(ctx)
+            both = [await shows(x) for x in (one, two)]
+            check("failed_delete_keeps_the_spot_after_restart", await saved(one) == kept
+                  and dict(C, id=ID_C) in kept and both == [N(kept)] * 2, both)
+            await row(one, "Coral", "del")
+            await one.wait_for_timeout(600)
+            want = [r for r in kept if r["id"] != ID_C]
+            both = [await shows(x) for x in (one, two)]
+            check("a_second_delete_works_in_every_copy", len(want) == 1 and await saved(one) == want
+                  and both == [N(want)] * 2, both)
+            await one.close()
+            await two.close()
+            one, two = await copy(ctx), await copy(ctx)
+            check("the_retry_stays_deleted_after_restart", await saved(one) == want
+                  and await shows(one) == await shows(two) == N(want))
+            await ctx.close()
 
         async def twin_notes():
             # --- two at one place and time have ids that go by their order: deleting one never takes the other, and an old list with both is no reason to lose one

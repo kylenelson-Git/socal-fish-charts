@@ -139,10 +139,41 @@ async def boat(b):
     await pg.evaluate("document.querySelector('#lFm').click()"); await pg.wait_for_timeout(200); check("other_settings_are_not_told", await told(pg) == []); await ctx.close()
 
 async def full(b):
-    ctx = await phone(b, [A, B]); pg = await tab(ctx); await told(pg)
-    await pg.evaluate("window.__full = true"); await row(pg, "Alpha", "del"); await edit(pg, "Bravo", "Bravo 2"); check("a_save_that_failed_tells_nothing", await told(pg) == [] and await saved(pg) == [A, B])
-    await pg.evaluate("window.__full = false"); await edit(pg, "Bravo 2", icon="reef"); t, m = await told(pg), await saved(pg)
-    check("and_is_told_once_it_is_saved", sorted(t) == [["mark", A["id"], "delete", "person"], ["mark", B["id"], "change", "person"]] and names(m) == ["Bravo 2"] and m[0]["type"] == "reef", (t, m))
+    ctx = await phone(b, [A, B])
+    pg, peer = await tab(ctx), await tab(ctx)
+    await told(pg)
+    await pg.evaluate("window.__full = true")
+    await row(pg, "Alpha", "del")
+    warning = await pg.locator("#toast").text_content()
+    await edit(pg, "Bravo", "Bravo 2")
+    check("a_save_that_failed_tells_nothing", "Nothing was deleted" in warning and
+          await told(pg) == [] and await saved(pg) == [A, B], warning)
+    await pg.evaluate("window.__full = false")
+    await edit(pg, "Bravo 2", icon="reef")
+    await pg.wait_for_timeout(500)
+    t, m = await told(pg), await saved(pg)
+    changed = dict(B, name="Bravo 2", type="reef")
+    both = [await shows(q) for q in (pg, peer)]
+    check("unrelated_edit_only_reports_the_saved_edit", t == [["mark", B["id"], "change", "person"]]
+          and m == [A, changed] and both == [names(m)] * 2, (t, m, both))
+    await pg.close()
+    await peer.close()
+    pg, peer = await tab(ctx), await tab(ctx)
+    both = [await shows(q) for q in (pg, peer)]
+    check("failed_delete_survives_reopen_in_both_lists", await saved(pg) == [A, changed]
+          and both == [["Alpha", "Bravo 2"]] * 2, both)
+    await told(pg)
+    await row(pg, "Alpha", "del")
+    await pg.wait_for_timeout(500)
+    t, m = await told(pg), await saved(pg)
+    both = [await shows(q) for q in (pg, peer)]
+    check("only_a_new_delete_is_reported_once", t == [["mark", A["id"], "delete", "person"]]
+          and m == [changed] and both == [["Bravo 2"]] * 2, (t, m, both))
+    await pg.reload(wait_until="domcontentloaded")
+    await ready(pg)
+    check("explicit_retry_stays_deleted_after_reopen", await saved(pg) == [changed]
+          and await shows(pg) == await shows(peer) == ["Bravo 2"])
+    await peer.close()
     await pg.evaluate("window.__notes = []; new MutationObserver(() => __notes.push(document.querySelector('#toast').textContent)).observe(document.querySelector('#toast'), { childList: true }); window.__full = 'sfc.marks'; 0")
     await pg.evaluate("t => sfcT.imp.restore(t)", backup(marks=[C], routes=[R], groups=[{"i": "A" * 22, "k": "B" * 43, "n": "Test boat", "at": 1764950000000, "own": True}])); await pg.wait_for_timeout(400); t, n = await told(pg), await pg.evaluate("__notes")
     check("a_restore_that_lost_its_spots_says_only_so", t == [["route", "r1", "restore", "person"]] and any("1 mark couldn’t be brought back" in x and "storage" in x for x in n) and not any("Restored" in x for x in n), (t, n)); await ctx.close()
