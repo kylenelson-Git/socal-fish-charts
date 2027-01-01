@@ -329,6 +329,9 @@ async def spot_updates(app, spots, rows):
     places.append(point("Fictional bank", 32.861, -117.402))
     pg = await app(port=next(iter(PI)), vp=(320, 568), more={"navDash": True}, routes=fixtures)
     await pg.context.grant_permissions(["geolocation"])
+    # Measured now by the page's own clock, which this case moves on below; the browser would use its own.
+    await pg.evaluate("""(() => { const g = Geolocation.prototype; for (const k of ['getCurrentPosition', 'watchPosition']) { const was = g[k];
+        g[k] = function (ok, ...r) { return was.call(this, p => ok({ coords: p.coords, timestamp: Date.now() }), ...r); }; } })()""")
     await pg.context.set_geolocation({"latitude": 32.8, "longitude": -117.38, "accuracy": 5})
     await spots(pg)
     target = pg.locator('#spotList [data-nav="Fictional bank"]')

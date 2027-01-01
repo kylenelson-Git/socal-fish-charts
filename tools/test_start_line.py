@@ -11,6 +11,7 @@ START, OFF, SPOT = (32.80, -117.38), (32.83, -117.373), (32.861, -117.402)   # o
 TILE = "(() => { const d = [...document.querySelectorAll('#navDash .nd')].find(d => d.querySelector('small').textContent.startsWith('OFF ')); return [d.querySelector('b').textContent, d.querySelector('i').textContent, document.querySelector('#navDash .nd-more').textContent, d.querySelector('small').textContent]; })()"
 FIT = "(() => { const o = document.querySelector('#navbar').getBoundingClientRect(); return [...document.querySelectorAll('#navDash .nd small, #navDash .nd i, #navDash .nd-more')].filter(e => e.checkVisibility() && e.textContent.trim()).filter(e => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(), p = (e.closest('.nd') || e).getBoundingClientRect(); return b.left < p.left - .5 || b.right > p.right + .5 || b.bottom > o.bottom + .5 || b.right > innerWidth; }).map(e => e.textContent); })()"
 HAND = "(() => { let cb = null, n = 0; navigator.geolocation.watchPosition = ok => { cb = ok; return ++n; }; navigator.geolocation.clearWatch = () => { cb = null; }; window.__pos = (p, ago, acc) => cb && cb({ timestamp: Date.now() - ago * 1000, coords: { latitude: p[0], longitude: p[1], accuracy: acc, speed: null, heading: null } }); })()"
+STAMPED = "(() => { const g = navigator.geolocation, w = g.watchPosition.bind(g), c = g.getCurrentPosition.bind(g), now = ok => p => ok({ timestamp: Date.now(), coords: p.coords }); g.watchPosition = (ok, bad, o) => w(now(ok), bad, o); g.getCurrentPosition = (ok, bad, o) => c(now(ok), bad, o); })()"
 SAID = "Off line counts from where the app reopened"
 passes, fails = 0, []
 def check(name, ok, info=""):
@@ -31,7 +32,8 @@ async def main():
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", service_workers="block", permissions=["geolocation"] if gps else [], geolocation={"latitude": at[0], "longitude": at[1], "accuracy": 5})
             seed = {"sfc.test": "1", "sfc.state": json.dumps({"port": 11, "screen": "day", "navDash": True}), "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.ver": '"9.9.9"', "sfc.lastBackup": str(FIX * 1000), **({"sfc.navTo": json.dumps(nav)} if nav else {})}
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(seed)})) localStorage.setItem(k, v); }} catch (e) {{}}")
-            if hand: await ctx.add_init_script(HAND)
+            # sail() moves only the page's clock. The browser stamps a position with its own, so give each one the page's time, as a phone does.
+            await ctx.add_init_script(HAND if hand else STAMPED)
             pg = await ctx.new_page(); pg.errs = []; pg.gps = at if gps else None; patient.limit(pg, 8000); pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_system_time(FIX)
             await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort()); await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await ready(pg); await stamp(pg); return ctx, pg
 
