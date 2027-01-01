@@ -67,6 +67,13 @@ def check(browser, w, h):
     note=page.locator('#seaNote')
     assert not calls and note.is_hidden()
     assert page.locator("#seaOpt button").count()==1
+    page.locator('#btnLayers').click()
+    source = page.locator('#seaOpt')
+    source.scroll_into_view_if_needed()
+    photo('sea-limit')
+    assert 'Lines stay at least 15 nm from mapped land. Small islands may be missing.' in ' '.join(source.inner_text().split())
+    assert source.evaluate('e=>e.scrollWidth<=e.clientWidth+1 && e.querySelector("a").getBoundingClientRect().width>0')
+    page.locator('#optClose').click()
     toggle()
     page.wait_for_timeout(650)
     assert 'not available' in note.inner_text().lower(), note.inner_text()
