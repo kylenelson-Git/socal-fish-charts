@@ -367,7 +367,10 @@ async def main():
             async def one(k, vp, rec, wide=False):
                 n = f"17_{k}{'_rec' if rec else ''}{'_wide' if wide else ''}"; ctx, pg = await page(vp, wide=wide); at, s = await drifting(pg)
                 async def look(name):
-                    await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(500); u = await pg.evaluate(near); await pg.screenshot(path=f"{OUT}/{n}-{name}.png"); check(f"{n}_{name}", bool(u) and u['in'] and u['n'] == 5 and not u['out'], u)
+                    await pg.evaluate("document.querySelector('#toast').hidden = true")
+                    targets = ("#driftBack", "#recPill") if rec and name != 'plain' else ("#driftBack",)
+                    await still_boxes(pg, *targets)
+                    u = await pg.evaluate(near); await pg.screenshot(path=f"{OUT}/{n}-{name}.png"); check(f"{n}_{name}", bool(u) and u['in'] and u['n'] == 5 and not u['out'], u)
                     if rec and name != 'plain': u = await pg.evaluate("(() => { const p = document.querySelector('#recPill'), b = p.querySelector('b').getBoundingClientRect(), r = document.createRange(); r.selectNodeContents(p.firstChild); const q = r.getBoundingClientRect(), a = p.getBoundingClientRect(), t = document.querySelector('#stamp').getBoundingClientRect(); return { ok: q.right <= b.left && q.left >= a.left && q.top >= a.top - 1 && q.bottom <= a.bottom + 1 && b.right <= a.right && b.bottom <= a.bottom && p.querySelector('b').scrollWidth <= Math.ceil(b.width) && !(a.left < t.right && a.top < t.bottom && a.right > t.left && a.bottom > t.top), q: [q.left, q.top, q.right, q.bottom], b: [b.left, b.right], a: [a.left, a.top, a.right, a.bottom], t: t.right }; })()"); check(f"{n}_{name}_recording_is_whole", u['ok'], u)
                 click = lambda q: pg.evaluate("q => document.querySelector(q).click()", q)
                 await press(pg, '[data-dp=x]'); await look('plain')
