@@ -3,6 +3,7 @@ Every position here is invented.
     python3 tools/run_gate.py --only test_goto_end.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_goto_end.py [s_sizes ...])"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
 OUT = os.environ.get('GOTO_SHOTS', '/tmp/goto-end-shots'); os.makedirs(OUT, exist_ok=True)
@@ -87,7 +88,7 @@ async def main():
                 if vp[1] > 480:   # Go to stands low on the screen too: its second tap neither undoes the change nor takes the way back away
                     for gap in (300, 700):
                         for turn in range(5):   # (the app ignores the card's buttons for one second after Go to. Taps that a slow machine set further apart than that are no wet finger: once more)
-                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await pg.wait_for_timeout(700); g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
+                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await still_boxes(pg, "#goIt"); g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
                             await pg.evaluate("window.__taps || addEventListener('touchstart', () => __taps.push(performance.now()), true); window.__taps = []")
                             await pg.touchscreen.tap(*g); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*g); s = await st(pg, 300); apart = await pg.evaluate("__taps[1] - __taps[0]")
                             if apart < 950 or turn == 4: break

@@ -3,6 +3,7 @@ Every boat and position here is invented.
     python3 tools/run_gate.py --only test_drift_planner.py"""
 import asyncio, datetime, json, math, os, re, sys
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
 OUT = os.environ.get('DRIFT_SHOTS', '/tmp/drift-shots'); os.makedirs(OUT, exist_ok=True)
@@ -334,7 +335,7 @@ async def main():
                 await pg.wait_for_selector("#wbShelf [data-day='2026-12-10']", state="attached", timeout=5000); await pg.evaluate("document.querySelector(\"#wbShelf [data-day='2026-12-10']\").click()"); await pg.wait_for_timeout(1000); await press(pg, '#btnFc'); await plan(pg); await press(pg, '[data-dp=go-start]', 900)
                 if route: await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(700)
                 await pg.evaluate("a => window.__fix(...a)", [HAL[0] - .01, HAL[1], 4, 10, 6]); await pg.wait_for_timeout(400)
-                await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
+                await pg.evaluate("document.querySelector('#toast').hidden = true"); await still_boxes(pg, "#driftBack", "#navbar"); await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
                 room = k in ('320', 'side_small', 'side_mid') and route   # (there the map goes back to now instead: 0.36.83)
                 check(f"{n}_both_are_there", bool(d) and (bool(m) and m['t'].startswith('Currents Thu') and m['t'].endswith('Show now') or room and not m), [x['q'] + ' ' + x['t'][:40] for x in o]); check(f"{n}_and_neither_covers_anything", all(x['hit'] == 5 and not x['cut'] and not [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])] for x in (d, m) if x), [(x['q'], x['b'], x['hit'], x['cut'], [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])]) for x in (d, m) if x])
                 if k == '320' and wide and not route:
@@ -345,9 +346,12 @@ async def main():
                     for width, height in [(480, 320), (320, 568)]:
                         await pg.set_viewport_size(dict(width=width, height=height))
                         for step, button in [('go', None), ('ask', '#navEnd'), ('kept', '#navAskNo')]:
+                            if step == 'kept':
+                                # End ignores repeat taps for 500 ms, even after the layout settles.
+                                await pg.clock.run_for(501)
                             if button:
                                 await pg.tap(button, timeout=5000)
-                            await pg.wait_for_timeout(750)
+                            await still_boxes(pg, "#mapAt", "#driftBack", "#navbar")
                             pair = [x for x in await pg.evaluate(boxes) if x['q'] in ('#mapAt', '#driftBack')]
                             check(f"{n}_{width}_{step}", len(pair) == 2 and
                                   all(x['hit'] == 5 and not x['cut'] for x in pair) and
