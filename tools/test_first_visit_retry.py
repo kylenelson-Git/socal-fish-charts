@@ -161,6 +161,12 @@ async def visit(context, target, mode):
             await page.clock.run_for(40000)
             await ready(1)
             return
+        if mode == "stalled":
+            # The page clock can abort the 30 s retry before Playwright's
+            # route handler sees the request. Observe it at 31 s, then let
+            # the same deadline expire with the response still held.
+            await asyncio.wait_for(retried.wait(), 2)
+            assert requests == ["script", "fetch"], ("expected one automatic retry", requests)
         await page.clock.run_for(31000)
         point = await banner(page, OFFER, True)
         assert len(documents) == 1, documents
