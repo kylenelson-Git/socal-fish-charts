@@ -254,7 +254,8 @@ def first_crossing(browser, width, height):
         assert row.locator("button").count() == len(numbers) + 1
         assert f"{len(numbers)} of 20 days kept" in card.inner_text()
         assert play.count() == (len(numbers) >= 2)   # (nothing to play: no button)
-        assert "latest map from Dec 24" in card.inner_text(), card.inner_text()
+        assert card.locator(':scope > h6').inner_text() == "Latest map from Dec 24", card.inner_text()
+        assert row.locator('[data-day=""]').inner_text().split() == ["Latest", "Dec", "24"]
         assert card.evaluate("s => s.scrollWidth <= s.clientWidth + 1")
         card.locator('[data-pass]').tap()
         page.wait_for_function("() => historyTrial.readingDay().includes('11:00 AM')")
@@ -498,9 +499,14 @@ def day_row(browser, width, height, night):
     assert len(requests) == 2 and requests[-1].startswith("2026-12-23")
     assert "Dec 23" in page.locator("#stamp").get_attribute("aria-label")
     assert "Dec 23" in page.locator("#tempsDay").inner_text()
-    assert page.evaluate("historyTrial.readingDay()") == "Dec 23"
+    assert page.evaluate("historyTrial.readingDay()") == "Dec 23 · 2 days old"
     assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
         s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 70""")
+    if width == 320:
+        assert page.locator("#wbShelf .dayHeading button").evaluate_all("""buttons =>
+            buttons.length === 3 && buttons.every(b => b.offsetTop === buttons[0].offsetTop
+              && b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.scrollWidth <= b.clientWidth + 1)
+        """), "Back, Play and Compare must fit one row"
     options = page.locator('#wbShelf [data-pass]')
     assert options.count() == 3, options.all_text_contents()
     assert "1:00 PM" in options.first.inner_text() and "63%" in options.first.inner_text()
@@ -560,7 +566,7 @@ def day_row(browser, width, height, night):
     def check_dec22(stage):
         state = page.evaluate("historyTrial.sample()")
         assert (state["day"], state["temperature"], state["note"]) == ("2026-12-22", 57.2, ""), (stage, state)
-        assert page.evaluate("historyTrial.readingDay()") == "Dec 22", stage
+        assert page.evaluate("historyTrial.readingDay()") == "Dec 22 · 3 days old", stage
         assert row.locator('[aria-pressed=true]').get_attribute("data-day") == "2026-12-22", stage
         assert page.locator('#wbShelf .dayChoices [data-day="2026-12-22"][aria-pressed=true]').is_visible(), stage
         assert "No clear pass" in page.locator("#wbShelf").inner_text(), stage
@@ -743,7 +749,7 @@ def day_row(browser, width, height, night):
         assert 'a day behind' in page.locator('#wbShelf').inner_text()
         assert 'Dec 24' in page.locator('#tempsDay').inner_text()
         page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
-        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23', 1]
+        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23 · 2 days old', 1]
         assert 'Baja' in page.locator('#stamp').inner_text()
         assert 'buoys' in page.locator('#wbShelf').inner_text()
         assert page.evaluate('historyTrial.scale()') == [61,77]
@@ -789,7 +795,7 @@ def day_row(browser, width, height, night):
         label = page.locator('#tempsDay').inner_text()
         picker = page.locator('#wbShelf').inner_text()
         assert (after_late[0] == 68 and 'Dec 24' in after_late[1] and 'Dec 24' in label
-                and 'latest map from Dec 24' in picker and 'a day behind' in picker), (after_late, label, picker)
+                and 'Latest map from Dec 24' in picker and 'Today' not in picker and 'a day behind' in picker), (after_late, label, picker)
     print("Day row passed", width, height, "night" if night else "day")
     page.close()
 
