@@ -10207,7 +10207,7 @@ function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's fore
 }
 function planNews(P) {   // what's newer and rougher than the plan, or null. Reads only what's on the phone. Each stop's own is kept with it (sp.news), the harbor's in P.fresh.news
   const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
-  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
+  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, updated: q.src === "grid" ? null : q.updated, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
   if (now < F.end) {   // (after the plan's last hour, what was known by then stays)
     const p = harborPoint(3, P.port), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
     let n = fAt > F.fcAt && fAt > (F.at || 0) ? look(F.src, f, kept) : null, nAt = fAt;
@@ -10216,8 +10216,7 @@ function planNews(P) {   // what's newer and rougher than the plan, or null. Rea
     }
     if (n) {
       const made = nAt === fAt ? fcMade(f) : fcTime(nAt);
-      const issued = nAt === fAt && f?.src !== 'grid' && f?.updated ? made : 0;
-      F.news = n.what ? { wx: n.wx, readAt: n.readAt, issued, at: nAt, made, what: n.what } : null;
+      F.news = n.what ? { wx: n.wx, readAt: n.readAt, updated: n.updated, at: nAt, made, what: n.what } : null;
       if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; }
     }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
@@ -10903,8 +10902,13 @@ function planPaper(includeSpots=false) {
   }
   const source = P.fresh.news || P.fresh.src;
   const read = fcTime(source?.readAt ?? source?.at);
-  const issued = P.fresh.news ? source.issued : source?.updated && source.src!=='grid' ? fcMade(source) : 0;
-  if (paper.weather && issued && issued<=now) paper.forecastIssued = 'Forecast issued '+fmtStamp.format(issued)+' PT';
+  // Print only a source timestamp with an explicit zone. Never infer a different
+  // hour from a timestamp that is later than the read or the print clock.
+  const raw = source?.updated;
+  const issued = source?.src !== 'grid' && typeof raw === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
+    ? Date.parse(raw) : NaN;
+  if (paper.weather && issued>0 && issued<=read && read<=now)
+    paper.forecastIssued = 'Forecast issued '+fmtStamp.format(issued)+' PT';
   if (paper.weather && read && read <= now) paper.forecastRead = 'Forecast read '+fmtStamp.format(read)+' PT';
   const places = [...root.querySelectorAll('.planspots > li')];
   if (places.length !== P.spots.length) return null;

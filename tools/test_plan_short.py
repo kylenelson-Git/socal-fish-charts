@@ -216,6 +216,37 @@ async def paper_refresh(b):
     await pg.context.close()
 
 
+async def paper_issue(b):
+    # 12:15 PM Pacific print clock. An issue after the read cannot belong to this copy.
+    for original in ("2026-12-11T22:00:00Z", "2026-12-11T11:30:00-08:00"):
+        pg = await open_plan(b, DEC)
+        await pg.select_option("#planPort", value=await pg.evaluate("String(sfcT.layers.S.port)"))
+        async def save(minute, updated, low):
+            await pg.evaluate("""([minute,updated,low])=>{
+                const at=Date.UTC(2026,11,11,20,minute), h=3600000;
+                const hourly=f=>Array.from({length:72},(_,i)=>[Date.UTC(2026,11,11)+i*h,h,f(i)]);
+                const fc={at,updated,wind:hourly(i=>(i%2?low+4:low)*1.852),
+                          gust:hourly(()=>low*1.852),wave:hourly(()=>1),dir:hourly(()=>270),per:hourly(()=>12)};
+                localStorage.setItem('sfc.'+sfcT.plan.fcKey(),JSON.stringify(fc));
+            }""", [minute, updated, low])
+
+        async def verify(name, minute, issued):
+            times = await pg.evaluate("""()=>{const p=sfcT.plan.paper(); return [p.forecastRead,p.forecastIssued]}""")
+            check("paper raw issue "+name, times == [f"Forecast read Fri, Dec 11, 12:{minute:02} PM PT",
+                  "Forecast issued Fri, Dec 11, 11:30 AM PT" if issued else None], times)
+
+        await save(4, original, 5)
+        await pg.evaluate(choose("Halibut"))
+        await pg.wait_for_selector("#planPrint", state="attached", timeout=30000)
+        await verify("original "+original, 4, original.endswith("-08:00"))
+        for minute, updated, issued in [(6, "2026-12-11T14:00:00-08:00", False),
+                                       (8, "2026-12-11T20:12:00Z", False),
+                                       (10, "2026-12-11T19:30:00Z", True)]:
+            await save(minute, updated, minute*3)
+            await verify("refresh "+updated, minute, issued)
+        await pg.context.close()
+
+
 async def paper_long(b):
     """Several waters, a later gale and a statement. Two older bulletins are past their recheck time."""
     async def ready(js):
@@ -801,7 +832,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (paper_long, paper_refresh, paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (paper_long, paper_refresh, paper_issue, paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:
