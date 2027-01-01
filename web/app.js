@@ -4672,7 +4672,17 @@ async function tracksNow() {
 const tracksFresh = () => tracksReady.then(tracksNow);
 // What the phone holds: the database's tracks, any still only in the small store (copied over; that copy stays for one release, so the version before this one still finds them),
 // and a recording the app was closed on, put together from its pieces and saved as a finished track
-async function tracksLoad() {
+function tracksLoad() {
+  // Keep the snapshot, recovery writes and small-store fallback on one
+  // side of Remove. A queued start may have read its local list earlier.
+  return recordingAccess('shared', recoverTracks);
+}
+async function recoverTracks() {
+  const stamp = keptRaw('tracksEmptied');
+  if (stamp !== null && stamp !== tracksEra) {
+    tracks = listOf(store.get('tracks', [])).filter(activeSmallTrack);
+    tracksEra = stamp;
+  }
   let got = null; try { got = await TDB.all(); tracksFail = false;
     if (!dbLost) store.set('tracksDb', 1); } catch (e) { console.warn('tracks', e); tracksFail = true; }
   if (got && CFG.safeDeletes && !NATIVE) await finishLocalDrops(got);
@@ -4681,7 +4691,7 @@ async function tracksLoad() {
       const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) { persistedTracks.add(t); trackIn(t); } }
     if (CFG.safeDeletes && !NATIVE)
       tracks = tracks.filter(t => had.has(t.id) || isUnsaved(t.id) || activeSmallTrack(t));
-    const lone = tracks.filter(t => !isUnsaved(t.id) && !(had.has(t.id) && had.get(t.id).pts.length >= t.pts.length)); if (lone.length) TDB.put(lone).catch(e => console.warn('tracks', e)); }
+    const lone = tracks.filter(t => !isUnsaved(t.id) && !(had.has(t.id) && had.get(t.id).pts.length >= t.pts.length)); if (lone.length) await TDB.put(lone).catch(e => console.warn('tracks', e)); }
   const now = rec && rec.start, parts = [...(got ? got.live : []), ...tails()].filter(x => x.start !== now && Number.isFinite(x.start)), back = [];
   for (const start of new Set(parts.map(x => x.start))) {
     const id = start.toString(36), old = tracks.find(t => t.id === id), its = parts.filter(y => y.start === start).sort((a, b) => (a.from || 0) - (b.from || 0)); let pts = old ? old.pts : [], dist = old ? old.dist : 0, grew = false, gap = false;
@@ -5485,8 +5495,8 @@ async function deleteFinished(track) {
     if (undoFor==='trackCheck') dismissToast('trackCheck');
   };
   try {
+    await tracksReady;
     snapshot = await serializedChange(async () => {
-      await tracksReady;
       const db = await TDB.all().catch(()=>null), saved = db?.tracks.find(t=>t.id===id);
       doneChecking();
       if (cancelled) return null;
@@ -5571,9 +5581,9 @@ async function deleteFinished(track) {
     }).catch(()=>toast('Could not undo. Check saved tracks and storage.',12000,'saveError')));
   } else toastUndo('Deleted ' + item.name,()=>restoreFinished(id,snapshot.token).catch(restoreFailed));
 }
-function restoreFinished(id,token) {
+async function restoreFinished(id,token) {
+  await tracksReady;
   return serializedChange(async () => {
-    await tracksReady;
     const key = recoveryKey('tracks',id), record = store.get(key,null), now = Date.now();
     if (!record || record.kind!=='track' || record.token!==token || record.item?.id!==id ||
         !trackSafe(record.item)) throw Error('Track changed');
@@ -15223,6 +15233,8 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   return out;
 }
 async function emptyPhone() {
+  // Never await startup from inside either the recording or history lock.
+  await tracksReady;
   try { return await recordingAccess('exclusive', removePhoneData); }
   catch { return false; }
 }
@@ -15260,7 +15272,6 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
   // removal steps have succeeded. Publish completion only after IDB commits.
   if (!ok || !ready()) return false;
   try {
-    await tracksReady;
     for (const key of ['tracks', 'tracksOff', 'tracksGone']) if (!store.set(key, null)) return false;
     if (!ready()) return false;
     const previous = await TDB.wipe(null);

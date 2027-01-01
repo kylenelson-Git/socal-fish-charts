@@ -163,9 +163,63 @@ def interleave(browser, failure):
     print("PASS", failure or "Stop after wipe", "and reload")
 
 
+def startup(browser, kind):
+    ctx = phone(browser)
+    a, b = ctx.pages
+    record(a)
+    c = ctx.new_page()
+    c.set_default_timeout(7000)
+    c.add_init_script("""{
+      // Delay the first recovery write, after the snapshot has been read.
+      let test, tracker;
+      Object.defineProperty(window,'sfcT',{configurable:true,get:()=>test,set(t){
+        test=t;
+        Object.defineProperty(t,'trk',{configurable:true,get:()=>tracker,set(v){
+          tracker=v;
+          const put=v.db.put;
+          v.db.put=async (...args)=>{
+            v.db.put=put;
+            const fail=await new Promise(resolve=>{window.proceed=resolve});
+            if(fail) throw Error('try small store');
+            return put(...args);
+          };
+        }});
+      }});
+    }""")
+    c.goto(BASE, wait_until='domcontentloaded')
+    c.wait_for_function("()=>!!window.proceed")
+    if kind == 'refused':
+        b.evaluate("Object.defineProperty(navigator,'locks',{value:null})")
+    if kind != 'cancel':
+        b.evaluate("() => {window.removal=sfcDoor.clear().then(v=>window.outcome=v)}")
+        b.wait_for_function("""async ()=>window.outcome!==undefined ||
+          (await navigator.locks.query()).pending.some(x=>x.name==='sfc-recording')""")
+    c.evaluate("fail => window.proceed(fail)", kind == 'fallback')
+    c.wait_for_function("()=>sfcT.trk.ready()")
+    if kind != 'cancel':
+        assert b.evaluate("removal") == (kind != 'refused')
+    a.wait_for_timeout(250)
+    if kind in ('cancel','refused'):
+        assert state(a)[0], kind
+        a.evaluate("document.querySelector('#btnTrack').click()")
+        a.wait_for_timeout(300)
+        assert state(a)[3] == 1
+    else:
+        for p in (a,b,c):
+            assert state(p) == [False,False,[],0,0,0], (kind,state(p))
+            assert not p.evaluate("JSON.parse(localStorage.getItem('sfc.tracks')||'[]').length")
+            p.reload(wait_until='domcontentloaded')
+            p.wait_for_function("()=>window.sfcT?.trk?.ready()")
+            assert state(p) == [False,False,[],0,0,0], (kind,'reload',state(p))
+    ctx.close()
+    print("PASS startup",kind)
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         br = pw.chromium.launch()
+        for kind in ('normal','fallback','cancel','refused'):
+            startup(br, kind)
         remove(br, True)
         remove(br, False)
         controls(br)
