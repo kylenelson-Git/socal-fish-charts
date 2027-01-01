@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.16';
+const VERSION = '0.37.17';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -18,7 +18,7 @@ const CFG = {
   bajaPass: true,
   bajaPassCheck: true,           // Mark passes checked only on the northern chart
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
-  playPasses: false,             // Play individual temperature passes in time order
+  playPasses: true,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
   bearingChoice: true,         // display only, true by default
   latLonGrid: true,  // Optional Layers switch, grid starts off.
@@ -4778,6 +4778,11 @@ function onFix(p) {
   clockCheck();
   const t = fixTime(p), behind = boatReject(t, c.accuracy);
   if (behind && c.accuracy > 60) return;
+  // Track may hear a jump before Go To, or after Go To rejected that same fix.
+  if (navTo && navPositionJump(ll, t, c.accuracy)) {
+    navSignalLost(false, true, t);
+    return;
+  }
   if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
   else if (!navTo && c.accuracy > 300) wayPaint(false);   // too rough to move the marker or keep projecting its course
   if (navTo && c.accuracy > 100) {
@@ -6566,7 +6571,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.16', ['Trip Plan says when wind picks up or seas build during your trip, and suggests mackerel for bait before squid.', 'Temperature maps show their date and age on the map. Readings are rounded to half a degree.', 'Single satellite passes now show for Baja, marked “No buoys here to check it.”']],
+  const NEWS = [['0.37.17', ['The Drift plan shows the wind and the current it works from, and how far each one pushes the boat.', 'A GPS jump no longer turns the Go To arrow or adds distance to a track.', 'Sea height marks High and Low only where a line closes around them. An older temperature map says “Latest map from” and its date.']],
+    ['0.37.16', ['Trip Plan says when wind picks up or seas build during your trip, and suggests mackerel for bait before squid.', 'Temperature maps show their date and age on the map. Readings are rounded to half a degree.', 'Single satellite passes now show for Baja, marked “No buoys here to check it.”']],
     ['0.37.15', ['Edit or delete the spots that come with the app, and bring them back any time.', 'Deleting a spot, route, track or catch asks first. Deleted ones wait 30 days in Log book, under Recently deleted.', 'If something can’t be saved or deleted, the message stays up long enough to read.']],
     ['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
     ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
@@ -7726,10 +7732,14 @@ function dayPicker(index, selected, latest, button) {
   const missing = index?.missing.filter(inWindow) || [];
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
-  chips.push(button('', latest ? 'Today' : 'Latest', !selected && !alone && !aSel, latest ? lab(today) : 'an unknown day'));
+  // The newest blend can trail the calendar. An actual pass from today
+  // still belongs to today while it's selected, even above an older blend.
+  const current = latest === today || (single && PASS?.day === today);
+  chips.push(button('', current ? 'Today' : 'Latest', !selected && !alone && !aSel,
+    current ? lab(today) : latest ? lab(latest) : 'an unknown day'));
   const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
-    single || latest === today ? 'Today' : latest ? 'Today · latest map from ' + lab(latest) : 'an unknown day';
+    current ? 'Today' : latest ? 'Latest map from ' + lab(latest) : 'an unknown day';
   const notes = [];
   if (index?.region === 'baja' && !single && (selected?.day || latest)) {
     const age = daysSince(selected?.day || latest);
@@ -7740,7 +7750,7 @@ function dayPicker(index, selected, latest, button) {
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
   if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
-  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest ? 'Back to today' : 'Latest'} ›</button>` : '';
+  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest === today ? 'Back to today' : 'Latest'} ›</button>` : '';
   return '<div class="dayHeading' + (back ? ' withBack' : '') + '"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + compare + '</div>' +
     '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
     '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single && !aSel, selected ? 'that day' : 'newest data') +
@@ -16505,6 +16515,10 @@ function onNavFix(p, now = fixTime(p)) {
     if (!navFix.recovered && Date.now() - now > 60000) { navFix.late = now; navAge(); }
     return;
   }
+  if (navPositionJump(ll, now, p.coords.accuracy)) {
+    navSignalLost(false, false, now);
+    return;
+  }
   const rawSpeed = sog, rawHeading = cog;   // the boat icon must not inherit the panel's smoothed speed at a stop
   // A measured stop overrides even a reported heading. Only infer or smooth
   // motion across consecutive reliable positions, never across a GPS gap.
@@ -16539,6 +16553,15 @@ function onNavFix(p, now = fixTime(p)) {
   if (sure && lag >= 0) lineProgress();
   if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
+}
+// Use the same last accepted fix for both watches. A plausible speed can
+// accompany an impossible position. Allow for both accuracy circles.
+function navPositionJump(ll, t, acc) {
+  // At equal times only overlapping accuracy circles can describe the same fix.
+  if (!navFix || navFix.seen || navFix.spike || boatAhead(navFix) ||
+      !(navFix.acc <= 100 && acc <= 100 && t >= navFix.t)) return false;
+  const minimum = map.distance(navFix.ll, ll) - navFix.acc - acc;
+  return minimum * 1.94384 > 60 * (t - navFix.t) / 1000;
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
@@ -19587,10 +19610,11 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }
   const forecast = all && loadForecast(true);
+  const height = refreshHeight?.(true);
   lastRefresh = Date.now(); const n = ++chartN, { fresh, ok, again } = await chartAsk().then(chartFrom).then(chartNew).catch(e => ({ fresh: false, ok: !!e.no, again: !e.no }));   // (offline: keep what we have)
   if (again) chartLater(n, 0);   // (this asking took the place of one that would have tried again)
   if (!chartHeld) chartAsked();
-  await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
+  await Promise.all([height, loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   if (all && CFG.fineGrid) {
     if (D) fineTemperature(D);
     if (BJ && BT) fineTemperature(BJ, true);
@@ -20091,7 +20115,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
 function initSeaHeight() {
   const control = $('#seaOpt'), button = $('#seaOpt button'), note = $('#seaNote');
   const layer = L.layerGroup(), credit = 'Generated using E.U. Copernicus Marine Service Information';
-  let enabled = false, loading = false, unavailable = false, latest = null, grid = null, geometry = null;
+  let enabled = false, loading = false, saved = false, latest = null, grid = null, geometry = null;
   control.hidden = false;
   function valid(j) {
     const shape = { both: [21.9375,-120.5625,94,101], main: [30.3125,-120.5625,39,34],
@@ -20100,7 +20124,8 @@ function initSeaHeight() {
       shape.every((n,i) => n === [j.lat0, j.lon0, j.nx, j.ny][i]) &&
       typeof j.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(j.day) && dayFrom(j.day,0) === j.day &&
       j.day <= new Date().toISOString().slice(0,10) && Array.isArray(j.mm) && j.mm.length === j.nx*j.ny &&
-      j.mm.some(Number.isFinite) && j.mm.every(n => n == null || (Number.isInteger(n) && Math.abs(n) <= 1500));
+      j.mm.some((v,i,a) => v!=null && i%j.nx!==j.nx-1 && a[i+1]!=null && a[i+j.nx]!=null && a[i+j.nx+1]!=null) &&
+      j.mm.every(n => n == null || (Number.isInteger(n) && Math.abs(n) <= 1500));
   }
   function retain(j) {
     if (!valid(j)) return false;
@@ -20115,16 +20140,26 @@ function initSeaHeight() {
     }
     return true;
   }
-  async function request() {
-    loading = true; unavailable = false;
+  let lastDay = laDay(new Date()), pending = null;
+  function request() {
+    if (pending) return pending;   // yesterday's request cannot consume today's check
+    lastDay = laDay(new Date());
+    pending = fetchHeight().finally(() => { pending = null; });
+    return pending;
+  }
+  async function fetchHeight() {
+    loading = true;
     try { if (!latest) retain(JSON.parse(localStorage.getItem('sfc.seaHeight'))); } catch {}
     draw();
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 12000);
     try {
       const r = await fetch('data/sea-height.json', { cache: 'no-cache', signal: ctl.signal });
-      if (!r.ok || !retain(await r.json())) throw new Error('height unavailable');
+      const incoming = r.ok && await r.json();
+      if (!retain(incoming)) throw new Error('height unavailable');
+      // A successful worker fallback or an older reply still leaves a saved map on screen.
+      saved = r.headers.has('X-SFC-Saved') || incoming.day !== latest.day;
       try { localStorage.setItem('sfc.seaHeight', JSON.stringify(latest)); } catch {}
-    } catch { unavailable = true; }
+    } catch { saved = true; }
     finally { clearTimeout(timer); loading = false; draw(); }
   }
   // Mark entire cells within 15 nm of any coastline segment. The cell center
@@ -20192,6 +20227,39 @@ function initSeaHeight() {
     });
   }
   if (window.sfcT) window.sfcT.heightCurve=heightCurve;
+  // Follow only closed paths at a single level. A gap, a coastal cut or
+  // an ambiguous junction cannot establish a ring around an extremum.
+  function enclosedCenters(edges, curves, centers) {
+    const ends = new Map(), used = new Set(), rings = [];
+    const key = (level,[y,x]) => level+'/'+y.toFixed(8)+'/'+x.toFixed(8);
+    const keys = edges.map(({level,pair},i) => pair.map(p => {
+      const k = key(level,p);
+      if (!ends.has(k)) ends.set(k,[]);
+      ends.get(k).push(i);
+      return k;
+    }));
+    for (let first=0; first<edges.length; first++) {
+      if (used.has(first)) continue;
+      const points = [], start = keys[first][0];
+      let i=first, from=start;
+      while (!used.has(i) && ends.get(from).length===2) {
+        used.add(i);
+        const reverse = keys[i][1]===from;
+        const path = reverse ? curves[i].slice().reverse() : curves[i];
+        for (const [lat,lon] of path.slice(1)) points.push([lon,lat]);
+        from = keys[i][reverse ? 0 : 1];
+        if (from===start) {
+          if (points.length>=3) rings.push({points,level:edges[first].level});
+          break;
+        }
+        const next = ends.get(from);
+        if (next.length!==2) break;
+        i = next[0]===i ? next[1] : next[0];
+      }
+    }
+    return centers.filter(({point:[lat,lon], high, value}) => rings.some(({points,level}) =>
+      (high ? value>level : value<level) && ringLL(points,lat,lon)));
+  }
   function contours(g) {
     const blocked = offshore(g), lines = [], centers = [], n = g.nx;
     const at = (i,j) => [g.lat0+j*g.res, g.lon0+i*g.res];
@@ -20213,7 +20281,8 @@ function initSeaHeight() {
           const t=(level-z[a])/(z[b]-z[a]);
           pair.push(corners[a].map((x,m) => x+t*(corners[b][m]-x)));
         }
-        if (pair.length===2) lines.push({level,pair,near:blocked[k]===2});
+        if (pair.length===2 && (pair[0][0]!==pair[1][0] || pair[0][1]!==pair[1][1]))
+          lines.push({level,pair,near:blocked[k]===2});
       }
       if (i<2 || j<2 || i>=n-2 || j>=g.ny-2) continue;
       const near=[-n-1,-n,-n+1,-1,1,n-1,n,n+1].map(o=>g.mm[k+o]);
@@ -20221,9 +20290,11 @@ function initSeaHeight() {
       const high=near.every(v=>v<=z[0]), low=near.every(v=>v>=z[0]);
       if (high===low) continue;
       const prominence = Math.max(...near.map(v=>Math.abs(v-z[0])));
-      if (prominence>=10) centers.push({point:corners[0], high, prominence});
+      if (prominence>=10) centers.push({point:corners[0], high, value:z[0], prominence});
     }
-    return {lines:heightCurve(lines), centers:centers.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
+    const curves = heightCurve(lines);
+    const enclosed = enclosedCenters(lines, curves, centers);
+    return {lines:curves, centers:enclosed.sort((a,b)=>b.prominence-a.prominence), coast:CH, south:BT};
   }
   function draw() {
     layer.clearLayers();
@@ -20237,16 +20308,18 @@ function initSeaHeight() {
     const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
     const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
     note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
+    if (grid && CH && !badArea && age>=0 && age<=7 && (!geometry || geometry.coast!==CH || geometry.south!==BT))
+      geometry=contours(grid);
     const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height not available. No saved map.') :
       age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
       age<0 ? 'Sea height hidden · Check the phone date.' :
       badArea ? 'Sea height · '+date+' · No readings for this area.' :
-      'Sea height · '+date+(age>4?' · OLD · '+age+' days':' · offshore eddies')+(unavailable?' · saved':'');
+      'Sea height · '+date+(age>4?' · OLD · '+age+' days':geometry?.centers.length?' · offshore eddies':'')+(saved || loading || navigator.onLine===false?' · saved':'');
     note.replaceChildren();
     const label = document.createElement('b'); label.textContent = text; note.append(label);
     if (!grid || !CH || badArea || age<0 || age>7) return;
     const by = document.createElement('small'); by.textContent = credit; note.append(by);
-    if (!geometry || geometry.coast!==CH || geometry.south!==BT) geometry=contours(grid);
+    if (!geometry.lines.length) return;
     if (!map.hasLayer(layer)) layer.addTo(map);
     for (const [color, weight] of [['#fff',4],['#152b40',1.6]]) {
       L.polyline(geometry.lines,{pane:'lines',className:'seaContour',color,weight,interactive:false,
@@ -20273,19 +20346,20 @@ function initSeaHeight() {
     button.querySelector('small').textContent = enabled?'On':'Off';
     if (enabled && !loading) request(); else draw();
   };
-  let lastDay = 0;
   const refresh = () => { if (enabled) draw(); };
   map.on('moveend resize',refresh);
   // The source can wrap or arrive late. A new key can also move it without resizing it.
   new ResizeObserver(() => {
     if (enabled) { draw(); fitBelowSource(); }
   }).observe($('#views'));
-  document.addEventListener('visibilitychange',refresh);
-  setInterval(() => {
-    const day=laDay(new Date());
-    if (lastDay!==day) { lastDay=day; refresh(); }
-  },30000);
-  return refresh;
+  function checkDay() {
+    if (enabled && document.visibilityState==='visible' && lastDay!==laDay(new Date())) request();
+  }
+  document.addEventListener('visibilitychange', () => { checkDay(); refresh(); });
+  addEventListener('offline',refresh);
+  setInterval(checkDay,30000);
+  // Coastline and Baja repaints only need a redraw. Data refreshes ask once.
+  return reload => reload && enabled ? request() : refresh();
 }
 const refreshHeight = CFG.seaHeight ? initSeaHeight() : null;
 

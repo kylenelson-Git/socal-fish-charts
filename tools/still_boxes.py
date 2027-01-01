@@ -8,14 +8,25 @@ _MEASURE = """async selectors => {
     const timer = globalThis.__pwClock?.builtins || globalThis;
     await new Promise(resolve => timer.requestAnimationFrame(resolve));
     return selectors.map(selector => {
-        const rect = document.querySelector(selector)?.getBoundingClientRect();
+        const node = document.querySelector(selector);
+        // A compositor animation can report the same box on two frames mid-motion.
+        // Wait out finite transitions (including a sliding parent), not looping indicators.
+        for (let el = node; el; el = el.parentElement) {
+            if (el.getAnimations().some(a => a.playState === 'running' &&
+                Number.isFinite(a.effect?.getComputedTiming().endTime))) return null;
+        }
+        const rect = node?.getBoundingClientRect();
         return rect?.width && rect.height ? [rect.x, rect.y, rect.width, rect.height] : null;
     });
 }"""
 
 
 async def still_boxes(page, *selectors):
-    """Require two consecutive frames with the same nonempty boxes within five seconds."""
+    """Require two consecutive frames with the same nonempty boxes within five seconds.
+
+    Wait for the action to take effect before calling this helper. Two frames
+    can agree while the page is still showing the previous layout.
+    """
     async def watch():
         previous = None
         while True:

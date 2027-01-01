@@ -23,7 +23,130 @@ def grid():
                 mm=[height(south+j/8,west+i/8) for j in range(101) for i in range(94)])
 
 
+def sparse_and_open(browser):
+    """A 1 cm bump inside one contour band and a grid with no complete cells."""
+    page = browser.new_page(viewport=dict(width=390, height=844), service_workers='block',
+                            timezone_id='America/Los_Angeles', reduced_motion='reduce')
+    page.clock.set_fixed_time(CLOCK)
+    page.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,mode:'temps',under:'gray',screen:'day'}}))
+        localStorage.setItem('sfc.'+k,JSON.stringify(v))""")
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    field = grid()
+    nx = field['nx']
+    field['mm'] = [None if i//nx%2 else x for i,x in enumerate(field['mm'])]
+    page.route('**/data/sea-height.json',lambda r:r.fulfill(json=field))
+    page.goto(BASE,wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.locator('#mapTile').click()
+    page.evaluate("void sfcT.map.setView([31.82,-119.17],8,{animate:false})")
+    def toggle():
+        page.locator('#btnLayers').click()
+        page.locator('#seaOpt button').click()
+        page.locator('#optClose').click()
+    def show():
+        with page.expect_event('requestfinished', predicate=lambda r:r.url.endswith('/data/sea-height.json')):
+            toggle()
+        # Let the app consume the response and finish its synchronous draw.
+        page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))")
+        page.locator('#seaNote b').filter(has_not_text='Loading').wait_for()
+        return page.locator('#seaNote').inner_text(), page.locator('.seaTurn').all_text_contents()
+    sparse = show()
+    toggle()
+    # Two opposite extrema on a flat field, both below the next contour.
+    mm = field['mm'] = [25]*len(field['mm'])
+    a,b = 81*nx+9, 76*nx+14
+    mm[a],mm[b] = 35,15
+    flat = show()
+    toggle()
+    # A partial rim around each center is not a closed contour.
+    mm[a],mm[b] = 75,-25
+    mm[a+2] = mm[b+2] = None
+    mm[a+1],mm[b+1] = 65,-15
+    broken = show()
+    toggle()
+    mm[a+2] = mm[b+2] = 25
+    closed = show()
+    page.close()
+    print('Sea height cases',sparse,flat,broken,closed,flush=True)
+    assert 'not available' in sparse[0].lower() and not sparse[1], sparse
+    assert not flat[1] and 'offshore eddies' not in flat[0], flat
+    assert not broken[1], broken
+    assert {'High','Low'} <= set(closed[1]), closed
+
+
+def saved_refresh(browser):
+    ctx=browser.new_context(viewport=dict(width=390,height=844),service_workers='block',
+                            timezone_id='America/Los_Angeles',is_mobile=True,has_touch=True)
+    page=ctx.new_page()
+    page.set_default_timeout(15000)
+    page.clock.set_fixed_time(CLOCK.replace(day=12,hour=7,minute=59))
+    page.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,mode:'temps',under:'gray',speed:20,cur:'off',ov:'temp'}}))
+        localStorage.setItem('sfc.'+k,JSON.stringify(v))""")
+    calls, errors, held = [], [], []
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    def serve(r):
+        calls.append(1)
+        if len(calls)==1: r.fulfill(json=dict(grid(),day='2026-12-10'),headers={'X-SFC-Saved':'1'})
+        elif len(calls)==2: r.fulfill(json=grid())
+        elif len(calls)==3: r.fulfill(json=dict(grid(),day='2026-12-12'))
+        elif len(calls)==5: held.append(r)
+        elif len(calls)==6: r.fulfill(json=dict(grid(),day='2026-12-13'))
+        else: r.fulfill(json=grid())  # successful response, older than the retained map
+    page.route('**/data/sea-height.json',serve)
+    page.goto(BASE,wait_until='domcontentloaded')
+    page.wait_for_selector('body[data-ready="1"]',timeout=30000)
+    page.evaluate("document.querySelector('#mapTile').click()")
+    note=page.locator('#seaNote b')
+    toggle="document.querySelector('#seaOpt button').click()"
+    page.evaluate(toggle)
+    note.filter(has_text='Dec 10').wait_for()
+    saved=note.inner_text()
+    refresh="document.querySelector('[data-refresh]').click()"
+    page.evaluate(refresh)
+    page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
+    after=(len(calls),note.inner_text())
+    page.clock.set_fixed_time(CLOCK.replace(day=12,hour=8,minute=1))
+    wake="document.dispatchEvent(new Event('visibilitychange'))"
+    page.evaluate(wake)
+    page.evaluate(wake)
+    page.wait_for_timeout(650)
+    midnight=(len(calls),note.inner_text())
+    print('worker, refresh, midnight',saved,after,midnight,flush=True)
+    assert 'saved' in saved.lower(), saved
+    assert after[0]==2 and 'Dec 11' in after[1] and 'saved' not in after[1].lower(), after
+    assert midnight[0]==3 and 'Dec 12' in midnight[1], midnight
+    page.evaluate(refresh)
+    page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
+    assert len(calls)==4 and 'Dec 12' in note.inner_text() and 'saved' in note.inner_text().lower()
+    page.evaluate(toggle)
+    page.evaluate(refresh)
+    page.locator("[data-refresh].spin").first.wait_for(state="detached",timeout=30000)
+    assert len(calls)==4 and not errors, (len(calls),errors)
+    # A request starting before midnight must not count as tomorrow's check.
+    page.clock.set_fixed_time(CLOCK.replace(day=13,hour=7,minute=59))
+    with page.expect_request('**/data/sea-height.json'):
+        page.evaluate(toggle)
+    page.clock.set_fixed_time(CLOCK.replace(day=13,hour=8,minute=1))
+    page.evaluate(wake)
+    page.evaluate(wake)
+    assert len(calls)==5
+    with page.expect_event("requestfailed",predicate=lambda r:r.url.endswith('/data/sea-height.json')):
+        held[0].abort()
+    page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))")
+    page.evaluate(wake)
+    page.evaluate(wake)
+    page.wait_for_timeout(650)
+    assert len(calls)==6 and 'Dec 13' in note.inner_text(), (len(calls),note.inner_text())
+    assert not errors, errors
+    ctx.close()
+    print('PASS saved height, one request per refresh and Pacific midnight',flush=True)
+
+
 def check(browser, w, h):
+    if w==390: sparse_and_open(browser)
     ctx=browser.new_context(viewport=dict(width=w,height=h),device_scale_factor=2,has_touch=True,
                             is_mobile=True,service_workers='block',timezone_id='America/Los_Angeles')
     page=ctx.new_page()
@@ -145,7 +268,7 @@ def check(browser, w, h):
     ctx.set_offline(True)
     toggle()
     page.wait_for_timeout(400)
-    assert 'Dec 11' in note.inner_text()
+    assert 'Dec 11' in note.inner_text() and 'saved' in note.inner_text().lower()
     assert not errors, errors
     print('PASS sea height',w,h,flush=True)
     ctx.close()
@@ -288,9 +411,48 @@ def combined(browser, w, h):
     return collisions
 
 
+def night_panel(browser):
+    """The panel follows Night vision, the chart beneath keeps its colors."""
+    page = browser.new_page(viewport=dict(width=320, height=568), is_mobile=True, has_touch=True,
+                            timezone_id='America/Los_Angeles', service_workers='block')
+    page.clock.set_fixed_time(CLOCK + timedelta(days=5))
+    page.add_init_script("""for (const [key,val] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,mode:'temps',screen:'night',nightRed:true}}))
+        localStorage.setItem('sfc.'+key,JSON.stringify(val))""")
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    page.route('**/data/sea-height.json',lambda r:r.fulfill(json=grid()))
+    page.goto(BASE,wait_until='domcontentloaded')
+    page.wait_for_selector('body[data-ready="1"]')
+    page.locator('#mapTile').click()
+    page.locator('#btnLayers').click()
+    page.locator('#seaOpt button').click()
+    page.locator('#optClose').click()
+    note = page.locator('#seaNote')
+    def inspect(stage):
+        note.get_by_text('OLD',exact=False).wait_for()
+        assert '5 days' in note.inner_text()
+        assert note.evaluate("n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().bottom<=innerHeight")
+        assert page.locator('html').get_attribute('data-sd') == 'nv'
+        assert '#sdnv' in note.evaluate("n=>getComputedStyle(n).filter"), stage
+        assert '#sdnv' not in page.locator('#map').evaluate("n=>getComputedStyle(n).filter")
+        if os.getenv('HEIGHT_SHOTS'):
+            page.screenshot(path=os.path.join(os.environ['HEIGHT_SHOTS'], stage+'.png'))
+    inspect('night-start')
+    page.get_by_role("tab",name=re.compile(r"^Bottom:")).click()
+    page.locator('#b3dMenu').click()
+    page.locator('#b3dScreen').wait_for()
+    page.locator('#b3dBack').click()
+    page.locator('#b3dScreen').wait_for(state='hidden')
+    inspect('night-return')
+    page.close()
+    print('Night vision warning at startup and after 3-D passed',flush=True)
+
+
 if __name__=='__main__':
     with sync_playwright() as p:
         b=p.chromium.launch()
+        night_panel(b)
+        saved_refresh(b)
         for size in ((390,844),(320,568)):check(b,*size)
         overlaps = [hit for size in ((390,844),(320,568)) for hit in combined(b,*size)]
         assert not overlaps, overlaps

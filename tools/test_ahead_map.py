@@ -192,7 +192,7 @@ async def main():
                     last = target
                 await close(ctx, f"{width}_selection", errs)
 
-        day_heads = ["Pick a day", "Today · latest map from Dec 9"]
+        day_heads = ["Pick a day", "Latest map from Dec 9"]
 
         async def hidden():
             ctx, pg, errs = await page(on=False); s = await open_shelf(pg)
@@ -214,7 +214,7 @@ async def main():
             check("the_button_names_day_and_hours", s["tDay"].startswith("Sun before 8") and "Sun Dec 13, before 8 AM" in s["tSay"] and "redicted" in s["tSay"], [s["tDay"], s["tSay"]])
             s = await press(pg, "#wbShelf [data-part=pm]", 500); check("noon_to_4", s["tDay"].startswith("Sun noon–4") and [x["on"] for x in s["parts"]] == [False, True] and s["shelf"], [s["tDay"], s["parts"]])
             s = await press(pg, f"#wbShelf [data-ahead='{DAYS[2]}']", 500); check("another_day_keeps_the_time_of_day", s["tDay"].startswith("Mon noon–4"), s["tDay"])
-            s = await press(pg, "#wbShelf .dayRow [data-day='']", 500); check("latest_is_the_apps_own_map", s["tDay"].startswith("Best guess Dec 9") and not s["note"] and s["shelf"] and any(x["on"] and x["t"].startswith("Today") for x in s["days"]) and "redict" not in s["stamp"], [s["tDay"], s["note"], s["stamp"]])
+            s = await press(pg, "#wbShelf .dayRow [data-day='']", 500); check("latest_is_the_apps_own_map", s["tDay"].startswith("Best guess Dec 9") and not s["note"] and s["shelf"] and any(x["on"] and x["t"] == "Latest Dec 9" for x in s["days"]) and "redict" not in s["stamp"], [s["tDay"], s["note"], s["stamp"]])
             await pick(pg, DAYS[0]); s = await press(pg, "#wbShelf .dayRow [data-day='2026-12-08']", 700); check("a_satellite_day_after_a_predicted_one", s["tDay"].startswith("Best guess Dec 8") and not s["note"] and "Satellite map" in s["stamp"], [s["tDay"], s["note"], s["stamp"]])
             await pick(pg, DAYS[0]); await pg.click("#btnTemps"); await pg.wait_for_timeout(300); await pg.click("#btnTemps"); s = await st(pg); check("off_and_on_is_the_latest", s["tDay"].startswith("Best guess") and not s["note"], [s["tDay"], s["note"]])
             await pick(pg, DAYS[0]); await pg.click("#btnLayers"); await pg.wait_for_timeout(200); note = await pg.inner_text("#tbNote"); on = await pg.evaluate("[...document.querySelectorAll('#srcPick .on')].length")
