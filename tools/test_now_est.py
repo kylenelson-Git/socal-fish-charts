@@ -4,7 +4,6 @@ Radar near shore reaches every 2 km, offshore every 6 km; each is carried from i
     python3 tools/run_gate.py --only test_now_est.py        (ONLY=ages,looks runs those parts)"""
 import asyncio, base64, datetime, json, os, sys
 from playwright.async_api import async_playwright
-from still_boxes import still_boxes
 from plan_steps import plan_form, plan_ready
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -216,8 +215,7 @@ async def main():
                 for look, st in LOOKS.items():
                     if look not in ("day", "sun") and size not in ("320", "390", "side"): continue
                     ctx, pg, errs = await page({"curfc": fc(-1, only="6 km")}, vp=vp, state=st, dsf=2)
-                    if await pg.evaluate("document.querySelector('#legend').getAttribute('aria-expanded') === 'false'"): await pg.evaluate("document.querySelector('#legend').click()")
-                    await still_boxes(pg, "#legend")
+                    if await pg.evaluate("document.querySelector('#legend').getAttribute('aria-expanded') === 'false'"): await pg.evaluate("document.querySelector('#legend').click()"); await pg.wait_for_timeout(200)
                     k = await pg.evaluate("(() => { const l = document.querySelector('#legend'), r = l.getBoundingClientRect(), bad = [...l.querySelectorAll('.lg')].filter(e => { const q = e.getBoundingClientRect(); return q.right > r.right + .5 || e.scrollWidth > e.clientWidth + 1; }).map(e => e.textContent); return { b: [r.left, r.top, r.right, r.bottom], bad, t: l.textContent }; })()")
                     check(f"{size}_{look}_the_key_fits", not k["bad"] and k["b"][0] >= 0 and k["b"][2] <= vp[0] and "estimated for now" in k["t"], k); await pg.screenshot(path=f"{OUT}/key-{size}-{look}.png")
                     await pg.evaluate("document.querySelector('#legend').click()"); s = await shelf(pg); check(f"{size}_{look}_the_days_fit", not s["cut"] and not s["out"] and ["Now", "Est.", True] in s["rows"][1][1], s); await pg.screenshot(path=f"{OUT}/days-{size}-{look}.png"); tops = await pg.evaluate("[...document.querySelectorAll('#wbShelf .fu button')].map(b => Math.round(b.getBoundingClientRect().top))"); check(f"{size}_{look}_now_and_the_days_ahead_share_a_row", len(tops) == 4 and len(set(tops)) == 1, tops)

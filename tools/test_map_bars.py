@@ -5,7 +5,6 @@ shows any time but now. Bottom, tapped again, opens one tray with its five style
     python3 tools/run_gate.py --only test_map_bars.py   (one part: python3 tools/test_map_bars.py URL s_tray)"""
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
-from still_boxes import still_boxes
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('BAR_SHOTS', '/tmp/bar-shots'); os.makedirs(OUT, exist_ok=True)
@@ -79,22 +78,18 @@ async def main():
         async def close(ctx, pg, name): check(f"{name}_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_views():   # 1. longer and thinner
-            async def views(pg):
-                await still_boxes(pg, "#views", "#modes", "#legend")
-                return await pg.evaluate(STATE)
-
             for k in ("320", "375", "390", "430", "pad", "pad_side", "wide"):
-                ctx, pg = await page(SIZES[k]); s = await views(pg); v = s["views"]; w = v[2] - v[0]; await shot(pg, f"{k}-views")
+                ctx, pg = await page(SIZES[k]); s = await st(pg); v = s["views"]; w = v[2] - v[0]; await shot(pg, f"{k}-views")
                 check(f"1_{k}_edge_to_edge_or_560", abs(w - min(560, s["W"] - 16)) <= 1 and (v[0] == 8 or s["W"] >= 900), v); check(f"1_{k}_thin", v[3] - v[1] <= 55, v[3] - v[1])
                 check(f"1_{k}_every_view_takes_a_44_point_tap", len(s["tabs"]) == 4 and all(t["ok"] and t["tall"] >= 44 for t in s["tabs"]), [(t["id"], t["tall"]) for t in s["tabs"]]); check(f"1_{k}_no_word_cut", not any(t["cut"] for t in s["tabs"]) and not s["over"], [t["id"] for t in s["tabs"] if t["cut"]])
                 check(f"1_{k}_the_view_thats_on_has_an_arrow", "▾" in s["arrow"], s["arrow"]); check(f"1_{k}_nothing_overlaps", not clash(s), clash(s))
                 tap = await pg.evaluate("(() => { const b = document.querySelector('.keystrip').getBoundingClientRect(), e = document.elementFromPoint(b.left + 30, b.bottom - 2); return !!e && !!e.closest('#legend'); })()"); check(f"1_{k}_the_key_still_opens", tap); await close(ctx, pg, f"1_{k}")
             for look, seed in LOOKS.items():
                 for k in ("320", "390"):
-                    ctx, pg = await page(SIZES[k], **seed); s = await views(pg); check(f"1_{look}_{k}_thin_and_whole", s["views"][3] - s["views"][1] <= 55 and not any(t["cut"] for t in s["tabs"]), [s["views"], [t["id"] for t in s["tabs"] if t["cut"]]]); low = await pg.evaluate(CONTRAST); check(f"1_{look}_{k}_readable", not low, low); await shot(pg, f"{k}-{look}-views"); await ctx.close()
-            ctx, pg = await page(SIZES["320"]); await pg.add_style_tag(content="#modes, #modes *, #waterBtns, #waterBtns * { font-family: 'DejaVu Sans' !important; }"); s = await views(pg); check("1_wider_letters_still_fit", not any(t["cut"] for t in s["tabs"] + s["row"]) and not clash(s), [[t["id"] for t in s["tabs"] + s["row"] if t["cut"]], clash(s)]); await ctx.close()
+                    ctx, pg = await page(SIZES[k], **seed); s = await st(pg); check(f"1_{look}_{k}_thin_and_whole", s["views"][3] - s["views"][1] <= 55 and not any(t["cut"] for t in s["tabs"]), [s["views"], [t["id"] for t in s["tabs"] if t["cut"]]]); low = await pg.evaluate(CONTRAST); check(f"1_{look}_{k}_readable", not low, low); await shot(pg, f"{k}-{look}-views"); await ctx.close()
+            ctx, pg = await page(SIZES["320"]); await pg.add_style_tag(content="#modes, #modes *, #waterBtns, #waterBtns * { font-family: 'DejaVu Sans' !important; }"); s = await st(pg); check("1_wider_letters_still_fit", not any(t["cut"] for t in s["tabs"] + s["row"]) and not clash(s), [[t["id"] for t in s["tabs"] + s["row"] if t["cut"]], clash(s)]); await ctx.close()
             for k in ("side", "side_small"):
-                ctx, pg = await page(SIZES[k], mode="gray"); s = await views(pg); check(f"1_{k}_held_sideways_as_before", s["views"][2] - s["views"][0] < 400 and all(t["tall"] >= 44 for t in s["tabs"]) and not clash(s), [s["views"], clash(s)])
+                ctx, pg = await page(SIZES[k], mode="gray"); s = await st(pg); check(f"1_{k}_held_sideways_as_before", s["views"][2] - s["views"][0] < 400 and all(t["tall"] >= 44 for t in s["tabs"]) and not clash(s), [s["views"], clash(s)])
                 s = await press(pg, "#modes [data-mode=gray]"); check(f"1_{k}_bottom_again_opens_layers", s["opt"] and s["inLayers"] and not s["tray"], [s["opt"], s["tray"]]); await close(ctx, pg, f"1_{k}")
 
         async def s_fold():   # 2. folded until it's asked for
@@ -352,7 +347,7 @@ async def main():
                                   kept["said"] == t["said"] and not await pg.is_visible("#navAsk"), [bad, kept])
                     await pg.tap("#recPill", timeout=5000)
                     await pg.wait_for_selector("#recPill.confirm")
-                    await still_boxes(pg, "#recPill", "#mapAt", "#navbar")
+                    await pg.wait_for_timeout(300)
                     bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                     check("11_gale_stop_confirmation", not bad, bad)
                     await pg.tap("#recPill", timeout=2500)
@@ -374,18 +369,18 @@ async def main():
                     bulletin["built"] = FIX.strftime("%Y-%m-%dT%H:%MZ")
                     await pg.route("**/data/storms.json*", lambda r: r.fulfill(json=bulletin))
                     await pg.evaluate("sfcT.loadStorms()")
-                    await still_boxes(pg, "#stamp", "#navbar", "#mapAt", "#navAsk")
+                    await pg.wait_for_timeout(650)
                     header = await pg.inner_text("#stamp")
                     bad = await pg.evaluate(clipped, ["#stamp", "#straight", ".nd-big", "#mapAt",
                                                      "#navAskDo", "#navAskNo", "#navAskQ"])
                     check("11_storm_during_end", not bad and "Testy" in header and "Gale" in header and
                           "Show now" in await pg.inner_text("#mapAt"), [header, bad])
                     await pg.tap("#navAskNo", timeout=3000)
-                    await still_boxes(pg, "#stamp", "#navbar", "#mapAt")
+                    await pg.wait_for_timeout(650)
                     bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                     check("11_storm_kept_going", not bad, bad)
                 await pg.tap("#mapAt", timeout=5000)
-                await still_boxes(pg, "#stamp", "#navbar")
+                await pg.wait_for_timeout(700)
                 bad = await pg.evaluate(clipped, controls)
                 check(f"11_gale_track_200_{layers}_back_to_now", not bad and await tag(pg) is None and
                       "Thu" not in (await st(pg))["fc"] and "Gale" in await pg.inner_text("#stamp"), bad)

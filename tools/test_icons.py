@@ -16,7 +16,6 @@ its real colors in Day, Night and Bright sun (10:04 PM, "1. Yes": no Bright sun 
     python3 tools/run_gate.py --only test_icons.py"""
 import asyncio, base64, datetime, json, os, re, sys, urllib.request
 from playwright.async_api import async_playwright
-from still_boxes import still_boxes
 import patient   # waits count the page's own time
 from PIL import Image
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -208,11 +207,11 @@ async def main():
             ics = await pg.evaluate("[...new Set([...document.querySelectorAll('#sheet .ic, #hpage .ic, #hgrp .ic')].filter(e => e.getClientRects().length).map(e => [...e.classList].find(c => c.startsWith('ic-'))))]")
             check(f"{sd}: groups_shows_the_app_icons", {"ic-groups", "ic-hotbite"} <= set(ics), ics)
             await pg.screenshot(path=f"{OUT}/groups-{sd}.png")
-            await pg.evaluate("sfcT.home.go('log')"); await still_boxes(pg, "#hlogEmpty .ic-rod")
+            await pg.evaluate("sfcT.home.go('log')"); await pg.wait_for_timeout(1200)
             em = await pg.evaluate("(e => e && !e.hidden && [...e.querySelectorAll('.ic-rod')].map(i => [i.getBoundingClientRect().width, getComputedStyle(i).webkitMaskImage || getComputedStyle(i).maskImage]))(document.querySelector('#hlogEmpty'))")
             check(f"{sd}: the_empty_log_book_shows_kyles_rod_drawing", em and em[0][0] >= 64 and "icons/ui/rod-" in em[0][1], em)
             await pg.screenshot(path=f"{OUT}/logbook-{sd}.png")
-            await pg.click('#hlog .hlogcta:visible'); await pg.wait_for_timeout(1200); await pg.click('#lfMore'); await still_boxes(pg, "#logForm .ic-rod")   # (the drawing heads the whole form; the fast one starts with the fish)
+            await pg.click('#hlog .hlogcta:visible'); await pg.wait_for_timeout(1200); await pg.click('#lfMore'); await pg.wait_for_timeout(1200)   # (the drawing heads the whole form; the fast one starts with the fish)
             lf = await pg.evaluate("(f => !f.hidden && [...f.querySelectorAll('.ic-rod')].filter(i => i.getClientRects().length).map(i => [i.getBoundingClientRect().width, getComputedStyle(i).webkitMaskImage || getComputedStyle(i).maskImage]))(document.querySelector('#logForm'))")
             check(f"{sd}: log_a_catch_shows_kyles_rod_drawing", lf and lf[0][0] >= 48 and "icons/ui/rod-" in lf[0][1], lf)
             left = await pg.evaluate(EMOJI_LEFT, ["#logForm", EMOJI, ALLOW])

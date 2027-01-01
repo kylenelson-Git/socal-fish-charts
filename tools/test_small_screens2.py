@@ -4,7 +4,6 @@ Every catch, group and reading here is invented.
     SHOTS=folder saves pictures."""
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
-from still_boxes import still_boxes
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
 SHOTS = os.environ.get("SHOTS")
@@ -69,7 +68,7 @@ async def main():
                 if vp == (375, 647):
                     await pg.evaluate("document.querySelector('#planTrip [data-trip=long]').click()"); o = await pg.evaluate("document.querySelector('#planOffshore').disabled")
                     if not o: await pg.tap('#planOffshore')
-                    await still_boxes(pg, ".trip-water", "#planBoat"); await shot(pg, "plan-375x647-offshore"); t = await pg.evaluate("""() => { const v = s => { const e = document.querySelector(s); return e.checkVisibility() ? e.getBoundingClientRect() : null; }, a = v('.trip-water'), n = v('#waterNote'), t = v('#planTripNote'), d = v('#planBoat'), hit = (x, y) => !!x && !!y && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1;
+                    await pg.wait_for_timeout(300); await shot(pg, "plan-375x647-offshore"); t = await pg.evaluate("""() => { const v = s => { const e = document.querySelector(s); return e.checkVisibility() ? e.getBoundingClientRect() : null; }, a = v('.trip-water'), n = v('#waterNote'), t = v('#planTripNote'), d = v('#planBoat'), hit = (x, y) => !!x && !!y && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1;
                       return { hits: [hit(a, n), hit(a, t), hit(n, t), hit(t, d), hit(n, d), hit(a, d)], on: document.querySelector('#planOffshore').checked, note: !!n }; }"""); check("11_with_offshore_on_the_words_stay_apart", not any(t["hits"]), t)
                 check(f"11_no_errors_{vp[0]}x{vp[1]}", not pg.errs, pg.errs); await ctx.close()
 
@@ -84,7 +83,7 @@ async def main():
                     check(f"12a_two_fish_in_sight_{vp[0]}x{vp[1]}_{name}", len(f) >= 2, [f, r]); check(f"12a_and_the_rest_{vp[0]}x{vp[1]}_{name}", r["hint"] and not r["hit"] and not r["cut"] and not r["over"], r); await shot(pg, f"catch-{vp[0]}x{vp[1]}-{name}") if vp in ((568, 320), (667, 331), (932, 430)) else None
                     if name == "a_full_log" and len(f) >= 2: await pg.evaluate("s => { window.__f = [...document.querySelectorAll('#lfSpecies .lfgrp button')].find(b => b.innerText.trim() === s).getBoundingClientRect(); }", f[1]); c = await pg.evaluate("[__f.x + __f.width / 2, __f.y + __f.height / 2]"); await pg.touchscreen.tap(*c); ok = await until(pg, "document.querySelector('#logForm').hidden", 6000); check(f"12a_one_tap_saves_it_{vp[0]}x{vp[1]}", ok and f[1] in await pg.evaluate("document.querySelector('#svT').textContent"), f)
                     await ctx.close()
-            ctx, pg = await page(vp=(667, 331), path='index.html#map'); await pg.evaluate("document.querySelector('#btnCatch').click()"); await until(pg, "!document.querySelector('#logForm').hidden"); await pg.evaluate("__geo.go(33.29, -118.27)"); await still(pg); await pg.tap('#lfMove'); await still_boxes(pg, "#lfWays button", "#lfWays button:last-child")
+            ctx, pg = await page(vp=(667, 331), path='index.html#map'); await pg.evaluate("document.querySelector('#btnCatch').click()"); await until(pg, "!document.querySelector('#logForm').hidden"); await pg.evaluate("__geo.go(33.29, -118.27)"); await still(pg); await pg.tap('#lfMove'); await pg.wait_for_timeout(300)
             w = await pg.evaluate("[...document.querySelectorAll('#lfWays button')].map(b => { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]; })"); check("12a_the_four_ways_to_set_the_place_still_open", len(w) == 4 and all(x[0] >= 120 and x[1] >= 44 and x[2] for x in w), w); await shot(pg, "catch-667x331-ways"); await ctx.close()
 
         async def s_chat():   # the group chat button on the map has the Home button's plate

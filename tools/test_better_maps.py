@@ -7,7 +7,6 @@ import asyncio, base64, datetime, io, json, math, os, re, sys, urllib.parse
 import math as M   # (one of the checks below is called math)
 from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
-from still_boxes import still_boxes
 from target_species import enable_targets
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('MAPS_SHOTS', '/tmp/maps-shots'); os.makedirs(OUT, exist_ok=True)
@@ -383,12 +382,12 @@ async def main():
                     await pg.evaluate("__fix(32.71, -118.77)"); await pg.evaluate("sfcT.short.tap(32.73, -118.77)"); await pg.wait_for_timeout(500); await pg.click('#goIt'); await pg.wait_for_timeout(300); await pg.evaluate("__fix(32.71, -118.77)"); await pg.wait_for_timeout(600); await pg.evaluate("document.querySelector('#toast').hidden = true")
                     await pg.screenshot(path=f"{OUT}/match-goto-{n}.png"); nav = "document.body.classList.contains('navigating') && !document.querySelector('#navbar').hidden"; check(f"goto_runs_{n}", await pg.evaluate(nav))
                     BTN = f"() => {{ const hit = {HIT}; return Object.fromEntries(['#btnLayers', '#navEnd', '#navDashBtn', '#ndAct button', '#btnTemps', '#mqCard .mqx', '#mqCard .mqe'].map(s => [s, hit(s)])); }}"; r = await pg.evaluate(BTN); check(f"goto_the_card_covers_no_button_{n}", False not in r.values() and (dash or r["#btnLayers"]), r)
-                    await pg.evaluate("sfcT.maps.pick({ t: [40, 41], b: true })"); await until(pg, "document.querySelector('#mqCard i').textContent.includes('No water here matches')"); await still_boxes(pg, "#mqCard", "#navbar"); r2 = await pg.evaluate(BTN); check(f"goto_nor_with_something_to_say_{n}", False not in r2.values(), r2); await pg.screenshot(path=f"{OUT}/match-goto-none-{n}.png")
+                    await pg.evaluate("sfcT.maps.pick({ t: [40, 41], b: true })"); await until(pg, "document.querySelector('#mqCard i').textContent.includes('No water here matches')"); await pg.wait_for_timeout(100); r2 = await pg.evaluate(BTN); check(f"goto_nor_with_something_to_say_{n}", False not in r2.values(), r2); await pg.screenshot(path=f"{OUT}/match-goto-none-{n}.png")
                     await pg.evaluate("sfcT.maps.pick({ t: [60, 70], d: [120, 4500], b: true, c: ['blue', 'mix', 'green'] })")
                     if dash: await pg.evaluate("document.querySelector('#navDashBtn').click()"); await pg.wait_for_timeout(300)
                     await pg.click('#btnLayers'); await pg.evaluate("document.querySelector('#mqOpen').scrollIntoView()"); await pg.click('#mqOpen')
                     if dash: await pg.evaluate("document.querySelector('#navDashBtn').click()")
-                    await still_boxes(pg, "#mqP", "#navbar"); await pg.screenshot(path=f"{OUT}/match-goto-panel-{n}.png")
+                    await pg.wait_for_timeout(400); await pg.screenshot(path=f"{OUT}/match-goto-panel-{n}.png")
                     r = await pg.evaluate(f"() => {{ const hit = {HIT}, P = document.querySelector('#mqP'), p = P.getBoundingClientRect(), v = document.querySelector('#navbar').getBoundingClientRect(), out = {{ apart: p.top >= v.bottom - 1 || p.left >= v.right - 1, tall: p.height, wide: p.width, in: p.top >= 0 && p.bottom <= innerHeight + 1 && p.right <= innerWidth && P.scrollWidth <= P.clientWidth }}; const no = []; for (const e of P.querySelectorAll('button')) {{ if (!e.closest('.ophead')) e.scrollIntoView({{ block: 'center' }}); if (!hit(e)) no.push(e.className + e.textContent); }} P.scrollTop = 0; return {{ ...out, no }}; }}")
                     check(f"goto_the_panel_stays_clear_{n}", r["apart"] and r["in"] and r["tall"] >= 90 and r["wide"] >= 280, r); check(f"goto_all_of_the_panel_in_reach_{n}", not r["no"], r["no"])
                     x = await pg.evaluate("(() => { const b = document.querySelector('#mqP .opx').getBoundingClientRect(); return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()"); await pg.touchscreen.tap(*x); await pg.wait_for_timeout(300)
@@ -400,8 +399,7 @@ async def main():
                 await pg.evaluate("document.querySelector('#driftIt').click()"); await until(pg, "document.querySelector('[data-dp=go-live]')"); await pg.evaluate("() => { document.querySelector('[data-dp=go-live]').click(); __fix(33.44, -117.72); document.querySelector('#readout .x').click(); }")
                 for go in (False, True):
                     if go: await pg.evaluate("() => { sfcT.maps.pick(null); sfcT.short.tap(33.2, -117.8); document.querySelector('#goIt').click(); }")
-                    await pg.evaluate("sfcT.maps.pick({ t: [60, 64.5], d: [600, 3600], b: true, c: ['blue', 'mix'] })")
-                    await still_boxes(pg, "#mqCard", "#driftBack")
+                    await pg.evaluate("sfcT.maps.pick({ t: [60, 64.5], d: [600, 3600], b: true, c: ['blue', 'mix'] })"); await pg.wait_for_timeout(700)
                     r = await pg.evaluate("() => ['#mqCard', '#driftBack'].map(q => { const e = document.querySelector(q), b = e.getBoundingClientRect(); return e.getClientRects().length ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null; })")
                     a, b = r; check(f"the_picks_leave_the_drift_its_button_{n}{'_goto' if go else ''}", bool(a and b) and (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]) and a[2] - a[0] >= 150 and a[2] <= vp[0], r)
                 await close(ctx, pg, f"match_drift_{n}")
@@ -422,8 +420,7 @@ async def main():
             await pg.route("**/app.js", off); await pg.reload(); await until(pg, "document.body.dataset.ready === '1' && !!window.sfcT"); check("nothing_of_it_while_its_off", await pg.evaluate("!document.querySelector('#mqOpen, #mqCard, #mqP')")); await close(ctx, pg, "match_off")
             for vp in ((390, 844), (320, 568), (844, 390)):
                 n = f"{vp[0]}x{vp[1]}"; ctx, pg = await page(vp=vp, files={"app": gappy}); await at(pg, OFFSHORE, 9); await pg.evaluate("sfcT.maps.pick(null)"); card = "document.querySelector('#mqCard')"
-                check(f"no_card_with_nothing_picked_{n}", await pg.evaluate(card + ".hidden")); await pg.click('#btnLayers'); await pg.click('#mqOpen')
-                await still_boxes(pg, "#mqP")
+                check(f"no_card_with_nothing_picked_{n}", await pg.evaluate(card + ".hidden")); await pg.click('#btnLayers'); await pg.click('#mqOpen'); await pg.wait_for_timeout(200)
                 async def slide(k, i, v): await pg.evaluate("([k, i, v]) => { const e = document.querySelectorAll(`#mqP input[data-k=\"${k}\"]`)[i]; e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }", [k, i, v]); await pg.wait_for_timeout(300)
                 r = await pg.evaluate("() => { const p = document.querySelector('#mqP'), b = p.getBoundingClientRect(); return { in: b.top >= 40 && b.left >= 0 && b.right <= innerWidth && p.scrollWidth <= p.clientWidth, small: [...p.querySelectorAll('button')].filter(e => { const q = e.getBoundingClientRect(); return q.height < 44 || q.width < 44 || e.scrollWidth > e.clientWidth + 1; }).map(e => e.textContent), layers: document.querySelector('#optPanel').hidden }; }"); check(f"the_panel_fits_{n}", r["in"] and not r["small"] and r["layers"], r)
                 await slide('t', 0, 60); await slide('t', 1, 64.5); await slide('d', 0, 6); await pg.click('#mqNear'); await pg.click('#mqP [data-c=blue]'); await pg.click('#mqP [data-c=mix]'); await pg.wait_for_timeout(400)
@@ -447,9 +444,9 @@ async def main():
             await pg.evaluate("() => { window.__n = 0; new MutationObserver(m => { __n += m.length; }).observe(document.querySelector('#crSrc'), { childList: true, characterData: true, subtree: true }); }"); a = await pg.evaluate(fits)
             for z in (10, 9, 10, 9): await at(pg, OFFSHORE, z)
             n = await pg.evaluate("__n"); check("credits_arent_measured_again_for_nothing", n == 0 and a[1], [n, a])
-            await pg.set_viewport_size({"width": 320, "height": 640}); await still_boxes(pg, "#crSrc"); b_ = await pg.evaluate(fits); check("credits_fit_a_narrower_screen", b_[1] and len(b_[0]) <= len(a[0]), [a, b_])
-            await pg.set_viewport_size({"width": 390, "height": 844}); await still_boxes(pg, "#crSrc"); c = await pg.evaluate(fits); check("credits_come_back_on_a_wider_one", c == a, [a, c])
-            await pg.evaluate("document.querySelector('[data-mode=wind]').click()"); await still_boxes(pg, "#crSrc"); d = await pg.evaluate(fits); check("credits_change_with_the_view", d[1] and d[0] != a[0], [a, d]); await close(ctx, pg, "credits")
+            await pg.set_viewport_size({"width": 320, "height": 640}); await pg.wait_for_timeout(500); b_ = await pg.evaluate(fits); check("credits_fit_a_narrower_screen", b_[1] and len(b_[0]) <= len(a[0]), [a, b_])
+            await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(500); c = await pg.evaluate(fits); check("credits_come_back_on_a_wider_one", c == a, [a, c])
+            await pg.evaluate("document.querySelector('[data-mode=wind]').click()"); await pg.wait_for_timeout(1500); d = await pg.evaluate(fits); check("credits_change_with_the_view", d[1] and d[0] != a[0], [a, d]); await close(ctx, pg, "credits")
         async def looks():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")

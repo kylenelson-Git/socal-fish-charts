@@ -8,7 +8,6 @@ The deploy runs this on the minified build (true is !0 there), so nothing here d
 import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
 from plan_steps import plan_form, plan_ready
 from playwright.async_api import async_playwright
-from still_boxes import still_boxes
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PAGES_SHOTS', '/tmp/pages-shots'); os.makedirs(OUT, exist_ok=True)
@@ -236,7 +235,7 @@ async def main():
         # a share link while a page is up lands on the map, where its card shows
         await tap(pg, '#stamp', 600)
         link = "#spots=" + base64.urlsafe_b64encode(json.dumps({"s": [["Test reef", 32.70123, -117.30123, "pin", ""]]}).encode()).decode().rstrip("=")
-        await pg.evaluate(f"location.hash = {json.dumps(link)}"); await still_boxes(pg, "#shareIn"); s = await st(pg)
+        await pg.evaluate(f"location.hash = {json.dumps(link)}"); await pg.wait_for_timeout(800); s = await st(pg)
         card = await pg.evaluate("(() => { const c = document.querySelector('#shareIn'), r = c.getBoundingClientRect(); return !c.hidden && document.elementFromPoint(r.left + r.width / 2, r.top + 20).closest('#shareIn') !== null; })()")
         check("a_link_opened_while_a_page_is_up_lands_on_the_map_where_it_shows", not s["page"] and s["sec"] == "map" and card, {"s": s, "card": card})
         if card: await pg.click('#siNo')
@@ -322,7 +321,7 @@ async def main():
         await ctx.close()
         ctx, pg, errs = await page(extra=ONE)
         await tap(pg, '#tiles [data-go=plan]', 700)
-        await pg.evaluate("document.documentElement.style.zoom = '1.35'"); await still_boxes(pg, "#hpage", "#hpage [data-pt=trip]")   # large text: everything a third bigger (about 290 px wide)
+        await pg.evaluate("document.documentElement.style.zoom = '1.35'"); await pg.wait_for_timeout(400)   # large text: everything a third bigger (about 290 px wide)
         z = await pg.evaluate("(() => { const p = document.querySelector('#hpage'); return { page: p.scrollWidth <= p.clientWidth + 1, cut: [...p.querySelectorAll('.hcin, .hpgtabs')].filter(e => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map(e => e.className) }; })()")
         check("with_large_text_nothing_scrolls_sideways_or_is_cut", z["page"] and z["cut"] == [], z)
         await pg.screenshot(path=f"{OUT}/plan-large-text.png")
