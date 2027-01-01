@@ -26,7 +26,7 @@ def local(route):
     route.fulfill(body=source, content_type='application/javascript')
 
 
-def check(browser, track_first):
+def check(browser, track_first, jump_ms):
     page = browser.new_page(service_workers='block', viewport={'width': 390, 'height': 844})
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -57,23 +57,27 @@ def check(browser, track_first):
         return page.evaluate('args => deliver(...args)', [lat, start + ms, track_first])
 
     initial = fix(33, 0)[-1]
-    spike = fix(33.045, 2100)
+    repeat = fix(33, 0)
+    spike = fix(33.045, jump_ms)
+    replay = fix(33, jump_ms)
     back = fix(32.99991, 4200)[-1]
     page.close()
     assert not errors, errors
     assert initial['points'] == [33] and initial['state'] == 'ok', initial
-    for row in spike:
+    assert repeat == [initial, initial], repeat
+    for row in spike + replay:
         assert all(row[k] == 33 for k in ('boat', 'marker', 'last', 'nav')), row
         assert row['points'] == [33] and row['miles'] == 0, row
-    assert spike[-1]['state'] == 'lost', spike
+    assert all(row['state'] == 'lost' for row in spike + replay), (spike, replay)
     assert back['points'] == [33, 32.99991] and 0.005 < back['miles'] < 0.006, back
     assert back['state'] == 'ok' and back['boat'] == back['nav'] == 32.99991, back
-    print('PASS Track first' if track_first else 'PASS Go To first')
+    print('PASS', 'Track first' if track_first else 'Go To first', jump_ms, 'ms')
 
 
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for order in (True, False):
-            check(browser, order)
+            for ms in (0, 2100):
+                check(browser, order, ms)
         browser.close()

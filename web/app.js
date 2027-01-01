@@ -16312,8 +16312,9 @@ function onNavFix(p, now = fixTime(p)) {
 // Use the same last accepted fix for both watches. A plausible speed can
 // accompany an impossible position. Allow for both accuracy circles.
 function navPositionJump(ll, t, acc) {
+  // At equal times only overlapping accuracy circles can describe the same fix.
   if (!navFix || navFix.seen || navFix.spike || boatAhead(navFix) ||
-      !(navFix.acc <= 100 && acc <= 100 && t > navFix.t)) return false;
+      !(navFix.acc <= 100 && acc <= 100 && t >= navFix.t)) return false;
   const minimum = map.distance(navFix.ll, ll) - navFix.acc - acc;
   return minimum * 1.94384 > 60 * (t - navFix.t) / 1000;
 }
