@@ -14834,7 +14834,7 @@ async function thenVsNow(e) {
   let td = null; try { td = await tideAt(e.lat, e.lon, now); } catch (x) { /* offline */ }
   if (c.tide || td) rows.push(['Tide', c.tide ? tideWord(c.tide) : '—', td ? tideWord(td) : '—', c.tide && td ? c.tide.rising === td.rising : null]);
   const mo = moon(new Date()); rows.push(['Moon', c.moon ? `${c.moon.lit}% lit` : '—', `${Math.round(mo.lit * 100)}% lit`, c.moon ? Math.abs(c.moon.lit - mo.lit * 100) <= 25 : null]);
-  const wv = nearestObs(L.latLng(e.lat, e.lon), 'waveFt'); if (c.waves || wv) rows.push(['Waves', c.waves ? c.waves.ft.toFixed(1) + ' ft' : '—', wv ? wv.waveFt.toFixed(1) + ' ft' : '—', c.waves && wv ? Math.abs(c.waves.ft - wv.waveFt) <= 1.5 : null]);
+  const wv = nearestObs(L.latLng(e.lat, e.lon), 'waveFt', 35, 'waveT'); if (c.waves || wv) rows.push(['Waves', c.waves ? c.waves.ft.toFixed(1) + ' ft' : '—', wv ? wv.waveFt.toFixed(1) + ' ft' : '—', c.waves && wv ? Math.abs(c.waves.ft - wv.waveFt) <= 1.5 : null]);
   return rows;
 }
 async function renderDetail(id) {
