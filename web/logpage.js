@@ -237,7 +237,13 @@ window.sfcLogPage = (A, H, K) => {
   }
   $('#hlogBkNow').onclick = guard(() => { Promise.resolve(LG.backup()).then(guard(drawDue), guard(drawDue)); });
   const bkCard = $('#bkCard');
-  if (bkCard) { const mo = new MutationObserver(guard(drawDue)); mo.observe(bkCard, { attributes: true, attributeFilter: ['hidden'] }); K.undo.push(() => mo.disconnect()); }   // the share menu's backup finishes when its card closes
+  if (bkCard) {
+    const mo = new MutationObserver(guard(() => {
+      drawDue();
+      if (bkCard.hidden && view === 'io') drawIO();   // Share or a confirmed download can finish after the file was built
+    }));
+    mo.observe(bkCard, { attributes: true, attributeFilter: ['hidden'] }); K.undo.push(() => mo.disconnect());
+  }
   let drawMs = -1;
   function drawFill() {   // app.js filled in past catches: said once, until OK
     const f = $('#hlogFill'), t = LG.pastDone && !LG.hidden ? LG.pastDone() : null; f.hidden = !t; if (t) f.querySelector('span').innerHTML = `<b>${esc(t.head)}</b>${esc(t.rest)}`;

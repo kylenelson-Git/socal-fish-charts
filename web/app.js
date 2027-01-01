@@ -613,7 +613,7 @@ function catchBearing(port, when, ll) {
 }
 const fmtDur = sec => { sec = Math.max(0, sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
 const fmtHM = hours => { if (!Number.isFinite(hours)) return '—'; const m = Math.round(hours * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-function download(name, text, type) {   // resolves true once the file is saved or shared
+function download(name, text, type) {   // browsers only report that the download was requested
   if (NATIVE)   // an <a download> does nothing inside the iPhone app: the share sheet saves it to Files or sends it on
     return SFCN.share({ title: name, file: { name, text } }).catch(() => { toast('Couldn’t open the share sheet. Try again, or use the website version.', 5000); return false; });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -631,6 +631,8 @@ const fmtStampY = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 's
 const partsFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const laParts = d => { const o = {}; for (const p of partsFmt.formatToParts(d)) o[p.type] = p.value; return o; };
 const laDay = d => { const p = laParts(d); return `${p.year}-${p.month}-${p.day}`; };
+// Subtract a calendar day in Pacific time. On a clock-change weekend 24 hours can miss yesterday.
+const priorPacificDay = (when = Date.now()) => dayFrom(laDay(new Date(when)), -1);
 const laMin = d => { const p = laParts(d); return (+p.hour % 24) * 60 + +p.minute; };
 const clock12 = hhmm => { const [h, m] = hhmm.split(':').map(Number); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -7144,8 +7146,8 @@ function landMarks(z) {   // landings that would touch are one boat, with the nu
   const out = [], size = boatSize(z); if (!LAND || !map.hasLayer(countsL)) return out;
   for (const p of LAND.ports || []) {
     if (!okAt(p)) continue; const days = landDays(p.id); if (!days.length) continue; const pt = map.project([p.lat, p.lon], z), near = out.find(o => Math.hypot(o.pt.x - pt.x, o.pt.y - pt.y) < size + 3);
-    if (near) { near.all.push(p); near.old = near.old && days[0] < laDay(new Date(Date.now() - 864e5)); continue; }
-    const f = landSum(landPortTrips(p.id, days[0])).f, h = landHeadline(f), old = days[0] < laDay(new Date(Date.now() - 864e5));
+    if (near) { near.all.push(p); near.old = near.old && days[0] < priorPacificDay(); continue; }
+    const f = landSum(landPortTrips(p.id, days[0])).f, h = landHeadline(f), old = days[0] < priorPacificDay();
     out.push({ p, pt, all: [p], old, h, n: h ? f[h][0] || f[h][1] : 0, released: !!h && !f[h][0], day: landPaused() ? ` · ${landDayLab(days[0])}` : old ? ` · ${landDayName(days[0], true)}` : '' });   // paused: the date itself on the pin
   }
   return out;
@@ -9121,12 +9123,12 @@ const tideDays = id => { const b = tideBook && bookIn >= tideBook.built ? tideBo
   if (b && end > today && !(run && run.to >= end)) return `through ${fmtWkd.format(last)}, ${fmtMonDay.format(last)}`;
   const n = end ? Math.round((Date.parse(end) - Date.parse(today)) / 864e5) : -1; return n < 0 ? '' : n < 1 ? 'today' : n < 2 ? 'today and tomorrow' : 'today and the next 2 days'; };
 let tideGot = '', tideOut = false;   // the table asked for that is in, and whether one is on its way
-const tideDue = () => !!tideFor && !tideFor.endsWith(laDay(new Date(Date.now() - 864e5)).replace(/-/g, ''));   // the harbor's table isn't today's: the whole date, not the day of the month (a month asleep)
+const tideDue = () => !!tideFor && !tideFor.endsWith(priorPacificDay().replace(/-/g, ''));   // the harbor's table isn't today's: the whole date, not the day of the month (a month asleep)
 async function loadTides() {
   const request = ++tideRequest;
   const st = tideStation();
   if (!st) { tideOut = false; tideData = null; tideFor = ''; harborTideCached = false; renderTides(); homeHook('draw'); return; }
-  const y = laParts(new Date(Date.now() - 864e5)), begin = `${y.year}${y.month}${y.day}`, key = `tide.${st[0]}.${begin}`;
+  const day = priorPacificDay(), begin = day.replace(/-/g, ''), key = `tide.${st[0]}.${begin}`;
   tideErr = '';
   if (tideFor !== key) {
     const run = tideRun(st[0]); tideFor = key; tideData = run ? run.data : null; harborTideCached = !!run;   // what's saved shows at once, while the new table is on its way
@@ -9134,7 +9136,7 @@ async function loadTides() {
   }
   let data = store.get(key, null);
   if (!Array.isArray(data) || !data.length || data.some(q => !q || typeof q.h !== 'boolean' || !Number.isFinite(q.v) || typeof q.t !== 'string')) data=null;
-  let fromCache = !!data; const book = bookReady(), day = `${y.year}-${y.month}-${y.day}`;   // (asked for when the day's table is here already too: the file is for the days to come)
+  let fromCache = !!data; const book = bookReady();   // (asked for when the day's table is here already too: the file is for the days to come)
   if (!data) {
     try { tideOut = true; homeHook('draw'); await book; if (request !== tideRequest || tideFor !== key) return;
       data = bookDays(st[0], day);
@@ -9308,8 +9310,13 @@ async function loadNow() {
       displayedRequest = request; displayedBuild = incoming;
       changed = true;
     }
-  } catch (e) { /* the last ones stay, with their age as it is now */ }
-  finally { nowPending--; nowTried = true; }
+  } catch (e) { /* keep the previous readings */ }
+  finally {
+    // Show their ages if the latest refresh left the phone using its previous copy.
+    // A late failure must not relabel a newer successful answer.
+    if (!changed && NOW && request === stationRequest) nowSaved = true;
+    nowPending--; nowTried = true;
+  }
   renderNow();
   if (changed && wxLiveOn()) drawWx();   // a pier marker may already be showing the previous buoy file
 }
@@ -14024,7 +14031,7 @@ function landHeadline(f) {   // what to put on the map: their target fish if it 
   return Object.keys(f).filter(n => f[n][0] > 0).sort((a, b) => landPts(b, f[b][0]) - landPts(a, f[a][0]))[0] || null;
 }
 function landDayName(d, short) {
-  if (d === laDay(new Date())) return 'Today'; if (d === laDay(new Date(Date.now() - 864e5))) return 'Yesterday';
+  if (d === laDay(new Date())) return 'Today'; if (d === priorPacificDay()) return 'Yesterday';
   if (short && daysSince(d) > 6) return lab(d);   // (more than 6 days old: its date, W7)
   return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', short ? { weekday: 'short', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
@@ -14110,7 +14117,7 @@ const tideMem = {}, tideBusy = {};
 const tideGood = q => q && ['H', 'L'].includes(q.type) && typeof q.t === 'string' && (typeof q.v === 'number' || (typeof q.v === 'string' && q.v.trim())) && Number.isFinite(+q.v);   // one of NOAA's predictions: a blank height is none, not 0 feet
 const tideSpan = begin => { const a = Date.UTC(+begin.slice(0, 4), +begin.slice(4, 6) - 1, +begin.slice(6)); return [a, a + 96 * 36e5]; };
 async function tideEvents(id, when, ask) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after. ask: from NOAA, whatever is here already
-  const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
+  const begin = priorPacificDay(when).replace(/-/g, ''), key = `tg.${id}.${begin}`;
   if (tideMem[key] && !ask) return tideMem[key];
   if (tideBusy[key]) return tideBusy[key];   // already on its way: share that one download
   return (tideBusy[key] = tideLoad(id, when, begin, key, ask).finally(() => { delete tideBusy[key]; }));
@@ -14141,7 +14148,7 @@ async function tideLoad(id, when, begin, key, ask) {
   return (tideMem[key] = ev);
 }
 async function tideHere(id, when) {   // a table that takes no request to NOAA
-  const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`; if (tideMem[key] || store.get(key, null)) return true;
+  const begin = priorPacificDay(when).replace(/-/g, ''), key = `tg.${id}.${begin}`; if (tideMem[key] || store.get(key, null)) return true;
   await bookReady(); return !!bookTides(id, ...tideSpan(begin), false, when);
 }
 async function tideAt(lat, lon, when) {
@@ -14609,7 +14616,7 @@ async function tideFillOld() {
   for (const x of need) {   // a window runs 96 hours from 00:00 GMT of the day before its first catch (San Diego date), as tideEvents asks
     const w = wins.find(q => x.when >= q.t0 + 6 * 36e5 && x.when <= q.t0 + 88 * 36e5); if (w) { w.es.push(x); continue; }
     if (wins.length >= FILL_WINDOWS) continue;
-    const p = laParts(new Date(x.when - 864e5)); wins.push({ when: x.when, t0: Date.UTC(+p.year, +p.month - 1, +p.day), es: [x] });
+    wins.push({ when: x.when, t0: Date.parse(priorPacificDay(x.when) + 'T00:00:00Z'), es: [x] });
   }
   const got = new Map(); let stop = false;
   for (const w of wins) {
@@ -16088,10 +16095,13 @@ async function backupAll() {
   const less = [out(gone, `${gone === 1 ? 'is' : 'are'} no longer on this phone`), out(over, `of your oldest catches ${over === 1 ? 'doesn’t' : 'don’t'} fit in one file`)].filter(Boolean).join(' ');   // nothing to be done about these: the backup is as good as it can be
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, file = new File([head, ...pics, tail], name, { type: 'application/json' });
   dismissToast();
-  if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, less }); return; }
+  if (NATIVE) {
+    if (await download(name, await file.text(), file.type)) bkDone(counts, part, less);
+    return;
   }
-  if (await download(name, NATIVE ? await file.text() : file, 'application/json')) bkDone(counts, part, less);
+  const backup = { file, counts, part, less };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) bkOpen('ready', backup);
+  else await bkDownload(backup);
 }
 // ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
 const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
@@ -16125,25 +16135,45 @@ function bkDone(counts, part, less = '') {   // part: something that may be ther
   }
   toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000);
 }
-function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
+async function bkDownload({ file, counts, part, less }) {
+  // A browser can silently cancel the save. Only the owner can check the destination.
+  try { await download(file.name, file, file.type); }
+  catch (e) { toast('Couldn’t start the download. Try again.', 5000); return; }
+  bkOpen('check', { name: file.name, counts, part, less });
+  if (part || less) storageNotice(`⚠️ ${[part, less].filter(Boolean).join(' ')} ${BK_PART}`);
+}
+function bkOpen(mode, o) {
+  const check = mode === 'check';
   bkState = { mode, ...o };
-  setIc($('#bkTitle'), '💾 Your backup is ready');
-  $('#bkInfo').textContent = `${o.part || o.less ? `${[o.part, o.less].filter(Boolean).join(' ')} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
+  $('#bkChoices').hidden = check;
+  $('#bkReceipt').hidden = !check;
+  setIc($('#bkTitle'), check ? 'Check your download' : '💾 Your backup is ready');
+  const warning = o.part || o.less ? `${[o.part, o.less].filter(Boolean).join(' ')} ${BK_PART} ` : '';
+  $('#bkInfo').textContent = warning + (check
+    ? `Look in Files or Downloads for the new ${o.name}. ${o.part ? 'This copy is incomplete. Your reminder stays on.' : 'Confirm only if you see the new file.'}`
+    : `${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`);
   $('#bkCard').hidden = false;
+  if (check) $('#bkLater').focus();
 }
 function bkClose() { $('#bkCard').hidden = true; bkState = null; }
-$('#bkClose').onclick = bkClose;
-$('#bkShare').onclick = async () => {
-  const st = bkState; if (!st) return;
-  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part, st.less); }
-  catch (e) {
-    if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
-    toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
-  }
+$('#bkClose').onclick = $('#bkLater').onclick = bkClose;
+$('#bkConfirm').onclick = () => {
+  const st = bkState; if (!st || st.mode !== 'check') return;
+  bkClose(); bkDone(st.counts, st.part, st.less);
 };
-$('#bkDown').onclick = async () => {
-  const st = bkState; if (!st) return;
-  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part, st.less);
+$('#bkShare').onclick = async () => {
+  const st = bkState; if (!st || st.mode !== 'ready') return;
+  try { await navigator.share({ files: [st.file], title: st.file.name }); }
+  catch (e) {
+    if (bkState !== st || (e && e.name === 'AbortError')) return;
+    toast('The share menu didn’t open, so it’s downloading instead.', 4000);
+    return bkDownload(st);
+  }
+  if (bkState === st) bkClose();
+  bkDone(st.counts, st.part, st.less);
+};
+$('#bkDown').onclick = () => {
+  if (bkState && bkState.mode === 'ready') return bkDownload(bkState);
 };
 function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
   bkLast();

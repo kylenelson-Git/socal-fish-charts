@@ -290,6 +290,7 @@ async def main():
                 async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogIO [data-io=backup]')
                 f = await dl.value
                 check("back_up_everything_saves_the_backup_file", f.suggested_filename.startswith("saltwater-dashboard-backup-"), f.suggested_filename)
+                await pg.click("#bkConfirm")
                 await pg.wait_for_timeout(600); io2 = await txt(pg, '#hlogIO')
                 check("after_a_backup_the_card_says_today", re.search(r"Last backup: \w{3} \d+, today", io2), io2[:200])
                 try:
