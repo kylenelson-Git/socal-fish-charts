@@ -147,9 +147,9 @@ async def spot_updates(app, spots, rows):
     await pg.route("**/data/baja.json*", lambda r: r.fulfill(json=baja))
     await pg.evaluate("sfcT.loadBaja(true)")
     after = await rows(pg)
-    check("13_late_southern_temperature_and_current", R["south"]["temp"] == "—" and after["south"]["temp"] == "73.0°" and "1.0 kn (model)" in after["south"]["text"], after["south"])
+    check("13_late_southern_temperature_and_current", R["south"]["temp"] == "—" and after["south"]["temp"] == "73°" and "1.0 kn (model)" in after["south"]["text"], after["south"])
     check("13_each_chart_says_its_own_day", "Dec 9" in (await pg.evaluate(ST))["note"] and "Dec 10" in after["south"]["text"] and "Dec 10" not in after["open13"]["text"], after["south"])
-    check("13_blended_water_names_both_days", after["blend"]["temp"] == "70.0°" and all(d in after["blend"]["text"] for d in ("Dec 9", "Dec 10")), after["blend"])
+    check("13_blended_water_names_both_days", after["blend"]["temp"] == "70°" and all(d in after["blend"]["text"] for d in ("Dec 9", "Dec 10")), after["blend"])
     check("13_no_page_errors", not pg.errs, pg.errs)
     baja_browser = pg.context.browser
     await pg.context.close()
