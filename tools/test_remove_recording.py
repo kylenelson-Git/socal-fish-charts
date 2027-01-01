@@ -117,10 +117,58 @@ def controls(browser):
     print("PASS other delete, update, refusal, storage clear, normal stop")
 
 
+def interleave(browser, failure):
+    ctx = phone(browser)
+    a, b = ctx.pages
+    record(a)
+    before = state(a)
+    b.evaluate("""failure => {
+      const db = sfcT.trk.db, wipe = db.wipe;
+      db.wipe = async (...args) => {
+        const result = await wipe(...args);
+        await new Promise(resolve => {window.resumeWipe = resolve});
+        return result;
+      };
+      const set = Storage.prototype.setItem, remove = Storage.prototype.removeItem;
+      Storage.prototype.setItem = function(k,v) {
+        if (failure==='stamp' && k==='sfc.tracksEmptied') throw Error('refused');
+        return set.call(this,k,v);
+      };
+      Storage.prototype.removeItem = function(k) {
+        if (failure==='tail' && k.startsWith('sfc.tail.')) throw Error('refused');
+        return remove.call(this,k);
+      };
+      window.result = sfcDoor.clear();
+    }""", failure)
+    b.wait_for_function("()=>!!window.resumeWipe")
+    if not failure:
+        a.evaluate("document.querySelector('#btnTrack').click()")
+        a.wait_for_timeout(200)
+    result = b.evaluate("() => {resumeWipe(); return result}")
+    a.wait_for_timeout(200)
+    assert result == (not failure), (failure, result, state(a))
+    if failure:
+        assert state(a) == before, (failure, before, state(a))
+        assert not b.evaluate("localStorage.getItem('sfc.tracksEmptied')")
+        a.evaluate("document.querySelector('#btnTrack').click()")
+        a.wait_for_function("async ()=> (await sfcT.trk.db.all()).tracks.length===1")
+        a.wait_for_timeout(150)
+    expected = [False, False, [], int(bool(failure)), 0, int(bool(failure))]
+    for p in (a, b):
+        assert state(p) == expected, (failure, state(p))
+        p.reload(wait_until='domcontentloaded')
+        p.wait_for_function("()=>window.sfcT?.trk?.ready() && !!window.sfcDoor?.clear")
+        assert state(p) == expected, (failure, state(p))
+    ctx.close()
+    print("PASS", failure or "Stop after wipe", "and reload")
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         br = pw.chromium.launch()
         remove(br, True)
         remove(br, False)
         controls(br)
+        for failure in ('','stamp','tail'):
+            interleave(br, failure)
         br.close()

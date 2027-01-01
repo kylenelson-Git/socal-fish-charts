@@ -4574,7 +4574,7 @@ const TDB = (() => {
       return kept;
     }, 8000 + list.reduce((n, x) => n + x.pts.length, 0) / 50),   // the whole track goes in and the pieces it was recorded in go out, in one step
     del: x => run('readwrite', (t, l) => { t.delete(x.id); if (Number.isFinite(x.start)) l.delete(pieces(x.start)); }), piece: (x, current) => run('readwrite', (t, l) => { if (!current || current()) l.put(x); }), clearLive: start => run('readwrite', (t, l) => { l.delete(pieces(start)); }),
-    wipe: but => run('readwrite', (t, l) => { t.clear(); if (but == null) l.clear(); else { l.delete(IDBKeyRange.upperBound([but, 0], true)); l.delete(IDBKeyRange.lowerBound([but, Infinity], true)); } }),   // but: the start of a recording under way
+    wipe: but => run('readwrite', (t, l) => { const previous = l.getAll(); t.clear(); if (but == null) l.clear(); else { l.delete(IDBKeyRange.upperBound([but, 0], true)); l.delete(IDBKeyRange.lowerBound([but, Infinity], true)); } return previous; }),   // but: the start of a recording under way
     cut: () => dbp ? dbp.then(db => db.close()) : null };   // (cut: tests only, a connection that dropped)
 })();
 const listOf = v => Array.isArray(v) ? v : v ? [v] : [], goodTrack = t => !!t && typeof t.id === 'string' && Array.isArray(t.pts) && t.pts.length > 1;
@@ -4752,6 +4752,11 @@ function startTrack() {
 }
 // A storage clear, failed removal or ordinary track change is not a
 // completed Remove. Check here too if the window missed the storage event.
+// Stop and checkpoint writes share this lock. Remove takes it exclusively,
+// before the history lock (a full store can need that one during Stop).
+function recordingAccess(mode, work) {
+  return navigator.locks?.request ? navigator.locks.request('sfc-recording', { mode }, work) : work();
+}
 function removedRecording(r) {
   const era = keptRaw('tracksEmptied');
   return r.discarded || (!!era && era !== r.era);
@@ -4813,7 +4818,10 @@ function recSave(r) {
   if (r.ok && n - r.part > 100) r.part = n - 1;
   r.ok = tail(r.part); if (r.ok) r.bad = false;
   if (r.busy || (r.ok && n < r.next)) return;
-  r.busy = true; r.next = n + 25; TDB.piece(bit(r.kept), () => !removedRecording(r)).then(() => { r.kept = n; r.bad = r.told = false; if (r.done || removedRecording(r)) return;
+  r.busy = true; r.next = n + 25; (() => {
+    const part = bit(r.kept);
+    return recordingAccess('shared', () => r.done || removedRecording(r) ? undefined : TDB.piece(part, () => !removedRecording(r)));
+  })().then(() => { r.kept = n; r.bad = r.told = false; if (r.done || removedRecording(r)) return;
     if (r.pts.length === n || tail(n)) { r.part = n; r.ok = true; tailDrop(r.start, n); } }, () => {
     if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000, 'saveError'); }).finally(() => { r.busy = false; });
 }
@@ -4828,6 +4836,13 @@ async function stopTrack(quiet) {
   if (!rec) return;
   const r = detachRecording();
   if (r.pts.length < 2) { if (quiet !== true || r.pts.length || r.rough) toast(trackWhy(r, quiet === true), 5000); tailDrop(r.start); renderMine(); drawSaved(); return; }
+  try {
+    await recordingAccess('shared', () => {
+      if (!removedRecording(r)) return saveStoppedRecording(r);
+    });
+  } catch { if (!removedRecording(r)) keepSay(); }
+}
+async function saveStoppedRecording(r) {
   const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
   if (await tracksPut([tr], { act: 'add' })) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
@@ -15208,6 +15223,10 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   return out;
 }
 async function emptyPhone() {
+  try { return await recordingAccess('exclusive', removePhoneData); }
+  catch { return false; }
+}
+async function removePhoneData() {
   if (!CFG.safeDeletes) return emptyActivePhone();
   if (!navigator.locks?.request) return false;
   try {
@@ -15244,10 +15263,29 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
     await tracksReady;
     for (const key of ['tracks', 'tracksOff', 'tracksGone']) if (!store.set(key, null)) return false;
     if (!ready()) return false;
-    await TDB.wipe(null);
-    if (!store.set('tracksEmptied', stamp)) return false;
+    const previous = await TDB.wipe(null);
+    // Retain live pieces until the last local write succeeds. A refused
+    // write must not tell this or another window to discard its recorder.
+    const undo = new Map();
+    try {
+      const after = await TDB.all();
+      if (after.live.length || after.tracks.length || !ready()) throw Error('Tracks changed');
+      const keys = () => Object.keys(localStorage).filter(k => k === 'sfc.trackLive' || k.startsWith('sfc.tail.'));
+      for (const key of keys()) {
+        const value = localStorage.getItem(key);
+        if (value == null) continue;
+        undo.set(key, value);
+        localStorage.removeItem(key);
+      }
+      if (keys().length || !store.set('tracksEmptied', stamp)) throw Error('Removal incomplete');
+    } catch {
+      for (const [key, value] of undo) {
+        try { if (localStorage.getItem(key) == null) localStorage.setItem(key, value); } catch { /* still report failure */ }
+      }
+      for (const part of previous.result) await TDB.piece(part);
+      return false;
+    }
     tracksEra = keptRaw('tracksEmptied');
-    for (const key of ['trackLive', ...tailKeys()]) store.set(key, null);
     tracks.length = 0;
     for (const s of [unsaved, gone, hidden, tellAs]) s.clear();
     dropRemovedRecording();
