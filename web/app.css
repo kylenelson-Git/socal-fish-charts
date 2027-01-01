@@ -2209,6 +2209,39 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
   #tempColors output { grid-column: 1/-1; grid-row: 1; text-align: center; }
 }
 
+html[data-sd="nv"] :is(#seaNote, #tempColors) { filter:url(#sdnv); }
+
+/* With doubled text, keep the dates above the layer buttons and the source
+   beside the tool rail. Each strip can scroll independently of the map. */
+@media (max-width:359px) and (min-height:481px) {
+  body.largeMapText #modes, body.largeMapText #waterBtns, body.largeMapText #fcRow {
+    flex-wrap:nowrap; overflow-x:auto; max-width:100%; overscroll-behavior-x:contain; pointer-events:auto!important;
+  }
+  body.largeMapText #topLeft > #views #modes button { flex:none; min-height:44px; min-width:max-content; padding-inline:6px }
+  body.largeMapText #topLeft > #views #modes button::before { inset:0 }
+  body.largeMapText #waterBtns .wb, body.largeMapText #btnFc, body.largeMapText #fcRow button {
+    height:auto; min-height:48px; line-height:1.15; min-width:max-content;
+  }
+  body.largeMapText #waterBtns .wbon { line-height:1.1 }
+  body.largeMapText #wbShelf.withDays { min-height:116px; max-height:26dvh!important }
+  body.largeMapText #wbShelf.withDays .dayRow { order:-1 }
+  body.largeMapText #wbShelf.withDays .dayRow button { min-width:max-content }
+  body.largeMapText #wbShelf.withDays button { height:auto; min-height:48px; min-width:44px }
+  body.largeMapText:has(#wbShelf.withDays:not([hidden])) #scaleNm { display:none }
+  body.largeMapText:has(#wbShelf.withDays:not([hidden])) #topLeft #views:has(#seaNote:not([hidden])) > :is(#modes,#legend) { display:none }
+  body.largeMapText #topLeft #seaNote:not([hidden]) {
+    line-height:1.07; padding-block:2px; row-gap:16px;
+    right:calc(64px + var(--safe-r)); overflow:auto; overscroll-behavior:contain; pointer-events:auto;
+    max-height:max(52px, calc(var(--waterTop) - var(--seaTop) - 6px)); box-sizing:border-box;
+  }
+  body.largeMapText #tempColors {
+    z-index:1001;
+    top:calc(8px + var(--safe-content-top))!important;
+    max-height:calc(100dvh - 16px - var(--safe-content-top) - var(--safe-b))!important;
+  }
+  body.largeMapText #tempColors .colorsHead b { overflow-wrap:anywhere }
+}
+
 #planOut .planshare.withPaper { display:grid; grid-template-columns:.85fr 1.5fr; gap:8px }
 #planOut .withPaper .btn { display:flex; align-items:center;justify-content:center; gap:5px; min-height:48px; width:100%;padding:3px 2px;font-size:16px;white-space:normal }
 #tripPaper { inset:0; width:100%; max-width:none; height:100%; max-height:none; margin:0; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background:#e9e6df; color:#141414; border:0; text-align:center; font:16px Arial,sans-serif; overflow:auto; overscroll-behavior:contain }

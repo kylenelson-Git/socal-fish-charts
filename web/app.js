@@ -841,6 +841,13 @@ let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), $('#mapAt'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
+    const largeMap = innerWidth<360 && innerHeight>480 && parseFloat(getComputedStyle($('#btnTemps b')).fontSize)>=20;
+    document.body.classList.toggle('largeMapText',largeMap);
+    if (largeMap) {
+      const lowTop=$('#lowLeft').getBoundingClientRect().top;
+      const note=$('#seaNote');
+      note.style.setProperty('--waterTop',(lowTop || innerHeight)+'px');
+    }
     if (!nav.hidden) {
       const size = parseFloat(getComputedStyle($('#navEnd')).fontSize), scroll = $('#navScroll');
       // Short phones held sideways can still fit the three rows of helm tiles at 150%.
@@ -20037,6 +20044,7 @@ function initSeaHeight() {
     const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
     const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
     note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
+    note.style.setProperty('--seaTop',note.style.top);
     const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height not available. No saved map.') :
       age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
       age<0 ? 'Sea height hidden · Check the phone date.' :

@@ -286,10 +286,109 @@ def combined(browser, w, h):
     return collisions
 
 
+def large_letters(browser, screen):
+    ctx = browser.new_context(viewport=dict(width=320, height=568), device_scale_factor=2, has_touch=True,
+                              is_mobile=True, service_workers="block", timezone_id="America/Los_Angeles")
+    page = ctx.new_page()
+    page.set_default_timeout(9000)
+    page.clock.set_fixed_time(CLOCK)
+    page.add_init_script("""for(const [k,v] of Object.entries({test:1,portSet:1,ver:'9.9.9',tipsSeen:1,
+        state:{port:2,breaks:false,iso:false,mode:'temps',under:'gray',screen:'SCREEN',nightRed:RED,
+        speed:20,cur:'off',ov:'temp',legMini:true,tempColors:[62.25,68.75]}}))
+        localStorage.setItem('sfc.'+k,JSON.stringify(v))""".replace("SCREEN","night" if screen=="nv" else screen)
+        .replace("RED", "true" if screen=="nv" else "false"))
+    errors = []
+    page.on("pageerror",lambda e:errors.append(str(e)))
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    page.route('**/data/sea-height.json*',lambda r:r.fulfill(json=grid()))
+    days = [dict(day=f"2026-12-{i:02}",file=f"2026-12-{i:02}.123456789abcdef0.json",bytes=120) for i in range(1,11)]
+    page.route("**/data/temp-loop/main/index.json*",lambda r:r.fulfill(json=dict(v=1,region="main",days=days,missing=[])))
+    page.goto(BASE,wait_until="domcontentloaded")
+    page.wait_for_selector('body[data-ready="1"]',timeout=30000)
+    page.evaluate("document.querySelector('#mapTile').click();void sfcT.map.setView([31.82,-119.17],8,{animate:false})")
+    page.evaluate("""() => {
+        document.querySelector('#btnLayers').click();
+        document.querySelector('#seaOpt button').click();
+        document.querySelector('#optClose').click();
+    }""")
+    page.locator("#seaNote").wait_for()
+    page.evaluate("document.querySelector('#tempsDay').click()")
+    page.locator("#wbShelf [data-day='2026-12-01']").wait_for()
+    async_size = """async scale=>{
+      document.documentElement.style.webkitTextSizeAdjust=scale+'%';
+      await document.fonts.ready;
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      return ['#wbShelf .dayRow button','#seaNote small'].map(s=>parseFloat(getComputedStyle(document.querySelector(s)).fontSize));
+    }"""
+    assert page.locator("html").get_attribute("data-sd") == screen
+    before = page.evaluate(async_size, 100)
+    after = page.evaluate(async_size, 200)
+    assert all(abs(b-2*a)<.1 for a,b in zip(before,after)), (before,after)
+    def examine(query):
+        page.wait_for_timeout(300)
+        if os.getenv("LARGE_SHOTS"):
+            page.screenshot(path=os.path.join(os.environ["LARGE_SHOTS"],screen+query[1:]+".png"))
+        errors.extend(page.evaluate("""async query=>{
+          const panel=document.querySelector(query), box=e=>e.getBoundingClientRect();
+          const failures=[], name=e=>(e.innerText || e.tagName).slice(0,20);
+          if(document.documentElement.dataset.sd==='nv' && ['#seaNote','#tempColors'].includes(query)
+              && !getComputedStyle(panel).filter.includes('sdnv')) failures.push([query,'no red filter']);
+          if(query!=='#modes' && panel.scrollWidth>panel.clientWidth+1) failures.push([query,'wide',panel.scrollWidth,panel.clientWidth]);
+          if(query==='#seaNote' && (box(panel).bottom>innerHeight || box(panel).height<44))
+            failures.push(['note cut',box(panel).bottom]);
+          const overlaps=(a,b)=>a.top<b.bottom-1 && a.bottom>b.top+1 && a.left<b.right-1 && a.right>b.left+1;
+          if(query==='#seaNote') {
+            if(box(panel.querySelector('b')).bottom>box(panel).bottom) failures.push(['note heading cut']);
+            for(const edge of [0,panel.scrollHeight]) {
+              panel.scrollTop=edge;
+              const credit=panel.querySelector('small');
+              const y=edge ? box(credit).bottom-4 : box(panel.querySelector('b')).top+4;
+              if(!panel.contains(document.elementFromPoint(box(panel).left+15,y))) failures.push(['note obscured',y]);
+            }
+            panel.scrollTop=0;
+            for(const el of document.querySelectorAll('#tools button, #wbShelf, #scaleNm, #fcRow, #stamp, #legend')){
+              if(el.offsetHeight && overlaps(box(el),box(panel))) failures.push(['note under',el.id]);
+            }
+          }
+          if(query==='#wbShelf'){
+            const row=panel.querySelector('.dayRow button'), b=box(row);
+            if(b.top<box(panel).top || b.bottom>box(panel).bottom) failures.push(['date cut',b.height,box(panel).height]);
+          }
+          if(query==='#tempColors') {
+            for(const e of panel.querySelectorAll('button')){
+              if(box(e).bottom>box(panel).bottom) failures.push([name(e),'below panel']);
+            }
+          }
+          for(const e of panel.querySelectorAll('button')){
+            e.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'});
+            await new Promise(r=>requestAnimationFrame(r));
+            const b=box(e);
+            if(b.width<44 || b.height<44) failures.push([name(e),'small',b.width,b.height]);
+            if(e.scrollWidth>e.clientWidth+1 || e.scrollHeight>e.clientHeight+1) failures.push([name(e),'cut']);
+            const x=b.x+b.width/2,y=b.y+b.height/2;
+            if(!e.contains(document.elementFromPoint(x,y))) failures.push([name(e),'covered',x,y]);
+          }
+          return failures;
+        }""",query))
+    examine("#seaNote")
+    examine("#wbShelf")
+    page.evaluate("document.querySelector('#tempsDay').click()")
+    examine('#seaNote')
+    examine('#modes')
+    page.locator('#legend .keystrip > i').click()
+    page.locator('#tempColors [data-custom]').click()
+    examine("#tempColors")
+    print("200%",screen,before,after,errors,flush=True)
+    ctx.close()
+    return errors
+
+
 if __name__=='__main__':
     with sync_playwright() as p:
         b=p.chromium.launch()
         for size in ((390,844),(320,568)):check(b,*size)
         overlaps = [hit for size in ((390,844),(320,568)) for hit in combined(b,*size)]
         assert not overlaps, overlaps
+        issues = [e for look in ('day','sun','night','nv') for e in large_letters(b,look)]
+        assert not issues, issues
         b.close()
