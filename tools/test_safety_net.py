@@ -761,6 +761,94 @@ dy = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
 check('daily.yml: the publishing step still runs the whole gate on the compressed code, in parts and added up',
       'python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result' in dy and 'python3 tools/run_gate.py --minified --join' in dy and 'tested_already' not in dy, '')
 
+# 4e. A second try for a file that failed by chance (plans/tests-in-parts.md, Dec 30, 2026).
+# Only a file named in suites.json, only where files run side by side, only when every failure of the run is such a file and there are at
+# most two; alone, after the others; said loudly; and over by itself after the date.
+TRIES = NOTE + "tries = len(open(os.path.join(notes, me + '.start')).read().split())\n"
+CHANCE = TRIES + "if tries == 1: print('FAIL the box is 3 px too low: ' + me); sys.exit(1)\ntime.sleep(.5); note('end'); print('ALL PASS')\n"   # fails its first try only
+TWICE = TRIES + "print(f'FAIL the box is 3 px too low: try {tries}'); sys.exit(1)\n"
+THEN_SKIP = TRIES + "print('FAIL the box is 3 px too low' if tries == 1 else 'SKIP: needs the kelp tiles'); sys.exit(1 if tries == 1 else 0)\n"
+THEN_HANG = TRIES + "time.sleep(600 if tries == 1 else 0); print('ALL PASS')\n"
+may = lambda *names, until='2999-01-01': {'second_try': {'until': until, 'files': list(names)}}
+tries = lambda seen, f: len(seen.get(f, {}).get('start', []))
+again = lambda out: [l for l in out.splitlines() if l.startswith('::warning::SECOND TRY')]
+FOUR = {'test_a.py': SLOW, 'test_chance.py': CHANCE, 'test_c.py': SLOW, 'test_d.py': SLOW}
+
+rc, out, seen = many(FOUR, '--jobs', '3', more=may('test_chance.py'))
+check('a second try: a named file that failed once runs once more, and its pass counts', rc == 0 and '4 passed, 0 failed' in summary(out) and tries(seen, 'test_chance.py') == 2
+      and all(tries(seen, f) == 1 for f in FOUR if f != 'test_chance.py'), [seen, out])
+check('and it runs alone, after every other file has ended', tries(seen, 'test_chance.py') == 2 and seen['test_chance.py']['start'][1] >= max(v['end'][0] for f, v in seen.items() if f != 'test_chance.py' and v['end']), seen)
+check('and the run says so: a warning with the file and the check that failed, and a count in the summary line',
+      len(again(out)) == 1 and 'test_chance.py' in again(out)[0] and 'the box is 3 px too low' in again(out)[0] and 'Second try: 1 ' in summary(out), out)
+rc, out, seen = many(FOUR, '--jobs', '3')
+check('no second try for a file that is not named: one failure fails the run, as before', rc == 1 and '3 passed, 1 failed' in summary(out) and tries(seen, 'test_chance.py') == 1 and not again(out), [seen, out])
+rc, out, seen = many(FOUR, '--jobs', '3', more=may('test_a.py'))
+check('nor when only another file is named', rc == 1 and tries(seen, 'test_chance.py') == 1 and not again(out), [seen, out])
+rc, out, seen = many({**FOUR, 'test_chance.py': TWICE}, '--jobs', '3', more=may('test_chance.py'))
+check('a file that fails its second try too has failed, and the run says both', rc == 1 and '3 passed, 1 failed' in summary(out) and tries(seen, 'test_chance.py') == 2
+      and 'failed twice' in out and 'try 1' in out and 'try 2' in out and not again(out), [seen, out])
+check('the summary counts second failures and reports both reasons', 'Second try: 1 failed twice' in summary(out)
+      and any(line.startswith('::error::SECOND TRY: test_chance.py') and 'try 1' in line and 'try 2' in line for line in out.splitlines()), out)
+rc, out, seen = many({**FOUR, 'test_chance.py': THEN_SKIP}, '--jobs', '3', more=may('test_chance.py'))
+check('a second try that is skipped has failed', rc == 1 and '1 failed' in summary(out) and tries(seen, 'test_chance.py') == 2 and not again(out), [seen, out])
+rc, out, seen = many({**FOUR, 'test_chance.py': THEN_HANG}, '--jobs', '3', more=may('test_chance.py'), timeouts={'test_chance.py': 3})
+check('a file that ran out of time gets it too, and the warning says that', rc == 0 and len(again(out)) == 1 and 'timed out after 3 s' in again(out)[0], out)
+rc, out, seen = many({**FOUR, 'test_c.py': CHANCE}, '--jobs', '3', more=may('test_chance.py', 'test_c.py'))
+check('two named files may each have one', rc == 0 and '4 passed, 0 failed' in summary(out) and tries(seen, 'test_chance.py') == tries(seen, 'test_c.py') == 2 and len(again(out)) == 2 and 'Second try: 2 ' in summary(out), [seen, out])
+rc, out, seen = many({**FOUR, 'test_c.py': CHANCE, 'test_d.py': CHANCE}, '--jobs', '3', more=may('test_chance.py', 'test_c.py', 'test_d.py'))
+check('three failures are not chance: nobody has a second try, and the run says why', rc == 1 and '1 passed, 3 failed' in summary(out) and all(tries(seen, f) == 1 for f in FOUR) and 'No second try' in out, [seen, out])
+rc, out, seen = many({**FOUR, 'test_c.py': CRASH}, '--jobs', '3', more=may('test_chance.py'))
+check('a failure of a file that is not named beside it: nobody has a second try', rc == 1 and '2 passed, 2 failed' in summary(out) and tries(seen, 'test_chance.py') == 1 and 'No second try' in out, [seen, out])
+for why, until in (('the day after the trial\'s last day', '2020-01-01'), ('a date that can\'t be read', 'soon'), ('no date', '')):
+    rc, out, seen = many(FOUR, '--jobs', '3', more=may('test_chance.py', until=until))
+    check(f'no second try with {why}', rc == 1 and tries(seen, 'test_chance.py') == 1 and not again(out), [seen, out])
+for why, extra in (('one file at a time', ['--jobs', '1']), ('--repeat', ['--jobs', '3', '--repeat', '2']), ('--list', ['--jobs', '3', '--list', 'gate']),
+                   ('--only', ['--jobs', '3'] + [x for f in FOUR for x in ('--only', f)]), ('--allow-network', ['--jobs', '3', '--allow-network'])):
+    rc, out, seen = many(FOUR, *extra, more=may('test_chance.py'))
+    check(f'no second try with {why}', rc == 1 and tries(seen, 'test_chance.py') == (2 if why == '--repeat' else 1) and not again(out), [seen, out])   # --repeat: its second round, not a second try
+rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK}, more=may('test_gone.py')), '--check-lists')
+check('a name for a second try that is not a file of the gate\'s list is refused', rc != 0 and 'test_gone.py' in out and 'second try' in out, out)
+
+# the same in parts: the part says it in its answer, and the join counts, checks the name itself and says it again
+notes2 = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes2, 0o777); made.append(notes2)
+page = os.path.join(notes2, 'page.md')
+d2 = in_git(mini({'gate': list(SEVEN) + ['test_chance.py']}, {**SEVEN, 'test_chance.py': CHANCE}, more={'jobs': {'gate': 2}, **may('test_chance.py', 'test_a.py', 'test_b.py')}))
+got2 = [part(d2, k, 2, env={'SCB_NOTES': notes2, 'GITHUB_STEP_SUMMARY': page}) for k in (1, 2)]
+good2 = {f'p{k + 1}': g[2] for k, g in enumerate(got2)}
+rows2 = [r for g in got2 if g[2] for r in json.loads(g[2])['results']]
+check('in parts: the part passes and its answer carries the second try', all(g[0] == 0 for g in got2) and [r[0] for r in rows2 if len(r) == 4] == ['test_chance.py']
+      and sum(len(again(g[1])) for g in got2) == 1, [rows2, [g[1][-800:] for g in got2]])
+rc, out = join(d2, good2, env={'GITHUB_STEP_SUMMARY': page})
+check('the join passes and says it: in the summary line, as a warning, and on the run\'s page', rc == 0 and 'none failed' in summary(out) and 'Second try: 1 ' in summary(out) and len(again(out)) == 1
+      and 'the box is 3 px too low' in again(out)[0] and os.path.exists(page) and open(page).read().count('test_chance.py') >= 2, [out, os.path.exists(page) and open(page).read()])
+note2 = next((r[3] for r in rows2 if len(r) == 4), 'on a second try; the first failed: x')
+def with_notes(*files, shape=None):   # the good answers, with these files said to have passed on a second try
+    new = {}
+    for p, text in good2.items():
+        x = json.loads(text or '{}'); x['results'] = [(shape(r) if shape else r[:3] + [note2]) if r[0] in files else r[:3] for r in x.get('results', [])]; new[p] = json.dumps(x)
+    return new
+two_bad = with_notes('test_a.py', shape=lambda r: [r[0], 'failed', r[2], 'failed twice: first FAIL one; then FAIL two'])
+rc, out = join(d2, two_bad, env={'GITHUB_STEP_SUMMARY': page})
+check('a second failure stays red and appears in the joined report', rc == 1 and 'Second try: 1 failed twice' in summary(out)
+      and 'test_a.py failed twice: first FAIL one; then FAIL two' in out and '`test_a.py` failed twice: first FAIL one; then FAIL two' in open(page).read(), out)
+wrong('a passed file with a failure note', with_notes('test_a.py', shape=lambda r: r[:3] + ['failed twice: first FAIL one; then FAIL two']), at=d2)
+rc, out = join(d2, with_notes('test_a.py', 'test_b.py'))
+check('the join lets two files pass on a second try', rc == 0 and 'Second try: 2 ' in summary(out), out)
+wrong('three files passed only on a second try', with_notes('test_a.py', 'test_b.py', 'test_chance.py'), 'more than two', at=d2)
+wrong('a second try for a file that is not named, whatever its part said', with_notes('test_c.py'), 'test_c.py', 'may have one', at=d2)
+wrong('a second try of another shape', with_notes('test_a.py', shape=lambda r: r[:3] + [note2, 1]), at=d2)
+wrong('a second try whose note is not words', with_notes('test_a.py', shape=lambda r: r[:3] + [7]), at=d2)
+wrong('a second try with an empty note', with_notes('test_a.py', shape=lambda r: r[:3] + ['']), at=d2)
+wrong('a failed file with a second try\'s note', with_notes('test_a.py', shape=lambda r: [r[0], 'failed', r[2], note2]), 'test_a.py', at=d2)
+
+# the real list: held word for word, so a new name takes a change here too, and a review. Only files that check how the screen is drawn or
+# how fast. Never saved things, privacy, groups, chat, friends, warnings, closed areas, ages, tides, the data build, steering, GPS, fishing
+# rules, money, the gate's own tests or our manners with NOAA. A new test file is not in it.
+SECOND_TRY = []
+check('the real list of files that may have a second try is the reviewed one, word for word, and it ends on January 11, 2027',
+      real.get('second_try') == {'until': '2027-01-11', 'files': SECOND_TRY}, real.get('second_try'))
+check('and every name in it is a file of the gate\'s list', all(f in real['lists']['gate'] for f in SECOND_TRY), SECOND_TRY)
+
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):
     open(os.path.join(fx, 'now.json'), 'w').write('{"pinned": false}')

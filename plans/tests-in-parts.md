@@ -64,3 +64,41 @@ The skip in rule 2 can only be seen on main, at the first merge after this one.
 **Out of scope.** `daily.yml`, the publishing step, how long single files take, splitting `test_map_bars.py`.
 
 **Way back.** Revert the commits: `tests.yml` is as on Dec 25 again.
+
+# A second try for a test file that failed by chance: the requirement (Dec 30, 2026)
+
+The trial is disabled while its file list is empty. Keep all checks of data, warnings, steering, privacy, rules and money out of this list.
+
+**Job.** On Dec 28 and 29, 20 of 64 finished runs went red on one or two files, most on a crowded machine and not on a fault. Each cost a
+whole new run of about half an hour. A file that only draws the screen may run once more in the same run instead.
+
+**The rules.**
+1. **Which files.** Only a file named in `tools/suites.json` under `second_try`, `files`. Every other file never has a second try, and so
+   does every new file until a reviewer puts its name there. A file is named only if all it checks is how the screen is drawn or how fast:
+   nothing about saved things, privacy, groups, chat, friends, warnings, closed areas, the age of a reading or a forecast, tides, the data
+   build, steering, GPS, the boat's position, fishing rules or money, and never the gate's own tests or the manners of our requests to
+   NOAA. `tools/test_safety_net.py` holds the names word for word, so a new name takes a change in two files and a review.
+2. **Which runs.** A run of the gate's whole list where files run side by side: GitHub's parts (Tests and the publishing step) and a whole
+   gate run here. Never with `--only`, `--list`, `--repeat` or `--allow-network`, and never where files run one at a time.
+3. **When, in a part.** After every file of the part has run, and only if every file that failed there is named in rule 1 and there are at
+   most two. One never-file among them, or three failures, and nobody gets a second try: that isn't chance.
+4. **How.** Alone on the machine, same commit, same build, same time limit, once.
+5. **What counts.** The file passes only if the second try passes. A file that fails twice has failed, and the run says both failures. A
+   second try that is skipped has failed.
+6. **In the whole run** at most two files may have passed on a second try. With three the join says NOT A PASS. The join also refuses a
+   second-try pass for a file that isn't named in rule 1, whatever a part said.
+7. **Written down.** Each second try that passed is a warning at the top of the run's page, a line in the part's and the join's summary and
+   a line under GATE SUMMARY: the file and the first check that failed. Failed second tries appear as errors with the file and both reasons, including in the joined report.
+   The summary gives separate counts for recoveries and second failures.
+8. **It ends by itself.** `second_try`, `until` is `2027-01-11`. After that day (by the UTC date, so from 4 PM Pacific on January 11) no
+   file has a second try until the trial is explicitly renewed and the date is changed. A date that can't be read means no second try.
+9. **Twice in seven days.** A file that needed a second try twice in seven days is taken off the list by the release lead until the cause
+   is written down. The runner can't see earlier runs, so this is done by hand, from the warnings.
+
+**Out of scope.** No workflow file changes. No second try for a whole run. Counting the trial on January 11 is done from GitHub's saved
+warnings.
+
+**How it's tested.** `tools/test_safety_net.py`, on small made-up repositories whose test files fail the first time and pass the second:
+every rule above seen both ways, and the real list held by name.
+
+**Way back.** Empty the list in `tools/suites.json` (and in `tools/test_safety_net.py`), or revert the commit.

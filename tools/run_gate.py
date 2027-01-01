@@ -43,6 +43,7 @@ PRINTED_FAIL = re.compile(r'^(FAIL\b|FAILED:|FAILS: (?!none\b|\[\]))|^\s*\d+ pas
 SKIPPED = re.compile(r'^SKIP\b', re.M)
 FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
 RUN_EXTRA_S = int(os.environ.get('SCB_GATE_RUN_EXTRA_S', 180))   # with --jobs: how long a file's run may take beyond the test's own limit (a check sets it low)
+AGAIN = 'on a second try; the first failed: '   # how a result says that its file passed only on a second try (plans/tests-in-parts.md, Dec 30, 2026)
 MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
 CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js, friends.js and boot.js)
 
@@ -79,6 +80,11 @@ def check_lists(s):
             errs.append(f'{f} is a known bug but "bugs" in tools/suites.json names no bug for it')
     for k in ('alone', 'first'):   # a misspelled name here would quietly do nothing
         errs += [f'{f} is in "{k}" in tools/suites.json but in no list' for f in s.get(k, []) if f not in seen]
+    st = s.get('second_try', {})
+    if not isinstance(st, dict) or not isinstance(st.get('files', []), list):
+        errs.append('"second_try" in tools/suites.json must be {"until": "YYYY-MM-DD", "files": [...]}')
+    else:      # a second try is only for a file of the gate's own list
+        errs += [f'{f} is named for a second try in tools/suites.json but is not in the gate\'s list' for f in st.get('files', []) if seen.get(f) != 'gate']
     return errs
 
 
@@ -528,9 +534,53 @@ def apart(f, box, port, limit, minidir, network):
         shutil.rmtree(box, ignore_errors=True)
 
 
-def run_many(files, s, jobs, a, minidir):
-    """The files `jobs` at a time, then the ones that run alone. Returns (results, True if the gate couldn't be set up)."""
-    first, alone, results, broken, n = s.get('first', []), s.get('alone', []), [], False, 0
+def may_try_again(s, a, names):
+    """The files that may have a second try in this run (plans/tests-in-parts.md, Dec 30, 2026): the ones suites.json names, and only in a
+    run of the gate's whole list, until the trial's last day. Anything else, or a date that can't be read: none."""
+    st = s.get('second_try')
+    if not isinstance(st, dict) or a.only or a.lists or names != ['gate'] or a.repeat != 1 or a.allow_network or a.result:
+        return set()
+    try:
+        until = dt.date.fromisoformat(str(st.get('until')))
+    except ValueError:
+        return set()
+    return set(st.get('files') or []) if dt.datetime.now(dt.timezone.utc).date() <= until else set()
+
+
+def first_failure(why, text):
+    """One line for what failed: the runner's own reason (a time limit, say) and the first line the test printed as a failure."""
+    m = PRINTED_FAIL.search(text)
+    line = ' '.join(text[m.start():].splitlines()[0].split()) if m else ''
+    return ('; '.join(x for x in ('' if why == 'printed a failure' else why, line) if x) or 'failed')[:200]
+
+
+TWICE = 'failed twice: first '
+
+
+def again_note(verdict, why):
+    prefix = {'passed': AGAIN, 'failed': TWICE}.get(verdict)
+    return bool(prefix and isinstance(why, str) and why.startswith(prefix) and why != prefix)
+
+
+def say_again(seconds, failed):
+    """Report recoveries and failures separately in both the log and the job summary."""
+    for f, first in seconds:
+        print(f'::warning::SECOND TRY: {f} failed its first try ({first}) and passed its second', flush=True)
+    for f, why in failed:
+        print(f'::error::SECOND TRY: {f} {why}', flush=True)
+    if (seconds or failed) and os.environ.get('GITHUB_STEP_SUMMARY'):
+        try:
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+                out.write(''.join(f'- SECOND TRY: `{f}` failed its first try ({first}) and passed its second\n' for f, first in seconds))
+                out.write(''.join(f'- SECOND TRY: `{f}` {why}\n' for f, why in failed))
+        except OSError:
+            pass
+
+
+def run_many(files, s, jobs, a, minidir, again=()):
+    """The files `jobs` at a time, then the ones that run alone. Then, for the files in `again`, a second try (see may_try_again).
+    Returns (results, True if the gate couldn't be set up)."""
+    first, alone, results, broken, n, firsts = s.get('first', []), s.get('alone', []), [], False, 0, {}
     # In its own network every run can have the same port. Where they share one (already inside a gate run, or --allow-network), each gets its own.
     shared = a.allow_network or os.environ.get('SCB_GATE_NETNS') == '1'
     top = tempfile.mkdtemp(prefix='scb-jobs-')
@@ -559,10 +609,36 @@ def run_many(files, s, jobs, a, minidir):
                                 print(f'::group::{f}{note}')
                                 show(f, verdict, why, secs, text)
                                 results.append((f, verdict, why, secs))
+                                if verdict == 'failed':
+                                    firsts[f] = first_failure(why, text)
                                 broken = broken or bad      # the rest would fail the same way: start no more, but hear out the ones going
                     except BaseException:
                         sweep(top)
                         raise
+        # A second try: only when every file that failed may have one and there are at most two, alone, after all the others.
+        failed = [i for i, r in enumerate(results) if r[1] == 'failed']
+        if failed and again and not broken:
+            if len(failed) > 2 or not all(results[i][0] in again for i in failed):
+                print(f'No second try: {len(failed)} files failed' + (', and more than two is not chance' if len(failed) > 2 else '')
+                      + ('' if all(results[i][0] in again for i in failed) else ', and not every one of them is a file that may have one') + '.', flush=True)
+            for i in failed if len(failed) <= 2 and all(results[j][0] in again for j in failed) else []:
+                f, _, why, _ = results[i]
+                print(f'started {f} (second try)', flush=True)
+                try:
+                    verdict, why2, secs, text, bad = apart(f, os.path.join(top, str(n)), a.port + (n if shared else 0), s.get('timeouts', {}).get(f, s.get('timeout_s', 300)), minidir, a.allow_network)
+                except BaseException:
+                    sweep(top)
+                    raise
+                n += 1
+                print(f'::group::{f} (second try)')
+                show(f, verdict, why2, secs, text)
+                if bad:
+                    broken = True
+                    break
+                if verdict == 'passed':
+                    results[i] = (f, 'passed', AGAIN + firsts.get(f, why or 'failed'), secs)
+                else:      # skipped counts as failed: the first try's failure stands
+                    results[i] = (f, 'failed', f'{TWICE}{firsts.get(f, why or "failed")}; then {first_failure(why2, text) if verdict == "failed" else "its second try was " + verdict}', secs)
         return results, broken
     finally:
         sweep(top)
@@ -593,7 +669,9 @@ def join_parts(path, s, man, build, tested):
         try:
             x = json.loads(text)
             k, of, took = int(x['part']), int(x['of']), float(x['took'])
-            rows = [(str(f), verdict, float(secs)) for f, verdict, secs in x['results']]
+            rows = [(str(f), verdict, float(secs), *note) for f, verdict, secs, *note in x['results']]      # optional fourth value records both attempts
+            if not all(len(r) == 3 or (len(r) == 4 and again_note(r[1], r[3])) for r in rows):
+                raise ValueError('a second try that makes no sense')
             if not all(0 <= secs < 1e6 for secs in [took] + [r[2] for r in rows]):      # NaN too
                 raise ValueError('a time that makes no sense')
             bad = ([f'it ran on commit {str(x["commit"])[:7] or "(unknown)"}, not {here[:7]}'] if x['commit'] != here else []) + \
@@ -621,7 +699,7 @@ def join_parts(path, s, man, build, tested):
     if len(codes) > 1:
         wrong.append('the parts tested different code files')
     count = {}
-    for f, verdict, secs in ran:
+    for f, verdict, secs, *_ in ran:
         count.setdefault(f, []).append(verdict)
         print(f'{verdict} in {secs:.0f} s: {f}')
     for f in listed:
@@ -633,12 +711,22 @@ def join_parts(path, s, man, build, tested):
         wrong += [f'{f} {v if v in ("failed", "skipped") else f"has no verdict I know ({v!r})"}' for v in said
                   if v != 'passed' and not (v == 'skipped' and build == 'minified' and f in SKIPS_MINIFIED)]
     wrong += [f'{f} is not in the list, but a part ran it' for f in count if f not in listed]
-    n = {v: sum(1 for _, x, _ in ran if x == v) for v in ('passed', 'failed', 'skipped')}
+    # Passed only on a second try: at most two in the whole run, and only files the list names, whatever a part said.
+    named = s.get('second_try', {}).get('files', []) if isinstance(s.get('second_try'), dict) else []
+    seconds = [(r[0], r[3][len(AGAIN):]) for r in ran if len(r) == 4 and r[1] == 'passed']
+    failed_again = [(r[0], r[3]) for r in ran if len(r) == 4 and r[1] == 'failed']
+    wrong += [f'{f} passed only on a second try, and it is not a file that may have one' for f, _ in seconds if f not in named]
+    if len(seconds) > 2:
+        wrong.append(f'{len(seconds)} files passed only on a second try ({", ".join(f for f, _ in seconds)}): more than two is not chance')
+    n = {v: sum(1 for r in ran if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(max([took for _, took in parts.values()] or [0])), 60)
     print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
           f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, of {len(listed)} in the list, in {mins} min {secs} s on '
           f'{len(parts)} machines (the slowest). Lists: gate. Build: {build}. Data: {os.path.basename(s["fixture"])}, clock {clock(man):%Y-%m-%d %H:%M} UTC. '
-          f'Commit: {here[:7]}. {"NOT A PASS: " + str(len(wrong)) + " wrong" if wrong else "Every listed file ran once, and none failed"}.', flush=True)
+          f'Commit: {here[:7]}. {"NOT A PASS: " + str(len(wrong)) + " wrong" if wrong else "Every listed file ran once, and none failed"}.'
+          + (f' Second try: {len(seconds)} passed only on a second try.' if seconds else '')
+          + (f' Second try: {len(failed_again)} failed twice.' if failed_again else ''), flush=True)
+    say_again(seconds, failed_again)
     for w in wrong:
         print(f'::error::{w}', flush=True)
     if tested and not wrong:
@@ -655,8 +743,10 @@ def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
     if a.part:
         with open(a.part_result, 'w') as f:
             json.dump({'part': a.part[0], 'of': a.part[1], 'commit': commit(), 'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', ''), 'lists': names, 'network': 'on' if a.allow_network else 'off',
-                       'build': 'minified' if minidir else 'as written', 'code': a.code, 'took': round(took), 'results': [[f, v, round(t)] for f, v, _, t in results]}, f)
+                       'build': 'minified' if minidir else 'as written', 'code': a.code, 'took': round(took), 'results': [[f, v, round(t)] + ([why] if again_note(v, why) else []) for f, v, why, t in results]}, f)
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
+    seconds = [(f, why[len(AGAIN):]) for f, v, why, _ in results if v == 'passed' and why.startswith(AGAIN)]
+    failed_again = [(f, why) for f, v, why, _ in results if v == 'failed' and again_note(v, why)]
     mins, secs = divmod(int(took), 60)
     title = 'GATE SUMMARY' if not a.part else f'GATE PART {a.part[0]} OF {a.part[1]}'      # a part is never the gate: --join says whether that passed
     print(f'{title}: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
@@ -664,7 +754,10 @@ def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
           f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
           f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
           f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
-          f'Build: {"minified" if minidir else "as written"}.', flush=True)
+          f'Build: {"minified" if minidir else "as written"}.'
+          + (f' Second try: {len(seconds)} passed only on a second try.' if seconds else '')
+          + (f' Second try: {len(failed_again)} failed twice.' if failed_again else ''), flush=True)
+    say_again(seconds, failed_again)
     for f, v, why, _ in results:
         if v != 'passed':
             print(f'  {v.upper()}: {f} ({why})')
@@ -750,7 +843,7 @@ def main():
     if many:
         t_all = time.monotonic()
         try:
-            results, broken = run_many(files, s, jobs, a, minidir)
+            results, broken = run_many(files, s, jobs, a, minidir, may_try_again(s, a, names))
         finally:
             if minidir:
                 shutil.rmtree(minidir, ignore_errors=True)
