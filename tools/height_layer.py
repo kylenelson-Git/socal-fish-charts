@@ -534,6 +534,15 @@ def large_letters(browser, screen):
             const b=box(e);
             if(b.width<44 || b.height<44) failures.push([name(e),'small',b.width,b.height]);
             if(e.scrollWidth>e.clientWidth+1 || e.scrollHeight>e.clientHeight+1) failures.push([name(e),'cut']);
+            if(e.id==='btnFc'){
+              // A tall font can cross the top edge without increasing scrollHeight.
+              for(const line of e.children){
+                const text=document.createRange();
+                text.selectNodeContents(line);
+                const r=box(text), top=b.top+e.clientTop;
+                if(r.top<top || r.bottom>top+e.clientHeight) failures.push([name(line),'outside forecast button']);
+              }
+            }
             const x=b.x+b.width/2,y=b.y+b.height/2;
             if(!e.contains(document.elementFromPoint(x,y))) failures.push([name(e),'covered',x,y]);
           }

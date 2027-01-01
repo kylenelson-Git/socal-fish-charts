@@ -2612,6 +2612,7 @@ html[data-sd="nv"] :is(#seaNote, #tempColors) { filter:url(#sdnv); }
     height:auto; min-height:48px; line-height:1.15; min-width:max-content;
   }
   body.largeMapText #waterBtns .wbon { line-height:1.1 }
+  body.largeMapText #btnFc { padding-block:3px }
   body.largeMapText #wbShelf.withDays { min-height:96px; max-height:26dvh }
   body.largeMapText #wbShelf.withDays .dayRow { order:-1 }
   body.largeMapText #wbShelf.withDays .dayRow button { min-width:max-content }
