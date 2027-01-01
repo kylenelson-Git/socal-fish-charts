@@ -362,7 +362,7 @@ def wind_reads(w, n, decode):
     except Exception: return False  # noqa: BLE001
 
 
-def check_curfc(d, live=False):
+def check_curfc(d, live=False, *, missing=False):
     """The current forecast: the pieces per radar cell, and its own two-week score. Too old to use is a failure for a new build
     and for the live copy alike (the app stops using a forecast 72 hours past its start)."""
     import base64, time
@@ -371,7 +371,10 @@ def check_curfc(d, live=False):
     p = []
     if d.get("v") != 1 or d.get("hours") != 72 or len(d.get("per") or []) != 5: p.append("not the format the app reads")
     age = time.time() / 3600 - (d.get("t0h") or 0)
-    if not -2 <= age <= (48 if live else 20): p.append(f"its newest radar hour is {age:.0f} hours old")
+    # A killed forecast job never reaches forecast_currents.keep_live. Use its
+    # 40-hour cutoff only for that missing file, not for a failed validation.
+    limit = 40 if missing else (48 if live else 20)
+    if not -2 <= age <= limit: p.append(f"its newest radar hour is {age:.0f} hours old")
     grids = d.get("grids") or []
     if not grids or sum(g.get("cells", 0) for g in grids) < 300: p.append("too few cells with a forecast")
     for g in grids:
@@ -548,9 +551,9 @@ def main():
             warn("wind.json: not built this run, and no good copy to restore (cache copy or live site): the app goes without the wind forecast this update"); continue
         current = None
         if missing:
-            if dry or name != "currents.json":
+            if dry or name not in ("currents.json", "curfc.json"):
                 print(f"{name}: not built this run"); continue
-            # No new radar rows to compare. Only carry forward the currently published
+            # No new rows to compare. Only carry forward the currently published
             # file, never an archive that could reintroduce a dropped grid or hour.
             # This cannot detect a new withdrawal during the outage: reuse_currents
             # marks every grid reused and removes any earlier keptNewer evidence.
@@ -584,7 +587,10 @@ def main():
                 warn(f"currents.json: isolated delayed radar. Publishing {state}")
                 continue
         try:
-            old_ok = old is not None and not fn(previous if name == "currents.json" else json.loads(old), live=True)
+            if missing and name == "curfc.json":
+                old_ok = old is not None and not check_curfc(json.loads(old), live=True, missing=True)
+            else:
+                old_ok = old is not None and not fn(previous if name == "currents.json" else json.loads(old), live=True)
             if old_ok and name == "currents.json":
                 fallback = reuse_currents(current, previous)
                 old_ok = fallback is not None
