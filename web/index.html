@@ -497,6 +497,34 @@
         <div id="fuelResult" role="status" aria-atomic="true"></div>
         <p>Estimate only. Wind, seas, load and speed can change fuel use. Check your gauge.</p>
       </details>
+      <details id="packing">
+        <summary>Packing list</summary>
+        <p id="packTrip"></p>
+        <label class="packRow"><input type="checkbox" id="packPower"> U.S. recreational powerboat (excludes canoes and kayaks)</label>
+        <div class="packFields">
+          <label>Length (ft)<input type="text" inputmode="decimal" id="packLength" maxlength="9" autocomplete="off"></label>
+          <label>People aboard<input type="text" inputmode="numeric" id="packPeople" maxlength="6" autocomplete="off"></label>
+        </div>
+        <p id="packNote" role="status"></p>
+        <div id="packCount" role="status"></div>
+        <section>
+          <h3>Required gear · U.S. examples</h3>
+          <div id="packGear"></div>
+          <p class="packCaution">Partial list. Check all requirements for your boat, waters and state.</p>
+          <a href="https://www.uscgboating.org/recreational-boaters/life-jacket-wear-wearing-your-life-jacket.php" target="_blank" rel="noopener noreferrer">View Coast Guard guide ↗</a>
+        </section>
+        <section>
+          <h3>Suggested items</h3>
+          <div id="packItems"></div>
+          <button type="button" class="btn ghost" id="packEdit">Edit list</button>
+          <div id="packEditor" hidden>
+            <label>Add your own<input type="text" maxlength="80" id="packExtra" autocomplete="off"></label>
+            <button type="button" class="btn ghost" id="packAdd">Add to this trip</button>
+            <button type="button" class="btn" id="packSave">Save changes</button>
+            <button type="button" class="btn ghost" id="packCancel">Cancel</button>
+          </div>
+        </section>
+      </details>
     </section>
     <section id="headsBox" class="alertbox" hidden aria-live="polite"></section>
     <section id="alertBox" class="alertbox" hidden></section>

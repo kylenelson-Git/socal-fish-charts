@@ -2419,3 +2419,19 @@ html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdn
 .fuel label input, .fuel label select { background: var(--panel); color: var(--ink); border: 1px solid currentColor; border-radius: 8px }
 .fuel p { margin: 8px 0; line-height: 1.4 }
 #fuelResult { white-space: pre-line; font-weight: 600; line-height: 1.6; border-block-start: 1px solid currentColor; margin-top: 12px; padding-top: 10px }
+
+#packing { border:1px solid currentColor; border-radius:12px; margin:12px 0; padding:12px; overflow-wrap:anywhere; line-height:1.4; text-align:left }
+#packing summary, #packing h3 { margin:0; padding:10px 0; font-size:1.12em; line-height:1.3; font-weight:bold; min-height:44px }
+#packing summary { cursor:pointer }
+#packing section { margin:14px 0 0; border-top:1px solid currentColor }
+#packing .packFields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8.4em),1fr)); gap:10px }
+#packing label, #packing a { display:block; white-space:normal; min-height:44px; min-width:0; padding:6px 0 }
+#packing a { color:inherit; text-decoration:underline; padding:12px 0 }
+#packing .packRow { display:flex; align-items:center; gap:10px }
+#packing input[type=checkbox] { flex:0 0 24px; width:24px; height:24px; margin:0; appearance:auto }
+#packing input[type=text], #packing button { font-size:max(16px,1em); padding:8px; display:block; height:auto; min-height:44px; width:100%; min-width:0; box-sizing:border-box; white-space:normal; margin-top:6px }
+#packing input[type=text] { color:var(--ink); background:var(--panel); border:1px solid currentColor; border-radius:8px }
+#packing [hidden] { display:none }
+#packing .packCaution { border-inline-start:4px solid currentColor; padding-inline-start:10px }
+#packing p { margin:8px 0 }
+#packing progress { width:100%; display:block; height:12px }

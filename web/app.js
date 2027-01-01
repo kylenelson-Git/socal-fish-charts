@@ -9229,6 +9229,7 @@ function planDaysUI() {   // "Plan for": today, each day the forecast reaches, a
     planDay = dayAdd(today, 1);
     if (rolled && planRevision) invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.');
   }
+  packingSync();
   const end = planFcEnd(); let n = end ? 1 : 5;   // no forecast on the phone yet: offer the usual 5 days
   if (end) for (let k = 2; k <= 7; k++) { if (+dayNoon(dayAdd(today, k)) - 2 * 36e5 <= end) n = k; else break; }   // a day counts when the forecast covers its morning
   const days = []; for (let k = 0; k <= n; k++) days.push(dayAdd(today, k));
@@ -15110,7 +15111,182 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
   });
 }
 
-const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...fuelBackup() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+// U.S. recreational powerboats only. Checked 2026-12-31 Pacific.
+// Wearable count and additional throwable at 16 ft, with exemptions:
+// https://www.ecfr.gov/current/title-33/chapter-I/subchapter-S/part-175/subpart-B/section-175.15
+// https://www.ecfr.gov/current/title-33/chapter-I/subchapter-S/part-175/subpart-B/section-175.17
+// Access, condition, fit and approval:
+// https://www.ecfr.gov/current/title-33/chapter-I/subchapter-S/part-175/subpart-B/section-175.19
+// https://www.ecfr.gov/current/title-33/chapter-I/subchapter-S/part-175/subpart-B/section-175.21
+// https://www.uscgboating.org/recreational-boaters/life-jacket-wear-wearing-your-life-jacket.php
+function packingKey() {
+  const port = planDay && departurePort()?.n;
+  return port && !S.hide ? planDay+'|'+port : '';
+}
+function packingDefault() {
+  return { power:false, length:'', people:'', jackets:false, ring:false,
+    items:['Drinking water','First aid kit','Sun protection','Ice for the cooler'].map(name=>({name,on:false})) };
+}
+function packingList(v) {
+  if (!v || typeof v.length !== 'string' || v.length.length>9 || typeof v.people !== 'string' || v.people.length>6 ||
+      !Array.isArray(v.items) || v.items.length>100 ||
+      v.items.some(i=>typeof i?.name!=='string' || !i.name.trim() || i.name.length>80)) return null;
+  return {power:v.power===true, length:v.length, people:v.people, jackets:v.jackets===true, ring:v.ring===true,
+    items:v.items.map(i=>({name:i.name,on:i.on===true}))};
+}
+function packingRows(data) {
+  if (!data || typeof data!=='object' || Array.isArray(data)) throw Error('Packing lists unavailable');
+  const rows = {};
+  for (const [key,value] of Object.entries(data)) {
+    const list = packingList(value);
+    if (!/^\d{4}-\d\d-\d\d\|.{1,160}$/.test(key) || !list) throw Error('Check packing list data');
+    rows[key] = list;
+  }
+  return rows;
+}
+function packingRead() {
+  const raw = localStorage.getItem('sfc.packing');
+  return raw===null ? {} : packingRows(JSON.parse(raw));
+}
+function packingFile() {
+  const packing = packingRead();
+  return Object.keys(packing).length ? {packing} : {};
+}
+function packingRestore(data) {
+  if (data == null) return '';
+  const imported = packingRows(data), current = packingRead();
+  const add = Object.keys(imported).filter(k=>!current[k]);
+  if (!add.length) return '';
+  if (!store.set('packing',{...imported,...current})) throw Error('Cannot save packing lists');
+  packingSync(true);
+  return ' Restored packing lists for '+add.length+(add.length===1 ? ' trip.' : ' trips.');
+}
+function packingGear(list) {
+  if (!list.power || !/^\d+(?:\.\d+)?$/.test(list.length) || !(+list.length>0) ||
+      !/^[1-9]\d*$/.test(list.people)) return [];
+  const gear = [['jackets',list.people+' life jacket'+(list.people==='1'?'':'s')+' · USCG approved, serviceable, fitted per person and readily accessible']];
+  if (+list.length>=16) gear.push(['ring','1 throwable flotation device · USCG approved, serviceable and immediately available']);
+  return gear;
+}
+let packKey = '', packNow = null, packDraft = null, packRaw = '';
+function packingSync(force = false) {
+  const box = $('#packing');
+  if (!box) return;
+  const key = packingKey();
+  if (!force && key===packKey && packNow) return;
+  packKey = key;
+  packDraft = null;
+  let note = '';
+  try {
+    const old = key && packingRead()[key];
+    packRaw = JSON.stringify(old || null);
+    packNow = old || packingDefault();
+  } catch { packNow = packingDefault(); note = 'Could not read packing lists. Check phone storage.'; }
+  box.hidden = !key;
+  $('#packTrip').textContent = key ? key.slice(11)+' · '+key.slice(0,10)+' · One list per departure port and day' : '';
+  $('#packLength').value = packNow.length;
+  $('#packPeople').value = packNow.people;
+  $('#packPower').checked = packNow.power;
+  $('#packExtra').value = '';
+  $('#packNote').textContent = note;
+  packingDraw();
+}
+function packingDraw() {
+  const gear = packingGear(packNow), items = packNow.items;
+  const row = (key, text, checked) => '<label class="packRow"><input type="checkbox" data-pack="'+key+'"'+(checked?' checked':'')+'><span>'+esc(text)+'</span></label>';
+  $('#packGear').innerHTML = gear.length ? gear.map(([k,text])=>row(k,text,packNow[k])).join('') :
+    'Confirm the boat type and enter length in feet and the number of people aboard to see examples.';
+  const done = gear.filter(([k])=>packNow[k]).length + items.filter(i=>i.on).length;
+  const total = gear.length+items.length;
+  $('#packCount').innerHTML = total ? done+' of '+total+' checked<progress aria-label="Items checked" max="'+total+'" value="'+done+'"></progress>' : '';
+  $('#packEdit').hidden = !!packDraft;
+  $('#packEditor').hidden = !packDraft;
+  $('#packItems').innerHTML = packDraft ? packDraft.map((item,i)=>
+    '<label>Item '+(i+1)+'<input type="text" autocomplete="off" maxlength="80" data-edit="'+i+'" value="'+esc(item.name)+'"></label>'+
+    '<button class="btn ghost" type="button" data-remove="'+i+'">Remove item '+(i+1)+'</button>').join('') :
+    items.map((item,i)=>row(i,item.name,item.on)).join('');
+}
+function packingSave() {
+  try {
+    if (!packKey || packingKey()!==packKey) throw Error();
+    const rows = packingRead();
+    if (JSON.stringify(rows[packKey] || null)!==packRaw) {
+      packingSync(true);
+      $('#packNote').textContent = 'This list changed in another window. Check it and try again.';
+      return;
+    }
+    rows[packKey] = packNow;
+    if (!store.set('packing',packingRows(rows))) throw Error();
+    packRaw = JSON.stringify(packNow);
+    $('#packNote').textContent = 'Saved on this phone for this trip.';
+    packingDraw();
+  } catch {
+    packingSync(true);
+    $('#packNote').textContent = 'Change not saved. Check phone storage and trip details.';
+  }
+}
+if ($('#packing')) {
+  $('#packing').ontoggle = () => packingSync();
+  for (const [id,key] of [['#packLength','length'],['#packPeople','people'],['#packPower','power']]) {
+    $(id).oninput = e => {
+      packNow[key] = key==='power' ? e.target.checked : e.target.value.trim();
+      packNow.ring = packNow.jackets = false;
+      packingSave();
+    };
+  }
+  $('#packing').onchange = e => {
+    const k = e.target.dataset.pack;
+    if (!k) return;
+    if (k==='jackets' || k==='ring') packNow[k]=e.target.checked;
+    else packNow.items[+k].on=e.target.checked;
+    packingSave();
+    $('#packing input[data-pack="'+k+'"]')?.focus({preventScroll:true});
+  };
+  $('#packEdit').onclick = () => {
+    packDraft = structuredClone(packNow.items);
+    $('#packExtra').value = '';
+    packingDraw();
+    ($('#packItems input') || $('#packExtra')).focus();
+  };
+  $('#packItems').oninput = e => {
+    if (packDraft && e.target.dataset.edit != null) packDraft[+e.target.dataset.edit].name=e.target.value;
+  };
+  $('#packItems').onclick = e => {
+    if (packDraft && e.target.dataset.remove != null) {
+      packDraft.splice(+e.target.dataset.remove,1);
+      packingDraw();
+      $('#packExtra').focus();
+    }
+  };
+  function addPackingItem() {
+    const name = $('#packExtra').value.trim();
+    if (!name || packDraft.length>=100) {
+      $('#packNote').textContent = name ? 'Up to 100 suggested items per trip.' : 'Enter an item.';
+      return false;
+    }
+    packDraft.push({name,on:false});
+    $('#packExtra').value = '';
+    return true;
+  }
+  $('#packAdd').onclick = () => { if (addPackingItem()) { packingDraw(); $('#packExtra').focus(); } };
+  $('#packSave').onclick = () => {
+    if (packDraft.some(i=>!i.name.trim())) { $('#packNote').textContent='Name or remove blank items.'; return; }
+    if ($('#packExtra').value.trim() && !addPackingItem()) return;
+    packNow.items = packDraft.map(i=>({name:i.name.trim(),on:i.on}));
+    packDraft = null;
+    packingSave();
+    $('#packEdit').focus();
+  };
+  $('#packCancel').onclick = () => { packDraft = null; packingDraw(); $('#packEdit').focus(); };
+  window.addEventListener('storage',e=>{
+    if (!e.key || e.key==='sfc.packing') {
+      if (e.newValue && packDraft) $('#packNote').textContent='List changed in another window. Check before saving.';
+      else packingSync(true);
+    }
+  });
+}
+
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...fuelBackup(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -15341,6 +15517,13 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
       spotMessage = ' Could not save boat fuel settings.';
     }
   }
+  if (d.packing && !sum.full) {
+    try { spotMessage += packingRestore(d.packing); }
+    catch {
+      if (quiet) throw Error('Could not restore packing lists.');
+      spotMessage += ' Could not restore packing lists. Check the file and phone storage.';
+    }
+  }
   if (CFG.defaultSpots && of('spotChanges').length) {
     try {
       if (!SP?.spots?.length || S.hide) throw Error('Spots unavailable');
@@ -15441,6 +15624,8 @@ async function emptyActivePhone() {   // Remove from this phone: the person's ow
   try { await tracksReady; await TDB.wipe(rec ? rec.start : null); for (const k of ['tracks', 'tracksOff', 'tracksGone', 'trackLive', ...tailKeys().filter(k => !rec || !k.startsWith(`tail.${rec.start}.`))]) store.set(k, null);
     tracks.length = 0; for (const s of [unsaved, gone, hidden, tellAs]) s.clear(); store.set('tracksEmptied', store.get('emptied', '')); tracksEra = keptRaw('tracksEmptied'); tracksNews(); } catch (e) { console.error(e); ok = false; }
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
+  if (!store.set('packing',null)) ok = false;
+  packingSync(true);
   if (!store.set('fuel',null)) ok = false;
   if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad(true);
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
@@ -15533,6 +15718,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) {
   S.hide = v;
+  packingSync(true);
   if (CFG.defaultSpots) {
     if (v) {
       $('#placeEditor')?.remove(); $('#placeMove')?.remove(); $('#placeCross')?.remove();
