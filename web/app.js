@@ -613,7 +613,7 @@ function catchBearing(port, when, ll) {
 }
 const fmtDur = sec => { sec = Math.max(0, sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
 const fmtHM = hours => { if (!Number.isFinite(hours)) return '—'; const m = Math.round(hours * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-function download(name, text, type) {   // resolves true once the file is saved or shared
+function download(name, text, type) {   // browsers only report that the download was requested
   if (NATIVE)   // an <a download> does nothing inside the iPhone app: the share sheet saves it to Files or sends it on
     return SFCN.share({ title: name, file: { name, text } }).catch(() => { toast('Couldn’t open the share sheet. Try again, or use the website version.', 5000); return false; });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -16088,10 +16088,13 @@ async function backupAll() {
   const less = [out(gone, `${gone === 1 ? 'is' : 'are'} no longer on this phone`), out(over, `of your oldest catches ${over === 1 ? 'doesn’t' : 'don’t'} fit in one file`)].filter(Boolean).join(' ');   // nothing to be done about these: the backup is as good as it can be
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, file = new File([head, ...pics, tail], name, { type: 'application/json' });
   dismissToast();
-  if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part, less }); return; }
+  if (NATIVE) {
+    if (await download(name, await file.text(), file.type)) bkDone(counts, part, less);
+    return;
   }
-  if (await download(name, NATIVE ? await file.text() : file, 'application/json')) bkDone(counts, part, less);
+  const backup = { file, counts, part, less };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) bkOpen('ready', backup);
+  else await bkDownload(backup);
 }
 // ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
 const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
@@ -16125,25 +16128,45 @@ function bkDone(counts, part, less = '') {   // part: something that may be ther
   }
   toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000);
 }
-function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
+async function bkDownload({ file, counts, part, less }) {
+  // A browser can silently cancel the save. Only the owner can check the destination.
+  try { await download(file.name, file, file.type); }
+  catch (e) { toast('Couldn’t start the download. Try again.', 5000); return; }
+  bkOpen('check', { name: file.name, counts, part, less });
+  if (part || less) storageNotice(`⚠️ ${[part, less].filter(Boolean).join(' ')} ${BK_PART}`);
+}
+function bkOpen(mode, o) {
+  const check = mode === 'check';
   bkState = { mode, ...o };
-  setIc($('#bkTitle'), '💾 Your backup is ready');
-  $('#bkInfo').textContent = `${o.part || o.less ? `${[o.part, o.less].filter(Boolean).join(' ')} ${BK_PART} ` : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
+  $('#bkChoices').hidden = check;
+  $('#bkReceipt').hidden = !check;
+  setIc($('#bkTitle'), check ? 'Check your download' : '💾 Your backup is ready');
+  const warning = o.part || o.less ? `${[o.part, o.less].filter(Boolean).join(' ')} ${BK_PART} ` : '';
+  $('#bkInfo').textContent = warning + (check
+    ? `Look in Files or Downloads for the new ${o.name}. ${o.part ? 'This copy is incomplete. Your reminder stays on.' : 'Confirm only if you see the new file.'}`
+    : `${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`);
   $('#bkCard').hidden = false;
+  if (check) $('#bkLater').focus();
 }
 function bkClose() { $('#bkCard').hidden = true; bkState = null; }
-$('#bkClose').onclick = bkClose;
-$('#bkShare').onclick = async () => {
-  const st = bkState; if (!st) return;
-  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part, st.less); }
-  catch (e) {
-    if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
-    toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
-  }
+$('#bkClose').onclick = $('#bkLater').onclick = bkClose;
+$('#bkConfirm').onclick = () => {
+  const st = bkState; if (!st || st.mode !== 'check') return;
+  bkClose(); bkDone(st.counts, st.part, st.less);
 };
-$('#bkDown').onclick = async () => {
-  const st = bkState; if (!st) return;
-  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part, st.less);
+$('#bkShare').onclick = async () => {
+  const st = bkState; if (!st || st.mode !== 'ready') return;
+  try { await navigator.share({ files: [st.file], title: st.file.name }); }
+  catch (e) {
+    if (bkState !== st || (e && e.name === 'AbortError')) return;
+    toast('The share menu didn’t open, so it’s downloading instead.', 4000);
+    return bkDownload(st);
+  }
+  if (bkState === st) bkClose();
+  bkDone(st.counts, st.part, st.less);
+};
+$('#bkDown').onclick = () => {
+  if (bkState && bkState.mode === 'ready') return bkDownload(bkState);
 };
 function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
   bkLast();

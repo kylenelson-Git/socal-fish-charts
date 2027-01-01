@@ -36,7 +36,42 @@ async def main():
         last = lambda pg: pg.evaluate("!!localStorage.getItem('sfc.lastBackup')")
         async def backup(pg):
             async with pg.expect_download(timeout=20000) as d: await pg.evaluate("document.querySelector('#setBackup').click()")
-            f = open(await (await d.value).path()).read(); await pg.wait_for_timeout(200); return json.loads(f), await said(pg), len(f.encode())
+            f = open(await (await d.value).path()).read()
+            await pg.click("#bkConfirm")
+            return json.loads(f), await said(pg), len(f.encode())
+
+        # A browser hands off the file without telling us whether the disk accepted it.
+        ctx, pg = await phone(); await restore(pg, FILE)
+        await pg.evaluate("""() => {
+          localStorage.setItem('sfc.lastBackup', '5');
+          navigator.canShare = () => true;
+          navigator.share = async () => { throw new DOMException('full', 'QuotaExceededError'); };
+          window.downloads = 0;
+          document.addEventListener('click', e => {
+            if (e.target.closest('a[download]')) { e.preventDefault(); window.downloads++; }
+          }, true);
+        }""")
+        snapshot = lambda: pg.evaluate("[localStorage.getItem('sfc.lastBackup'), localStorage.getItem('sfc.bkNudge')]")
+        before = await snapshot()
+        start = "() => document.querySelector('#setBackup').click()"
+        await pg.evaluate(start); await pg.click("#bkShare")
+        await pg.wait_for_function("() => window.downloads === 1")
+        check("full_disk_no_false_receipt", await snapshot() == before and "Backup saved" not in await said(pg), await said(pg))
+        check("check_the_download", await pg.is_visible("#bkConfirm") and ".json" in await pg.inner_text("#bkInfo"))
+        if await pg.is_visible("#bkConfirm"):
+            await pg.click("#bkClose")
+            check("dismiss_keeps_reminder", await snapshot() == before and await pg.is_hidden("#bkCard"))
+            await pg.evaluate(start); await pg.click("#bkDown")
+            await pg.wait_for_function("() => window.downloads === 2")
+            await pg.click("#bkLater")
+            check("manual_download_unconfirmed", await snapshot() == before and await pg.is_hidden("#bkCard"))
+            await pg.evaluate(start); await pg.evaluate("() => { navigator.share = async () => { throw new DOMException('cancel', 'AbortError'); }; }")
+            await pg.click("#bkShare")
+            check("share_cancel_keeps_choice", await pg.is_visible("#bkShare") and await snapshot() == before and await pg.evaluate("window.downloads") == 2)
+            await pg.evaluate(SHARE); await pg.click("#bkShare")
+            check("finished_share_counts_without_download", await pg.is_hidden("#bkCard") and await pg.evaluate("!!window.__file") and (await snapshot())[0] != before[0])
+        check("receipt_no_page_errors", not pg.errs, pg.errs)
+        await ctx.close()
 
         # what each phone's photos are like, what's in the file, what the message says, and whether it counts as a backup made
         for tag, js, arg, there, words, counts in (
