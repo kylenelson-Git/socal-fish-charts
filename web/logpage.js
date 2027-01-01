@@ -316,7 +316,16 @@ window.sfcLogPage = (A, H, K) => {
     if (!sub) { if (view === 'detail' || view === 'io') setView('list'); return true; }
     if (sub === 'detail' && SW.logDetail && id) {
       if ((LG.catches || []).some(e => e.id === id)) { if (!built) build(); setView('detail', id); return true; }
-      if (!logHeard) { waitDetail = id; clearTimeout(waitT); waitT = setTimeout(guard(() => { if (waitDetail) { logHeard = true; takeWait(); } }), 4000); return true; }   // the log is still loading (a reload): its details once it's in
+      if (!logHeard) {
+        waitDetail = id;
+        clearTimeout(waitT);
+        // The log reports both success and failure. Only an older app
+        // without that signal needs a separate timeout here.
+        if (LG.loaded === undefined) waitT = setTimeout(guard(() => {
+          if (waitDetail) { logHeard = true; takeWait(); }
+        }), 4000);
+        return true;
+      }
       return false;   // (a catch no longer there)
     }
     if (sub === 'io' && SW.logIO) { setView('io'); return true; }

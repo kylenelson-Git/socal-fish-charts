@@ -581,6 +581,47 @@ async def main():
         check("fixes_nav_no_page_errors_delete_reload", not errs, errs)
         await ctx.close()
 
+        # A saved-spot notification can beat the first read of the log.
+        # Hold that read across the old four-second fallback, then let it finish.
+        ctx, pg, errs, _ = await page()
+        await openlog(pg)
+        await tap(pg, '#hlogList .hlrow[data-id="k000"]', 700)
+        await pg.add_init_script("""(() => {
+          const open = IDBFactory.prototype.open;
+          IDBFactory.prototype.open = function (...args) {
+            const r = open.apply(this,args);
+            if (args[0] === 'sfc') {
+              IDBFactory.prototype.open = open;
+              r.addEventListener('success', event => {
+                event.stopImmediatePropagation();
+                window.finishLogOpen = () => r.onsuccess.call(r,event);
+              }, {once:true});
+            }
+            return r;
+          };
+        })()""")
+        await pg.reload(wait_until="domcontentloaded")
+        await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.wait_for_function("typeof window.finishLogOpen === 'function'")
+        await pg.evaluate("""() => {
+          const key = 'sfc.marks', rows = JSON.parse(localStorage.getItem(key));
+          rows[0].name = 'Renamed in another tab';
+          localStorage.setItem(key,JSON.stringify(rows));
+          dispatchEvent(new StorageEvent('storage',{key}));
+        }""")
+        await pg.wait_for_timeout(300)
+        early = await hs(pg)
+        await pg.wait_for_timeout(4000)
+        pending = await hs(pg)
+        await pg.evaluate("window.finishLogOpen()")
+        await pg.wait_for_timeout(1500)
+        final = await hs(pg)
+        check("a_slow_log_read_preserves_the_requested_catch_across_a_spot_change",
+              all(state.get("sub") == "detail" and state.get("id") == "k000" for state in (early, pending, final))
+              and (await st(pg))["detail"] and "Yellowtail" in await pg.locator("#hlogDetail").text_content() and not errs,
+              [early, pending, final, errs])
+        await ctx.close()
+
         # ======== each switch off is slice 1 ========
         ctx, pg, errs, _ = await page(patch=[off("logDetail"), off("logIO"), off("logPatterns"), off("logSpots")])
         await openlog(pg)
