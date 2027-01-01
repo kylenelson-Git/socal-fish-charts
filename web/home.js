@@ -270,7 +270,12 @@ window.sfcHomeStart = A => {
     const open = () => { routing = true; try { tab('layers'); setSheet('half'); } finally { routing = false; } };
     if (cur !== 'map') toMap(open); else open();   // from a section whose panel is up: the map first, then its Layers
   });
-  onClick($('#stamp'), () => { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); });
+  function openToday() { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); }
+  onClick($('#stamp'), e => {
+    // Only the warning, storm or unchecked stamp has a headline. A chart date still opens Today.
+    if (e.currentTarget.querySelector('.sl > b')) openNotices(e);
+    else openToday();
+  });
   onClick($('#btnSet'), () => { if (cur === 'settings') back(); else go('settings'); });
   onClick($('#setClose'), () => back());
   $$('[data-set]').forEach(b => onClick(b, () => go('settings')));
@@ -491,10 +496,10 @@ window.sfcHomeStart = A => {
     if (cell?.querySelector('.hsub')?.textContent === 'Satellite blend')
       toast('Water temperature estimated from combined satellite readings.', 5000);
   });
-  onClick($('#warnChip'), e => {
+  onClick($('#warnChip'), openNotices);
+  function openNotices(e) {
     e.preventDefault();
-    lastTab.plan = 'today';
-    if (cur === 'plan') tab('today'); else go('plan');
+    openToday();
     if (PG) PG.reveal('alertBox');
     const box = $('#alertBox');
     if (box && !box.hidden) {
@@ -502,7 +507,7 @@ window.sfcHomeStart = A => {
       box.focus({ preventScroll: true });
       box.scrollIntoView({ block: 'nearest' });
     }
-  });
+  }
   onClick($('#portBtn'), () => { if (choices()?.length) pickPort(false); else toast(!A.harborLoading ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'Loading harbors… Stay on Home to choose yours.', 5000); });   // (no harbors to pick from until their list is in)
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
