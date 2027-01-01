@@ -72,7 +72,7 @@ async def main():
         async def press(pg, sel, ms=350):
             if sel in ('#tempsDay', '#curDay'): await unfold(pg)
             await pg.click(sel); return await st(pg, ms)
-        async def day(pg, which, name):   # open a shelf and pick a day. The row of temperature days stays open after a pick; its last choice is Today
+        async def day(pg, which, name):   # open a shelf and pick a day. The row of temperature days stays open after a pick; its last choice is the latest map
             if not await pg.evaluate("s => { const e = document.querySelector('#wbShelf'); return !e.hidden && e.dataset.of === s; }", which): await press(pg, '#tempsDay' if which == 'temps' else '#curDay', 0)
             await until(pg, "!document.querySelector('#wbShelf').hidden && !/Loading/.test(document.querySelector('#wbShelf').innerText)", timeout=9000)
             await pg.click(f"#wbShelf :is(.days, .dayRow) button:has-text('{name}')"); return await st(pg, 500)
@@ -156,8 +156,8 @@ async def main():
             ctx, pg, errs = await page(state={"mode": "gray"}); s = await st(pg); check("someone_who_left_it_off_keeps_it_off", not s["tBtn"]["on"], s["tBtn"]); await ctx.close()
             ctx, pg, errs = await page(); live = await pg.evaluate(read, COOLER); s0 = await st(pg); breaks0 = await pg.evaluate("sfcT.layers.breaks()")
             s = await press(pg, "#tempsDay", 900)
-            check("temperature_shelf_every_saved_day_and_today_no_predictions", [x["t"] for x in s["days"]] == ["Fri Dec 4", "Sat Dec 5", "Sun Dec 6", "Mon Dec 7", "Tue Dec 8", "Wed Dec 9", "Today Dec 11"] and "Today · latest map from Dec 9" in s["shelfText"] and "redict" not in s["shelfText"], [s["days"], s["shelfText"]])
-            check("today_is_marked", [x["t"] for x in s["days"] if x["on"]] == ["Today Dec 11"], s["days"])
+            check("temperature_shelf_every_saved_day_and_latest_no_predictions", [x["t"] for x in s["days"]] == ["Fri Dec 4", "Sat Dec 5", "Sun Dec 6", "Mon Dec 7", "Tue Dec 8", "Wed Dec 9", "Latest Dec 9"] and "Latest map from Dec 9" in s["shelfText"] and "redict" not in s["shelfText"], [s["days"], s["shelfText"]])
+            check("latest_is_marked", [x["t"] for x in s["days"] if x["on"]] == ["Latest Dec 9"], s["days"])
             s = await day(pg, 'temps', 'Mon'); past = await pg.evaluate(read, COOLER)
             check("a_past_day_keeps_the_row_open_and_names_itself", s["shelf"] and [x["t"] for x in s["days"] if x["on"]] == ["Mon Dec 7"] and "Monday, December 7" in s["shelfText"] and s["tDay"]["t"].startswith("Best guess Dec 7") and "Dec 7" in s["stamp"], [s["shelf"], s["tDay"], s["stamp"]])
             check("a_past_day_draws_its_own_water", past["day"] == "2026-12-07" and past["t"] != live["t"], [past, live])
@@ -166,7 +166,7 @@ async def main():
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", COOLER); s = await st(pg, 600); txt = await pg.inner_text('#readout')
             check("a_tapped_spot_reads_that_day", "Dec 7" in txt and f"{past['t']:.1f}°F" in txt, txt[:300])
             check("both_buttons_step_aside_and_layers_stay", not s["temps"] and not s["curs"] and s["mode"] == "temps" and s["credBox"] and not hit(s["read"], s["credBox"]), [s["temps"], s["read"], s["credBox"]])
-            await pg.click("#readout .x"); s = await day(pg, 'temps', 'Today'); back = await pg.evaluate(read, COOLER)
+            await pg.click("#readout .x"); s = await day(pg, 'temps', 'Latest'); back = await pg.evaluate(read, COOLER)
             check("latest_brings_todays_map_and_tags_back", back["t"] == live["t"] and s["tags"] == s0["tags"] and "2 days old" in s["stamp"], [back, live, s["tags"], s["stamp"]])
             await day(pg, 'temps', 'Tue'); await press(pg, "#btnTemps"); s = await press(pg, "#btnTemps", 600); check("off_and_on_starts_at_latest", s["tDay"]["t"].startswith("Best guess Dec 9"), s["tDay"])
             for v, name in (("chart", "Chart"), ("sat", "Satellite"), ("gray", "Bottom")):
@@ -174,7 +174,7 @@ async def main():
                 check(f"temperature_stays_over_{v}", s["tBtn"]["on"] and [t["t"] for t in s["tabs"] if t["on"]] == [name] and "water" in lay and ({"chart": "chart", "sat": "sat", "gray": "relief"}[v] in lay) and (v == "chart") == ("relief" not in lay), [s["tabs"], lay])
             await close(ctx, "temps", errs)
             ctx, pg, errs = await page(files={"temp-loop/main/index": None}); s = await press(pg, "#tempsDay", 900)
-            check("no_history_leaves_only_today_and_says_so", [x["t"] for x in s["days"]] == ["Today Dec 11"] and "available" in s["shelfText"], s["shelfText"]); await close(ctx, "no_history", errs)
+            check("no_history_leaves_only_latest_and_says_so", [x["t"] for x in s["days"]] == ["Latest Dec 9"] and "available" in s["shelfText"], s["shelfText"]); await close(ctx, "no_history", errs)
             gale = [{"id": "g", "properties": {"id": "g", "event": "Gale Warning", "severity": "Severe", "certainty": "Likely", "urgency": "Expected", "messageType": "Alert", "status": "Actual", "headline": "Gale Warning until Sat 4 AM", "description": "Winds 34 kt", "sent": (FIX - H).isoformat(), "effective": (FIX - H).isoformat(), "onset": (FIX - H).isoformat(), "expires": (FIX + 12 * H).isoformat(), "ends": (FIX + 15 * H).isoformat(), "geocode": {"UGC": ["PZZ740", "PZZ750", "PZZ745", "PZZ775"]}, "affectedZones": []}}]
             ctx, pg, errs = await page(alerts=gale); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)", timeout=9000); s = await day(pg, 'temps', 'Mon')
             check("a_warning_stays_in_the_label_on_a_past_day", "Gale" in s["stamp"], s["stamp"]); await close(ctx, "gale", errs)
@@ -310,7 +310,7 @@ async def main():
             await pg.evaluate("document.querySelector('[data-refresh]').click()"); await until(pg, "document.querySelector('#tempsDay').innerText.includes('Dec 9')"); s = await st(pg, 2500); check("a_new_build_brings_latest_and_its_tags_back", s["tags"] == s0["tags"] > 0 and s["tDay"]["t"].startswith("Best guess Dec 9"), [s0["tags"], s["tags"], s["tDay"]])
             s = await day(pg, 'temps', 'Mon'); check("and_a_past_day_can_be_picked_right_after", s["tDay"]["t"].startswith("Best guess Dec 7"), s["tDay"]); await close(ctx, "new_build", errs)
             for n, f in (("empty", lambda f: {}), ("bad_day", lambda f: {**f, "days": [{**d, "day": '"><img src=x>'} for d in f["days"]]})):
-                ctx, pg, errs = await page(files={"temp-loop/main/index": f}); s = await press(pg, "#tempsDay", 900); check(f"a_{n}_list_of_days_leaves_only_today", [x["t"] for x in s["days"]] == ["Today Dec 11"] and "available" in s["shelfText"], [s["days"], s["shelfText"]]); await close(ctx, f"hist_{n}", errs)
+                ctx, pg, errs = await page(files={"temp-loop/main/index": f}); s = await press(pg, "#tempsDay", 900); check(f"a_{n}_list_of_days_leaves_only_latest", [x["t"] for x in s["days"]] == ["Latest Dec 9"] and "available" in s["shelfText"], [s["days"], s["shelfText"]]); await close(ctx, f"hist_{n}", errs)
             # the rest of today is one step from Now
             ctx, pg, errs = await page(state={"cur": "now"}); s = await press(pg, "#curDay", 1200); check("the_hour_row_starts_at_now", s["hour"] == "Now" and s["hours"][0]["off"] and not s["hours"][1]["off"], [s["hour"], s["hours"]])
             s = await press(pg, "#wbShelf .hr button:last-child"); r = await pg.evaluate(read, AT)
@@ -360,7 +360,7 @@ async def main():
             await pg.route("**/temp-loop/main/index.json", slow2); await day(pg, 'cur', 'Wed'); await pg.click("#wbShelf .hr button:last-child"); r0 = await pg.inner_text("#curDay"); g2.set(); s = await st(pg, 1200); check("an_hour_tapped_while_loading_is_kept", s["cDay"]["t"].startswith("Wed") and r0.split()[1] in s["cDay"]["t"] and s["tDay"]["t"].startswith("Best guess Dec 9") and not s["dif"], [r0, s["cDay"], s["tDay"], s["dif"]]); await close(ctx, "slow2", errs)
             ctx, pg, errs = await page(); g3 = asyncio.Event()
             async def slow3(route): await g3.wait(); await route.continue_()
-            await pg.route("**/temp-loop/main/2026-12-07.*", slow3); await day(pg, 'temps', 'Mon'); await pg.click("#wbShelf .dayRow button:has-text('Today')"); g3.set(); s = await st(pg, 1200); check("today_tapped_last_wins", "Temps Dec 9" in s["stamp"] and [x["t"] for x in s["days"] if x["on"]] == ["Today Dec 11"], [s["stamp"], s["days"]]); await close(ctx, "slow3", errs)
+            await pg.route("**/temp-loop/main/2026-12-07.*", slow3); await day(pg, 'temps', 'Mon'); await pg.click("#wbShelf .dayRow button:has-text('Latest')"); g3.set(); s = await st(pg, 1200); check("latest_tapped_last_wins", "Temps Dec 9" in s["stamp"] and [x["t"] for x in s["days"] if x["on"]] == ["Latest Dec 9"], [s["stamp"], s["days"]]); await close(ctx, "slow3", errs)
             def split(d):
                 for g in d["grids"]:
                     if "nowEnd" in g: g["nowEnd"] = g["dayEnd"] = "2026-12-12T03:00Z" if g["name"] == "2 km" else "2026-12-12T08:00Z"

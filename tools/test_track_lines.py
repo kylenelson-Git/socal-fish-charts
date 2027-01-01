@@ -87,6 +87,8 @@ async def main():
         async def rowbtn(pg, name, row=0, ms=400):
             r = await pg.evaluate("""([row, name]) => { const li = document.querySelectorAll('#trackList li')[row], b = li && [...li.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || '').startsWith(name + ' ') && x.getAttribute('aria-label').endsWith(li.querySelector('.t').firstChild.data)); if (b) b.click(); return !!b; }""", [row, name])
             if not r: check(f"a_{name}_button_in_the_tracks_list", False, (await st(pg, 0))["rows"])
+            if r and name == "Delete":   # it asks first: the dialog's own button, which waits half a second before it takes a press
+                await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(timeout=8000)
             return await st(pg, ms)
         async def close(ctx, pg, name): check(f"{name}_no_page_errors", not pg.errs, pg.errs[:3]); await ctx.close()
 

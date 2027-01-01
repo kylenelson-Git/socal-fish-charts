@@ -64,7 +64,7 @@ async def main():
         # 2. undo a one-tap delete
         pg, errs = await page({'marks': MARKS, 'routes': ROUTES}, targets=True)
         await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(500)
-        await pg.click("[data-del='1']"); await pg.wait_for_timeout(300)
+        await pg.click("[data-del='1']"); await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(); await pg.wait_for_timeout(300)
         check('spot deleted', [m['name'] for m in await pg.evaluate(saved('marks'))] == ['Kelp corner', 'Third'])
         check('the note offers Undo', await pg.evaluate("!!document.querySelector('#toast .undo') && !document.querySelector('#toast').hidden"), await pg.evaluate(toast))
         undo = lambda: pg.evaluate("(() => { const u = document.querySelector('#toast .undo'); if (u) u.click(); return !!u; })()")
@@ -72,7 +72,7 @@ async def main():
         check('Undo puts the spot back where it was, whole', back == MARKS, [m['name'] for m in back])
         btn = await pg.query_selector("[data-rdel='0']")
         if btn:
-            await btn.scroll_into_view_if_needed(); await btn.click(); await pg.wait_for_timeout(300)
+            await btn.scroll_into_view_if_needed(); await btn.click(); await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(); await pg.wait_for_timeout(300)
             check('route deleted', await pg.evaluate(saved('routes')) == []); await undo(); await pg.wait_for_timeout(300)
             check('Undo puts the route back', await pg.evaluate(saved('routes')) == ROUTES, await pg.evaluate(saved('routes')))
         else: check('route delete button found', False)

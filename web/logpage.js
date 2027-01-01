@@ -274,10 +274,16 @@ window.sfcLogPage = (A, H, K) => {
     drawActive(); if (!panel.hidden) drawPanel();
     drawMs = performance.now() - t0;
   }
-  let logHeard = (LG.catches || []).length > 0 || !!LG.failed, waitDetail = null, waitT = 0;   // fixes-nav: a reload on a catch's details waits for the log to load
+  let logHeard = LG.loaded || (LG.catches || []).length > 0 || !!LG.failed, waitDetail = null, waitT = 0;   // fixes-nav: a reload on a catch's details waits for the log to load
   K.undo.push(() => clearTimeout(waitT));
   LG.onWater(guard(() => { if (mode === 'page' && view === 'spots') drawSm(); }));   // a newer chart: the spot match says how it is right now
-  LG.on(guard(() => { built = null; logHeard = true; if (waitDetail && takeWait()) return; if (mode === 'page') redraw2(); }));
+  LG.on(guard(() => {
+    built = null;
+    // Tracks and spots can notify us before the first catch read finishes.
+    if (LG.loaded !== false) logHeard = true;
+    if (waitDetail && logHeard && takeWait()) return;
+    if (mode === 'page') redraw2();
+  }));
 
   // left open past midnight, or opened again the next day: "This year", "Last 30 days" and the years on dates are now's at once (a catch's details and Bring in, save out stay still: someone may be in the middle of them)
   let drawnDay = '';
@@ -310,7 +316,16 @@ window.sfcLogPage = (A, H, K) => {
     if (!sub) { if (view === 'detail' || view === 'io') setView('list'); return true; }
     if (sub === 'detail' && SW.logDetail && id) {
       if ((LG.catches || []).some(e => e.id === id)) { if (!built) build(); setView('detail', id); return true; }
-      if (!logHeard) { waitDetail = id; clearTimeout(waitT); waitT = setTimeout(guard(() => { if (waitDetail) { logHeard = true; takeWait(); } }), 4000); return true; }   // the log is still loading (a reload): its details once it's in
+      if (!logHeard) {
+        waitDetail = id;
+        clearTimeout(waitT);
+        // The log reports both success and failure. Only an older app
+        // without that signal needs a separate timeout here.
+        if (LG.loaded === undefined) waitT = setTimeout(guard(() => {
+          if (waitDetail) { logHeard = true; takeWait(); }
+        }), 4000);
+        return true;
+      }
       return false;   // (a catch no longer there)
     }
     if (sub === 'io' && SW.logIO) { setView('io'); return true; }

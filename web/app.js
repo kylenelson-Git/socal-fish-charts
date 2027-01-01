@@ -18,7 +18,7 @@ const CFG = {
   bajaPass: true,
   bajaPassCheck: false,          // Mark passes checked only on the northern chart
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
-  playPasses: false,             // Play individual temperature passes in time order
+  playPasses: true,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
   bearingChoice: true,         // display only, true by default
   latLonGrid: true,  // Optional Layers switch, grid starts off.
@@ -238,7 +238,7 @@ const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { c
     // written. Recognize both markers until the list commits, even if another
     // window edits the still-active item. A later, unrelated marker must win.
     const rec = store.get('recent.' + k + '.' + id, null);
-    if (rec?.token && rec.item?.id === id && rec.kind === (k === 'marks' ? 'spot' : 'route') &&
+    if (!rec?.committed && rec?.token && rec.item?.id === id && rec.kind === (k === 'marks' ? 'spot' : 'route') &&
         (String(rec.at) === t || rec.priorMarker === t) &&
         keptIn(keptRaw(k), k)?.some(m => m.id === id)) return false;
   }
@@ -280,8 +280,11 @@ function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: 
       if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
     return m; });
   all.forEach((m, j) => { if (took.has(m) || !here.has(m) || !was.has(m)) return; const b = keptBase(ids[j]);
-    const archived = CFG.safeDeletes && KEPT[k] && !tBy.has(b) &&
-      store.get('recent.' + k + '.' + ids[j],null)?.item?.id === ids[j];
+    const archive = CFG.safeDeletes && KEPT[k] && !tBy.has(b) &&
+      store.get('recent.' + k + '.' + ids[j],null);
+    // An explicit restore clears the marker. An earlier recovery record
+    // then can't make the restored row disappear from a short list.
+    const archived = archive?.item?.id === ids[j] && (!archive.marked || goneAt(k,ids[j])!==null);
     if ((emptied || archived || noted(mBy.get(b).map(q => ids[q]), (tBy.get(b) || []).map(q => tIds[q]), was.get(m))) && !changed(m)) { left.add(m); out.push(m); } else at.heal = true; });   // deleted there; or nobody deleted it, and the stored list was an old one
   v.forEach((m, i) => { if (!took.has(m) && !left.has(m)) own.push([m, i]); });
   const now = objs.filter(m => !at.gone.has(m)); let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
@@ -4239,7 +4242,7 @@ function showReadout(ll, spot = null, buoy = null, tripPort = null) {
   const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true', aheadAt = ahead ? r.scrollTop : 0, aheadKey = same && document.activeElement?.id === 'rdAhead'; baitClose(); rdArgs = [ll, spot, buoy, tripPort];   // same: an open panel drawn again (another fish picked), so the map stays put
   const rules = areaRules(ll);
   // A saved mark may be a mooring. Keep the area warning independent of navigation.
-  const shut = () => CFG.defaultSpots && spot?.mine ? !!spot.hazard :
+  const shut = () => CFG.defaultSpots && spot?.mine ? false :
     !!spot?.id && (!MPAS || !!areaIssue(ll, areaFish()));
   const pinOff = shut();
   if (tapMarker) map.removeLayer(tapMarker);
@@ -4466,7 +4469,6 @@ function routeBar() {
 let nameOut = 0;   // when the keyboard was put away from a route's name: the tap on the chart that did it isn't a point (NAV-4)
 function addRoutePt(ll) { const inp = $('#rbName'); if (inp && (document.activeElement === inp || Date.now() - nameOut < 700)) { inp.blur(); return; } rpts.push(L.latLng(ll.lat, ll.lng)); routeDraw(); }
 function startMeasure(port = null) {
-  dismissToast('route');
   measuring = true; naming = false; rpts = []; routePort = port; routeDraw();
   $('#routebar').hidden = false; $('#btnRuler').classList.add('on'); $('#readout').hidden = true; $('#rbSpeed').value = S.speed;
 }
@@ -4478,7 +4480,7 @@ $('#btnRuler').onclick = () => { optShow(false); if (measuring) routeClose(); el
 $('#rbClose').onclick = routeClose;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = routePort || SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
-  if (!routeStartsAt(pp)) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
+  if (!routeStartsAt(pp)) { rpts.unshift(pp); routeDraw(); } dismissToast('route'); toast(`Route starts at ${port.n}`); };
 $('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); renderSpots(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
@@ -4495,7 +4497,7 @@ $('#rbSave').onclick = () => {
     saveNewItem('routes',item,current,ok=>{
       if (!finishDraft(field,current)) return;
       if (!ok) { toast('Couldn’t save this route. Check storage and try again.',6000); return; }
-      shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); toast(`Saved ${name}`);
+      shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); dismissToast('route'); toast(`Saved ${name}`);
     });
     return;
   }
@@ -4508,11 +4510,14 @@ $('#rbSave').onclick = () => {
 // small store is the fallback. Its own database, so the catch log's never changes. `tracks` is what's saved, `live` is the pieces of a recording under way.
 // The rule everywhere: nothing is cleared from one place before the same points are known to be in another, and a longer copy is never replaced by a shorter one
 let dbLost = store.get('tracksDb', 0) > 1;   // iPhone app: iOS cleared this database and left the rest, and the tracks aren't back from the app's own copy yet (mirrorFill). tracksDb: 1 it's been here, 2 lost, 3 lost and the copy put aside (one digit each, so it fits on a full phone too)
+// Only rows seen in this database can be reconciled by their absence.
+// Losing or replacing the database invalidates that evidence.
+let persistedTracks = new WeakSet();
 const TDB = (() => {
   let dbp = null, line = Promise.resolve();
   const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc-tracks', 1);
-    r.onupgradeneeded = () => { if (NATIVE && store.get('tracksDb', 0)) { dbLost = true; if (store.get('tracksDb', 0) === 1) store.set('tracksDb', 2); } r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
-    r.onsuccess = () => { const db = r.result; if (dbp !== mine) { db.close(); rej(new Error('too late')); return; } db.onversionchange = () => { db.close(); dbp = null; }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
+    r.onupgradeneeded = () => { persistedTracks = new WeakSet(); if (NATIVE && store.get('tracksDb', 0)) { dbLost = true; if (store.get('tracksDb', 0) === 1) store.set('tracksDb', 2); } r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
+    r.onsuccess = () => { const db = r.result; if (dbp !== mine) { db.close(); rej(new Error('too late')); return; } db.onversionchange = () => { persistedTracks = new WeakSet(); db.close(); dbp = null; }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
     return mine; };
   const once = (mode, fn, ms, confirm = false) => new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
     const end = (f, v) => { if (over) return; over = true; clearTimeout(h); f(v); };
@@ -4536,21 +4541,24 @@ const TDB = (() => {
   const pieces = start => IDBKeyRange.bound([start, 0], [start, Infinity]);
   // Finished tracks only. A recording that happens to have the same start
   // time belongs to the recorder. Never delete or replace its live pieces.
-  function changeFinished(item, restore, verify) {
+  function changeFinished(item, restore, verify, local = false) {
     const work = () => once('readwrite', (saved,live) => {
-      const current = saved.get(item.id), pending = live.count(pieces(item.start));
+      const current = saved.get(item.id), range = pieces(item.start);
+      const pending = local ? live.getAll(range) : live.count(range);
       const result = {changed:false};
       pending.onsuccess = () => {
         try {
-          if (pending.result || !verify()) throw Error('Track changed');
+          if (!verify() || (local ? !pending.result.every(p=>ownPiece(item,p)) : pending.result))
+            throw Error('Track changed');
           const old = current.result;
           if (old && inOrder(old)!==inOrder(item)) throw Error('Track edited');
           if (restore) {
             if (old) return;
             saved.add(item);
           } else {
-            if (!old) throw Error('Track unavailable');
-            saved.delete(item.id);
+            if (!old && !local) throw Error('Track unavailable');
+            if (local && pending.result.length) live.delete(range);
+            if (old) saved.delete(item.id);
           }
           result.changed = true;
         } catch { saved.transaction.abort(); }
@@ -4626,6 +4634,7 @@ async function tracksPut(list, { act, quiet: hush, fromLoad = false } = {}) {
     const safe = () => { tracksNews(); for (const t of l) { unsaved.delete(t); if (Number.isFinite(t.start)) tailDrop(t.start); const a = tellAs.get(t.id); if (a) { tellAs.delete(t.id); said('track', t.id, a); } } };
     if (!quiet) try {
       await TDB.put(l);
+      for (const t of l) persistedTracks.add(t);
       return safe();
     } catch (e) { console.warn('tracks', e); quiet = e.message === 'no answer'; }
     l = l.filter(t => unsaved.has(t)); if (!l.length) return;   // (one deleted meanwhile stays deleted)
@@ -4656,16 +4665,30 @@ async function trackDrop(t) {   // it's gone from here at once; an id the databa
 const newsOf = () => `${keptRaw('emptied')}|${keptRaw('tracksEmptied')}|${keptRaw('tracksAt')}`; let tracksSeen = newsOf();
 const trackOff = t => { forget(t.id); tellAs.delete(t.id); const i = tracks.findIndex(x => x.id === t.id); if (i >= 0) tracks.splice(i, 1); };   // it couldn't be saved, so it isn't shown
 const tracksNews = () => { store.set('tracksAt', `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`); tracksSeen = newsOf(); };
-// What another open copy saved or deleted since they were read here (its news, or before a backup). A track goes only by the note its delete left (sfc.gone.tracks.<id>), or when everything was
-// removed from this phone (sfc.tracksEmptied, written once their database is empty): one that's merely missing may have gone with a database the phone cleared. False when the database couldn't be read
+// A full small store can refuse both the deletion marker and the recovery
+// copy. Reconcile a previously persisted row only after a complete read
+// of both stores, with no local edit or recording still in progress.
 let tracksEra = keptRaw('tracksEmptied');
 async function tracksNow() {
   const era = keptRaw('tracksEmptied'), emptied = era !== null && era !== tracksEra, out = id => goneAt('tracks', id) !== null || listOf(store.get('tracksGone', [])).includes(id), old = tracks.slice(); let db;
-  try { db = (await TDB.all()).tracks; } catch (e) { console.warn('tracks', e); return false; }
-  const there = new Map([...listOf(store.get('tracks', [])).filter(activeSmallTrack), ...db].filter(goodTrack).map(t => [t.id, t]));
+  const checked = new Set(old.filter(t=>persistedTracks.has(t) && !trackBusy(t)));
+  let local, live;
+  try {
+    const snapshot = await TDB.all();
+    db = snapshot.tracks;
+    local = smallTracks();
+    live = new Set([...snapshot.live, ...tails()].map(p=>p.start));
+  } catch (e) { console.warn('tracks', e); return false; }
+  const there = new Map([...local.filter(activeSmallTrack), ...db].filter(goodTrack).map(t => [t.id, t]));
+  const complete = CFG.safeDeletes && !NATIVE && tracksOpen && !tracksFail && !dbLost && db.every(goodTrack);
+  const removed = t => complete && checked.has(t) && persistedTracks.has(t) &&
+    !trackBusy(t) && !live.has(t.start) && !local.some(x=>x.id===t.id);
   for (const t of there.values()) { const mine = tracks.find(x => x.id === t.id); if (out(t.id) || (mine && (isUnsaved(t.id) || mine.pts.length > t.pts.length || JSON.stringify(mine) === JSON.stringify(t)))) continue; gone.delete(t.id); trackIn(t); }
   const archived = id => CFG.safeDeletes && store.get('recent.tracks.'+id,null)?.item?.id===id;
-  tracks = tracks.filter(t => isUnsaved(t.id) || !(out(t.id) || ((emptied || archived(t.id)) && !there.has(t.id)))); tracksEra = era; const off = [...hidden].join(); hidden = new Set(listOf(store.get('tracksOff', [])));
+  tracks = tracks.filter(t => isUnsaved(t.id) || !(out(t.id) ||
+    (!there.has(t.id) && (emptied || archived(t.id) || removed(t)))));
+  for (const t of db) if (goodTrack(t)) persistedTracks.add(t);
+  tracksEra = era; const off = [...hidden].join(); hidden = new Set(listOf(store.get('tracksOff', [])));
   if (tracks.length !== old.length || tracks.some((t, i) => t !== old[i]) || off !== [...hidden].join()) { drawSaved(); renderMine(); } return true;
 }
 const tracksFresh = () => tracksReady.then(tracksNow);
@@ -4674,9 +4697,10 @@ const tracksFresh = () => tracksReady.then(tracksNow);
 async function tracksLoad() {
   let got = null; try { got = await TDB.all(); tracksFail = false;
     if (!dbLost) store.set('tracksDb', 1); } catch (e) { console.warn('tracks', e); tracksFail = true; }
+  if (got && CFG.safeDeletes && !NATIVE) await finishLocalDrops(got);
   if (got) { const had = new Map(got.tracks.map(t => [t.id, t]));
     for (const t of got.tracks) { if (gone.has(t.id)) { TDB.del(t).then(() => goneEnd(t.id), () => {}); continue; }
-      const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) trackIn(t); }
+      const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) { persistedTracks.add(t); trackIn(t); } }
     if (CFG.safeDeletes && !NATIVE)
       tracks = tracks.filter(t => had.has(t.id) || isUnsaved(t.id) || activeSmallTrack(t));
     const lone = tracks.filter(t => !isUnsaved(t.id) && !(had.has(t.id) && had.get(t.id).pts.length >= t.pts.length)); if (lone.length) TDB.put(lone).catch(e => console.warn('tracks', e)); }
@@ -4701,7 +4725,9 @@ async function tracksLoad() {
   if (back.length) setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500);
 }
 let tracksReady = Promise.resolve();   // begun once the app is up (below); a backup, a restore and the iPhone app's own copy wait for it
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !tracksOpen) return; if (tracksFail) tracksReady = tracksReady.then(() => tracksFail ? tracksLoad() : null); if (unsaved.size) tracksPut([]); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !tracksOpen) return; if (tracksFail) tracksReady = tracksReady.then(() => tracksFail ? tracksLoad() : null);
+  else if (CFG.safeDeletes && !NATIVE) tracksFresh().catch(()=>{});
+  if (unsaved.size) tracksPut([]); });
 
 // ---------- track recording ----------
 let rec = null, wake = null, anchor = store.get('anchor', null);   // anchor: the anchor watch (below), kept so a reload picks it up again
@@ -4909,7 +4935,14 @@ function addMark(ll, name, type = 'pin', bot = [], draft=null) {
       if (draft && !finishDraft($('#sfName'),draft)) return;
       if (draft && ok) closeSavedSpot();
       drawMarks();
-      toast(ok ? `Saved ${m.name}` : 'Couldn’t save this spot. Check storage and try again.',6000);
+      if (ok) toast(`Saved ${m.name}`,6000);
+      else if (!draft) {
+        // A quick mark has no editor to keep it in. Keep the unsaved
+        // point in memory with its original id until the next save.
+        if (!marks.some(x=>x.id===m.id)) marks.push(m);
+        drawMarks();
+        keepSay();
+      } else toast('Not saved. Check storage and try again.',12000,'saveError');
     });
     return;
   }
@@ -4980,12 +5013,34 @@ function askToDelete(name, permanent = false, help = '', confirm = null) {
 const recoveryKey = (key, id) => 'recent.' + key + '.' + id;
 const listKey = kind => kind === 'spot' ? 'marks' : kind === 'route' ? 'routes' : kind === 'catch' ? 'catches' : kind === 'track' ? 'tracks' : null;
 const dayMs = 86400000;
+// Only an actual quota refusal qualifies for the short Undo path.
+// Missing access, serialization errors and unverifiable writes fail closed.
+function writeRecovery(key,value) {
+  try { localStorage.setItem('sfc.'+key, JSON.stringify(value)); }
+  catch (err) {
+    if (err.name==='QuotaExceededError' && localStorage.getItem('sfc.'+key)===null) return false;
+    throw err;
+  }
+  if (inOrder(store.get(key,null))!==inOrder(value)) throw Error('Recovery unavailable');
+  return true;
+}
 function living(key) {
   const text = localStorage.getItem('sfc.' + key);
   if (!text) throw Error('Saved list unavailable');
   const rows = keptIn(text, key);
   if (!rows || rows.length!==JSON.parse(text).length) throw Error('Unreadable saved list');
   return { text, rows };
+}
+// A legacy list can fit without all its generated IDs. Only compact it
+// when reading it back would reconstruct exactly the same IDs, in order.
+function saveLiving(k,rows,original,undoBare=-1) {
+  try { localStorage.setItem('sfc.'+k,JSON.stringify(rows)); return true; }
+  catch (err) { if (err.name!=='QuotaExceededError' || keptRaw(k)!==original) return false; }
+  const compact = bareOf(k,rows);
+  if (undoBare>=0) compact[undoBare] = {...compact[undoBare],id:undefined};
+  if (!compact.some(m=>m.id===undefined) ||
+      keptIds(k,compact).some((id,i)=>id!==rows[i].id) || keptRaw(k)!==original) return false;
+  return store.set(k,compact);
 }
 function reliableDay(now) {
   const built = Date.parse(D?.built);
@@ -5001,6 +5056,7 @@ function reviewRecord(key,token) {
     const active = rows.find(m=>m.id===rec.item.id);
     if (active) {
       const marker = goneAt(k,active.id);
+      if (rec.committed && marker===String(rec.at)) return;
       // A previous marker still in place means this attempt stopped before
       // writing its own marker or removing the row. Keep any newer active edit.
       const interrupted = marker !== null && marker === rec.priorMarker && marker !== String(rec.at);
@@ -5020,7 +5076,7 @@ function reviewRecord(key,token) {
 // store until the original item and photo are recoverable and have been checked.
 const logPulse = CFG.safeDeletes && typeof BroadcastChannel !== 'undefined' ?
   new BroadcastChannel('sfc-log-change') : null;
-let logStarted = false;
+let logStarted = false, logLoaded = false;
 if (logPulse) logPulse.onmessage = () => { if (logStarted) logCheck().catch(()=>{}); };
 // The writer can close after committing but before broadcasting. Its storage
 // event arrives earlier, so wait for the writer to release the change lock.
@@ -5040,8 +5096,9 @@ function catchSnapshot(rec) {
   return blob;
 }
 async function catchChanged(item,act) {
-  if (item.photo) said('photo',item.photo,act);
+  if (item.photo && act==='restore') said('photo',item.photo,act);
   said('catch',item.id,act);
+  if (item.photo && act==='delete') said('photo',item.photo,act);
   try { logPulse?.postMessage('changed'); } catch { /* storage also notifies */ }
   await loadCatches();
 }
@@ -5069,9 +5126,14 @@ async function deleteCatch(f) {
   let blob;
   try {
     blob = item.photo ? await DB.photo(item.photo) : null;
-    if (item.photo && (!(blob instanceof Blob) || !blob.size)) throw Error('Missing photo');
+    if (item.photo && blob!==undefined && (!(blob instanceof Blob) || !blob.size)) throw Error('Missing photo');
   } catch { toast('Couldn’t delete this catch. Its photo is unavailable.',12000,'saveError'); return; }
-  if (!id || form!==f || !(await askToDelete(name))) return;
+  // Only a successful read with no matching key proves absence. A failed
+  // read must never turn a recoverable picture into a photo-less catch.
+  const missing = item.photo && blob===undefined ? item.photo : null;
+  const copy = missing ? {...item,photo:null} : item;
+  const help = missing ? 'The photo is missing. You can bring back the catch without it for 30 days.' : '';
+  if (!id || form!==f || !(await askToDelete(name,false,help))) return;
   let token;
   try {
     await serializedChange(async () => {
@@ -5087,19 +5149,20 @@ async function deleteCatch(f) {
         // After an interruption an active catch can have an older recovery
         // copy. Never replace a different photo or a different catch.
         if (prior?.kind!=='catch' || !prior.token || prior.item?.id!==id ||
-            prior.item.t!==item.t || prior.item.photo!==item.photo || prior.photo!==photo)
+            prior.item.t!==item.t || prior.item.photo!==copy.photo || prior.photo!==photo ||
+            (prior.missingPhoto ?? null)!==missing)
           throw Error('Conflicting recovery copy');
         if (store.get(key,null)?.token!==prior.token) throw Error('Catch changed');
       }
       if (f!==form || document.hidden || S.hide) throw Error('View changed');
       const at = Date.now();
       token = crypto.randomUUID();
-      const rec = {kind:'catch',item,photo,at,start:reliableDay(at)?at:null,token};
+      const rec = {kind:'catch',item:copy,photo,missingPhoto:missing,at,start:reliableDay(at)?at:null,token};
       if (!store.set(key,rec)) throw Error('Storage full');
       try {
         const persisted = store.get(key,null);
         if (inOrder(persisted)!==inOrder(rec)) throw Error('Recovery check failed');
-        await DB.changeCatch(persisted.item,catchSnapshot(persisted),false);
+        await DB.changeCatch(persisted.item,catchSnapshot(persisted),false,missing);
       } catch (err) {
         if (store.get(key,null)?.token===token && !store.set(key,prior)) {
           toast('Couldn’t clean up the recovery copy.',12000,'saveError');
@@ -5112,7 +5175,7 @@ async function deleteCatch(f) {
     return;
   }
   if (form===f) formShut();
-  await catchChanged(item,'delete');
+  await catchChanged(copy,'delete');
   toastUndo('Deleted ' + name,()=>restoreCatch(id,token).catch(restoreFailed));
 }
 function reviewCatch(key,token) {
@@ -5134,6 +5197,14 @@ function reviewCatch(key,token) {
   }).catch(()=>{});
 }
 
+// A shared start time alone never identifies a track. Only remove
+// recording pieces represented point for point in this exact snapshot.
+function ownPiece(t,part) {
+  const from = part?.from ?? 0;
+  return Number.isFinite(t.start) && t.id===t.start.toString(36) &&
+    part?.start===t.start && Array.isArray(part.pts) && Number.isSafeInteger(from) &&
+    from>=0 && inOrder(t.pts.slice(from,from+part.pts.length))===inOrder(part.pts);
+}
 function trackSafe(item) {
   return !NATIVE && tracksOpen && !tracksFail && !dbLost && goodTrack(item) &&
     Number.isFinite(item.start) && rec?.start!==item.start && !isUnsaved(item.id) &&
@@ -5264,6 +5335,29 @@ function saveWithRoom(batch,target='tracks',current=()=>true,onCommit=null) {
       return true;
     }
     if (attempt()) return true;
+    // A finished recording can replace its own local pieces. Do this
+    // under the lock, before considering any older recovery records.
+    if (target==='tracks') {
+      const pieces = [];
+      for (const t of batch) {
+        if (!Number.isFinite(t.start) || t.id!==t.start.toString(36) || rec?.start===t.start) continue;
+        for (const key of tailKeys(t.start)) {
+          const raw = keptRaw(key), part = JSON.parse(raw);
+          if (!ownPiece(t,part)) continue;
+          pieces.push([key,raw]);
+        }
+      }
+      if (pieces.length) {
+        let written = false;
+        try {
+          for (const [key,raw] of pieces) if (keptRaw(key)===raw) store.set(key,null);
+          written = attempt();
+          if (written) return true;
+        } finally {
+          if (!written) for (const [key,raw] of pieces) if (keptRaw(key)===null) localStorage.setItem('sfc.'+key,raw);
+        }
+      }
+    }
     if (tracksFail || dbLost || !reliableDay(Date.now())) return false;
     // Only a new reclamation needs a free slot. An unrelated Bring back
     // must remain available while storage pressure prevents rollback.
@@ -5285,7 +5379,7 @@ function saveWithRoom(batch,target='tracks',current=()=>true,onCommit=null) {
     function eligible(record) {
       // The catch store is separate. Never sacrifice a catch or its
       // photo to make room for a spot, route or fallback track.
-      if (record.kind==='catch') return false;
+      if (record.kind==='catch' || record.pendingDrop) return false;
       const t = record.item, list = listKey(record.kind);
       if (!list || goneAt(list,t.id)!==String(record.at)) return false;
       if (list==='tracks') return trackSafe(t) && !tracks.some(x=>x.id===t.id) &&
@@ -5323,23 +5417,73 @@ function refreshTrackViews() {
   drawSaved(); renderMine();
   for (const listener of logSubs) try { listener(); } catch (err) { console.error(err); }
 }
+// Other visible windows may get no storage event at quota. A notification
+// asks for a fresh read and carries no track data or authority to delete.
+const trackPulse = CFG.safeDeletes && !NATIVE && typeof BroadcastChannel !== 'undefined' ?
+  new BroadcastChannel('sfc-track-change') : null;
+if (trackPulse) trackPulse.onmessage = () => tracksFresh().catch(()=>{});
 function trackNotice(item,act) {
   tracksNews();
+  try { trackPulse?.postMessage('changed'); } catch { /* also checked on return */ }
   said('track',item.id,act);
   refreshTrackViews();
 }
+// If the database was offline, the recovery record identifies exactly
+// what was removed from the small store. Never apply a bare ID to a
+// recording that could have grown in a different window.
+async function finishLocalDrops(db) {
+  for (const full of Object.keys(localStorage)) {
+    if (!full.startsWith('sfc.recent.tracks.')) continue;
+    const key = full.slice(4), r = store.get(key,null);
+    if (!r?.pendingDrop || r.kind!=='track' || !r.token || !goodTrack(r.item)) continue;
+    const {item} = r, id = item.id;
+    if (key!==recoveryKey('tracks',id) || goneAt('tracks',id)!==String(r.at)) continue;
+    const current = () => store.get(key,null)?.token===r.token &&
+      goneAt('tracks',id)===String(r.at) && !smallTracks().some(t=>t.id===id) &&
+      rec?.start!==item.start && !tails().some(t=>t.start===item.start);
+    try {
+      if (!current()) continue;
+      await TDB.changeFinished(item,false,current,true);
+      db.tracks = db.tracks.filter(t=>t.id!==id);
+      db.live = db.live.filter(t=>t.start!==item.start);
+      if (current()) store.set(key,{...r,pendingDrop:false});
+    } catch {
+      // An edited or longer track wins. Leave its recovery copy untouched.
+      if (store.get(key,null)?.token===r.token && goneAt('tracks',id)===String(r.at)) {
+        goneSet('tracks',id);
+        gone.delete(id);
+      }
+      toast('Check saved tracks and Recently deleted. A track could not be verified.',12000,'saveError');
+    }
+  }
+}
 async function deleteFinished(track) {
   const item = structuredClone(track), id = item.id, key = recoveryKey('tracks',id);
-  if (!(await askToDelete(item.name))) return;
-  let snapshot;
+  const help = 'If storage is full or unavailable, only the brief Undo may be available.';
+  if (!(await askToDelete(item.name,false,help))) return;
+  let snapshot, cancelled = false, checking = true;
+  const delay = setTimeout(()=>{
+    if (checking && !protectedWarning()) toastUndo('Checking '+item.name+' before deleting…',()=>{
+      if (checking) { cancelled = true; toast('Kept '+item.name); }
+    },20000,'trackCheck');
+  },100);
+  const doneChecking = () => {
+    checking = false;
+    clearTimeout(delay);
+    if (undoFor==='trackCheck') dismissToast('trackCheck');
+  };
   try {
     snapshot = await serializedChange(async () => {
       await tracksReady;
-      if (!trackSafe(item) || !tracks.includes(track) || inOrder(track)!==inOrder(item))
-        throw Error('Track unavailable');
-      const db = await TDB.all(), saved = db.tracks.find(t=>t.id===id);
-      if (!saved || inOrder(saved)!==inOrder(item) || db.live.some(t=>t.start===item.start))
-        throw Error('Check track');
+      const db = await TDB.all().catch(()=>null), saved = db?.tracks.find(t=>t.id===id);
+      doneChecking();
+      if (cancelled) return null;
+      const current = () => !S.hide && !document.hidden && !NATIVE && !dbLost &&
+        goodTrack(item) && Number.isFinite(item.start) && rec?.start!==item.start &&
+        inOrder(tracks.find(t=>t.id===id))===inOrder(item) && !gone.has(id) &&
+        goneAt('tracks',id)===null && !listOf(store.get('tracksGone',[])).includes(id) &&
+        tails().filter(p=>p.start===item.start).every(p=>ownPiece(item,p));
+      if (!current() || (saved && inOrder(saved)!==inOrder(item))) throw Error('Track changed');
       const rows = smallTracks(), copies = rows.filter(t=>t.id===id);
       if (copies.length>1 || copies.some(t=>inOrder(t)!==inOrder(item))) throw Error('Different copy');
       const old = store.get(key,null);
@@ -5349,14 +5493,24 @@ async function deleteFinished(track) {
       const at = Date.now(), token = crypto.randomUUID();
       const value = {kind:'track',token,at,start:reliableDay(at)?at:null,item,
         off:hidden.has(id) || listOf(store.get('tracksOff',[])).includes(id)};
-      if (!store.set(key,value)) throw Error('Storage full');
+      const local = isUnsaved(id) || (!saved && copies.length===1);
+      if (!saved && !local) throw Error('Track unavailable');
+      if (!db) value.pendingDrop = true;
+      const retained = writeRecovery(key,value);
+      if (!retained && (!db || old || keptRaw(key)!==null)) throw Error('Storage full');
       try {
-        if (inOrder(store.get(key,null))!==inOrder(value)) throw Error('Recovery write failed');
-        // Older builds keep another copy in the small store. Only remove
-        // it after verifying the identical saved row and the recovery copy.
+        // Remove only a checked duplicate. Keep the small store's sole
+        // copy until the database transaction succeeds when no archive fits.
+        if (!retained && copies.length && !saved) throw Error('No durable copy');
         if (copies.length && !store.set('tracks',rows.filter(t=>t.id!==id))) throw Error('Storage full');
-        await TDB.changeFinished(item,false,()=>trackSafe(item) && !S.hide && !document.hidden &&
-          !smallTracks().some(t=>t.id===id) && store.get(key,null)?.token===token);
+        const verify = () => current() && !smallTracks().some(t=>t.id===id) &&
+          (retained ? store.get(key,null)?.token===token : keptRaw(key)===null);
+        if (db) await TDB.changeFinished(item,false,verify,local);
+        else {
+          if (!verify()) throw Error('Track changed');
+          goneSet('tracks',id,String(at));
+          if (goneAt('tracks',id)!==String(at)) throw Error('Storage full');
+        }
       } catch (err) {
         if (err.uncertain) throw err;
         // An aborted transaction leaves the original in the tracks store.
@@ -5364,12 +5518,17 @@ async function deleteFinished(track) {
         if (store.get(key,null)?.token===token) store.set(key,old);
         throw err;
       }
-      goneSet('tracks',id,String(at)); gone.add(id);
+      goneSet('tracks',id,String(at));
+      // The legacy in-memory set authorizes an unchecked deletion on
+      // reload. A pending operation must go through finishLocalDrops.
+      if (!value.pendingDrop) gone.add(id);
+      if (local && tails().filter(p=>p.start===item.start).every(p=>ownPiece(item,p))) tailDrop(item.start);
       trackOff(item);
       trackHide([id],false);
-      return value;
+      return retained ? value : {...value,temporary:true};
     });
   } catch (err) {
+    doneChecking();
     if (err.uncertain) {
       toast('Track status unknown. Reopen and check saved tracks and Recently deleted.',12000,'saveError');
       return;
@@ -5377,9 +5536,28 @@ async function deleteFinished(track) {
     toast('Couldn’t delete that track. Check your storage and saved tracks.',12000,'saveError');
     return;
   }
+  if (!snapshot) return;
   trackNotice(item,'delete');
-  toastUndo('Deleted ' + item.name,()=>restoreFinished(id,snapshot.token)
-    .catch(restoreFailed));
+  if (snapshot.temporary || snapshot.pendingDrop) {
+    toastUndo('Deleted '+item.name+(snapshot.temporary ? '. Undo now only.' : ''),()=>serializedChange(async ()=>{
+      const marker = goneAt('tracks',id);
+      if ((marker!==null && marker!==String(snapshot.at)) || tracks.some(t=>t.id===id) ||
+          (snapshot.temporary ? keptRaw(key)!==null : store.get(key,null)?.token!==snapshot.token))
+        throw Error('Track changed');
+      if (snapshot.pendingDrop) {
+        const rows = smallTracks();
+        if (rows.some(t=>t.id===id) || !store.set('tracks',[...rows,item])) throw Error('Storage full');
+        store.set(key,null);
+      } else {
+        await TDB.changeFinished(item,true,()=>goneAt('tracks',id)===marker && keptRaw(key)===null &&
+          !smallTracks().some(t=>t.id===id) && !document.hidden && !S.hide && rec?.start!==item.start);
+      }
+      gone.delete(id); goneSet('tracks',id);
+      if (snapshot.off) trackHide([id],true);
+      if (!snapshot.pendingDrop) persistedTracks.add(item);
+      trackIn(item); trackNotice(item,'restore'); toast(item.name+' is back');
+    }).catch(()=>toast('Could not undo. Check saved tracks and storage.',12000,'saveError')));
+  } else toastUndo('Deleted ' + item.name,()=>restoreFinished(id,snapshot.token).catch(restoreFailed));
 }
 function restoreFinished(id,token) {
   return serializedChange(async () => {
@@ -5407,6 +5585,7 @@ function restoreFinished(id,token) {
       throw err;
     }
     gone.delete(id);
+    persistedTracks.add(item);
     trackIn(item);
     // The active row has committed. A failed remove must not leave the
     // old points blocking later edits or a new deletion of this same id.
@@ -5419,7 +5598,7 @@ function restoreFinished(id,token) {
 function reviewTrack(key,token,onOpen=false) {
   serializedChange(async () => {
     const record = store.get(key,null);
-    if (record?.kind!=='track' || record.token!==token || !trackSafe(record.item)) return;
+    if (record?.kind!=='track' || record.pendingDrop || record.token!==token || !trackSafe(record.item)) return;
     const {item}=record, db=await TDB.all(), now=Date.now();
     if (store.get(key,null)?.token!==token || db.live.some(t=>t.start===item.start)) return;
     const saved = db.tracks.find(t=>t.id===item.id);
@@ -5458,7 +5637,7 @@ function retained() {
     const {kind, item, at, token} = record, k = listKey(kind);
     if (!k || key !== recoveryKey(k, item.id) || !token) continue;
     if (kind==='catch' && (logFailed || NATIVE)) continue;
-    if (kind==='track' && (!tracksOpen || tracksFail || NATIVE)) continue;
+    if (kind==='track' && (!tracksOpen || tracksFail || NATIVE || record.pendingDrop)) continue;
     const rows = kind==='catch' ? catches : kind==='track' ? tracks : living(k).rows;
     const review = kind==='catch' ? reviewCatch : kind==='track' ? reviewTrack : reviewRecord;
     if (rows.some(x => x.id === item.id)) { review(key,token); continue; }
@@ -5500,7 +5679,7 @@ function bringBack(kind,id,token) {
     rows.splice(Math.min(rec.index, rows.length),0,rec.item);
     if (keptRaw(k)!==text) throw Error('List changed');
     goneSet(k,id);
-    if (goneAt(k,id)!==null || !store.set(k,rows)) {
+    if (goneAt(k,id)!==null || !saveLiving(k,rows,text)) {
       goneSet(k,id,String(rec.at));
       throw Error('Still in Recently deleted');
     }
@@ -5514,8 +5693,9 @@ async function recordChoice(kind,item,name, waitForWrite = false) {
   const k = listKey(kind), id = item.id, expected = inOrder(item);
   if (!k || !id) return toast('Nothing was deleted.');
   const remove = () => removeConfirmed(kind,item,name,k,id,expected);
-  if (waitForWrite) return askToDelete(name,false,'',remove);
-  if (await askToDelete(name)) return remove();
+  const help = 'Look in Recently deleted for 30 days. If storage is full, only the brief Undo may be available.';
+  if (waitForWrite) return askToDelete(name,false,help,remove);
+  if (await askToDelete(name,false,help)) return remove();
 }
 async function removeConfirmed(kind,item,name,k,id,expected) {
   let record;
@@ -5530,11 +5710,15 @@ async function removeConfirmed(kind,item,name,k,id,expected) {
         if (prior?.item?.id!==id || prior.kind!==kind || !prior.token) throw Error('Record unavailable');
       }
       const at = Date.now(), token = crypto.randomUUID();
-      const saved = { kind, index, at, priorMarker:goneAt(k,id), start:reliableDay(at)?at:null, token, item:rows[index], shown:k==='routes' && shown.routes.has(id) };
-      if (!store.set(key,saved)) throw Error('Storage full');
+      const saved = { kind, index, at, committed:false, marked:false, priorMarker:goneAt(k,id), start:reliableDay(at)?at:null, token, item:rows[index], shown:k==='routes' && shown.routes.has(id) };
+      const retained = writeRecovery(key,saved);
+      if (!retained && (previous!==null || keptRaw(key)!==null)) throw Error('Recovery conflict');
       rows.splice(index,1);
-      goneSet(k,id,String(at));
-      if (goneAt(k,id)!==String(at) || keptRaw(k)!==text || store.get(key,null)?.token!==token || !store.set(k, rows)) {
+      if (retained) goneSet(k,id,String(at));
+      // Under pressure, shorten the existing list before writing the marker.
+      // Old lists may need their generated IDs left off to fit.
+      if (keptRaw(k)!==text || (retained && store.get(key,null)?.token!==token) ||
+          !saveLiving(k,rows,text)) {
         if (goneAt(k,id)===String(at)) goneSet(k,id);
         if (keptRaw(k)===text && store.get(key,null)?.token===token) {
           if (previous) localStorage.setItem('sfc.'+key,previous);
@@ -5542,10 +5726,36 @@ async function removeConfirmed(kind,item,name,k,id,expected) {
         }
         throw Error('List write failed');
       }
-      return saved;
+      if (goneAt(k,id)!==String(at)) goneSet(k,id,String(at));
+      saved.committed = true;
+      saved.marked = goneAt(k,id)===String(at);
+      if (retained && store.get(key,null)?.token===token) store.set(key,saved);
+      return retained ? saved : {...saved,temporary:true,bare:JSON.parse(text)[index].id===undefined};
     });
-  } catch { toast('Nothing was deleted. Check your storage and the saved item.',12000,'saveError'); return; }
+  } catch { toast('Not saved. Nothing was deleted. Check your storage and the saved item.',12000,'saveError'); return; }
   if (k==='routes') shown.routes.delete(id);
+  if (record.temporary) {
+    const list = kept[k].get();
+    const pos = list.indexOf(item);
+    if (pos>=0) list.splice(pos,1);
+    changedList(k,item,'delete');
+    toastUndo('Deleted ' + name + '. Undo now only.',()=>serializedChange(()=>{
+      const {text,rows} = living(k);
+      if (rows.some(x=>x.id===id)) { keptCheck(); return; }
+      if (goneAt(k,id)!==String(record.at) || keptRaw(k)!==text) throw Error('Item changed');
+      const pos = Math.min(record.index,rows.length);
+      rows.splice(pos,0,record.item);
+      goneSet(k,id);
+      if (goneAt(k,id)!==null || !saveLiving(k,rows,text,record.bare ? pos : -1)) {
+        goneSet(k,id,String(record.at));
+        throw Error('Storage full');
+      }
+      if (record.shown) shown.routes.add(id);
+      changedList(k,record.item,'restore');
+      toast(name+' is back');
+    }).catch(()=>toast('Could not undo. Check storage and the saved list.',12000,'saveError')));
+    return;
+  }
   changedList(k,item,'delete');
   toastUndo('Deleted ' + name,()=>bringBack(kind,id,record.token).catch(restoreFailed));
 }
@@ -5567,8 +5777,8 @@ $('#p-marks').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const ds = b.dataset;
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   const it = rowOf.get(b.closest('li')), mi = marks.indexOf(it), ri = routes.indexOf(it);
-  if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000); return; }
-  if (CFG.safeDeletes && (ds.del || ds.rdel || ds.tdel)) {
+  if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000, 'warning'); return; }
+  if (CFG.safeDeletes && !NATIVE && (ds.del || ds.rdel || ds.tdel)) {   // the iPhone app: as before, with Undo
     const chosen = ds.tdel ? tracks.find(t => t.id === ds.tdel) : it;
     if (chosen && ds.tdel) return void deleteFinished(chosen);
     if (chosen) recordChoice(ds.rdel ? 'route' : 'spot', chosen, chosen.name);
@@ -7508,10 +7718,14 @@ function dayPicker(index, selected, latest, button) {
   const missing = index?.missing.filter(inWindow) || [];
   const prior = days.filter(d => d.day < today);
   const chips = prior.map(d => button(d.day, dayWord(d.day), d.day === selected?.day));
-  chips.push(button('', latest ? 'Today' : 'Latest', !selected && !alone && !aSel, latest ? lab(today) : 'an unknown day'));
+  // The newest blend can trail the calendar. An actual pass from today
+  // still belongs to today while it's selected, even above an older blend.
+  const current = latest === today || (single && PASS?.day === today);
+  chips.push(button('', current ? 'Today' : 'Latest', !selected && !alone && !aSel,
+    current ? lab(today) : latest ? lab(latest) : 'an unknown day'));
   const title = selected || alone ? new Date((selected || alone).day + 'T12:00:00Z').toLocaleDateString('en-US',
     { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) :
-    single || latest === today ? 'Today' : latest ? 'Today · latest map from ' + lab(latest) : 'an unknown day';
+    current ? 'Today' : latest ? 'Latest map from ' + lab(latest) : 'an unknown day';
   const notes = [];
   if (index?.region === 'baja' && !single && (selected?.day || latest)) {
     const age = daysSince(selected?.day || latest);
@@ -7522,7 +7736,7 @@ function dayPicker(index, selected, latest, button) {
   if (index && days.length < 20) notes.push(days.length + ' of 20 days kept.');
   if (navigator.onLine === false && prior.some(d => !d.saved)) notes.push('Other days need signal.');
   if (missing.length) notes.push('Missing: ' + missing.map(lab).join(', ') + '.');
-  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest ? 'Back to today' : 'Latest'} ›</button>` : '';
+  const back = selected || single ? `<button type="button" data-day="" class="backToday">${latest === today ? 'Back to today' : 'Latest'} ›</button>` : '';
   return '<div class="dayHeading' + (back ? ' withBack' : '') + '"><h6>Pick a day</h6>' + (!selected && prior.length ? '<span>‹ Older</span>' : '') + back + playButton(index) + compare + '</div>' +
     '<div class="dayRow">' + chips.join('') + '</div><h6>' + esc(title) + '</h6>' +
     '<div class="dayChoices">' + button(selected?.day || '', 'Best guess', !single && !aSel, selected ? 'that day' : 'newest data') +
@@ -13215,9 +13429,12 @@ const DB = (() => {
     (mine = open()).then(db => { if (over) return; tx = db.transaction(name, mode); const rq = fn(tx.objectStore(name)); tx.oncomplete = () => end(res, rq ? rq.result : undefined); tx.onerror = tx.onabort = () => end(rej, tx.error || new Error('not saved')); })
       .catch(e => { try { if (tx) tx.abort(); } catch (e2) { /* it had finished */ } end(rej, e); }); }).catch(e => { if (dbp === mine) dbp = null; throw e; }); };
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
-  async function changeCatch(item, photo, restoring) {
+  async function changeCatch(item, photo, restoring, missing = null) {
     const row = structuredClone(item);
     const id = row?.id, pid = row?.photo, withPhoto = pid != null;
+    if (missing!==null && (restoring || withPhoto || typeof missing!=='string' || !missing))
+      throw new TypeError('Invalid missing photo');
+    const expected = missing ? {...row,photo:missing} : row;
     if (typeof restoring !== 'boolean' || typeof id !== 'string' || !id ||
         typeof row.t !== 'string' || Array.isArray(row) ||
         (withPhoto ? typeof pid !== 'string' || !pid || !(photo instanceof Blob) : photo != null)) {
@@ -13311,6 +13528,11 @@ const DB = (() => {
         if (tx.durability !== 'strict') throw new Error('Strict durability unavailable');
         log = tx.objectStore('log');
         photos = tx.objectStore('photos');
+        if (missing) {
+          // A photo may have arrived while the question was on screen.
+          const exists = photos.count(missing);
+          exists.onsuccess = checked(() => { if (exists.result) throw Error('Photo arrived'); });
+        }
         if (withPhoto) {
           const pic = photos.getAll(pid, 1);
           pic.onsuccess = checked(() => {
@@ -13332,7 +13554,7 @@ const DB = (() => {
         const rows = withPhoto ? log.getAll() : log.getAll(id, 1);
         rows.onsuccess = checked(() => {
           current = rows.result.find(e => e.id === id);
-          if (current ? !same(row, current) : !restoring) throw new Error('Catch missing or changed');
+          if (current ? !same(expected, current) : !restoring) throw new Error('Catch missing or changed');
           if (withPhoto && rows.result.some(e => e.id !== id && e.photo === pid))
             throw new Error('Photo belongs to another catch');
           finish();
@@ -13810,7 +14032,7 @@ function pastDone() {
 }
 const pastOk = () => store.set('pastDone', {});
 let logFailed = false; const logSubs = [], waterSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change; waterSubs: the same, told of a newer chart
-async function loadCatches() { logStarted = true; try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } drawCatches(); renderLog(); planInit();
+async function loadCatches() { logStarted = true; try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } logLoaded = true; drawCatches(); renderLog(); planInit();
   for (const f of logSubs) try { f(); } catch (e) { console.error(e); } }   // the plan's fish list puts the fisherman's own fish first
 // Another open copy of the app may have saved or deleted catches: they're read again when this one is back on screen, and before an edit form opens
 async function logCheck() { const l = await DB.all().catch(() => null); if (l && (logFailed || JSON.stringify(l.sort((a, b) => b.t.localeCompare(a.t))) !== JSON.stringify(catches))) await loadCatches(); }
@@ -14398,7 +14620,7 @@ async function saveForm(quick, reviewed) {
 const dropPhoto = id => DB.delPhoto(id).then(() => said('photo', id, 'delete'), () => {});
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
-  if (CFG.safeDeletes) return deleteCatch(f);
+  if (CFG.safeDeletes && !NATIVE) return deleteCatch(f);   // the iPhone app has no Recently deleted yet: two taps, as before
   if (!f.deleteTimer || f.deleteId !== f.entry.id) {
     disarmDelete();
     f.deleteId = f.entry.id;
@@ -14837,9 +15059,23 @@ function bkLast() {   // in Mine: when the last backup was, and a button when on
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 const LOG_PART = 'Your catch log isn’t all back yet from the copy saved inside the app', BK_PART = 'Keep your older backups.';
+// Don't suppress an incomplete file warning behind an earlier save error.
+function storageNotice(message) {
+  if (!protectedWarning()) return toast(message,12000,'warning');
+  const note = document.createElement('span');
+  note.className = 'fileWarning';
+  note.textContent = ' ' + message;
+  const prior = $('#toast .fileWarning');
+  if (prior) prior.replaceWith(note); else $('#toast').append(note);
+  clearTimeout(toast.h); toast.h = setTimeout(endToast,12000);
+}
 function bkDone(counts, part, less = '') {   // part: something that may be there the next time, so this one doesn't count as the backup that was due; less: photos that can't be in it
   if (!part) { store.set('lastBackup', Date.now()); bkLast(); }
-  if (part || less) { toast(`⚠️ Backup saved (${counts}). ${[part, less].filter(Boolean).join(' ')} ${BK_PART}`, 12000); return; }
+  if (part || less) {
+    const message = `⚠️ Backup saved (${counts}). ${[part, less].filter(Boolean).join(' ')} ${BK_PART}`;
+    storageNotice(message);
+    return;
+  }
   toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000);
 }
 function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
@@ -15018,7 +15254,7 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   const unsent = failed.photo - noPhoto, miss1 = unsent > 0 ? ` ⚠️ ${nOf(unsent, 'photo')} ${unsent === 1 ? 'wasn’t' : 'weren’t'} in the file, so ${unsent === 1 ? 'its catch' : 'those catches'} came back without ${unsent === 1 ? 'it' : 'them'}.` : '';
   const old = okL || !logGave ? '' : ' ⚠️ The copy of your catch log saved inside the app couldn’t be read, so newer changes may be missing.';
   if (trackFailures && !quiet) toast(`⚠️ Not saved: ${left.join(', ')}. Check saved tracks and try the same file again.${old}${miss1}${short}`, 12000, 'saveError');
-  else if (lost && !quiet) toast(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`, 12000);
+  else if (lost && !quiet) storageNotice(`⚠️ ${left.join(', ') || 'Your spots'} couldn’t be brought back: this phone’s storage for the app is full. Free some space and restore the same file again. What’s already here is skipped.`);
   else if (wait && !quiet) keepSay();
   else if (!quiet) toast(`Restored ${nOf(added.mark, 'mark')}, ${nOf(added.route, 'route')}, ${nOf(added.track, 'track')} and ${nOf(added.catch, 'catch', 'catches')} (duplicates skipped).${spotMessage}${!ng ? '' : groups ? ` ${nOf(ng, 'code group')} came back too.` : ' Groups were left out: rejoin them with the invite link.'}${old}${miss1}${short}`, old || miss1 || short ? 12000 : 5000);
   return sum;
@@ -19347,10 +19583,11 @@ async function refreshData(all) {   // all: Refresh, which asks for the forecast
     return { fresh, ok: fresh || !!noSea(), warnings: await warnings, forecast };
   }
   const forecast = all && loadForecast(true);
+  const height = refreshHeight?.(true);
   lastRefresh = Date.now(); const n = ++chartN, { fresh, ok, again } = await chartAsk().then(chartFrom).then(chartNew).catch(e => ({ fresh: false, ok: !!e.no, again: !e.no }));   // (offline: keep what we have)
   if (again) chartLater(n, 0);   // (this asking took the place of one that would have tried again)
   if (!chartHeld) chartAsked();
-  await Promise.all([loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
+  await Promise.all([height, loadNow(), loadCurrents(), warnings || loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), loadPass(), BJ ? loadBaja(true) : null, all ? null : freshWind(), !all && tideFor && tideGot !== tideFor && !tideOut ? loadTides() : null]);
   if (all && CFG.fineGrid) {
     if (D) fineTemperature(D);
     if (BJ && BT) fineTemperature(BJ, true);
@@ -19851,7 +20088,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
 function initSeaHeight() {
   const control = $('#seaOpt'), button = $('#seaOpt button'), note = $('#seaNote');
   const layer = L.layerGroup(), credit = 'Generated using E.U. Copernicus Marine Service Information';
-  let enabled = false, loading = false, unavailable = false, latest = null, grid = null, geometry = null;
+  let enabled = false, loading = false, saved = false, latest = null, grid = null, geometry = null;
   control.hidden = false;
   function valid(j) {
     const shape = { both: [21.9375,-120.5625,94,101], main: [30.3125,-120.5625,39,34],
@@ -19876,16 +20113,26 @@ function initSeaHeight() {
     }
     return true;
   }
-  async function request() {
-    loading = true; unavailable = false;
+  let lastDay = laDay(new Date()), pending = null;
+  function request() {
+    if (pending) return pending;   // yesterday's request cannot consume today's check
+    lastDay = laDay(new Date());
+    pending = fetchHeight().finally(() => { pending = null; });
+    return pending;
+  }
+  async function fetchHeight() {
+    loading = true;
     try { if (!latest) retain(JSON.parse(localStorage.getItem('sfc.seaHeight'))); } catch {}
     draw();
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 12000);
     try {
       const r = await fetch('data/sea-height.json', { cache: 'no-cache', signal: ctl.signal });
-      if (!r.ok || !retain(await r.json())) throw new Error('height unavailable');
+      const incoming = r.ok && await r.json();
+      if (!retain(incoming)) throw new Error('height unavailable');
+      // A successful worker fallback or an older reply still leaves a saved map on screen.
+      saved = r.headers.has('X-SFC-Saved') || incoming.day !== latest.day;
       try { localStorage.setItem('sfc.seaHeight', JSON.stringify(latest)); } catch {}
-    } catch { unavailable = true; }
+    } catch { saved = true; }
     finally { clearTimeout(timer); loading = false; draw(); }
   }
   // Mark entire cells within 15 nm of any coastline segment. The cell center
@@ -20040,7 +20287,7 @@ function initSeaHeight() {
       age>7 ? 'Sea height hidden · '+date+' · '+age+' days old. We hide maps over 7 days old.' :
       age<0 ? 'Sea height hidden · Check the phone date.' :
       badArea ? 'Sea height · '+date+' · No readings for this area.' :
-      'Sea height · '+date+(age>4?' · OLD · '+age+' days':geometry?.centers.length?' · offshore eddies':'')+(unavailable?' · saved':'');
+      'Sea height · '+date+(age>4?' · OLD · '+age+' days':geometry?.centers.length?' · offshore eddies':'')+(saved || loading || navigator.onLine===false?' · saved':'');
     note.replaceChildren();
     const label = document.createElement('b'); label.textContent = text; note.append(label);
     if (!grid || !CH || badArea || age<0 || age>7) return;
@@ -20072,19 +20319,20 @@ function initSeaHeight() {
     button.querySelector('small').textContent = enabled?'On':'Off';
     if (enabled && !loading) request(); else draw();
   };
-  let lastDay = 0;
   const refresh = () => { if (enabled) draw(); };
   map.on('moveend resize',refresh);
   // The source can wrap or arrive late. A new key can also move it without resizing it.
   new ResizeObserver(() => {
     if (enabled) { draw(); fitBelowSource(); }
   }).observe($('#views'));
-  document.addEventListener('visibilitychange',refresh);
-  setInterval(() => {
-    const day=laDay(new Date());
-    if (lastDay!==day) { lastDay=day; refresh(); }
-  },30000);
-  return refresh;
+  function checkDay() {
+    if (enabled && document.visibilityState==='visible' && lastDay!==laDay(new Date())) request();
+  }
+  document.addEventListener('visibilitychange', () => { checkDay(); refresh(); });
+  addEventListener('offline',refresh);
+  setInterval(checkDay,30000);
+  // Coastline and Baja repaints only need a redraw. Data refreshes ask once.
+  return reload => reload && enabled ? request() : refresh();
 }
 const refreshHeight = CFG.seaHeight ? initSeaHeight() : null;
 
@@ -20099,7 +20347,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     recentItems: CFG.safeDeletes ? retained : null, bringBack, purgeRecent,
-    log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, show: () => setHide(false), get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f), onWater: f => waterSubs.push(f),
+    log: { get loaded() { return logLoaded; }, get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, show: () => setHide(false), get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f), onWater: f => waterSubs.push(f),
       photo: id => DB.photo(id), condRows: (c,when,e) => condRows(c,when,posOf(e),!hasPos(e)), tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => hasPos(e) ? gps(posOf(e)) : '', hasPos,
       edit: id => { editCatch(id); },
       chart: id => { const x = catches.find(c => c.id === id); if (hasPos(x)) { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); sheet(false); } },
