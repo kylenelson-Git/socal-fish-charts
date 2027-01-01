@@ -7,6 +7,7 @@ CFG.styles = false (and ON = false in boot.js) is the app as in v0.31.0. The dep
 import asyncio, datetime, json, os, re, sys, urllib.request
 from plan_steps import plan_form
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('STYLES_SHOTS', '/tmp/styles-shots'); os.makedirs(OUT, exist_ok=True)
@@ -666,9 +667,11 @@ async def main():
         for vp in ((390, 844), (320, 568), (844, 390)):
             ctx, pg, errs = await page(state={"port": 2, "screen": "day"}, vp=vp)
             await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
+            await still_boxes(pg, "body[data-sec=map] #credits")
             cov = await pg.evaluate(COVER); bar = await pg.evaluate("(b => !!b && /not for navigation/.test(b.innerText) && b.getBoundingClientRect().height > 0)(document.querySelector('#credits'))")
             check(f"the_maps_credits_are_never_under_the_bottom_bar_at_{vp[0]}x{vp[1]}", bar and cov == [], {"covered": cov, "bar": bar})
             await pg.click("#btnLayers"); await pg.wait_for_timeout(700)
+            await still_boxes(pg, "#optPanel", "#credits")
             cov2 = await pg.evaluate(COVER)
             check(f"and_not_with_the_layers_panel_open_either_at_{vp[0]}x{vp[1]}", cov2 == [], cov2)
             await ctx.close()
@@ -683,11 +686,15 @@ async def main():
           const w = reach(-1, 0) + reach(1, 0) + 1, h = reach(0, -1) + reach(0, 1) + 1; if (w < 44 || h < 44) out[q] = [w, h]; } return out; })"""
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
         await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
-        await pg.click("#btnFc"); await pg.wait_for_timeout(200)   # the day pickers are folded behind the Forecast button
+        await pg.click("#btnFc"); await pg.wait_for_timeout(200)
+        await still_boxes(pg, "#stamp", "#btnTemps", "#tempsDay", "#btnCur", "#btnFc")   # the day pickers are folded behind the Forecast button
         small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur", "#btnFc"])}; await pg.click("#btnFc"); await pg.wait_for_timeout(200)
+        await still_boxes(pg, "#credits", "#crAll")
         line = await pg.evaluate("(() => { const r = document.querySelector('#credits').getBoundingClientRect(), a = document.querySelector('#crAll').getBoundingClientRect(); return [a.width, r.height, [...Array(9)].every((_, i) => { const e = document.elementFromPoint(r.left + 8 + i * (r.width - 16) / 8, r.top + r.height / 2); return e && e.closest('#credits'); }), !!document.elementFromPoint(a.left + a.width / 2, r.top - 8).closest('#crAll')]; })()")
         check("the_whole_credits_line_opens_the_full_list", line[0] >= 44 and line[2] and line[3], line)   # a thin line on purpose (Dec 22): its words, all of it, and the strip above "All credits" answer a tap
-        await pg.click("#btnLayers"); await pg.wait_for_timeout(400); small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)
+        await pg.click("#btnLayers"); await pg.wait_for_timeout(400)
+        await still_boxes(pg, "#optPanel", "#optClose", "#btnSet")
+        small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(1200)
         for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#hbar [data-bar=map]"])):
             t = await pg.query_selector(f"#hpage [data-pt={tb}]")
@@ -702,6 +709,7 @@ async def main():
         await pg.click("#hpage [data-pt=spots]")
         await pg.wait_for_selector("#sheetClose", state="visible")
         await pg.wait_for_timeout(500)
+        await still_boxes(pg, "#sheet", "#sheetClose")
         check("no_page_errors_spots_sheet", not errs, errs)
         small["spots sheet"] = await pg.evaluate(HIT, ["#spotList button", "#sheetClose"])
         check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
