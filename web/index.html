@@ -133,7 +133,9 @@
 </div>
 
 <!-- water temperature and currents on or off, and one button for every forecast: folded until it's tapped, it carries the time whenever the map shows any time but now -->
+<dialog id="pinList" aria-label="Hidden spots"></dialog>
 <div id="lowLeft">
+  <button id="hiddenPins" type="button" hidden></button>
   <div id="scaleNm" aria-hidden="true"></div>
   <div id="difDays" role="status" hidden><i class="ic ic-alert" aria-hidden="true"></i> Different days</div>
   <div id="wbShelf" role="dialog" aria-label="Pick a day" hidden></div>
@@ -347,6 +349,7 @@
         <button type="button" data-cur="now">Now (last 3 h)</button>
         <button type="button" data-cur="day">24-hour average</button>
       </div>
+      <label class="check" hidden><input type="checkbox" id="speedColor" disabled> Current speed as color</label>
       <div class="chips" id="curDepth" hidden aria-label="Depth">
         <button type="button" data-depth="0">Surface</button>
         <button type="button" data-depth="50">50 ft</button>
@@ -494,6 +497,49 @@
       </section>
       <p class="fine" id="planNote" role="status"></p>
       <div id="planOut" aria-live="polite" role="region" aria-label="Your plan" tabindex="-1"></div>
+      <details class="fuel" id="fuelPlan">
+        <summary>Fuel estimate</summary>
+        <button class="btn ghost" type="button" id="fuelEdit">Fuel settings</button>
+        <p id="fuelBoat"></p>
+        <div class="fuelGrid">
+          <label>Cruise out &amp; back (nm)<input id="fuelMiles" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+          <label>Fuel aboard (US gal)<input id="fuelAboard" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+          <label>Trolling time (h)<input id="fuelTrolling" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+          <label>Idle time (h)<input id="fuelIdling" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+        </div>
+        <p>Enter total cruise distance in nautical miles, excluding trolling. Enter 0 for time you won’t use.</p>
+        <label>Split cost (people, optional)<input id="fuelSplit" type="text" inputmode="numeric" autocomplete="off" maxlength="14"></label>
+        <div id="fuelResult" role="status" aria-atomic="true"></div>
+        <p>Estimate only. Wind, seas, load and speed can change fuel use. Check your gauge.</p>
+      </details>
+      <details id="packing">
+        <summary>Packing list</summary>
+        <p id="packTrip"></p>
+        <label class="packRow"><input type="checkbox" id="packPower"> U.S. recreational powerboat (excludes canoes and kayaks)</label>
+        <div class="packFields">
+          <label>Length (ft)<input type="text" inputmode="decimal" id="packLength" maxlength="9" autocomplete="off"></label>
+          <label>People aboard<input type="text" inputmode="numeric" id="packPeople" maxlength="6" autocomplete="off"></label>
+        </div>
+        <p id="packNote" role="status"></p>
+        <div id="packCount" role="status"></div>
+        <section>
+          <h3>Required gear · U.S. examples</h3>
+          <div id="packGear"></div>
+          <p class="packCaution">Partial list. Check all requirements for your boat, waters and state.</p>
+          <a href="https://www.uscgboating.org/recreational-boaters/life-jacket-wear-wearing-your-life-jacket.php" target="_blank" rel="noopener noreferrer">View Coast Guard guide ↗</a>
+        </section>
+        <section>
+          <h3>Suggested items</h3>
+          <div id="packItems"></div>
+          <button type="button" class="btn ghost" id="packEdit">Edit list</button>
+          <div id="packEditor" hidden>
+            <label>Add your own<input type="text" maxlength="80" id="packExtra" autocomplete="off"></label>
+            <button type="button" class="btn ghost" id="packAdd">Add to this trip</button>
+            <button type="button" class="btn" id="packSave">Save changes</button>
+            <button type="button" class="btn ghost" id="packCancel">Cancel</button>
+          </div>
+        </section>
+      </details>
     </section>
     <section id="headsBox" class="alertbox" hidden aria-live="polite"></section>
     <section id="alertBox" class="alertbox" hidden></section>
@@ -714,6 +760,29 @@
   <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
   <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>
   <p class="fine">Distances, tides and forecasts are from your home port. Run times and arrival times use your cruising speed until the boat is moving.</p>
+  <details class="fuel" id="fuelSettings">
+    <summary>Boat fuel</summary>
+    <p>Saved on this phone. Included in your backup.</p>
+    <label>Fuel type<select id="fuelType"><option value="">Choose fuel</option><option>Gasoline</option><option>Diesel</option></select></label>
+    <div class="fuelGrid">
+      <label>Cruise speed (kn)<input id="fuelKn" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+      <label>Burn at cruise (US gal/h)<input id="fuelBurn" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+    </div>
+    <p>Enter the total for all engines at this measured speed. This speed is for fuel estimates only.</p>
+    <div class="fuelGrid">
+      <label>Tank capacity (US gal)<input id="fuelTank" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+      <label>Price per US gal ($)<input id="fuelPrice" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+    </div>
+    <label>Your reserve (US gal, optional)<input id="fuelReserve" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+    <p>Leave blank to skip the comparison.</p>
+    <div class="fuelGrid">
+      <label>Trolling rate (US gal/h)<input id="fuelTroll" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+      <label>Idle rate (US gal/h)<input id="fuelIdle" type="text" inputmode="decimal" autocomplete="off" maxlength="14"></label>
+    </div>
+    <p>Only needed if you add time for that activity. Use measured rates.</p>
+    <button type="button" class="btn" id="fuelSave">Save fuel settings</button>
+    <p id="fuelNote" role="status"></p>
+  </details>
   <h2>Navigation</h2>
   <label class="check"><input type="checkbox" id="setDash"> <i class="ic ic-tripplan" aria-hidden="true"></i> Open the big dashboard when I tap Go to (heading, speed, time to go)</label>
   <button type="button" class="btn ghost setbtnrow" id="setLoc"><i class="ic ic-mark" aria-hidden="true"></i> Location not working? Show me how to turn it on</button>

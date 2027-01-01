@@ -33,7 +33,7 @@
   padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   display: flex; flex-direction: column; gap: 14px; }
 #home > * { flex-shrink: 0; max-width: 640px; width: 100%; margin: 0 auto; }
-.hhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.hhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
 .hname { margin: 0; display: flex; align-items: center; gap: 9px; flex: none; outline: none; }
 .hname .hbar { display: block; width: 5px; height: 40px; background: var(--horange); }
 .hname .hfull { display: flex; flex-direction: column; gap: 3px; font-family: var(--hhead); line-height: 1; }
@@ -997,3 +997,15 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 /* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
 html[data-sd="nv"] :is(#legend, #aheadNote) .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
 html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+
+/* Let enlarged labels use the available width without covering the next control. */
+#hbar button { min-width: min-content; }
+#hbar .hbt { white-space: normal; }
+@media (max-width: 340px) { #hbar button { padding-inline: 1px; } }
+#hpage .todayhead { flex-wrap: wrap; }
+#hpage .todayhead select { min-width: min(100%, 108px); }
+#hpage .todayhead .refresh { min-height: 1.2em; }
+#hpage .hcard.half .hclab { overflow-wrap: anywhere; }
+body.hbarup :is(#hpage, #hset, #hgrp, #hlog) {
+  padding-bottom: calc(max(92px, 44px + 2.4em) + var(--safe-b, 0px));
+}
