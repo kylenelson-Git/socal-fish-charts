@@ -164,7 +164,7 @@ async def main():
             await pg.evaluate("void sfcT.map.setView([31.4, -118.6], 10, { animate: false })"); await pg.wait_for_timeout(900); c = await pg.evaluate(ends); check("4_all_cloud_on_screen_keeps_a_scale", len(c) == 2 and c[0] < c[1], c); await close(ctx, "scale", errs)
 
         async def readings():
-            ctx, pg, errs = await page(day=made(), state={"cross": True}); await onpass(pg); want = f"{58 + (CLEAR[0] - 32) * 3:.1f}°F"
+            ctx, pg, errs = await page(day=made(), state={"cross": True}); await onpass(pg); want = "61°F"  # The synthetic crossing at 33° is exactly 61. Whole degrees have no decimal.
             await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLEAR); s = await st(pg, 700); check("6_the_crosshair_reads_the_pass_and_its_time", want in s["hud"] and "Today 1:40 PM" in s["hud"], [s["hud"], want])
             await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLOUD); s = await st(pg, 700); check("6_the_crosshair_says_cloud", "Cloud, not seen" in s["hud"] and "Today 1:40 PM" in s["hud"] and "°F" not in s["hud"], s["hud"])
             await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", LAND); s = await st(pg, 900); check("6_land_is_not_cloud", "Cloud" not in s["hud"], s["hud"])
