@@ -702,7 +702,9 @@ def day_row(browser, width, height, night):
     page.wait_for_function("() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
     page.clock.set_fixed_time(DAY + timedelta(hours=12))  # midnight Pacific
     play.filter(has_text="Play").wait_for(timeout=4500)
-    assert "Dec 26" in row.inner_text()
+    # Playback stops at midnight. The blend is still yesterday's map.
+    assert row.locator('[data-day=""]').inner_text().split() == ["Latest", "Dec", "25"]
+    assert "Today" not in row.inner_text() and "Dec 26" not in row.inner_text()
     page.locator('#wbShelf .backToday[data-day=""]').click()
     for age in (2, 8):
         page.clock.set_fixed_time(DAY + timedelta(days=age))
