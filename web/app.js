@@ -9308,8 +9308,13 @@ async function loadNow() {
       displayedRequest = request; displayedBuild = incoming;
       changed = true;
     }
-  } catch (e) { /* the last ones stay, with their age as it is now */ }
-  finally { nowPending--; nowTried = true; }
+  } catch (e) { /* keep the previous readings */ }
+  finally {
+    // Show their ages if the latest refresh left the phone using its previous copy.
+    // A late failure must not relabel a newer successful answer.
+    if (!changed && NOW && request === stationRequest) nowSaved = true;
+    nowPending--; nowTried = true;
+  }
   renderNow();
   if (changed && wxLiveOn()) drawWx();   // a pier marker may already be showing the previous buoy file
 }
