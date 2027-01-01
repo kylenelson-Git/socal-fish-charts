@@ -2579,6 +2579,20 @@ html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdn
 .fuel label input, .fuel label select, .fuel button { display: block; box-sizing: border-box; width: 100%; min-height: 44px; height: auto; min-width: 0; font-size: max(16px,1em); white-space: normal; padding: 8px }
 .fuel label input, .fuel label select { background: var(--panel); color: var(--ink); border: 1px solid currentColor; border-radius: 8px }
 .fuel p { margin: 8px 0; line-height: 1.4 }
+#anchorPlan .apModes { display:flex; flex-wrap:wrap; padding:4px; gap:4px; border-radius:12px; background:var(--chip) }
+#anchorPlan .apModes button { flex:1 1 7em; border:0; border-radius:9px; font-weight:700; background:transparent; color:var(--ink) }
+#anchorPlan .apModes [aria-pressed=true] { background:var(--navy2); color:white }
+#anchorPlan :focus-visible { outline:3px solid var(--ink); outline-offset:2px }
+#anchorPlan [aria-invalid=true] { border:2px solid currentColor }
+#apDiagram { text-align:center; padding:8px; border-radius:12px; background:var(--chip); color:var(--ink) }
+#apDiagram svg { width:100%; max-width:25em; display:block; margin:auto }
+#apDiagram text { fill:currentColor; font:bold 12px sans-serif; text-anchor:middle }
+#apNeed { border-inline-start:4px solid currentColor; background:var(--chip); border-radius:8px; padding:10px }
+#apNeed.short { color:#602f00; background:#fff4d8; border-color:#a85600 }
+html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-pressed=true] { color:var(--ink); background:#000; border:2px solid currentColor }
+#apMath { margin:0 }
+#apMath div { display:flex; gap:.3em 1em; flex-wrap:wrap; justify-content:space-between; border-bottom:1px solid var(--line); padding:8px 0 }
+#apMath dd { margin:0; font-weight:bold }
 #fuelResult { white-space: pre-line; font-weight: 600; line-height: 1.6; border-block-start: 1px solid currentColor; margin-top: 12px; padding-top: 10px }
 
 #packing { border:1px solid currentColor; border-radius:12px; margin:12px 0; padding:12px; overflow-wrap:anywhere; line-height:1.4; text-align:left }
