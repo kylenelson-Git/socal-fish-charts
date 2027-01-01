@@ -335,6 +335,7 @@ async def spot_updates(app, spots, rows):
     await target.tap()
     course = "JSON.parse(localStorage.getItem('sfc.navTo'))"
     await patient.until(pg, f"{course}?.from?.[0] === 32.8", 9000)
+    await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=4))  # 1.83 nm from the start
     await pg.context.set_geolocation({"latitude": 32.83, "longitude": -117.373, "accuracy": 5})
     offset = "[...document.querySelectorAll('#navDash .nd')].find(d => d.querySelector('small').textContent.startsWith('OFF '))?.querySelector('b').textContent"
     await patient.until(pg, f"Number({offset}) > 0", 9000)

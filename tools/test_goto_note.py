@@ -275,14 +275,19 @@ def behavior(b, shots):
     tap(p, "#navDashBtn")
     expect(p, True, False)
     snap("less")
+    # Check a stale delivery before the outage. After recovery an older
+    # callback must not replace a more recent position or its warning.
+    fix(p, 33.436, age=75000)
+    expect(p, True, False, "minute old")
     fix(p, 33.431)  # implausible jump, even with nominal accuracy
-    expect(p, True, False)
-    # A bad jump, an old fix and sub-threshold zigzags cannot add up to progress.
+    expect(p, True, False, LOST)
     fix(p, 33.433, acc=160)
     expect(p, True, False, "rough")
     fix(p, 33.436, age=75000)
-    expect(p, True, False, "minute old")
-    for lat in (33.4432, 33.4444, 33.4431, 33.4445):
+    expect(p, True, False, "rough")
+    # None of these four real steps reaches the net folding distance.
+    for sec, lat in zip((10, 16, 22, 28), (33.4432, 33.4444, 33.4431, 33.4445)):
+        p.clock.set_system_time(time+dt.timedelta(seconds=sec))
         fix(p, lat)
         expect(p, True, False)
     p.clock.set_system_time(time+dt.timedelta(seconds=38))

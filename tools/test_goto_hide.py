@@ -14,10 +14,14 @@ A, T = (33.4445, -117.6990), {"lat": 33.4115, "lon": -117.692, "name": "Reef 1"}
 GALE = {"properties": {"id": "urn:test:gale", "event": "Gale Warning", "headline": "test", "description": "* WHAT...West winds 35 to 40 kt.", "geocode": {"UGC": ["PZZ740", "PZZ745"]},
         "onset": (FIX - datetime.timedelta(hours=1)).isoformat(), "ends": (FIX + datetime.timedelta(hours=15.75)).isoformat()}}
 # a GPS the test drives: __fix(lat, lon, m/s, course) is a position, __gpsErr(1) is "blocked", __gpsErr(3) is "no position in time"
-GPS = """(() => { let ok = null, bad = null, last = null; const g = { watchPosition(a, b) { ok = a; bad = b; if (last) setTimeout(() => ok && ok(last), 0); return 7; }, clearWatch() { ok = bad = null; window.__cleared = (window.__cleared || 0) + 1; }, getCurrentPosition(a, b) { last ? a(last) : b({ code: 2 }); } };
+# Track and Go To each have their own watch. Starting one must not silently replace the other.
+GPS = """(() => { const w = new Map(); let n = 0, last = null; const g = {
+  watchPosition(a, b) { const k = ++n; w.set(k, [a, b]); if (last) setTimeout(() => w.has(k) && a(last), 0); return k; },
+  clearWatch(k) { w.delete(k); window.__cleared = (window.__cleared || 0) + 1; },
+  getCurrentPosition(a, b) { last ? a(last) : b({ code: 2 }); } };
   Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
-  window.__fix = (lat, lon, speed = 5, heading = 170, accuracy = 6, old = 0) => { last = { coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: Date.now() - old }; if (ok) ok(last); return !!ok; }; window.__forget = () => { last = null; };
-  window.__gpsErr = code => { if (bad) bad({ code }); return !!bad; }; window.__watching = () => !!ok;
+  window.__fix = (lat, lon, speed = 5, heading = 170, accuracy = 6, old = 0) => { last = { coords: { latitude: lat, longitude: lon, accuracy, speed, heading }, timestamp: Date.now() - old }; for (const [a] of [...w.values()]) a(last); return w.size > 0; }; window.__forget = () => { last = null; };
+  window.__gpsErr = code => { for (const [, b] of [...w.values()]) if (b) b({ code }); return w.size > 0; }; window.__watching = () => w.size > 0;
   window.__buzz = 0; Object.defineProperty(Navigator.prototype, 'vibrate', { value: () => { window.__buzz++; return true; } }); })();"""
 STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', $ = s => document.querySelector(s), box = s => { const e = $(s); if (!vis(e)) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
   const txt = s => vis($(s)) ? $(s).innerText.replace(/\\s+/g, ' ').trim() : '', back = $('#navBack'), css = back && vis(back) ? getComputedStyle(back) : null;
@@ -76,6 +80,15 @@ async def main():
         async def press(pg, sel, ms=350): await patient.click(pg, sel, 5000); return await st(pg, ms)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
         async def fix(pg, lat, lon, speed=5, heading=170, ms=250): await pg.evaluate("a => window.__fix(...a)", [lat, lon, speed, heading]); return await st(pg, ms)
+        async def travel(pg, lat, lon, speed=5, heading=170, ms=250):
+            # Move the fixture clock, not the GPS acceptance limit. Allow at least
+            # the travel time at 20 m/s between distinct layout samples.
+            previous = getattr(pg, "boat_at", A)
+            if previous != (lat, lon):
+                meters = await pg.evaluate("a => sfcT.map.distance(a[0], a[1])", [previous, [lat, lon]])
+                await pg.clock.fast_forward(int(meters / 20 * 1000) + 1)
+            pg.boat_at = (lat, lon)
+            return await fix(pg, lat, lon, speed, heading, ms)
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
         async def quiet(pg): await pg.evaluate("document.querySelector('#toast').hidden = true")
         async def tap(pg, lat, lon, ms=700): await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", [lat, lon]); return await st(pg, ms)
@@ -90,14 +103,14 @@ async def main():
             check("the_map_is_as_without_go_to", all(h[k] == s0[k] for k in ("views", "water", "tools", "low", "home", "stamp")) and "navigating" not in h["cls"] and "navdash" not in h["cls"], {k: [s0[k], h[k]] for k in ("views", "water", "tools", "low")} | {"cls": h["cls"]})
             check("one_button_to_bring_it_back", tall(h["back"]) and h["backReach"] >= 95 and h["back"][2] - h["back"][0] <= 64 and h["back"][3] - h["back"][1] <= 60 and h["back"][0] > h["W"] / 2 and h["back"][1] < 130, [h["back"], h["backReach"]]); check("it_says_the_distance", h["backText"] == "2.0 nm" and not h["alarm"], h["backText"])
             check("it_says_so_aloud", all(w in h["backName"] for w in ("Go To", "Reef", "2.0 nautical miles")) or all(w in h["backName"] for w in ("Go To", "33°", "2.0 nautical miles")), h["backName"])
-            m = await fix(pg, 33.4300, -117.6960); check("course_and_distance_keep_moving", m["line"][0] == [33.43, -117.696] and m["backText"] == "1.1 nm" and not m["nav"], [m["line"], m["backText"]])
+            m = await travel(pg, 33.4300, -117.6960); check("course_and_distance_keep_moving", m["line"][0] == [33.43, -117.696] and m["backText"] == "1.1 nm" and not m["nav"], [m["line"], m["backText"]])
             r = await press(pg, "#navBack"); check("a_tap_brings_the_panel_back", r["nav"] and not r["back"] and r["nums"] and r["full"] and "navigating" in r["cls"] and not r["views"], [r["nav"], r["back"], r["cls"]]); check("with_todays_numbers", "1.1" in await pg.inner_text("#navNums"), await pg.inner_text("#navNums"))
             await press(pg, "#navEnd", 600); e = await press(pg, "#navAskDo"); check("end_clears_it_all", not e["nav"] and not e["back"] and not e["line"] and not e["ring"] and e["saved"] is None and not await pg.evaluate("window.__watching()"), [e["nav"], e["back"], e["line"], e["saved"]]); await close(ctx, "basics", errs)
 
         async def dash():   # the big form hides the same way, and comes back big
             ctx, pg, errs = await page(state={"navDash": True}); s = await steer(pg); await shot(pg, "390-dash"); check("big_dash_has_the_tab", s["dash"] and tall(s["full"]) and s["fullReach"] >= 90 and s["dashBtn"] == "Less ▴", [s["dash"], s["full"], s["dashBtn"]])
             h = await press(pg, "#navFull"); check("big_dash_hides_whole", not h["nav"] and not h["dash"] and h["back"] and h["water"] and len(h["tools"]) >= 4 and "navdash" not in h["cls"], [h["nav"], h["water"], h["tools"], h["cls"]])
-            h = await fix(pg, 33.44, -117.698); await pg.evaluate("sfcT.layers.apply()"); h = await st(pg); check("a_new_position_doesnt_bring_it_back", not h["nav"] and not h["dash"] and h["back"] and h["water"] and "navdash" not in h["cls"], [h["nav"], h["water"], h["cls"]])
+            h = await travel(pg, 33.44, -117.698); await pg.evaluate("sfcT.layers.apply()"); h = await st(pg); check("a_new_position_doesnt_bring_it_back", not h["nav"] and not h["dash"] and h["back"] and h["water"] and "navdash" not in h["cls"], [h["nav"], h["water"], h["cls"]])
             r = await press(pg, "#navBack"); check("it_comes_back_big", r["nav"] and r["dash"] and not r["nums"] and not r["water"], [r["nav"], r["dash"], r["water"]]); r = await press(pg, "#navDashBtn"); check("less_folds_to_the_small_bar", r["nav"] and not r["dash"] and r["nums"] and r["dashBtn"] == "Dash ▾" and r["full"], [r["dash"], r["dashBtn"]])
             # the map drawn again while the big panel is up mustn't leave the Temps and Currents buttons put away after it
             await press(pg, "#navDashBtn"); await pg.evaluate("sfcT.layers.apply()"); a = await st(pg); r = await press(pg, "#navDashBtn"); check("less_brings_the_temps_and_currents_buttons_back", a["dash"] and not a["water"] and not r["dash"] and r["water"], [a["water"], r["water"]])
@@ -154,7 +167,7 @@ async def main():
 
         async def quietly():   # said aloud once when the GPS fails and once when it's back; one timer; the wake-up look; the map left alone; a covered card closed
             ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); await pg.evaluate("window.__said = []; new MutationObserver(() => window.__said.push(document.querySelector('#navSaid').textContent)).observe(document.querySelector('#navSaid') || document.body, { childList: true, characterData: true, subtree: true })")
-            await pg.evaluate("window.__gpsErr(3)"); await st(pg); await pg.clock.run_for(20000); await fix(pg, 33.43, -117.696); await fix(pg, 33.42, -117.694); said = await pg.evaluate("window.__said"); check("said_once_each_way", len(said) == 2 and "No GPS" in said[0] and "GPS is back" in said[1], said)
+            await pg.evaluate("window.__gpsErr(3)"); await st(pg); await pg.clock.run_for(20000); await travel(pg, 33.43, -117.696); await travel(pg, 33.42, -117.694); said = await pg.evaluate("window.__said"); check("said_once_each_way", len(said) == 2 and "No GPS" in said[0] and "GPS is back" in said[1], said)
             for _ in range(5): await pg.evaluate("document.querySelector('#navBack').click(); document.querySelector('#navFull').click()")
             await pg.evaluate("window.__n = 0; new MutationObserver(r => window.__n += r.filter(x => x.type === 'attributes').length).observe(document.querySelector('#navBack'), { attributes: true, attributeFilter: ['aria-label'] })"); await pg.clock.run_for(15000); n = await pg.evaluate("window.__n"); check("one_timer_after_many_taps", 2 <= n <= 4, n)
             await pg.evaluate("(() => { const o = Date.now; const t = o() + 9 * 60000; Date.now = () => t; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); })()"); said = await pg.evaluate("document.querySelector('#navBack b').textContent"); check("waking_the_phone_shows_the_age_at_once", said == "GPS 9 min old", said); await close(ctx, "quietly", errs)
@@ -179,10 +192,10 @@ async def main():
                     check(f"{n}_boat_and_spot_{'in_the_open' if roomy else 'on_the_screen'}", (not any(o["under"]) if roomy else "off the screen" not in o["under"][0] + o["under"][1]) and (name != "near" or o["zoom"] >= 9), o); await close(ctx, f"frame_{n}", errs)
 
         async def arrive():
-            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); h = await fix(pg, 33.4116, -117.6921); await shot(pg, "390-arrived"); check("arrival_shows_while_hidden", "You’re at" in h["toastText"] and h["backText"] == "Here" and await pg.evaluate("window.__buzz") == 1 and not h["nav"], [h["toastText"], h["backText"], await pg.evaluate("window.__buzz")]); check("the_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]); await close(ctx, "arrive", errs)
+            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); h = await travel(pg, 33.4116, -117.6921); await shot(pg, "390-arrived"); check("arrival_shows_while_hidden", "You’re at" in h["toastText"] and h["backText"] == "Here" and await pg.evaluate("window.__buzz") == 1 and not h["nav"], [h["toastText"], h["backText"], await pg.evaluate("window.__buzz")]); check("the_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]); await close(ctx, "arrive", errs)
 
         async def lasts():   # for this trip: closing the app keeps it hidden, and a new Go to shows the panel
-            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); await pg.reload(); await ready(pg); await pg.wait_for_timeout(1500); s = await st(pg); check("before_a_position_it_says_so", not s["nav"] and s["back"] and s["alarm"] and s["backText"] == "No GPS", [s["nav"], s["back"], s["backText"]]); s = await fix(pg, 33.43, -117.696); check("still_hidden_after_reopening", not s["nav"] and s["back"] and s["line"] and s["backText"] == "1.1 nm" and s["views"], [s["nav"], s["back"], s["line"]])
+            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); await pg.reload(); await ready(pg); await pg.wait_for_timeout(1500); s = await st(pg); check("before_a_position_it_says_so", not s["nav"] and s["back"] and s["alarm"] and s["backText"] == "No GPS", [s["nav"], s["back"], s["backText"]]); s = await travel(pg, 33.43, -117.696); check("still_hidden_after_reopening", not s["nav"] and s["back"] and s["line"] and s["backText"] == "1.1 nm" and s["views"], [s["nav"], s["back"], s["line"]])
             await quiet(pg); await tap(pg, 33.38, -117.72); await pg.click('#goIt'); s = await st(pg, 700); check("a_new_go_to_shows_the_panel", s["nav"] and not s["back"] and not s["saved"].get("hid"), [s["nav"], s["saved"]]); await press(pg, "#navFull"); await press(pg, "#navBack"); await press(pg, "#navEnd"); s = await tap(pg, 33.40, -117.71); await pg.click('#goIt'); s = await st(pg, 700); check("after_end_it_starts_showing", s["nav"] and not s["back"], s["nav"]); await close(ctx, "lasts", errs)
             ctx, pg, errs = await page(nav=T, go=False); await pg.wait_for_timeout(1200); s = await fix(pg, *A); check("a_trip_saved_by_an_older_version_shows", s["nav"] and not s["back"] and s["name"] == "Reef 1", [s["nav"], s["name"]]); await press(pg, "#navFull"); s = await press(pg, "#brandHome", 700); seen = await pg.evaluate("(() => { const e = document.querySelector('#navBack'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); })()"); check("home_covers_the_button", not seen, seen)
             await pg.evaluate("location.hash = 'settings'"); await st(pg, 700); inert = await pg.evaluate("document.querySelector('#navBack').inert || !!document.querySelector('#navBack').closest('[inert]') || document.querySelector('#navBack').getAttribute('aria-hidden') === 'true'"); check("a_page_puts_it_out_of_reach", inert, inert); await close(ctx, "saved_trip", errs)
@@ -190,7 +203,7 @@ async def main():
         async def numbers(k):   # each number in the small bar stays on one line, clear of the next, however far the spot is and however slow the boat
             ctx, pg, errs = await page(SIZES[k]); await steer(pg)
             for name, at, sp in (("minutes", A, 4.4), ("hours", (33.0, -118.6), 4.4), ("ten_hours", (32.6, -119.6), 5), ("days", (32.6, -119.6), 1.2), ("stopped", A, 0)):
-                await pg.evaluate("window.__gpsErr(3)"); [await fix(pg, *at, sp, ms=60) for _ in range(12)]; w = await pg.evaluate(WRAPS); await shot(pg, f"{k}-numbers-{name}")
+                await pg.evaluate("window.__gpsErr(3)"); [await travel(pg, *at, sp, ms=60) for _ in range(12)]; w = await pg.evaluate(WRAPS); await shot(pg, f"{k}-numbers-{name}")
                 check(f"{k}_{name}_on_one_line", all(x["lines"] == 1 and not x["out"] and x["small"] >= 24 for x in w) and all(a["right"] + 4 <= b["left"] for a, b in zip(w, w[1:])), w)
             await close(ctx, f"numbers_{k}", errs)
 
@@ -208,7 +221,7 @@ async def main():
             h = await tap(pg, 33.38, -117.72); await shot(pg, f"{k}-hidden-spot"); check(f"{k}_spot_and_button_apart", h["read"] and h["back"] and not clash(h, "back"), [h["read"], h["back"] and clash(h, "back")])
             check(f"{k}_recording_is_whole_beside_it", h["rec"] and await pg.evaluate("(() => { const b = document.querySelector('#recPill b').getBoundingClientRect(), p = document.querySelector('#recPill'), r = document.createRange(); r.setStart(p, 0); r.setEndBefore(p.querySelector('b')); return r.getBoundingClientRect().right <= b.left + 1; })()"), [h["rec"]])
             await pg.evaluate("sfcT.say('A note about the map that takes up two lines on a small phone, as some do.', 4000)"); h = await st(pg, 250); check(f"{k}_a_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]);
-            await pg.evaluate("window.__fix(33.9, -119.9, 5, 170)"); h = await st(pg); check(f"{k}_a_long_way_fits", h["backText"].endswith("nm") and not clash(h, "back"), [h["backText"], clash(h, "back")]); await close(ctx, f"size_{k}", errs)
+            await travel(pg, 33.9, -119.9); h = await st(pg); check(f"{k}_a_long_way_fits", h["backText"].endswith("nm") and not clash(h, "back"), [h["backText"], clash(h, "back")]); await close(ctx, f"size_{k}", errs)
 
         TILES = """(() => { const box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); }, vis = e => e.getClientRects().length > 0, bar = document.querySelector('#navbar'), dash = document.querySelector('#navDash');
           const inside = (e, p) => { const a = e.getBoundingClientRect(), b = p.getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom; };
@@ -225,12 +238,12 @@ async def main():
         CUTOUT = "n => { const s = document.documentElement.style; s.setProperty('--safe-l', n + 'px'); s.setProperty('--safe-r', n + 'px'); s.setProperty('--safe-b', '9px'); dispatchEvent(new Event('resize')); }"
         async def cutout():   # an iPhone's camera cut-out takes room at both sides
             for w, h, n in ((932, 430, 59), (956, 440, 62), (926, 428, 47), (844, 390, 47), (852, 393, 59)):
-                ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE]); await pg.evaluate(CUTOUT, n); await steer(pg); k = f"{w}x{h}_cutout"; await fits(k, "steady", pg, h - 9); [await fix(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; await fits(k, "going_away", pg, h - 9)
+                ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE]); await pg.evaluate(CUTOUT, n); await steer(pg); k = f"{w}x{h}_cutout"; await fits(k, "steady", pg, h - 9); [await travel(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; await fits(k, "going_away", pg, h - 9)
                 t = await pg.evaluate(TILES); check(f"{k}_clear_of_the_cutout", all(b[0] >= n and b[2] <= w - n for b in t["tiles"] + t["btns"] + [t["steer"]]), t["tiles"]); check(f"{k}_the_name_shows", t["name"] >= 60, t["name"]); await pg.evaluate("window.__fix(33.43, -117.696, 5, 170, 4000)"); await fits(k, "rough_gps", pg, h - 9, "rough")
                 await press(pg, "#navDashBtn"); await shot(pg, f"{k}-small"); s = await pg.evaluate(WRAPS); a = await st(pg); check(f"{k}_small_bar_fits", a["nums"] and all(x["lines"] == 1 and not x["out"] for x in s) and a["full"] and a["full"][2] <= w - n and (await pg.evaluate(TILES))["name"] >= 60, [s, a["full"]]); await close(ctx, k, errs)
         async def low():   # a low window that isn't sideways keeps the usual layout, and what doesn't fit sideways scrolls and says so
             for w, h in ((360, 400), (412, 440), (320, 460)):
-                ctx, pg, errs = await page((w, h), state={"navDash": True}); await steer(pg); [await fix(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; await shot(pg, f"{w}x{h}-low"); t = await pg.evaluate(TILES); check(f"{w}x{h}_low_window_as_before", t["steer"][3] <= t["tiles"][0][1] and t["tiles"][0][2] - t["tiles"][0][0] >= (w - 24 - 12) // 3 - 1 and not [c for c in t["cut"] if any(x.isdigit() for x in c)], [t["steer"], t["tiles"], t["cut"]]); await close(ctx, f"{w}x{h}_low", errs)
+                ctx, pg, errs = await page((w, h), state={"navDash": True}); await steer(pg); [await travel(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; await shot(pg, f"{w}x{h}-low"); t = await pg.evaluate(TILES); check(f"{w}x{h}_low_window_as_before", t["steer"][3] <= t["tiles"][0][1] and t["tiles"][0][2] - t["tiles"][0][0] >= (w - 24 - 12) // 3 - 1 and not [c for c in t["cut"] if any(x.isdigit() for x in c)], [t["steer"], t["tiles"], t["cut"]]); await close(ctx, f"{w}x{h}_low", errs)
             for name, w, h, big in (("larger_text", 568, 320, 1), ("short", 568, 232, 0)):
                 ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE]); await steer(pg)
                 if big: await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '150%'")
@@ -241,9 +254,9 @@ async def main():
         async def sideways(w, h):   # a phone held sideways shows the whole big panel, whatever it has to say
             n = f"{w}x{h}"; near = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'storms_test.json'))); near["built"] = (FIX - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%MZ"); near["storms"][0]["track"].append({"lat": 29.0, "lon": -116.0, "t": "2026-12-14 12:00 PM Mon", "kt": 45, "cls": "Tropical Storm"})
             ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE]); await steer(pg); await fits(n, "steady", pg, h)
-            [await fix(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; check(f"{n}_going_away_says_so", "going away" in await pg.evaluate("document.querySelector('#navDash').innerText"), await pg.evaluate("document.querySelector('#navDash').innerText")); await fits(n, "going_away", pg, h); await fix(pg, 33.4445, -117.72, 9, 100); await fits(n, "right", pg, h); await fix(pg, 34.9, -121.5, 1.2, 100); await fits(n, "far_and_slow", pg, h)
+            [await travel(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; check(f"{n}_going_away_says_so", "going away" in await pg.evaluate("document.querySelector('#navDash').innerText"), await pg.evaluate("document.querySelector('#navDash').innerText")); await fits(n, "going_away", pg, h); await travel(pg, 33.4445, -117.72, 9, 100); await fits(n, "right", pg, h); await travel(pg, 34.9, -121.5, 1.2, 100); await fits(n, "far_and_slow", pg, h)
             await pg.evaluate("window.__fix(33.43, -117.696, 5, 170, 4000)"); await fits(n, "rough_gps", pg, h, "rough"); await fix(pg, 33.43, -117.696); await pg.clock.fast_forward(12 * 60000); await fits(n, "old_gps", pg, h, "old"); await pg.evaluate("window.__gpsErr(3)"); await fits(n, "no_gps", pg, h, "GPS"); await pg.evaluate("window.__gpsErr(1)"); await fits(n, "location_off", pg, h); await close(ctx, f"{n}_sideways", errs)
-            ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE], storms=near); await steer(pg); s = await pg.evaluate("document.querySelectorAll('#stamp .sl > *').length"); check(f"{n}_label_has_three_lines", s == 3, s); await fits(n, "storm", pg, h); await fix(pg, 33.4445, -117.72, 9, 300); await pg.clock.fast_forward(12 * 60000); await fits(n, "storm_and_old_gps", pg, h, "old"); await close(ctx, f"{n}_storm", errs)
+            ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE], storms=near); await steer(pg); s = await pg.evaluate("document.querySelectorAll('#stamp .sl > *').length"); check(f"{n}_label_has_three_lines", s == 3, s); await fits(n, "storm", pg, h); await travel(pg, 33.4445, -117.72, 9, 300); await pg.clock.fast_forward(12 * 60000); await fits(n, "storm_and_old_gps", pg, h, "old"); await close(ctx, f"{n}_storm", errs)
 
         async def look(k):
             ctx, pg, errs = await page(state=LOOKS[k]); s = await steer(pg); await shot(pg, f"look-{k}-showing"); check(f"{k}_tab_reads", (s["tabInk"] or 0) >= 4.5, s["tabInk"])

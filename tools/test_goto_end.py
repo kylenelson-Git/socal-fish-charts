@@ -65,7 +65,9 @@ async def main():
         async def s_ask():   # what each answer does
             ctx, pg = await page(); s = await st(pg); check("1_no_card_without_a_tap", not s["up"] and near(s["course"], T), s["course"])
             s = await press(pg, "#navEnd"); check("1_end_asks", s["up"] and s["q"] == "End navigation?" and s["words"] == END and near(s["course"], T) and s["nav"], [s["q"], s["words"], s["course"]]); check("1_the_safe_answer_has_the_focus", s["focus"] == "navAskNo", s["focus"])
-            check("1_it_takes_the_two_buttons_place", s["up"] and not s["act"] and not s["tools"], [s["act"], s["tools"]]); d = s["dist"]; await fix(pg, 33.43, -117.696); s = await st(pg); check("1_the_numbers_keep_updating_behind_it", s["up"] and s["dist"] != d, [d, s["dist"]])
+            check("1_it_takes_the_two_buttons_place", s["up"] and not s["act"] and not s["tools"], [s["act"], s["tools"]]); d = s["dist"]
+            await pg.clock.fast_forward(4000)  # a 20 m move before the question times out
+            await fix(pg, 33.44432, -117.699); s = await st(pg); check("1_the_numbers_keep_updating_behind_it", s["up"] and s["dist"] != d, [d, s["dist"]])
             s = await press(pg, "#navAskNo"); check("1_keep_going_keeps_the_course", not s["up"] and near(s["course"], T) and s["nav"] and s["act"] and s["tools"], [s["up"], s["course"], s["act"]])
             await press(pg, "#navEnd"); await pg.keyboard.press("Escape"); s = await st(pg); check("1_escape_keeps_the_course", not s["up"] and near(s["course"], T) and s["focus"] == "navEnd", [s["up"], s["focus"]])
             await press(pg, "#navEnd"); s = await press(pg, "#navAskDo"); check("1_yes_ends_it", not s["up"] and s["course"] is None and not s["nav"] and s["tools"], [s["up"], s["course"], s["nav"]]); check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
