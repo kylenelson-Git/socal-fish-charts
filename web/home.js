@@ -741,10 +741,10 @@ window.sfcHomeStart = A => {
     if (chip.hidden) return;
     if (A.alertsPartial) rows = [...rows, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' }];
     chip.className = `hchip multiple ${rows.some(r => r.warn) ? 'warn' : 'adv'}`;
-    t.replaceChildren(...rows.map(r => {
-      const row = document.createElement('span'), name = document.createElement('b'), detail = document.createElement('small');
-      row.className = (r.warn ? 'warning' : 'advisory') + (r.unsure ? ' unsure' : ''); name.textContent = r.title; detail.textContent = r.detail; row.append(name, detail); return row;
-    }));
+    const one = document.createElement('span');   // one notice, whatever there is: the strongest first, a line for each
+    one.className = (rows.some(r => r.warn) ? 'warning' : 'advisory') + (rows.every(r => r.unsure) ? ' unsure' : '');
+    for (const r of rows) { const name = document.createElement('b'), detail = document.createElement('small'); name.textContent = r.title; detail.textContent = r.detail; one.append(name, detail); }
+    t.replaceChildren(one);
     chip.title = `${rows.map(r => `${r.title}. ${r.detail}`).join('. ')}. Open Plan for details`;
     chip.setAttribute('aria-label', chip.title);
   }

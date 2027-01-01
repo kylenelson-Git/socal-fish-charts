@@ -1,8 +1,9 @@
 """Home warning summaries. Local browser, invented notices, no network."""
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 from playwright.async_api import async_playwright
-from test_more_warning_order import open_home, errors, alert, IN, OFF
+from test_more_warning_order import DATA, open_home, errors, alert, IN, OFF
 
 GALE = "Gale Warning"
 CRAFT = "Small Craft Advisory"
@@ -113,9 +114,70 @@ async def check(br):
     assert not errors, errors
 
 
+# January 1, 2027, 10:23 AM: a gale in four areas, and four kinds of notice that may apply, filled the screen with four boxes (Kyle: "Way to many warnings").
+# One notice, every kind named once, each in full one tap away.
+MORNING = datetime(2027, 1, 1, 18, 23, tzinfo=timezone.utc)
+AREAS = ["PZZ655", "PZZ676", "PZZ745", "PZZ740"]
+MAYBE = ["Special Marine Warning", "Tornado Watch", "Severe Thunderstorm Watch", "Marine Weather Statement"]
+
+
+def four_areas():
+    def one(event, start, end, *zones, sure="Likely"):
+        row = alert(event, 0, 1, *zones, sure=sure)
+        row["properties"].update(id=event + "".join(zones), sent=(MORNING - timedelta(hours=2)).isoformat(), onset=(MORNING + timedelta(hours=start)).isoformat(),
+                                 ends=None if end is None else (MORNING + timedelta(hours=end)).isoformat(), expires=(MORNING + timedelta(hours=end or 3)).isoformat(),
+                                 description=f"* WHAT...{event} for {' '.join(zones)}.")
+        return row
+    return [one("Gale Warning", -6, 34 + 37 / 60, *AREAS[:2]), one("Gale Warning", -6, 38 + 37 / 60, *AREAS[2:]), one(MAYBE[0], -1, 1 + 37 / 60, *AREAS),
+            one(MAYBE[1], -1, 1 + 37 / 60, AREAS[0], sure="Possible"), one(MAYBE[2], -1, 4 + 37 / 60, *AREAS[2:], sure="Possible"), one(MAYBE[3], -1, None, *AREAS)]
+
+
+async def four_at_once(br, shots=None):
+    port = DATA["spots"]["ports"][0]
+    was, port["z"] = port["z"], AREAS
+    try:
+        for width, tall in ((390, 130), (320, 170)):
+            ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles", viewport=dict(width=width, height=844), device_scale_factor=2)
+            page = await open_home(ctx, four_areas(), MORNING)
+            chip = page.locator("#warnChip")
+            names, sub = await chip.locator("b").all_inner_texts(), " ".join(await chip.locator("small").all_inner_texts())
+            if shots:
+                await page.wait_for_timeout(500)
+                await page.screenshot(path=f"{shots}/four-{width}.png")
+            assert names == ["Gale Warning now, until Sun 1 AM"], names
+            assert "Times vary by area" in sub and "May apply: " in sub and all(sub.count(x) == 1 for x in MAYBE), sub
+            high = (await chip.bounding_box())["height"]
+            assert high <= tall, (width, high)
+            await chip.click()
+            box = page.locator("#alertBox")
+            await box.wait_for(timeout=3000)
+            said = await box.inner_text()
+            assert await box.locator(".al .when").count() == 6 and all(x["properties"]["description"][2:] in said for x in four_areas()), said
+            await ctx.close()
+        assert not errors, errors
+        # Nothing certain: what may apply leads by itself, with its times, and still in one notice
+        ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+        page = await open_home(ctx, four_areas()[2:], MORNING)
+        names, sub = await page.locator("#warnChip b").all_inner_texts(), await page.locator("#warnChip small").all_inner_texts()
+        assert len(names) == 1 and names[0].startswith("May apply · ") and MAYBE[0] in names[0] and "Ends Fri 12 PM" in sub[0] and all(x in names[0] + sub[0] for x in MAYBE), (names, sub)
+        await ctx.close()
+        # A warning that may apply is never small print under something weaker: it has its own line, first, with its times
+        low = four_areas()[2:]
+        low.append(dict(low[1], properties=dict(low[1]["properties"], event=CRAFT, id="craft", certainty="Likely", geocode=dict(UGC=AREAS))))
+        ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+        page = await open_home(ctx, low, MORNING)
+        names = await page.locator("#warnChip b").all_inner_texts()
+        assert len(names) == 2 and MAYBE[0] in names[0] and names[1].startswith(CRAFT + " now"), names
+        assert await page.locator("#warnChip .ht > span").count() == 1 and await page.locator("#warnChip .warning").count() == 1, "one box, red"
+        await ctx.close()
+    finally:
+        port["z"] = was
+
+
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch()
+        await four_at_once(br, os.environ.get("SHOTS"))
         await early_warning_tap(br)
         await check(br)
         await br.close()

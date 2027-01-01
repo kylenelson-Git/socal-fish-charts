@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.37.16';
+const VERSION = '0.37.17';
 const CFG = {
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
@@ -6567,7 +6567,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.37.16', ['Trip Plan says when wind picks up or seas build during your trip, and suggests mackerel for bait before squid.', 'Temperature maps show their date and age on the map. Readings are rounded to half a degree.', 'Single satellite passes now show for Baja, marked “No buoys here to check it.”']],
+  const NEWS = [['0.37.17', ['Home shows all marine warnings in one short notice instead of a box for each area. Tap it to read every warning in full.']],
+    ['0.37.16', ['Trip Plan says when wind picks up or seas build during your trip, and suggests mackerel for bait before squid.', 'Temperature maps show their date and age on the map. Readings are rounded to half a degree.', 'Single satellite passes now show for Baja, marked “No buoys here to check it.”']],
     ['0.37.15', ['Edit or delete the spots that come with the app, and bring them back any time.', 'Deleting a spot, route, track or catch asks first. Deleted ones wait 30 days in Log book, under Recently deleted.', 'If something can’t be saved or deleted, the message stays up long enough to read.']],
     ['0.37.14', ['Go To names the land its straight line crosses, in one small line instead of a box.', 'Fish counts that a landing withdraws leave your phone sooner.']],
     ['0.37.13', ['The printed trip plan now gives the wind and seas at each place, not only at the harbor.']],
@@ -12430,11 +12431,19 @@ function homeNotices(now) {
   for (const a of ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)).sort(strongerFirst)) {
     const late = endUnverified(a, now), old = warningOld(a, now), maybe = Safety.possible(a);
     const wind = /^(?:(?:Gale|Storm|Tropical Storm|Hurricane|Typhoon) (?:Warning|Watch)|Small Craft Advisory|Brisk Wind Advisory)$/i.test(a.event);
-    const key = wind && !maybe && !late && !Safety.outdated(a, now) ? 'wind' : a;
+    const key = maybe && !late ? 'maybe' : wind && !late && !Safety.outdated(a, now) ? 'wind' : a;   // what may apply shares one line, each kind named once (January 1, 2027: four kinds of it in four areas filled the screen)
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ a, old, late, maybe });
   }
-  return [...groups.values()].map(group => {
+  const others = groups.get('maybe') || [], best = [...groups].find(([k]) => k !== 'maybe')?.[1][0].a;
+  const sure = !!best && !(others.length && others[0].a.rank > 2 && strongerFirst(others[0].a, best) < 0);   // a stronger warning that may apply keeps a line of its own, first
+  const named = list => [...new Set(list.map(x => x.a.event))].map(name => {
+    const from = Math.min(...list.filter(x => x.a.event === name).map(x => Number.isFinite(x.a.onset) ? x.a.onset : now));
+    return name + (from > now ? ' from ' + at(from) : '');
+  }).join(', ');
+  const more = sure && others.length ? 'May apply: ' + named(others) : '';
+  if (sure) groups.delete('maybe');
+  return [...groups.values()].map((group, i) => {
     const { a, old, late, maybe } = group[0];
     const lead = group.map(x => x.a).filter(x => x.event === a.event).sort((x, y) => x.onset - y.onset);
     const from = lead[0].onset, to = Math.max(...lead.map(x => x.ends));
@@ -12446,6 +12455,8 @@ function homeNotices(now) {
       detail.push(Number.isFinite(from) ? 'Start ' + at(from) : 'Start time unknown');
       detail.push(late ? 'Was due to end ' + at(a.ends) + ', end unconfirmed' :
         Number.isFinite(a.ends) ? 'Ends ' + at(a.ends) : 'End time unknown');
+      const rest = named(group.filter(x => x.a.event !== a.event));
+      if (rest) detail.push('Also ' + rest);
     } else {
       // Only say "until" for a connected interval. A gap must remain visible.
       let through = lead[0].ends, gap = false;
@@ -12468,7 +12479,8 @@ function homeNotices(now) {
       const timing = z => lead.filter(x => x.zones.includes(z)).map(x => x.onset + '/' + x.ends).join(',');
       if (zones.some(z => timing(z) !== timing(zones[0]))) detail.push('Times vary by area');
     }
-    return { title, detail: detail.join(' · ') || 'See all areas', warn: a.rank > 2, unsure: maybe || old,
+    if (more && !i) detail.push(more);
+    return { title, detail: detail.join(' · ') || 'See all areas', warn: a.rank > 2 || (!i && sure && others.some(x => x.a.rank > 2)), unsure: maybe || old,
       soon: !Number.isFinite(from) || from <= now + 12 * 3600e3 };
   });
 }
