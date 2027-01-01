@@ -32,7 +32,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if code != 304: self.send_header('Content-Length', str(len(body)))
             self.end_headers(); half = len(body) // 2 if p in HALF else 0
             if half:
-                self.wfile.write(body[:half]); self.wfile.flush(); end = time.time() + HALF[p]
+                self.wfile.write(body[:half]); self.wfile.flush(); end = time.time() + HALF.get(p, 0)   # the test can release the pause during the write
                 while time.time() < end and p in HALF: time.sleep(.05)
             self.wfile.write(body[half:])
         except OSError: pass

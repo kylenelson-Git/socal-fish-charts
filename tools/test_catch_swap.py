@@ -44,11 +44,19 @@ async def main():
         await tap(pg, '#hideBtn'); shown = await until(pg, f"/Spot match/.test({box}) && /trip|fish/i.test({box})", 8)
         check('8 the spots stay hidden, and come back when shown', gate.asked > n and first == '' and hid == '' and shown, [gate.asked - n, first[:80], hid[:200], (await pg.evaluate(box))[:200]]); check('8 no errors', not pg.errs, pg.errs); await c.close()
         # 9. a catch saved earlier with the same water; its form is opened, its time moved by half a minute, and closed without saving
-        c, pg, gate = await go(8); gate.set(); HALF['data/app.json'] = 4; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
+        # A slow phone can still be editing when the old eight-second delay ends.
+        # Send the first half on time so the worker will not fall back to its saved copy.
+        # Release the rest when the form closes. The 90 s is a server backstop.
+        c, pg, gate = await go(8); gate.set(); HALF['data/app.json'] = 90; await pg.goto(http_, wait_until='commit'); await until(pg, ready, 3)
         t = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'); mine = {'id': 'made1', 'v': 1, 't': t + ':30.000Z', 'lat': AT[0], 'lon': AT[1], 'src': 'map', 'species': 'Yellowtail', 'count': 1, 'kept': 'kept', 'size': None, 'bait': '', 'method': '', 'notes': '', 'photo': None}
         await half(pg); e = (await pg.evaluate(LOGS))[0]; await pg.evaluate(PUT, [{**mine, 'cond': {k: v for k, v in e['cond'].items() if k != 'pend'}}]); await pg.evaluate("void sfcT.catchPlace.reload()"); await asyncio.sleep(.6); await pg.evaluate("void sfcT.v036.edit('made1')"); await until(pg, "document.querySelector('#lfTitle').textContent === 'Edit catch'", 5)
         await pg.evaluate("(() => { const t = document.querySelector('#lfTime'), d = new Date(Date.parse(t.value + 'Z') + 6e4); t.value = d.toISOString().slice(0, 16); t.dispatchEvent(new Event('change', { bubbles: true })); })()"); await asyncio.sleep(1); early = not await pg.evaluate(built(new)); await tap(pg, '#lfClose')
-        await until(pg, built(new), 15); await asyncio.sleep(3); z = [x for x in await pg.evaluate(LOGS) if x['id'] == 'made1']
+        if not await until(pg, "document.querySelector('#logForm').hidden", 5):
+            raise AssertionError('the edit form did not close')
+        HALF.pop('data/app.json')
+        if not await until(pg, built(new), 15):
+            raise AssertionError('the new chart did not arrive after closing the edit form')
+        await asyncio.sleep(3); z = [x for x in await pg.evaluate(LOGS) if x['id'] == 'made1']
         check('9 a form that was only looked at changes no saved catch', early and f([e]) is not None and f(z) == f([e]), [early, brief([e]), brief(z)]); check('9 no errors', not pg.errs, pg.errs); await c.close()
         # 10. no signal: the app has asked three times and given up for now; a catch logged after that is put right all the same (30 seconds and 2 minutes pass faster here)
         c, pg, gate = await go(6); gate.set(); HOLD.clear(); OFF.add('data/app.json'); await pg.add_init_script("(() => { const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 30000 ? 1500 : ms === 120000 ? 2000 : ms, ...a); })()")
