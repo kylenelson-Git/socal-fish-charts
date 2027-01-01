@@ -29,7 +29,17 @@ async def full_from_before(b):   # a phone full to the last letter, with spots f
     old = [{k: v for k, v in {**A, "name": f"M{i}", "lat": round(32 + i / 1000, 3)}.items() if k != "id"} for i in range(60)]
     ctx = await phone(b, old); await ctx.add_init_script(f"if (!localStorage.getItem('filled')) {{ localStorage.setItem('filled', '1'); ({FILL})(); }}"); pg = await tab(ctx); check("the_ids_didnt_fit", not any("id" in x for x in await saved(pg)))
     await row(pg, "M5", "del"); s = await saved(pg); check("delete_works_on_a_full_phone", len(s) == 59 and "M5" not in names(s), len(s)); p2 = await tab(ctx); r = await shows(p2); check("and_it_stays_deleted", len(r) == 59 and "M5" not in r and await saved(pg) == s, len(r))
-    await row(pg, "M7", "del"); await undo(pg); check("undo_still_works", sorted(await shows(pg)) == sorted(r) and sorted(await shows(p2)) == sorted(r), [len(await shows(pg)), len(await shows(p2))]); await ctx.close()
+    await row(pg, "M7", "del")
+    # M5 also had an Undo. Press only M7's and wait for both lists to settle.
+    await expect(pg.locator("#toast:not([hidden])")).to_contain_text("Deleted M7", timeout=3000)
+    await undo(pg)
+    for _ in range(30):
+        here, there = await shows(pg), await shows(p2)
+        if sorted(here) == sorted(there) == sorted(r): break
+        await pg.wait_for_timeout(100)
+    check("undo_still_works", sorted(here) == sorted(there) == sorted(r) and sorted(names(await saved(pg))) == sorted(r),
+          [len(here), len(there), await pg.locator("#toast").text_content()])
+    await ctx.close()
 
 def catch(cid, photo=None, **k): return {"id": cid, "v": 1, "t": "2026-11-30T15:20:00.000Z", "lat": 32.80111, "lon": -117.30222, "src": "gps", "species": "Calico bass", "count": 1, "kept": "released", "size": None, "bait": "", "method": "", "notes": "", "photo": photo, "cond": {}, **k}
 def backup(**k): return json.dumps({"app": "socal-fish-charts", "v": 1, "exported": "2026-12-05T20:00:00Z", "marks": [], "routes": [], "tracks": [], "log": [], "photos": {}, **k})
@@ -125,9 +135,21 @@ async def full_track_tabs(b):
     }""")
     await one.evaluate(FILL)
     await row(one, "Drift", "tdel", "track")
-    check("full_database_delete_needs_no_small_store_marker",
-          await saved(one, "tracks") == [] and "Undo now only" in await one.locator("#toast").text_content()
-          and await one.evaluate("!localStorage['sfc.recent.tracks.k1'] && !localStorage['sfc.gone.tracks.k1']"))
+    # The first Undo can mean "cancel the pending read". Wait for the
+    # completed delete before inspecting its message or either store.
+    for _ in range(30):
+        notice = await one.locator("#toast").text_content()
+        if "Deleted Drift" in notice: break
+        await one.wait_for_timeout(100)
+    remaining = await saved(one, "tracks")
+    recovery, marker = await one.evaluate("""() => [
+      localStorage.getItem('sfc.recent.tracks.k1') !== null,
+      localStorage.getItem('sfc.gone.tracks.k1') !== null
+    ]""")
+    check("full_database_delete_commits", remaining == [], remaining)
+    check("full_database_delete_explains_short_undo", "Deleted Drift" in notice and "Undo now only" in notice, notice)
+    check("full_database_delete_needs_no_small_store_marker", not recovery and not marker,
+          {"recovery": recovery, "marker": marker})
     check("a_failed_read_preserves_the_last_copy", await other.evaluate("sfcDoor.list('track')") == [K])
     await other.evaluate("window.readAgain(); document.dispatchEvent(new Event('visibilitychange'))")
     await other.wait_for_timeout(500)
@@ -176,8 +198,20 @@ async def catches(b):
     await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click()"); await confirm_delete(pg); await done()
     t = await told(pg); check("a_deleted_catch", t == [["catch", "c1", "delete", "person"], ["photo", e["photo"], "delete", "person"]], t)
     await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await log_it(pg)
-    await pg.evaluate("document.querySelector('#lfSave').click()"); await done(); t = await told(pg); new = t[0][1] if t else None; check("a_new_catch", t == [["catch", new, "add", "person"]] and bool(new), t)
-    await undo(pg); await pg.wait_for_timeout(300); t = await told(pg); check("undo_right_after_logging_is_a_delete", t == [["catch", new, "delete", "person"]], t)
+    # A delayed conditions read is a separate save. Let the form finish
+    # reading first, and never press the earlier deleted catch's Undo.
+    await expect(pg.locator("#lfCond")).not_to_contain_text("reading the conditions", timeout=10000)
+    await pg.evaluate("document.querySelector('#lfSave').click()")
+    await done()
+    await expect(pg.locator("#toast:not([hidden])")).to_contain_text("Logged Yellowtail", timeout=5000)
+    t = await told(pg)
+    new = t[0][1] if t else None
+    check("a_new_catch", t == [["catch", new, "add", "person"]] and bool(new), t)
+    await undo(pg)
+    await expect(pg.locator("#toast:not([hidden])")).to_contain_text("Removed that yellowtail", timeout=5000)
+    t = await told(pg)
+    check("undo_right_after_logging_is_a_delete", t == [["catch", new, "delete", "person"]]
+          and all(e["id"] != new for e in await pg.evaluate("sfcT.DB.all()")), t)
     await pg.evaluate("sfcT.DB.put = sfcT.DB.mend = () => Promise.reject(new Error('full')); 0"); await pg.evaluate("sfcT.v036.edit('c2')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(600)
     check("a_catch_that_didnt_save_tells_nothing", await told(pg) == [] and not await pg.evaluate("document.querySelector('#logForm').hidden"))
     await ctx.close()
