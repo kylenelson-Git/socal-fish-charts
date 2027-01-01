@@ -75,11 +75,25 @@ async def main():
                 got = await pg.evaluate(SEC); check(f"8_held_on_{k}_{'top' if fy < .4 else 'bottom' if fy > .6 else 'middle'}_opens_it", got == k and at == [x, y, w, h], {"opened": got, "was": [x, y, w, h], "at": at})
                 check("8_no_errors", not pg.errs, pg.errs) if pg.errs else None; await ctx.close()
 
-        async def s_after():   # a tap already on its way when the warning moves the tiles: the tile that was there opens, never another
-            for k, ms in [("map", 0), ("groups", 0), ("plan", 0), ("log", 0), ("groups", 150), ("plan", 150), ("settings", 150)]:
-                ctx, pg = await page(); await ask(pg); x, y, w, h = await pg.evaluate(BOX, TILES[k]); pg.gate.set()
-                seen = await banner(pg, 3000); await pg.wait_for_timeout(ms); await down(pg, x + w / 2, y + 12); await pg.wait_for_timeout(60); await up(pg); await pg.wait_for_timeout(450)
-                got = await pg.evaluate(SEC); check(f"8_a_tap_{ms}_ms_after_the_move_opens_{k}", seen is not None and got == k, {"opened": got}); await ctx.close()
+        async def s_after():   # A visible warning owns the old Map edge. Other taps in flight keep their tile.
+            for k, ms in [("warning", 0), ("map", 0), ("groups", 0), ("plan", 0), ("log", 0), ("groups", 150), ("plan", 150), ("settings", 150)]:
+                ctx, pg = await page(); await ask(pg)
+                tile = TILES["map" if k == "warning" else k]
+                x, y, w, h = await pg.evaluate(BOX, tile); pg.gate.set()
+                seen = await banner(pg, 3000); await pg.wait_for_timeout(ms)
+                px, py = x + w / 2, y + (h / 2 if k == "map" else 12)
+                if k in ("warning", "map"):
+                    target = "#warnChip" if k == "warning" else tile
+                    assert await pg.evaluate("([x,y,s]) => !!document.elementFromPoint(x,y)?.closest(s)", [px, py, target]), target
+                await down(pg, px, py); await pg.wait_for_timeout(60); await up(pg); await pg.wait_for_timeout(450)
+                got = await pg.evaluate(SEC)
+                if k == "warning":
+                    notices = pg.locator("#alertBox:visible")
+                    check("8_warning_on_former_map_edge_opens_notices", seen is not None and await notices.is_visible()
+                          and "Gale" in await notices.inner_text(), {"opened": got})
+                else:
+                    check(f"8_a_tap_{ms}_ms_after_the_move_opens_{k}", seen is not None and got == k, {"opened": got})
+                await ctx.close()
 
         async def s_scrolled():   # After a redraw and a scroll, tap Log at its new position.
             for vp in ((320, 568), (844, 390)):
