@@ -570,12 +570,34 @@ async def part_k(b):
         if route.request.method == "POST": return
         await route.fallback()
     # refused as busy; six minutes on it's sent again and arrives; a check sees it before the answer, which then is lost: one, and no offer of a second
-    let = asyncio.Event()
+    accepted, release = asyncio.Event(), asyncio.Event()
     async def late(route):
-        if route.request.method == "POST": await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1]); await let.wait(); await route.abort("connectionreset"); return
-        await route.fallback()
-    await a.route(pat, busy); await begin("Test spot 1", "Test spot 2"); await gone_out(a); await a.unroute(pat, busy); await later(6 * 60000); await a.route(pat, late); await again(); await ff(a); await patient.until(a, "sfcT.share.state() === 'post'"); await a.wait_for_timeout(700)
-    await a.evaluate("sfcT.chat.sync()"); await a.wait_for_timeout(900); mid = await a.evaluate(SAID); let.set(); await patient.until(a, "sfcT.share.state() !== 'post'"); await a.wait_for_timeout(500); st, sd, l = await state(a), await a.evaluate(SAID), await held(c); await a.unroute(pat, late)
+        if route.request.method != "POST":
+            await route.fallback()
+            return
+        response = await route.fetch(url=DEV.base + route.request.url.split(".dev", 1)[1])
+        if response.ok:
+            accepted.set()
+            await release.wait()
+        await route.abort("connectionreset")
+    await a.route(pat, busy); await begin("Test spot 1", "Test spot 2"); await gone_out(a); await a.unroute(pat, busy)
+    await later(6 * 60000); await a.route(pat, late)
+    try:
+        await again(); await ff(a)
+        # Posting starts before the server has the share. A check can also
+        # return early while another is running. Observe this first share on
+        # the sender before losing the reply, without sending a second time.
+        await asyncio.wait_for(accepted.wait(), timeout=10)
+        seen = await patient.until(a, """async () => {
+            await sfcT.chat.sync();
+            return sfcT.chat.list().some(m => m.a);
+        }""", own=6000)
+        mid = await a.evaluate(SAID)
+        check("k_sender_saw_share_while_reply_pending", seen and await state(a) == "post", mid)
+    finally:
+        release.set()
+    await patient.until(a, "sfcT.share.state() !== 'post' && (sfcT.share.state() === 'fail' || window.__said.some(t => t.includes('Sent 2 spots')))")
+    st, sd, l = await state(a), await a.evaluate(SAID), await held(c); await a.unroute(pat, late)
     check("k_a_retry_seen_before_its_answer_is_lost_is_one_and_said_right", l == [["Test spot 2", "Test spot 1"]] and st == "" and "did go through" not in mid and "Sent 2 spots" in sd and await a.evaluate(TR) in (None, "null"), [l, st, mid, sd])
     # tried again and stopped long after it was sent with others: no talk of a first try
     await a.route(pat, dead); await begin("Test spot 3"); await gone_out(a); await a.unroute(pat, dead); await a.click("#shForget"); await begin("Test spot 3", "Test spot 4"); await gone_out(a); lk = await a.evaluate("JSON.parse(localStorage.getItem('sfc.shareTries')).map(t => t.looks)"); await begin("Test spot 3", "Test spot 5"); await a.click("#shStop"); await a.wait_for_timeout(300); t = await a.evaluate("document.querySelector('#toast').textContent")
