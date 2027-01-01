@@ -466,7 +466,7 @@ async def main():
             ctx, pg, errs = await page(state={"port": 2, **PICKS[sd]}, alerts=GALE)
             w = await pg.evaluate("""(() => { const c = document.querySelector('#warnChip'), a = document.querySelector('#ageChip'), i = a.querySelector('i');
               return { words: c.innerText.trim(), old: a.classList.contains('old'), mark: getComputedStyle(i).borderRadius, markShown: i.getBoundingClientRect().width > 0 }; })()""")
-            check(f"{sd}: the_warning_banner_has_words_and_old_temps_a_square_mark", w["words"].startswith("Offshore: Gale Warning\n") and w["old"] and w["mark"] == "0px" and w["markShown"], w)
+            check(f"{sd}: the_warning_banner_has_words_and_old_temps_a_square_mark", w["words"].startswith("Gale Warning now, until ") and w["old"] and w["mark"] == "0px" and w["markShown"], w)
             fresh = await pg.evaluate("(() => { const a = document.querySelector('#ageChip'); a.classList.remove('old'); const r = getComputedStyle(a.querySelector('i')).borderRadius; a.classList.add('old'); return r; })()")
             check(f"{sd}: fresh_temps_have_a_round_dot_so_old_and_fresh_differ_by_shape", fresh == "50%", fresh)
             await ctx.close()

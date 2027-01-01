@@ -72,9 +72,14 @@ CUT = """(() => { const s = document.querySelector('#stamp'), p = s.getBoundingC
   return lines.some(e => { const r = e.getBoundingClientRect(); return r.top < p.top - 1 || r.bottom > p.bottom + 1 || r.height > (e.classList.contains('wrap') ? 37 : 24) || r.width < 70 || e.scrollWidth > e.clientWidth + 1; }); })()"""
 
 
+def kinds(titles):   # Home's notice names the warning and when ("Gale Warning now, until Fri 4 PM", "Gale Warning, Sat 6 AM to Sun 2 AM"); one without its time stays as it is, and fails below
+    return [re.sub(r"^((?:Gale|Storm) Warning|Small Craft Advisory)(?: now, until \w{3} \d+ [AP]M|, \w{3} \d+ [AP]M to \w{3} \d+ [AP]M)$", r"\1 (timed)", t) for t in titles]
+
+
 async def read(pg):
     await T.home(pg)
     r = await pg.evaluate(READ)
+    r["home"] = kinds(r["home"])
     await pg.evaluate("document.querySelector('#mapTile').click()")
     await pg.wait_for_timeout(300)
     r["stampCut"] = await pg.evaluate(CUT)
@@ -98,13 +103,15 @@ async def main():
             return r
         for tag, alerts, home, lab in (
                 ("no warning", (), [NAME], NAME),
-                ("a small craft advisory", (SCA,), [NAME, "Offshore: Small Craft Advisory"], "Small craft advisory offshore"),
-                ("a gale now", (GALE,), ["Offshore: Gale Warning", NAME], "Gale warning offshore"),
-                ("a gale offshore and an advisory inshore", (GALE, alert("Small Craft Advisory", -2, 40, "PZZ740")), ["Offshore: Gale Warning", NAME, "Inshore: Small Craft Advisory"], "Gale warning offshore"),
-                ("a gale in two days", (alert("Gale Warning", 40, 60, OFF),), [NAME, "Offshore: Gale Warning"], NAME)):
+                ("a small craft advisory", (SCA,), [NAME, "Small Craft Advisory (timed)"], "Small craft advisory offshore"),
+                ("a gale now", (GALE,), ["Gale Warning (timed)", NAME], "Gale warning offshore"),
+                ("a gale offshore and an advisory inshore", (GALE, alert("Small Craft Advisory", -2, 40, "PZZ740")), ["Gale Warning (timed)", NAME], "Gale warning offshore"),
+                ("a gale in two days", (alert("Gale Warning", 40, 60, OFF),), [NAME, "Gale Warning (timed)"], NAME)):
             r = await case(alerts)
             check(f"{tag}: Home names the storm, in its place", r["home"] == home, r["home"])
             check(f"{tag}: the storm is red there, with where to read more", NAME in r["home"] and r["red"][r["home"].index(NAME)] and "advisory" in r["detail"][r["home"].index(NAME)], r)
+            if len(alerts) == 2:
+                check(f"{tag}: the advisory is named under the gale", "Small Craft Advisory now" in r["detail"][0] and "Small Craft Advisory now" in r["say"], r["detail"])
             check(f"{tag}: a screen reader hears it", NAME in r["say"], r["say"])
             check(f"{tag}: the Notices card is headed as before, and names the storm", r["lab"] == lab and (r["lab"] + r["sum"]).count(NAME) == 1 and r["cardRed"], (r["lab"], r["sum"]))
             check(f"{tag}: the map's header names it", NAME in r["stamp"] and not r["stampCut"] and NAME in r["stampSay"] and r["stampRed"], (r["stamp"], r["stampSay"]))
@@ -119,18 +126,18 @@ async def main():
         check("map moved away: Home, the card and the header still name the storm near the harbor", at["lat"] > 34.5 and r["home"] == [NAME] and r["lab"] == NAME and NAME in r["stamp"], (at, r))
         for tag, kw in (("storm far away", {"storms": storm(near=False)}), ("storm file 13 hours old", {"storms": storm(hours=13)})):
             r = await case((GALE,), **kw)
-            check(f"{tag}: it isn't on Home, the card or the header", "Hurricane" not in "".join(r["home"]) + r["lab"] + r["sum"] + r["stamp"] and r["home"] == ["Offshore: Gale Warning"], r)
+            check(f"{tag}: it isn't on Home, the card or the header", "Hurricane" not in "".join(r["home"]) + r["lab"] + r["sum"] + r["stamp"] and r["home"] == ["Gale Warning (timed)"], r)
             check(f"{tag}: the Notices list still tells it", ("Storm tracks not updated since" in r["list"]) if "old" in tag else NAME in r["list"], r["list"][:400])
         # The gale in the harbor's waters now, the storm, then a warning that's days off
         r = await case((alert("Gale Warning", -3, 30, "PZZ740"), alert("Storm Warning", 60, 80, OFF)))
-        check("a gale now and a storm warning in three days: the tropical storm is between them", r["home"] == ["Inshore: Gale Warning", NAME, "Offshore: Storm Warning"], r["home"])
+        check("a gale now and a storm warning in three days: one line with both, before the tropical storm", r["home"] == ["Storm Warning (timed)", NAME] and "Gale Warning now" in r["detail"][0], (r["home"], r["detail"]))
         r = await case((alert("Gale Warning", 5, 30, OFF),))
-        check("a gale due in five hours still comes first", r["home"] == ["Offshore: Gale Warning", NAME], r["home"])
+        check("a gale due in five hours still comes first", r["home"] == ["Gale Warning (timed)", NAME], r["home"])
         # Two storms, the weak one nearer
         two = storm()
         two["storms"].append({**two["storms"][0], "id": "ep982026", "name": "Weaky", "kind": "Tropical Depression", "kt": 30, "lat": 31.5, "lon": -118.0, "track": []})
         r = await case((GALE,), storms=two)
-        check("two storms: Home and the card name both, the stronger first, and the header the stronger", r["home"] == ["Offshore: Gale Warning", NAME, "Tropical Depression Weaky"]
+        check("two storms: Home and the card name both, the stronger first, and the header the stronger", r["home"] == ["Gale Warning (timed)", NAME, "Tropical Depression Weaky"]
               and 0 <= r["sum"].find(NAME) < r["sum"].find("Weaky") and NAME in r["stamp"], r)
         r = await case((), storms=two)
         check("two storms, no warning: the card names both", r["lab"] == NAME and "Weaky" in r["sum"], (r["lab"], r["sum"]))
@@ -156,7 +163,7 @@ async def main():
         bad["storms"][0]["cone"].insert(2, None)
         bad["storms"].append({**bad["storms"][0], "id": "ep982026", "name": "Weaky", "kind": "Tropical Depression", "kt": 25})
         r = await case((GALE,), storms=bad)
-        check("damaged parts: the storm and the gale are on every screen, a hurricane of unknown strength before a depression", r["home"] == ["Offshore: Gale Warning", NAME, "Tropical Depression Weaky"]
+        check("damaged parts: the storm and the gale are on every screen, a hurricane of unknown strength before a depression", r["home"] == ["Gale Warning (timed)", NAME, "Tropical Depression Weaky"]
               and "Gale Warning" in r["list"] and NAME in r["list"] and "2 storms: " + NAME in r["stamp"] and "Weaky" in r["stampSay"], r)
         # Its track didn't download, but the cone reaches the harbor
         d = storm(track=[])
@@ -166,7 +173,7 @@ async def main():
         # A file from the future, or one that isn't a storm file, on the first load
         for tag, d in (("a file dated next year", {**storm(), "built": "2028-04-15T17:00Z"}), ("an empty file", {}), ("another version", {**storm(), "v": 2})):
             r = await case((GALE,), storms=d)
-            check(f"{tag}: not shown as current, and the list says it wasn't checked", r["home"] == ["Offshore: Gale Warning"] and "Storm tracks couldn’t be checked" in r["list"], r)
+            check(f"{tag}: not shown as current, and the list says it wasn't checked", r["home"] == ["Gale Warning (timed)"] and "Storm tracks couldn’t be checked" in r["list"], r)
         # The Weather Service hasn't answered yet
         gate = asyncio.Event()
         pg = await open_home(b, gate)

@@ -12436,7 +12436,8 @@ function homeNotices(now) {
     groups.get(key).push({ a, old, late, maybe });
   }
   const others = groups.get('maybe') || [], best = [...groups].find(([k]) => k !== 'maybe')?.[1][0].a;
-  const sure = !!best && !(others.length && others[0].a.rank > 2 && strongerFirst(others[0].a, best) < 0);   // a stronger warning that may apply keeps a line of its own, first
+  // A warning that may apply keeps a line of its own, with its times, when it is stronger than what is certain or that hasn't begun yet.
+  const sure = !!best && !(others.length && others[0].a.rank > 2 && (strongerFirst(others[0].a, best) < 0 || best.onset > now + 60e3));
   const named = list => [...new Set(list.map(x => x.a.event))].map(name => {
     const from = Math.min(...list.filter(x => x.a.event === name).map(x => Number.isFinite(x.a.onset) ? x.a.onset : now));
     return name + (from > now ? ' from ' + at(from) : '');
@@ -12452,8 +12453,11 @@ function homeNotices(now) {
     let title = [...marks, a.event].join(' · ');
     const current = x => x.onset <= now && now < x.ends;
     if (late || maybe || !Number.isFinite(from) || !Number.isFinite(a.ends)) {
-      detail.push(Number.isFinite(from) ? 'Start ' + at(from) : 'Start time unknown');
-      detail.push(late ? 'Was due to end ' + at(a.ends) + ', end unconfirmed' :
+      const known = lead.every(x => Number.isFinite(x.onset)), ends = lead.every(x => Number.isFinite(x.ends));
+      if (new Set(lead.map(x => x.onset + '/' + x.ends)).size > 1) {   // the same kind more than once, with its own times each: never the first one's end for all
+        const gap = known && ends && lead.some((x, i) => i && x.onset > Math.max(...lead.slice(0, i).map(y => y.ends)));
+        detail.push((known ? 'From ' + at(from) : 'A start time is unknown') + (gap ? ', separate periods through ' + at(to) : ', times vary' + (ends ? ', through ' + at(to) : ', an end time is unknown')));
+      } else detail.push(Number.isFinite(from) ? 'Start ' + at(from) : 'Start time unknown', late ? 'Was due to end ' + at(a.ends) + ', end unconfirmed' :
         Number.isFinite(a.ends) ? 'Ends ' + at(a.ends) : 'End time unknown');
       const rest = named(group.filter(x => x.a.event !== a.event));
       if (rest) detail.push('Also ' + rest);
@@ -12481,7 +12485,7 @@ function homeNotices(now) {
     }
     if (more && !i) detail.push(more);
     return { title, detail: detail.join(' · ') || 'See all areas', warn: a.rank > 2 || (!i && sure && others.some(x => x.a.rank > 2)), unsure: maybe || old,
-      soon: !Number.isFinite(from) || from <= now + 12 * 3600e3 };
+      soon: group.some(x => x.a.rank > 2 && !(x.a.onset >= now + 12 * 36e5)) };   // (any red one of them in effect or due within 12 hours puts the line before a tropical storm)
   });
 }
 

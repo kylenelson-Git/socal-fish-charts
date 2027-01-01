@@ -74,7 +74,7 @@ function setup(bearingChoice = false, magnetic = false) {
   const A = {
     /* BRIDGE */
     fcNow: () => false,
-    areaBanners: () => warning ? [{ warn: true, title: 'Gale Warning', detail: 'Sample waters' }] : [],
+    homeNotices: () => warning ? [{ warn: true, title: 'Gale Warning', detail: 'Sample waters' }] : [],
   };
   /* CELLS */
   /* ALERTS */

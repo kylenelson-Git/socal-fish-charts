@@ -168,7 +168,34 @@ async def four_at_once(br, shots=None):
         page = await open_home(ctx, low, MORNING)
         names = await page.locator("#warnChip b").all_inner_texts()
         assert len(names) == 2 and MAYBE[0] in names[0] and names[1].startswith(CRAFT + " now"), names
-        assert await page.locator("#warnChip .ht > span").count() == 1 and await page.locator("#warnChip .warning").count() == 1, "one box, red"
+        rows = await page.evaluate("() => [...document.querySelectorAll('#warnChip .ht > span')].map(e => { const b = e.getBoundingClientRect(), c = getComputedStyle(e); return [b.top, b.bottom, c.backgroundColor, c.borderLeftColor]; })")
+        assert len(rows) == 2 and abs(rows[0][1] - rows[1][0]) < .6 and rows[0][2:] == rows[1][2:] and await page.locator("#warnChip.warn").count() == 1, ("one box, in the color of a warning", rows)
+        await ctx.close()
+        # The same kind twice with different times: never one period made of two, never only the first one's end, in either order of the feed
+        def squall(start, end, zone):
+            row = four_areas()[2]
+            row["properties"].update(id=f"{zone}{start}", onset=(MORNING + timedelta(hours=start)).isoformat(), ends=None if end is None else (MORNING + timedelta(hours=end)).isoformat(),
+                                     geocode=dict(UGC=[zone]))
+            return row
+        for name, rows, want in (("one ends later", [squall(-1, 1, AREAS[0]), squall(-1, 4, AREAS[1])], "From Fri 9:23 AM, times vary, through Fri 2:23 PM"),
+                                 ("a gap between them", [squall(-1, 1, AREAS[0]), squall(3, 6, AREAS[1])], "From Fri 9:23 AM, separate periods through Fri 4:23 PM"),
+                                 ("one end unknown", [squall(-1, 1, AREAS[0]), squall(-1, None, AREAS[1])], "From Fri 9:23 AM, times vary, an end time is unknown")):
+            for order in (rows, rows[::-1]):
+                ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+                page = await open_home(ctx, order, MORNING)
+                sub = await page.locator("#warnChip small").all_inner_texts()
+                assert sub == [want], (name, sub)
+                await page.locator("#warnChip").click()
+                await page.locator("#alertBox .al").nth(1).wait_for(timeout=3000)
+                await ctx.close()
+        # The certain gale begins tonight: what may apply now isn't small print under it
+        late = four_areas()
+        for row in late[:2]:
+            row["properties"]["onset"] = (MORNING + timedelta(hours=9)).isoformat()
+        ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+        page = await open_home(ctx, late, MORNING)
+        names, sub = await page.locator("#warnChip b").all_inner_texts(), await page.locator("#warnChip small").all_inner_texts()
+        assert len(names) == 2 and names[0].startswith("Gale Warning, Fri 7:23 PM to") and names[1].startswith("May apply · ") and MAYBE[0] in names[1] and "Ends Fri 12 PM" in sub[1], (names, sub)
         await ctx.close()
     finally:
         port["z"] = was
