@@ -6,7 +6,9 @@
 # whole ("Re-run all jobs"): "Re-run failed jobs" fails there on purpose. To change how many machines: "part" and "outputs", both 1 to N.
 # Since Dec 29, 2026 a push to main first asks whether these exact files already passed Tests on the branch that was merged (the job "need",
 # tools/tested_already.py): the merge's files are the branch's newest commit's files, and that commit has a green run started by hand. Only then
-# are the parts skipped. Every doubt runs them, and a run started by hand always does. The publishing step (daily.yml) keeps its own whole gate.
+# are the parts skipped. Every doubt runs them, and a run started by hand always does.
+# Since Jan 1, 2027 this tests what goes out to phones: the compressed code, with the publishing step's Python and versions. So the publishing step asks the
+# same question and doesn't test files again that passed here (daily.yml, "fresh"). What can only be read in the code as written runs on that, on machine 1.
 name: Tests
 on:
   push:
@@ -54,18 +56,23 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Install the browser
         run: |
-          pip install --quiet playwright==1.63.0 pillow==11.3.0 pandas==3.0.5 scipy==1.18.1 cryptography==50.0.1 matplotlib==3.11.2 h5py==3.16.0   # h5py and matplotlib: test_pace.py reads a made-up PACE file and runs big_chl.py (daily.yml's pins); cryptography: test_v230_chat.py opens the server's pushes with its own RFC 8291 code; scipy: the GOES-West tests read NetCDF (daily.yml's pin)
+          pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2 playwright==1.63.0 pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0   # h5py and matplotlib: test_pace.py reads a made-up PACE file and runs big_chl.py (daily.yml's pins); cryptography: test_v230_chat.py opens the server's pushes with its own RFC 8291 code; scipy: the GOES-West tests read NetCDF (daily.yml's pin)
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
+      - name: Get the minifier (a second try if npm doesn't answer)
+        run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }
       - name: Run this machine's part of the tests
-        run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
       - name: Hand its answer to the last job
         id: answer
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
+      - name: The checks that read the app's code as written
+        if: matrix.part == 1   # once is enough; a failure here makes the last job red like any other
+        run: python3 tools/run_gate.py --only test_pipeline_fixes.py   # (SKIPS_MINIFIED in tools/run_gate.py)
   browser:
     needs: [need, part]
     if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}   # also when a machine failed, to say which files; without this line GitHub would skip the job
@@ -75,12 +82,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Every listed file ran once and passed
         env:
           PARTS: ${{ toJSON(needs.part.outputs) }}
           RESULT: ${{ needs.part.result }}
         run: |
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
-          python3 tools/run_gate.py --join "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }

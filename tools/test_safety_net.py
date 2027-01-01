@@ -641,15 +641,20 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Install the browser
         run: |
+      - name: Get the minifier (a second try if npm doesn't answer)
+        run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }
       - name: Run this machine's part of the tests
-        run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
       - name: Hand its answer to the last job
         id: answer
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
+      - name: The checks that read the app's code as written
+        if: matrix.part == 1
+        run: python3 tools/run_gate.py --only test_pipeline_fixes.py
   browser:
     needs: [need, part]
     if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}
@@ -659,14 +664,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Every listed file ran once and passed
         env:
           PARTS: ${{ toJSON(needs.part.outputs) }}
           RESULT: ${{ needs.part.result }}
         run: |
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
-          python3 tools/run_gate.py --join "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
 '''
 ty = '\n'.join(re.sub(r'\s+#.*$', '', x) for x in open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read().splitlines() if not x.strip().startswith('#')) + '\n'
@@ -764,7 +769,17 @@ check('tests.yml: every branch has a queue of its own: a new start cancels only 
 check('tests.yml: it can still be started by hand', re.search(r'^on:\n(?:  .*\n)*?  workflow_dispatch:\n', ty, re.M) is not None, '')
 dy = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
 check('daily.yml: the publishing step still runs the whole gate on the compressed code, in parts and added up',
-      'python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result' in dy and 'python3 tools/run_gate.py --minified --join' in dy and 'tested_already' not in dy, '')
+      'python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result' in dy and 'python3 tools/run_gate.py --minified --join' in dy, '')
+# Since Jan 1, 2027 (Kyle's yes) a push that Tests already passed is published without testing the same files again. That holds only while Tests
+# does everything the publishing step's machines do: the compressed code, the same Python, the same versions. What skips there runs as written too.
+ins = lambda y, job: sorted(re.findall(r'\b[a-z0-9]+==[\d.]+', re.search(rf'^  {job}:\n(.*?)(?=^  \w+:)', y, re.M | re.S)[1]))
+tj = open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read()
+py = lambda y: set(re.findall(r'python-version: "([\d.]+)"', y))
+check('tests.yml tests what the publishing step would: the compressed code, the same Python and the same pinned versions',
+      ty.count('tools/run_gate.py --minified --part') == 1 and ty.count('tools/run_gate.py --minified --join') == 1 and py(tj) == py(dy) and len(py(tj)) == 1 and ins(tj, 'part') == ins(dy, 'part') and len(ins(tj, 'part')) == 8
+      and re.findall(r'esbuild@[\d.]+', ty) == ['esbuild@0.25.0'] * 2, (py(tj), py(dy), ins(tj, 'part'), ins(dy, 'part')))
+skips = re.search(r'^SKIPS_MINIFIED = \{(.*?)\}', open(RUNNER).read(), re.M)[1]
+check('tests.yml: every file that leaves checks out on the compressed code also runs on the code as written', sorted(re.findall(r'test_\w+\.py', skips)) == sorted(re.findall(r'run_gate\.py --only (test_\w+\.py)', ty)) != [], skips)
 
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):

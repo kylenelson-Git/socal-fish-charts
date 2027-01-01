@@ -1,4 +1,5 @@
-"""After a merge to main, Tests (tests.yml) asks this first: did these exact files already pass Tests on the branch that was merged?
+"""After a merge to main, Tests (tests.yml) and the publishing step (daily.yml, since Jan 1, 2027) ask this first: did these exact files already pass
+Tests on the branch that was merged?
 
 Only a proven yes skips the run (plans/tests-in-parts.md, Dec 29, 2026). It is proven when all of this holds:
   - this run was started by a push to main, and the pushed commit is a merge of one branch;
