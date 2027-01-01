@@ -93,11 +93,18 @@ def enter(page):
     return panel
 
 
+def load_spots_app(page):
+    # Opening the full app can outlast the 4.5 s tap budget on a slow phone.
+    # Wait for the chart and saved marks before the first tap in each profile.
+    page.clock.set_fixed_time(NOW)
+    page.goto(ORIGIN + "/index.html", wait_until="domcontentloaded", timeout=60000)
+    page.locator("body[data-ready='1']").wait_for(state="attached", timeout=60000)
+
+
 def opening(ctx, errors, first=REEF):
     page = ctx.new_page()
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.clock.set_fixed_time(NOW)
-    page.goto(ORIGIN + "/index.html", wait_until="domcontentloaded", timeout=9000)
+    load_spots_app(page)
     panel = enter(page)
     # Confirm the joined renderer and synthetic catalog loaded before checking new features.
     for name in (first, BANK):
@@ -383,7 +390,8 @@ def original(ctx, page, panel, errors):
 
 
 def volume(ctx, page, panel, errors):
-    choice(panel, "My spots", 1000).tap()
+    # A single tap rebuilds all 1,000 rows. Wait for it to finish, never tap twice.
+    choice(panel, "My spots", 1000).tap(timeout=30000)
     expect(panel.locator(ROWS)).to_have_count(1000)
     query(page, panel, "0999", "Test shoal 0999")
 
@@ -466,8 +474,7 @@ def reopen(ctx, page, errors):
     page.close()
     page = ctx.new_page()
     page.on('pageerror', lambda ex: errors.append(str(ex)))
-    page.clock.set_fixed_time(NOW)
-    page.goto(ORIGIN + '/index.html', wait_until='domcontentloaded')
+    load_spots_app(page)
     return (page, enter(page))
 
 
@@ -870,8 +877,7 @@ def safari_copy(browser, web):
     def start(ctx):
         page = ctx.new_page()
         page.on("pageerror", lambda exc: errors.append(str(exc)))
-        page.clock.set_fixed_time(NOW)
-        page.goto(ORIGIN + "/index.html", wait_until="domcontentloaded")
+        load_spots_app(page)
         return page
 
     def mine(page):
