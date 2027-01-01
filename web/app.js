@@ -3215,6 +3215,7 @@ function buildMarkers() {
   pinSig = pinState(); pinsOff.clear();
   mkZ = markZ(); spotsL.clearLayers();
   for (const s of localSpots()) {
+    if (offMap(s)) continue;
     const off = areaIssue(L.latLng(s.lat, s.lon), areaFish());   // closed or unconfirmed: gray, dashed, and the word itself, never the color alone
     const m = L.circleMarker([s.lat, s.lon], off ? { pane: 'marks', radius: spotR(map.getZoom()), color: '#4a525c', weight: 2, dashArray: '3 2', fillColor: '#b4bac1', fillOpacity: .9 }
       : { pane: 'marks', radius: spotR(map.getZoom()), color: '#0b2239', weight: 2, fillColor: '#ffb020', fillOpacity: 1 });
@@ -4388,6 +4389,7 @@ function drawTracks() {
   $('#obTracks').hidden = !tracks.length;
 }
 function drawSaved() {
+  pinProtection();
   savedL.clearLayers();
   routes.forEach(r => { if (!shown.routes.has(r.id)) return; const pts = r.pts.map(p => L.latLng(p[0], p[1]));
     savedL.addLayer(L.polyline(pts, { pane: 'trk', color: '#fff', weight: 6, opacity: .85, interactive: false }));
@@ -4447,9 +4449,11 @@ function routeLinesDraw() {
   routeBar();
 }
 function routeDraw() {
+  pinProtection();
   routePts.clearLayers();
   rpts.forEach((p, i) => {
     const m = L.marker(p, { pane: 'marks', draggable: true, autoPan: true, icon: L.divIcon({ className: '', html: '<div class="rpt"></div>', iconSize: [30, 30], iconAnchor: [15, 15] }) });
+    m.on('dragend',pinProtection);
     m.on('drag', e => { rpts[i] = e.target.getLatLng(); routeLinesDraw(); });
     m.on('click', e => L.DomEvent.stopPropagation(e));
     routePts.addLayer(m);
@@ -4882,6 +4886,7 @@ function drawMarks() {
   // At the same point the hazard draws last, on canvas too, and owns the badge.
   const ordered = marks.filter(m => m.type !== 'hazard').concat(marks.filter(m => m.type === 'hazard'));
   ordered.forEach(m => {
+    if (offMap({mark:m})) return;
     pinAt.set(logPoint(m), m);
     const ty = TYPES[m.type] ? m.type : 'pin';
     const off = ty === 'hazard' ? null : areaIssue(L.latLng(m.lat, m.lon), areaFish());   // a hazard is a hazard whatever the fishing rule: it keeps its red
@@ -8138,6 +8143,151 @@ function spotCurrent(s) {
 }
 // Local overrides never mutate SP. The raw catalog is also the reference for
 // names in shared reports, model inputs, nearby catches and 3-D labels.
+// A map-only preference. The catalog, marks, search and Plan retain every spot.
+// Each key is independent so another window changing a different pin is harmless.
+const pinPref = 'sfc.mapHidden.';
+function pinChoices() {
+  try { return new Set(Object.keys(localStorage).filter(k=>k.startsWith(pinPref)).map(k=>k.slice(pinPref.length))); }
+  catch { return new Set(); }
+}
+let offChart = pinChoices(), pinsStarted = false;
+function pinKey(s) {
+  const m = s.mark;
+  if (!CFG.defaultSpots || S.hide || s.hazard || m?.type==='hazard') return '';
+  return m ? (m.id ? 'own:'+m.id : '') : (s.id ? 'app:'+s.id : '');
+}
+function pinUse(s) {
+  if (!pinsStarted) return '';
+  const p = s.mark || s;
+  const here = (lat,lon) => Math.abs(p.lat-lat)<2e-6 && Math.abs(p.lon-lon)<2e-6;
+  if (navTo && here(navTo.lat,navTo.lon)) return 'In use by Go To';
+  if (rpts.some(q=>here(q.lat,q.lng)) || routes.some(r=>shown.routes.has(r.id) && r.pts.some(q=>here(q[0],q[1])))) return 'On a route';
+  return '';
+}
+function offMap(s) {
+  return offChart.size && offChart.has(pinKey(s)) && !pinUse(s);
+}
+function hiddenPlaces() {
+  if (!offChart.size || S.hide || !CFG.defaultSpots) return [];
+  return localSpots().concat(marks.map(mark=>({mark,n:mark.name || 'Mark'}))).filter(offMap);
+}
+function updatePinCount() {
+  const button = $('#hiddenPins');
+  if (!button) return;
+  const n = hiddenPlaces().length;
+  button.hidden = !n;
+  button.textContent = n ? n+' spot'+(n===1?'':'s')+' hidden · View ›' : '';
+}
+function paintPins() {
+  offChart = pinChoices();
+  buildMarkers();
+  drawMarks();
+  updatePinCount();
+  if ($('#pinList')?.open) pinPanel();
+  const card = $('#readout'), spot = rdArgs?.[1];
+  const b = card.querySelector('[data-chart-toggle]');
+  if (!card.hidden && b && spot) {
+    const next = pinControl(spot,false,()=>card.querySelector('.x')?.click());
+    if (next) b.replaceWith(next); else b.remove();
+  }
+}
+function pinProtection() {
+  if (pinsStarted && offChart.size) queueMicrotask(paintPins);
+}
+function changePin(s, hide, expected) {
+  const key = pinKey(s);
+  if (!key || S.hide || (hide && pinUse(s))) return false;
+  if (s.mark && !marks.includes(s.mark)) return false;
+  const name = pinPref + key;
+  try {
+    const old = localStorage.getItem(name);
+    if (expected && old!==expected) { paintPins(); return false; }
+    if (hide) localStorage.setItem(name, Date.now()+'-'+Math.random());
+    else localStorage.removeItem(name);
+    const token = localStorage.getItem(name);
+    if (!!token!==hide) throw Error();
+    paintPins();
+    if (hide) toastUndo('Spot hidden',()=>changePin(s,false,token));
+    return true;
+  } catch {
+    toast('Couldn’t change the map. Check phone storage.',7000,'saveError');
+    return false;
+  }
+}
+function pinControl(s, short=false, close=null) {
+  if (!pinKey(s)) return null;
+  const use = pinUse(s), hidden = offMap(s), b = document.createElement('button');
+  b.type = 'button'; b.className = 'btn ghost'; b.dataset.chartToggle = pinKey(s);
+  b.textContent = use ? use+' · Stays visible' : (hidden?'Show':'Hide')+(short?'':' spot');
+  b.setAttribute('aria-label',b.textContent+' · '+s.n);
+  b.disabled = !!use;
+  b.onclick = () => { if (changePin(s,!hidden) && close) close(); };
+  return b;
+}
+function pinPanel() {
+  const dialog = $('#pinList'), list = hiddenPlaces();
+  dialog.replaceChildren();
+  if (!list.length) { dialog.close(); return; }
+  const title = document.createElement('h2');
+  title.textContent = 'Hidden · '+list.length;
+  const action = (label,click) => {
+    const b = document.createElement('button');
+    b.className='btn ghost'; b.type='button'; b.textContent=label; b.onclick=click;
+    return b;
+  };
+  dialog.append(title,action('Close',()=>dialog.close()),action('Show all',()=>showEveryPin()));
+  for (const s of list) {
+    const b = action('Show on map · '+s.n,()=>changePin(s,false));
+    dialog.append(b);
+  }
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('button').focus();
+}
+function showEveryPin() {
+  if (S.hide) return;
+  try {
+    for (const s of hiddenPlaces()) localStorage.removeItem(pinPref+pinKey(s));
+  } catch { toast('Couldn’t show all spots. Check phone storage.',7000,'saveError'); }
+  paintPins();
+}
+function pinFooter() {
+  let box = $('#hiddenPlaces');
+  if (!box) {
+    box = document.createElement('section'); box.id='hiddenPlaces'; $('#spotList').after(box);
+  }
+  const list = hiddenPlaces();
+  box.replaceChildren(); box.hidden = !list.length;
+  if (list.length) {
+    const h = document.createElement('h3');
+    h.textContent = 'Hidden · '+list.length;
+    const show = document.createElement('button');
+    show.className='btn ghost'; show.type='button'; show.textContent='Show all'; show.onclick=showEveryPin;
+    box.append(h,show);
+    for (const s of list) {
+      const b = pinControl(s);
+      b.textContent='Show · '+s.n; box.append(b);
+    }
+    const note = document.createElement('p');
+    note.textContent='Backups keep these spots and remember which ones you hid.';
+    box.append(note);
+  }
+  updatePinCount();
+}
+function pinFile() {
+  const keys = [...pinChoices()];
+  return keys.length ? {hiddenPins:keys} : {};
+}
+function restorePins(keys) {
+  if (!CFG.defaultSpots || !Array.isArray(keys) || !keys.length) return;
+  const ids = new Set([...visibleSpots().map(s=>'app:'+s.id), ...marks.filter(m=>m.type!=='hazard').map(m=>'own:'+m.id)]);
+  for (const key of keys) if (ids.has(key)) localStorage.setItem(pinPref+key,'restored');
+  paintPins();
+}
+$('#hiddenPins').onclick = pinPanel;
+window.addEventListener('storage',e=>{
+  if (!e.key || e.key.startsWith(pinPref)) paintPins();
+});
+
 const spotChangeKey = 'spotChanges';
 let spotChanges = new Map();
 const spotAt = s => [s.lat, s.lon];
@@ -8306,6 +8456,8 @@ function spotDetails(r, s) {
   edit.id = 'editPlace'; edit.className = 'btn'; edit.type = 'button'; edit.textContent = 'Edit';
   edit.onclick = () => editPlace(s);
   mark.classList.add('xb'); mark.before(edit);
+  const toggle = pinControl(s,false,()=>r.querySelector('.x')?.click());
+  if (toggle) mark.parentElement.after(toggle);
   if (s.edited) {
     const info = document.createElement('div'); info.className = 'choiceNote';
     info.innerHTML = '<strong>Edited by you</strong>'+(s.choice.note ? '<p>'+esc(s.choice.note)+'</p>' : '');
@@ -8362,6 +8514,8 @@ function editPlace(s) {
     }
   }
   const close = () => { box.close(); box.remove(); };
+  const mapAction = pinControl(s,false,()=>{ close(); $('#readout .x')?.click(); });
+  if (mapAction) get('.placeActions').before(mapAction);
   get('header button').onclick = close;
   box.oncancel = e => { e.preventDefault(); close(); };
   let far = false;
@@ -8545,12 +8699,18 @@ function renderSpots() {
     const current = spotCurrent(s);
     spotCurrents.set(s, current);
     const blocked = s.mine ? s.hazard : o || s.hazard || !MPAS;
-    const lines = [s.edited && 'Edited by you', s.mine && (s.hazard ? 'Your spot · Hazard' : 'Your spot'), pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
+    const lines = [offMap(s) && 'Hidden on map', s.edited && 'Edited by you', s.mine && (s.hazard ? 'Your spot · Hazard' : 'Your spot'), pp ? `${d.toFixed(1)} nm · ${runTxt(d)}${far}${dep ? ` · ${dep}` : ''}` : dep, current, spotWater(s, t, tt)].filter(Boolean);
     return `<li${o ? ' class="spot-off"' : ''}><button type="button" class="sprow" id="spot-view-${esc(s.id)}" data-spot="${esc(s.id)}"><span class="spa"><b class="spn">${esc(s.n)}</b>${lines.map(l => `<span class="spl">${esc(l)}</span>`).join('')}</span><span class="v">${t != null ? chartDegrees(t) + '°' : '—'}</span>${spotNote(ll, o).map(n => `<span class="spl spnote">${esc(n)}</span>`).join('')}</button>${blocked ? '' : `<button type="button" class="spgo" id="spot-go-${esc(s.id)}" data-nav="${esc(s.id)}" aria-label="Go to ${esc(s.n)}"><i class="ic ic-go" aria-hidden="true"></i><span>Go to</span></button>`}</li>`; }).join('');
   if (CFG.defaultSpots && !rows.length) {
     const empty = spotSearch.group === 'mine' && !ownMarks().length;
     $('#spotList').innerHTML = '<li class="spotEmpty">' + (empty ? 'Tap the map and choose Mark it to save a spot.' : 'No spot has that name.') + '</li>';
   }
+  for (const b of $$('#spotList [data-spot]')) {
+    const s = spotSearch.items.get(b.dataset.spot);
+    const toggle = CFG.defaultSpots && s && pinControl(s,true);
+    if (toggle) b.closest('li').append(toggle);
+  }
+  if (CFG.defaultSpots) pinFooter();
   spotListEnd();
   spotsNote(rows.length);
   if (focused) (document.getElementById(focused.id) || document.getElementById('spot-view-' + focused.dataset.nav))?.focus();
@@ -15018,7 +15178,7 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 // A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
 const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
-const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -15239,6 +15399,11 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   failed.catch += bad; failed.photo += noPhoto;
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
   let spotMessage = '';
+  try { restorePins(d.hiddenPins); }
+  catch {
+    if (quiet) throw Error('Could not restore hidden spots.');
+    spotMessage += ' Could not restore hidden spots. Check phone storage.';
+  }
   if (CFG.defaultSpots && of('spotChanges').length) {
     try {
       if (!SP?.spots?.length || S.hide) throw Error('Spots unavailable');
@@ -15339,6 +15504,8 @@ async function emptyActivePhone() {   // Remove from this phone: the person's ow
   try { await tracksReady; await TDB.wipe(rec ? rec.start : null); for (const k of ['tracks', 'tracksOff', 'tracksGone', 'trackLive', ...tailKeys().filter(k => !rec || !k.startsWith(`tail.${rec.start}.`))]) store.set(k, null);
     tracks.length = 0; for (const s of [unsaved, gone, hidden, tellAs]) s.clear(); store.set('tracksEmptied', store.get('emptied', '')); tracksEra = keptRaw('tracksEmptied'); tracksNews(); } catch (e) { console.error(e); ok = false; }
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
+  for (const key of pinChoices()) if (!store.set('mapHidden.'+key,null)) ok=false;
+  offChart = pinChoices();
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
   if (store.get('fbQueue', []).length) { await Promise.race([fbFlush(), nap(5e3)]); store.set('fbQueue', null); }   // feedback still waiting to go gets one more try: it has the person's words and address
   try { sessionStorage.removeItem('sfc.view'); } catch (e) { /* private mode */ }
@@ -15428,6 +15595,7 @@ $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPE
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) {
+  if (v) { $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
   if (CFG.defaultSpots) {
     if (v) {
@@ -16349,6 +16517,7 @@ $('#straightMark').onclick = () => {
   if (lineOpen) $('#straight').scrollIntoView({ block: 'nearest' });
 };
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
+  pinProtection();
   const was = navTo; ll = L.latLng(ll);
   if (was) navQuiet();
   const lat = +ll.lat.toFixed(6), lon = +ll.lng.toFixed(6), again = !!was && was.lat === lat && was.lon === lon;
@@ -16410,6 +16579,7 @@ function stopNav() {
   navQuiet(); navArrived = false;
   $('#straightSaid').textContent = '';
   try { sessionStorage.removeItem('sfc.navStep'); } catch {}
+  pinProtection();
   saveNav(null); navTo = null; navFix = null; navDenied = navLost = false;
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe]) if (l) map.removeLayer(l); navLine = navTarget = navMe = null; boatDone('nav');
@@ -19760,6 +19930,7 @@ setInterval(() => { if (document.visibilityState !== 'visible') return; loadAler
 const refreshSoon = () => { if (document.visibilityState !== 'visible') return; if (D) refreshData(); else if (noSea()) { lastRefresh = Date.now(); loadStorms(); } };   // (without the day's data storms are still warnings: they are read again all the same)
 setInterval(refreshSoon, 30 * 60000);
 document.addEventListener('visibilitychange', () => { if (!under(lastRefresh, 20 * 60000)) refreshSoon(); });
+pinsStarted = true;
 const recoveryStart = CFG.safeDeletes && !NATIVE && navigator.locks?.request ?
   navigator.locks.request('sfc-recent',()=>settlePressure()).catch(()=>{
     toast('Couldn’t check Recently deleted. Check storage and reopen.',6000);
