@@ -10746,7 +10746,7 @@ function planPaper(includeSpots=false) {
   const checked = typeof planWarningsChecked === 'function' ? planWarningsChecked(advisories, now, hidden)
     : !hidden && !!ZONES && Object.keys(ZONES).length > 0 && alertsCurrent(now) &&
       !advisories.unknown && !advisories.beyond?.length && !P.port.mx && !P.spots.some(s=>inMexico(s.ll));
-  const warning = checked ? 'Marine warnings checked ' + fmtStamp.format(alertsAt) + ' PT.'
+  const warning = checked ? 'Marine warnings checked ' + fmtStamp.format(alertsAt) + ' PT. Check NWS before leaving.'
     : 'Marine warnings not checked. Check NWS before leaving.';
   // No runs, start times, matched zones, map pins or conditions derived from
   // a private location. Use the same all-warnings view as Share.
@@ -10754,7 +10754,7 @@ function planPaper(includeSpots=false) {
   const headline = !checked ? warning : lead ? ['Last known '+lead.event,lead.timing].filter(Boolean).join(' · ') : warning;
   const bulletin = lead ? [
     [checked?'':'Last known '+lead.event+' · '+(lead.timing||''),lead.when+'.', lead.what].filter(Boolean).join(' '),
-    [alertsAt>0 && alertsAt<=now ? 'Last complete check '+fmtStamp.format(alertsAt)+' PT.' : 'Check NWS before leaving.',
+    [alertsAt>0 && alertsAt<=now ? 'Last complete check '+fmtStamp.format(alertsAt)+' PT. Check NWS before leaving.' : 'Check NWS before leaving.',
       'Zone match. Exact route not checked.',lead.cached?'Not rechecked.':''].filter(Boolean).join(' '),
     [lead.severity ? severityText(lead) : '',
       Number.isFinite(lead.issued)?'Issued '+fmtStamp.format(lead.issued)+' PT.':''].filter(Boolean).join(' · ')
@@ -11174,7 +11174,7 @@ function tripSheet(p, chart=null) {
     ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),[tide?'Predicted tides':'Read time unavailable']];
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
-  const water=sources.map(t=>t.match(/Water temperatures are from [^:.]+/)?.[0]).filter(Boolean);
+  // Keep the trip-day caveat and the lead time with the reading they describe.
   // The wind beside the map is the harbor's. A place can be rougher, or its forecast older: said here as on the screen.
   const there=new Map();
   p.stops.forEach((s,i)=>s.forecast.forEach(t=>{ t=t.replace(/^[^A-Z]*Forecast there: /,''); there.set(t,[...(there.get(t)||[]),i+1]); }));
@@ -11184,10 +11184,10 @@ function tripSheet(p, chart=null) {
     p.notes.map(n=>n.replace(windowPattern, '').trim()).filter(n=>n && !/^Moving water/.test(n))
       .map(n=>n.replace('Times are one way at cruising speed. ','')
         .replace(/^Places above were checked against this app’s reserve and groundfish closure lists only\. That isn’t a full rules check\./,'Check all area rules.')).join(' '),
-    ...sources.map(t=>t.replace(/^Water temperatures are from .*?trip-day water temperatures\.\s*/,'')
-      .replace(' · direct · 100% grid support · without wind','').replace(/ · lead \d+ h \d+ min/,'.')
+    ...sources.map(t=>t
+      .replace(' · direct · 100% grid support · without wind','')
       .replace(/Radar grids · 2 km (\d+ hours old) · 6 km \1/,'Radar grids · 2 km and 6 km, $1')),
-    [...p.rules.map(t=>t.replace('CDFW’s current rules. Limits change: check CDFW before keeping fish.', 'Check current CDFW rules.')),...water].join(' ')
+    p.rules.map(t=>t.replace('CDFW’s current rules. Limits change: check CDFW before keeping fish.', 'Check current CDFW rules.')).join(' ')
   ].filter(Boolean);
   let size=14;
   const detailRows=()=>details.flatMap(t=>rows(t,740,size));
@@ -11439,6 +11439,19 @@ function updatePlanShare() {
   if (hint) hint.textContent = message || (lastPlan.hasMark
     ? 'Your saved spots and personal catch counts stay hidden, along with times, forecasts and area rules that could hint at where they are. Marine warnings, public places and whether a stop looks rough are still shared.'
     : 'Saved spot names and personal catch counts stay hidden. Times and public places may reveal your route.');
+  // The share summary can include public stops that the private paper omits.
+  const print = $('#planPrint');
+  if (print) {
+    const privatePaper = !print.disabled && (lastPlan.hasMark || lastPlan.spots.some(s => s.mine));
+    if (privatePaper && !$('#planPrintHint')) {
+      const note = document.createElement('span');
+      note.id = 'planPrintHint';
+      note.hidden = true;
+      note.textContent = 'Saved spots and trip details are hidden. Check all area rules.';
+      print.after(note);
+    }
+    print.setAttribute('aria-describedby', privatePaper ? 'planPrintHint' : 'planShareHint');
+  }
 }
 const GAP_NAMES = { wind: 'Wind', wave: 'Wave height', gust: 'Wind gusts', per: 'Wave period' };
 const isCoverageNote = n => /^⚠ (Wind|Wave height|Wind gusts|Wave period) missing from |^⚠ More forecast gaps/.test(n);
