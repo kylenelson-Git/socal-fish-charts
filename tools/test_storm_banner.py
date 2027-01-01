@@ -185,7 +185,7 @@ async def main():
         pg = await open_home(b, None)
         r = await read(pg)
         await pg.context.close()
-        check("warnings not read: Home names the storm and says so", r["home"][0] == NAME and len(r["home"]) == 2 and "warnings" in r["home"][1].lower() and re.search("not checked|Couldn’t check", r["home"][1]), r["home"])
+        check("warnings not read: Home names the storm and says so", len(r["home"]) == 2 and r["home"][0] == "Warnings couldn’t be checked" and "Check NWS".lower() in r["detail"][0].lower() and r["home"][1] == NAME, r["home"])
         # The page stays open 13 hours and the storm file can't be read again
         for tag, how in (("no signal", lambda q: q.abort()), ("a server error", lambda q: q.fulfill(status=500, body="no")),
                          ("the phone's saved copy", lambda q: q.fulfill(json=storm(), headers={"X-SFC-Saved": "1"})), ("an empty file", lambda q: q.fulfill(json={}))):
@@ -229,7 +229,8 @@ async def main():
             for w, h in ((320, 568), (390, 844)):
                 pg = await open_home(b, (GALE, SCA, alert("Gale Warning", -3, 30, "PZZ740")), look=look, width=w, height=h)
                 r = await pg.evaluate(READ)
-                check(f"{look}, {w} wide: gales and the storm fit", len(r["home"]) == 3 and r["home"][2] == NAME and not r["cut"], r)
+                r["home"] = kinds(r["home"])
+                check(f"{look}, {w} wide: gales and the storm fit", r["home"] == ["Gale Warning (timed)", NAME] and "Small Craft Advisory now" in r["detail"][0] and not r["cut"], r)
                 if SHOTS:
                     await pg.screenshot(path=f"{SHOTS}/home-{look}-{w}.png")
                 await pg.evaluate("document.querySelector('#mapTile').click()")

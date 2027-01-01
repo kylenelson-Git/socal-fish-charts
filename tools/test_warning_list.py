@@ -184,13 +184,14 @@ async def main():
             check(f"outer_{port}_received", g["at"] and g["names"] == [GALE] and saved["port"] == port
                   and (not extra or saved["z"] == ["PZZ655", "PZZ676"]) and not errs, [g, info, errs])
             check(f"outer_{port}_home_and_map", info["chip"] == info["label"] == (GALE in g["home"]) == expect
-                  and (not extra or "Offshore south: " + GALE in info["said"]), [g, info])
+                  and (not extra or "10 to 60 nm off San Diego County" in g["plan"]), [g, info])
             check(f"outer_{port}_details", (GALE in g["plan"]) == expect == ("10 to 60 nm off San Diego County" in g["plan"]), g)
             if port == 0:
                 # The southern gale must not take over another zone's timeline.
                 g = await again(reply(gale, warning("la", SCA, "PZZ676", 1), warning("coast", STORM, "PZZ655", 2)))
-                check("three_distinct_warning_rows", all(area + ": " + event in g["home"] for area, event in
-                      (("Offshore south", GALE), ("Offshore", SCA), ("Inshore", STORM))) and not errs, [g, errs])
+                check("three_distinct_warnings", g["home"].startswith(STORM + " now, until ") and all(event + " now" in g["home"] for event in (GALE, SCA))
+                      and all(re.search(event + " Fri, Dec 11, [^·]+ · Scheduled to end [^·]+ PT · NWS severity · Moderate " + place, g["plan"]) for event, place in
+                              ((GALE, "10 to 60 nm off San Diego County"), (SCA, "Outer waters"), (STORM, "Inner waters"))) and not errs, [g, errs])
             await ctx.close()
 
         # ---- the first check on a phone

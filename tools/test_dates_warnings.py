@@ -245,8 +245,7 @@ async def main():
                 [(True, "May apply · Gale Warning", "Start Fri 6 PM · End time unknown"),
                  (False, "Small Craft Advisory now, separate periods through Sun 3 AM", "See all areas")]),
             "a_start_nobody_knows_stays_said": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SCA, None, pt(13, 3), OFF)],
-                [(True, "Gale Warning now, until Fri 6 PM", "See all areas"),
-                 (False, "May apply · Small Craft Advisory", "Start time unknown · Ends Sun 3 AM")]),
+                [(True, "Gale Warning now, until Fri 6 PM", "May apply: Small Craft Advisory")]),   # (its unknown start stays said one tap away, in the full list)
             "in_its_last_minute_its_still_there": ([alert(GALE, pt(11, 9), FIX + datetime.timedelta(seconds=45), OFF)],
                 [(True, "Gale Warning now, until Fri 12:15:45 PM", "See all areas")]),
             "a_tsunami_advisory_leads": ([alert("Tsunami Advisory", pt(11, 9), pt(11, 21), OFF), alert(SCA, pt(12, 4), pt(12, 12), OFF)],
