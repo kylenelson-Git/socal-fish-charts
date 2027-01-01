@@ -2281,6 +2281,12 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
   @page {size:letter portrait;margin:0}
   body:has(#tripPaper[open]) > :not(#tripPaper), #tripPaper > :not(main), #tripPaper::backdrop {display:none!important}
   body:has(#tripPaper[open]), #tripPaper[open], #tripPaper main, #tripPaper canvas {position:static!important;display:block!important;width:8.5in!important;height:11in!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;box-shadow:none!important;overflow:visible!important}
+  body:has(#tripPaper[open]), #tripPaper[open], #tripPaper main {height:auto!important}
+  #tripPaper canvas {break-inside:avoid;page-break-inside:avoid}
+  #tripPaper canvas + canvas {break-before:page;page-break-before:always}
+}
+@media screen {
+  #tripPaper main canvas + canvas {margin-top:16px}
 }
 
 

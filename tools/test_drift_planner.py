@@ -3,6 +3,7 @@ Every boat and position here is invented.
     python3 tools/run_gate.py --only test_drift_planner.py"""
 import asyncio, datetime, json, math, os, re, sys
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
 OUT = os.environ.get('DRIFT_SHOTS', '/tmp/drift-shots'); os.makedirs(OUT, exist_ok=True)
@@ -281,10 +282,10 @@ async def main():
             at = await boat(pg, at, .6, 112, 4); at = await boat(pg, at, 7, 290, 1); s = await st(pg); o = await pg.evaluate(q); check("22_the_gap_is_dotted", s['title'] == 'Next pass' and sorted(o) == ['dots', 'line', 'line'] and 'Pass 2' not in str(s['tags']), [s['title'], o, s['tags']]); check("22_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_reload():   # the phone loads the app again mid-drift: the drift goes on. An old one, or one that was ended, doesn't come back
-            ctx, pg = await page(); at, s = await drifting(pg); n = await pg.evaluate("sfcT.drift.D.watch.now.length"); await pg.reload(); await pg.wait_for_function("window.sfcT && sfcT.map"); await pg.evaluate("c => sfcT.drift.set({ cur: c })", E1); s = await st(pg, 600)
+            ctx, pg = await page(); at, s = await drifting(pg); n = await pg.evaluate("sfcT.drift.D.watch.now.length"); await pg.reload(); await pg.wait_for_function("() => (window.sfcT && sfcT.map)"); await pg.evaluate("c => sfcT.drift.set({ cur: c })", E1); s = await st(pg, 600)
             check("23_the_button_is_there", bool(s['tab']) and s['watches'] == 1 and s['mode'] == 'live', [s['tab'], s['watches'], s['mode']]); at = await boat(pg, at, .6, 112, .5); s = await press(pg, '#driftBack'); check("23_with_its_minutes_and_line", re.search(r'Drifting · [56] min', s['title']) and re.search(r'0\.[56] kn to ESE', s['nums']), [s['title'], s['nums'], n])
-            await press(pg, '[data-dp=end]'); check("23_ended_is_gone_from_the_phone", await pg.evaluate("localStorage.getItem('sfc.drift')") is None); await pg.reload(); await pg.wait_for_function("window.sfcT && sfcT.map"); s = await st(pg, 600); check("23_and_doesnt_come_back", not s['tab'] and s['watches'] == 0, [s['tab'], s['watches']]); await ctx.close()
-            ctx, pg = await page(); await drifting(pg); await pg.evaluate("(() => { const k = JSON.parse(localStorage.getItem('sfc.drift')); k.seen -= 11 * 6e4; localStorage.setItem('sfc.drift', JSON.stringify(k)); })()"); await pg.reload(); await pg.wait_for_function("window.sfcT && sfcT.map"); s = await st(pg, 600)
+            await press(pg, '[data-dp=end]'); check("23_ended_is_gone_from_the_phone", await pg.evaluate("localStorage.getItem('sfc.drift')") is None); await pg.reload(); await pg.wait_for_function("() => (window.sfcT && sfcT.map)"); s = await st(pg, 600); check("23_and_doesnt_come_back", not s['tab'] and s['watches'] == 0, [s['tab'], s['watches']]); await ctx.close()
+            ctx, pg = await page(); await drifting(pg); await pg.evaluate("(() => { const k = JSON.parse(localStorage.getItem('sfc.drift')); k.seen -= 11 * 6e4; localStorage.setItem('sfc.drift', JSON.stringify(k)); })()"); await pg.reload(); await pg.wait_for_function("() => (window.sfcT && sfcT.map)"); s = await st(pg, 600)
             check("23_an_old_one_is_dropped", not s['tab'] and await pg.evaluate("localStorage.getItem('sfc.drift')") is None, s['tab']); check("23_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_corner():   # Dana Point Harbor's corner between two points of the line, with no depths on the phone
@@ -334,7 +335,9 @@ async def main():
                 await pg.wait_for_selector("#wbShelf [data-day='2026-12-10']", state="attached", timeout=5000); await pg.evaluate("document.querySelector(\"#wbShelf [data-day='2026-12-10']\").click()"); await pg.wait_for_timeout(1000); await press(pg, '#btnFc'); await plan(pg); await press(pg, '[data-dp=go-start]', 900)
                 if route: await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(700)
                 await pg.evaluate("a => window.__fix(...a)", [HAL[0] - .01, HAL[1], 4, 10, 6]); await pg.wait_for_timeout(400)
-                await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
+                await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(300)
+                await still_boxes(pg, "#driftBack", "#navbar")
+                await pg.screenshot(path=f"{OUT}/{n}.png"); o = await pg.evaluate(boxes); by = {x['q']: x for x in o}; d, m = by.get('#driftBack'), by.get('#mapAt')
                 room = k in ('320', 'side_small', 'side_mid') and route   # (there the map goes back to now instead: 0.36.83)
                 check(f"{n}_both_are_there", bool(d) and (bool(m) and m['t'].startswith('Currents Thu') and m['t'].endswith('Show now') or room and not m), [x['q'] + ' ' + x['t'][:40] for x in o]); check(f"{n}_and_neither_covers_anything", all(x['hit'] == 5 and not x['cut'] and not [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])] for x in (d, m) if x), [(x['q'], x['b'], x['hit'], x['cut'], [y['q'] for y in o if y is not x and not (route and k == '320' and y['q'] == '#navbar') and meet(x['b'], y['b'])]) for x in (d, m) if x])
                 if k == '320' and wide and not route:
@@ -347,7 +350,11 @@ async def main():
                         for step, button in [('go', None), ('ask', '#navEnd'), ('kept', '#navAskNo')]:
                             if button:
                                 await pg.tap(button, timeout=5000)
+                            # The End prompt ignores repeat taps for 500 ms.
                             await pg.wait_for_timeout(750)
+                            if button:
+                                await pg.wait_for_selector("#navAsk", state="visible" if step == "ask" else "hidden", timeout=5000)
+                            await still_boxes(pg, "#mapAt", "#driftBack", "#navbar")
                             pair = [x for x in await pg.evaluate(boxes) if x['q'] in ('#mapAt', '#driftBack')]
                             check(f"{n}_{width}_{step}", len(pair) == 2 and
                                   all(x['hit'] == 5 and not x['cut'] for x in pair) and
@@ -363,7 +370,11 @@ async def main():
             async def one(k, vp, rec, wide=False):
                 n = f"17_{k}{'_rec' if rec else ''}{'_wide' if wide else ''}"; ctx, pg = await page(vp, wide=wide); at, s = await drifting(pg)
                 async def look(name):
-                    await pg.evaluate("document.querySelector('#toast').hidden = true"); await pg.wait_for_timeout(500); u = await pg.evaluate(near); await pg.screenshot(path=f"{OUT}/{n}-{name}.png"); check(f"{n}_{name}", bool(u) and u['in'] and u['n'] == 5 and not u['out'], u)
+                    await pg.evaluate("document.querySelector('#toast').hidden = true")
+                    targets = ("#driftBack", "#recPill") if rec and name != 'plain' else ("#driftBack",)
+                    await pg.wait_for_timeout(500)
+                    await still_boxes(pg, *targets)
+                    u = await pg.evaluate(near); await pg.screenshot(path=f"{OUT}/{n}-{name}.png"); check(f"{n}_{name}", bool(u) and u['in'] and u['n'] == 5 and not u['out'], u)
                     if rec and name != 'plain': u = await pg.evaluate("(() => { const p = document.querySelector('#recPill'), b = p.querySelector('b').getBoundingClientRect(), r = document.createRange(); r.selectNodeContents(p.firstChild); const q = r.getBoundingClientRect(), a = p.getBoundingClientRect(), t = document.querySelector('#stamp').getBoundingClientRect(); return { ok: q.right <= b.left && q.left >= a.left && q.top >= a.top - 1 && q.bottom <= a.bottom + 1 && b.right <= a.right && b.bottom <= a.bottom && p.querySelector('b').scrollWidth <= Math.ceil(b.width) && !(a.left < t.right && a.top < t.bottom && a.right > t.left && a.bottom > t.top), q: [q.left, q.top, q.right, q.bottom], b: [b.left, b.right], a: [a.left, a.top, a.right, a.bottom], t: t.right }; })()"); check(f"{n}_{name}_recording_is_whole", u['ok'], u)
                 click = lambda q: pg.evaluate("q => document.querySelector(q).click()", q)
                 await press(pg, '[data-dp=x]'); await look('plain')
