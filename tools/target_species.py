@@ -59,7 +59,7 @@ async def check():
                 await pg.goto(origin + '/index.html#map', wait_until='domcontentloaded')
             else:
                 await pg.reload(wait_until='domcontentloaded')   # goto with the same #map can stay in the old document
-            await pg.wait_for_function("window.sfcT && document.querySelector('#planFish option')")
+            await pg.wait_for_function("() => (window.sfcT && document.querySelector('#planFish option'))")
             assert not errors, errors
             return await pg.evaluate("sfcT.S")
 

@@ -125,7 +125,7 @@ async def exercise(ctx, base):
     await page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
     await page.goto(base + "index.html#map", wait_until="domcontentloaded")
     await page.wait_for_selector("body[data-ready='1']")
-    await page.wait_for_function("sfcT.layers.ready()")
+    await page.wait_for_function("() => (sfcT.layers.ready())")
     await page.evaluate("document.fonts.ready")
     await page.evaluate("void sfcT.map.fire('click', {latlng: L.latLng(33.4115, -117.692)})")
     await page.tap("#goIt")

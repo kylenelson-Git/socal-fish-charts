@@ -459,7 +459,9 @@ async def main():
             check("warning_second_line_is_the_forecast", r and len(r["sub"]) == 2 and r["sub"][1] == "Forecast NE 11 KN", r)
             check("warning_spoken_first", r and re.search(r"gale warning, northeast winds 15 to 25 knots, gusts to 35 knots.*forecast wind northeast 11 knots", r["aria"], re.I), r and r["aria"])
             chip = await pg2.evaluate("document.querySelector('#warnChip').textContent.trim()")
-            check("warning_banner_names_the_waters_and_the_warning", chip.startswith("Inshore: Gale Warning"), chip)   # (Tester fixes 1: one banner per area; it was a chip saying "Gale warning")
+            check("warning_notice_names_the_warning", chip.startswith("Gale Warning now, until ") and chip.endswith("See all areas"), chip)   # (0.37.17: one notice for all areas; the waters are named in the full list, one tap away)
+            full = await pg2.evaluate("document.querySelector('#alertBox').textContent")
+            check("full_warning_names_the_waters", "Gale Warning" in full and re.search(r"inner waters|inside 10|within 10|out 10", full, re.I), full[:400])
             LAP = """(() => { const k = [...document.querySelectorAll('#line > *')].map(e => e.getBoundingClientRect()); const bad = [];
               for (let i = 0; i + 1 < k.length; i++) if (k[i].right > k[i + 1].left + .5) bad.push(i);
               const line = document.querySelector('#line').getBoundingClientRect(), inner = document.querySelector('#mapTile .hinner').getBoundingClientRect();

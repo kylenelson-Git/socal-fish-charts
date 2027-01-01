@@ -131,9 +131,9 @@ async def main():
             # The placed Halibut shares a pin. The old Yellowtail still has its own marker.
             async def on_map():
                 await pg.locator('#hbar [data-bar=map]').tap()
-                await pg.wait_for_function("document.body.dataset.sec === 'map'")
+                await pg.wait_for_function("() => (document.body.dataset.sec === 'map')")
                 await pg.evaluate("() => { sfcT.map.setView([33.279, -118.2795], 13, {animate:false}); }")
-                await pg.wait_for_function("!sfcT.map._animatingZoom && !sfcT.map._panAnim?._inProgress")
+                await pg.wait_for_function("() => (!sfcT.map._animatingZoom && !sfcT.map._panAnim?._inProgress)")
             async def target(ll, selector):
                 return await pg.evaluate("""([ll, sel]) => {
                   const m = sfcT.map, p = m.latLngToContainerPoint(ll), b = m.getContainer().getBoundingClientRect();

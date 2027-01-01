@@ -35,3 +35,24 @@ built and would have published, no gate started. A firing with fresh data: nothi
 (51859929034). A failing file: red, nothing published; "Re-run all jobs" then went through (51860428772). All 133 files on the minified code: 18
 minutes; it found one check that didn't yet allow for jobs beside the build (test_polite_fetch.py, 3g), changed since to say what it guards: only
 the build job asks for data (51860710451).
+
+# A release isn't tested twice: the requirement (Jan 1, 2027)
+
+**Why.** A release passed the whole gate on its branch (`tests.yml`, about 30 minutes) and then again here (about 40), on slower machines. Four
+publishes of 0.37.15 and one of 0.37.16 were stopped by a test that was too quick for a slow machine, never by the app. Kyle's yes by card,
+Jan 1, 2027, 8:49 AM Pacific: "Yes, use the passed run" ("Tests check the exact build your phone gets. Publishing skips repeating them only if that
+same version passed them all.").
+
+**It must**
+1. make `tests.yml` test what goes out: the compressed code, the publishing step's Python and pinned versions. No check is dropped: what
+   `test_pipeline_fixes.py` can only read in the code as written runs on that too, on machine 1;
+2. skip the publishing step's machines only for a push whose exact files have a green Tests run started by hand (`tools/tested_already.py`, unchanged:
+   the merge's tree is the branch head's tree). The tree holds both workflow files, so an older `tests.yml` can never be the proof;
+3. test everything here, as before, on any doubt: an error, no answer, another word than "no", a push that isn't such a merge;
+4. publish such a push only as compressed code. If compressing fails, nothing goes out;
+5. leave the smoke test, the data checks, the live check and every hourly run as they are.
+
+**What it gives up.** The build's bytes are not compared with a gate machine's, because there is none: same commit, same pinned esbuild, as for the
+hourly runs since Dec 12, 2026. And a fault that shows only now and then has one whole run to show up in, not two.
+
+**Way back.** Revert the commit.

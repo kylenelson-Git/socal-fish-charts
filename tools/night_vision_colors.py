@@ -97,7 +97,7 @@ def coho_warning(page):
     expect(note).to_have_text(MESSAGE)
     expect(note.locator(".ic-alert")).to_be_visible()
     expect(page.locator("#savedCard")).to_be_hidden()
-    page.wait_for_function("document.fonts.status === 'loaded'")
+    page.wait_for_function("() => (document.fonts.status === 'loaded')")
     note.scroll_into_view_if_needed()
     expect(note).to_be_in_viewport(ratio=0.99)
     expect(page.locator('html.night.red[data-sd="nv"]')).to_have_count(1)
@@ -301,7 +301,7 @@ def check_drift():
         expect(button).to_have_attribute("aria-label", "Show the drift card. " + cue)
         expect(button).to_be_in_viewport(ratio=0.99)
         expect(button.locator("b")).to_have_text(" ".join(expected))
-        page.wait_for_function("document.fonts.status === 'loaded'")
+        page.wait_for_function("() => (document.fonts.status === 'loaded')")
         bounds = button.evaluate(REGIONS)
         assert [s for s, _ in bounds["lines"]] == expected, bounds
         assert (bounds["width"], bounds["height"], bounds["scale"]) == (390, 844, 2), bounds
@@ -436,7 +436,7 @@ def check_plan():
         expect(heading).to_be_visible()
         expect(heading).to_have_text(MESSAGE)
         expect(heading.locator("..")).to_contain_text("No answer from the National Weather Service.")
-        page.wait_for_function("document.fonts.status === 'loaded'")
+        page.wait_for_function("() => (document.fonts.status === 'loaded')")
         heading.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
         page.wait_for_timeout(200)
         expect(heading).to_be_in_viewport(ratio=0.99)
@@ -821,7 +821,7 @@ def check_bottom():
         for item in regions.values():
             expect(item).to_be_visible()
             expect(item).to_be_in_viewport(ratio=0.99)
-        page.wait_for_function("document.fonts.status === 'loaded'")
+        page.wait_for_function("() => (document.fonts.status === 'loaded')")
         expect(page.locator(NIGHT)).to_have_count(1)
         return regions
 

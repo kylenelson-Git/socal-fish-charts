@@ -1139,7 +1139,7 @@ async def drawing_memory(browser, base):
             await memory_snapshot(cdp, browser_cdp, "3-D open")
             await page.locator("#b3dBack").click()
             await expect(page.locator("#b3dCanvas")).to_have_count(0)
-            await page.wait_for_function("window.testBottomContextLost === true")
+            await page.wait_for_function("() => (window.testBottomContextLost === true)")
             await memory_snapshot(cdp, browser_cdp, "after closing")
         finally:
             await browser_cdp.detach()

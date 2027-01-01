@@ -58,7 +58,7 @@ async def run():
         await pg.evaluate(VIEW % (33.30, -117.90, 11)); await pg.wait_for_timeout(800)   # looking somewhere else
         check("no_boat_before", await pg.evaluate(BOAT) is None)
         await pg.click("#btnLayers"); await pg.click("#btnTrack")
-        await pg.wait_for_function("fixCount() === 1")
+        await pg.wait_for_function("() => (fixCount() === 1)")
         await pg.evaluate("moveBoat", list(START)); await pg.wait_for_timeout(2500)
         bt = await pg.evaluate(BOAT)
         check("recording_shows_the_boat", bt is not None and bt["n"] == 1, bt)
@@ -79,11 +79,11 @@ async def run():
         bt = await pg.evaluate(BOAT)
         check("map_follows_the_boat", bt and .1 < bt["cx"] < .9 and .1 < bt["cy"] < .9, bt)
         # locate too, then stop the track: the boat stays for the locate button; off: gone
-        await pg.click("#btnLocate"); await pg.wait_for_function("fixCount() === 2")
+        await pg.click("#btnLocate"); await pg.wait_for_function("() => (fixCount() === 2)")
         await pg.evaluate("moveBoat", [la, lo]); await pg.wait_for_timeout(1500)
         check("one_boat_for_both", (await pg.evaluate(BOAT))["n"] == 1)
         await pg.click("#recPill"); await pg.click("#recPill.confirm")
-        await pg.wait_for_function("fixCount() === 1"); await pg.wait_for_timeout(600)
+        await pg.wait_for_function("() => (fixCount() === 1)"); await pg.wait_for_timeout(600)
         check("stays_while_locate_is_on", await pg.evaluate(BOAT) is not None and not await pg.evaluate("document.querySelector('#btnTrack').classList.contains('rec')"))
         await pg.click("#btnLocate"); await pg.wait_for_timeout(500)
         check("gone_when_nothing_uses_it", await pg.evaluate(BOAT) is None)

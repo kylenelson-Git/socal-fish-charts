@@ -670,7 +670,7 @@ async def remove_from_phone(a):
     other = await second_tab(a)
     assert (await other.read())["watches"] == 1
     assert await a.page.evaluate("sfcDoor.clear()")
-    await other.page.wait_for_function("!sfcT.drift.D && !gpsWatches()")
+    await other.page.wait_for_function("() => (!sfcT.drift.D && !gpsWatches())")
     await a.tick(16)
     for stage in ("after clear", "after reload"):
         state = await a.read()
@@ -876,7 +876,7 @@ async def rules_late(a):
     for _ in range(5):
         await a.page.clock.run_for(11000)
         await a.fix(O, 0, 90)
-    await a.page.wait_for_function("sfcT.drift.D.said.red.some(x => x.area)")
+    await a.page.wait_for_function("() => (sfcT.drift.D.said.red.some(x => x.area))")
     said = await a.words("#dpR")
     assert "first guess enters Channel" in said and "isn’t checked" not in said, said
 

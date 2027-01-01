@@ -310,7 +310,7 @@ def main():
             with page.expect_file_chooser() as fc:
                 page.click('#asFile')
             fc.value.set_files({'name': 'sample.csv', 'mimeType': 'text/csv', 'buffer': text.encode()})
-            page.wait_for_function('result().messages.length')
+            page.wait_for_function('() => (result().messages.length)')
             if not correct(page.evaluate('result()'), name, want):
                 failures['chooser'] += 1
         print(f"chooser: {5-failures['chooser']}/5")

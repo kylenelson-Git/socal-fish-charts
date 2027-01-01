@@ -29,11 +29,11 @@ DATA = {
 }
 
 
-async def open_home(ctx, rows):
+async def open_home(ctx, rows, now=NOW, running=False):
     async def local(route):
         url = route.request.url.split("?")[0]
         if url == "https://api.weather.gov/alerts/active":
-            return await route.fulfill(json={"type": "FeatureCollection", "updated": NOW.isoformat(), "features": rows}, headers={"Access-Control-Allow-Origin": "*"})
+            return await route.fulfill(json={"type": "FeatureCollection", "updated": now.isoformat(), "features": rows}, headers={"Access-Control-Allow-Origin": "*"})
         if url in ASSETS:
             return await route.fulfill(path=ASSETS[url])
         for key, value in DATA.items():
@@ -46,7 +46,10 @@ async def open_home(ctx, rows):
     page = await ctx.new_page()
     page.set_default_timeout(12000)
     page.on("pageerror", lambda e: errors.append(str(e)))
-    await page.clock.set_fixed_time(NOW)
+    if running:
+        await page.clock.install(time=now)
+    else:
+        await page.clock.set_fixed_time(now)
     await page.add_init_script("""
         localStorage.setItem('sfc.test', '1');
         localStorage.setItem('sfc.portSet', '1');
@@ -56,7 +59,7 @@ async def open_home(ctx, rows):
     """)
     await page.goto(BASE + "index.html", wait_until="domcontentloaded")
     await page.wait_for_selector("body[data-ready='1']")
-    await page.wait_for_selector("#warnChip .warning")
+    await page.wait_for_selector("#warnChip .ht > span")
     return page
 
 
@@ -70,7 +73,7 @@ async def inshore_wind(page):
 async def possible_storm(page):
     await inshore_wind(page)
     await page.locator("#warnChip").dispatch_event("click")
-    await page.locator("#hch-warn").dispatch_event("click")
+    # One tap from Home now opens the Notices card.
     labels = ["Gale Warning", "May apply · Storm Warning"]
     await page.locator("#alertBox").wait_for()
     notices = [s.strip() for s in await page.locator("#alertBox .al.warn strong:visible").all_inner_texts()]
@@ -94,7 +97,7 @@ async def possible_storm(page):
 
 async def offshore_storm(page):
     title = await page.locator("#warnChip b").first.inner_text()
-    check("The offshore storm leads Home", title == "Offshore: Storm Warning", title)
+    check("The offshore storm leads Home", title == "Storm Warning now, until Thu 4 PM", title)
     await inshore_wind(page)
 
 
@@ -102,10 +105,10 @@ async def later_storm(page):
     # The gale is in effect at 10 am. The storm takes over from 1 to 4 pm, then the gale resumes.
     titles = await page.locator("#warnChip b").all_inner_texts()
     check("The stronger inshore warnings come first",
-          titles == ["Inshore: Gale Warning, Storm Warning later", "Offshore: Hazardous Seas Warning"], titles)
+          titles == ["Storm Warning, Thu 1 PM to Thu 4 PM", "Hazardous Seas Warning now, until Thu 8 PM"], titles)
     detail = await page.locator("#warnChip small").first.inner_text()
-    check("Home shows both changes of warning",
-          "Until Thu 1:00 PM, then Storm Warning until Thu 4:00 PM, then Gale Warning until Thu 6:00 PM" in detail, detail)
+    check("Home also names the gale already in effect",
+          detail == "Gale Warning now", detail)
 
     await page.locator("#warnChip").dispatch_event("click")
     card = page.locator("#hch-warn")

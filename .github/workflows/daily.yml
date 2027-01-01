@@ -55,13 +55,17 @@ jobs:
       go: ${{ steps.age.outputs.go }}
       ref: ${{ steps.pick.outputs.ref }}
       gate: ${{ steps.pick.outputs.gate }}
+      tested: ${{ steps.asked.outputs.run }}   # "no": a push whose exact files passed Tests on the merged branch, so they aren't tested again here
     steps:
-      # Only to get tools/gated_commit.py (just that file: tools/ holds big fixtures). If this step or the pick below fails, ref and
+      # Only to get tools/gated_commit.py and tools/tested_already.py (just those: tools/ holds big fixtures). If this step or the pick below fails, ref and
       # gate stay empty, and the build uses the commit that started the run and runs the gate.
       - uses: actions/checkout@v5
         continue-on-error: true
         with:
-          sparse-checkout: tools/gated_commit.py
+          fetch-depth: 2   # the pushed commit and its parents, for tested_already.py
+          sparse-checkout: |
+            tools/gated_commit.py
+            tools/tested_already.py
           sparse-checkout-cone-mode: false
       - id: age
         env:
@@ -89,12 +93,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/gated_commit.py
-  # The test gate on a push, or when the pick has no commit that passed it: five machines share the list, beside the build instead of after
+      # A push: did these exact files pass Tests (the same tests on the same compressed code) in a run started by hand on the branch that was merged?
+      # Kyle's yes, Jan 1, 2027. Only the word "no" (don't test again) skips the machines below; an error, no answer or any doubt tests everything here.
+      # (GitHub compares words without regard to capitals. The script writes "no" or "yes" and nothing else; tools/test_safety_net.py checks that.)
+      - id: asked
+        if: steps.age.outputs.go == 'true' && github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/tested_already.py
+  # The test gate on a push whose files didn't already pass Tests, or when the pick has no commit that passed it: five machines share the list, beside the build instead of after
   # it, so a release no longer holds up the hourly data for over an hour (plans/deploy-tests-in-parts.md). They test the minified code, and
   # the deploy job publishes only if the build's code files are the very bytes they tested.
   part:
     needs: fresh
-    if: needs.fresh.outputs.go == 'true' && (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip')
+    if: needs.fresh.outputs.go == 'true' && ((github.event_name == 'push' && needs.fresh.outputs.tested != 'no') || (github.event_name != 'push' && needs.fresh.outputs.gate != 'skip'))
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -176,6 +190,7 @@ jobs:
       pages: ${{ steps.pages.outputs.on }}
       data: ${{ steps.manifest.outputs.data }}
       code: ${{ steps.shipped.outputs.code }}
+      min: ${{ steps.min.outputs.min }}
       site: github-pages-${{ github.run_attempt }}   # the upload's name, as the deploy job asks for it: that job alone can be a later attempt
     steps:
       # The commit the "fresh" job picked (empty: the commit that started this run).
@@ -423,14 +438,16 @@ jobs:
       # (The same commands are in tools/minify_web.sh for the local gate, python3 tools/run_gate.py --minified; tools/test_gated_commit.py checks they match.
       # A file the picked commit doesn't have, such as home.js or friends.js in an older one, is skipped.)
       - name: Minify the app's code
+        id: min
         run: |
           for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js web/boot.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
           rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
           if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
-          if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
-            wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
+          for f in app.js depth.js relief.js depthwork.js native.js app.css; do [ -s "/tmp/min/$f" ] || ok=0; done   # all six or none: "compressed" is what lets a release go out on its Tests run
+          if [ "$ok" = 1 ]; then
+            wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css; echo "min=yes" >> "$GITHUB_OUTPUT"
           else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
       # A checksum of every code file and page goes into the offline code (web/sw.js), so a phone never keeps an old file under a new version's number.
       # The gate's machines do the same (tools/run_gate.py, sums_too), so what goes out is still what was tested. Nothing may change those files after this
@@ -486,9 +503,9 @@ jobs:
   deploy:
     needs: [fresh, build, gate]
     timeout-minutes: 15
-    # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (a push always has one); then the build
-    # tested itself if it had to build another commit.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && github.event_name != 'push' && needs.fresh.outputs.gate == 'skip')) }}
+    # The build is done, and the gate passed. No gate only when the pick said this commit has passed it (then the build tested itself if it had to
+    # build another commit), or when a push's exact files passed Tests on the branch.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' && (needs.gate.result == 'success' || (needs.gate.result == 'skipped' && ((github.event_name != 'push' && needs.fresh.outputs.gate == 'skip') || (github.event_name == 'push' && needs.fresh.outputs.tested == 'no')))) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -501,6 +518,12 @@ jobs:
           BUILT: ${{ needs.build.outputs.code }}
         run: |
           [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
+      - name: Without tests here, only the compressed code goes out, as Tests had it
+        if: github.event_name == 'push' && needs.gate.result == 'skipped'
+        env:
+          MIN: ${{ needs.build.outputs.min }}
+        run: |
+          [ "$MIN" = yes ] || { echo "::error::The code couldn't be compressed this time, and Tests tested it compressed, so nothing was published. Run all jobs again."; exit 1; }
       - id: deployment
         uses: actions/deploy-pages@v5
         with:

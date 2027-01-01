@@ -1,7 +1,7 @@
 """Which commit a data run (the hourly timer, a manual run, a new week's kelp) builds and deploys.
 
 A commit counts as tested when its push run of this workflow (daily.yml) finished with conclusion "success": that run
-included the test gate. HEAD is main's newest commit. A push run uses its own commit (and runs the gate on it). Every other
+included the test gate, or had GitHub's proof that these exact files passed the same tests on the merged branch (tools/tested_already.py). HEAD is main's newest commit. A push run uses its own commit (and runs the gate on it). Every other
 run (a data run) decides in this order, from the newest 100 runs on main and, when a push run it needs is not among them, the
 newest 100 push runs:
   a. head_push = the newest push run of HEAD.

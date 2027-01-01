@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+import patient   # waits count the page's own time
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 BASE = "http://127.0.0.1:8796/"
@@ -260,6 +261,7 @@ def manual(f):
 def choices(f):
     """What someone picked in Plan while the day was missing is still picked when a retry nobody asked for brings the day."""
     pick = "['#planPort','#planFish','#planRange'].map(q => document.querySelector(q).value)"
+    f.p.wait_for_selector("#planPort option[value='1']", state="attached")   # (the harbors are in the list: on a slow machine they come after the page is ready)
     f.p.evaluate("""for (const [q, v] of [['#planPort', '1'], ['#planFish', 'Halibut'], ['#planRange', '30']]) {
       const el = document.querySelector(q); el.value = v; el.dispatchEvent(new Event('change', {bubbles: true})); }""")
     before = f.p.evaluate(pick)

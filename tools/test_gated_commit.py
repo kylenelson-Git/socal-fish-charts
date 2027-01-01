@@ -1,6 +1,6 @@
 """Data runs deploy only a commit whose push run passed the gate (tools/gated_commit.py), and the workflow wires it in.
 Plain Python: no browser, no network (a local server stands in for GitHub).   python3 tools/test_gated_commit.py"""
-import json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, subprocess, sys, tempfile, textwrap, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -402,10 +402,14 @@ check('daily.yml: permissions has actions: read, with a comment saying why', re.
 fresh = block(wf, r'^  fresh:', r'^  \S')
 build = block(wf, r'^  build:', r'^  \S')
 check('the fresh job exposes ref and gate from the pick step', 'ref: ${{ steps.pick.outputs.ref }}' in fresh and 'gate: ${{ steps.pick.outputs.gate }}' in fresh, fresh)
-check('the fresh job fetches only the one script, not all of tools/',
-      'sparse-checkout: tools/gated_commit.py' in fresh and 'sparse-checkout-cone-mode: false' in fresh, fresh)
+check('the fresh job fetches only its two scripts, not all of tools/, and the pushed commit with its parents',
+      'sparse-checkout: |\n            tools/gated_commit.py\n            tools/tested_already.py\n' in fresh and 'fetch-depth: 2' in fresh and 'sparse-checkout-cone-mode: false' in fresh, fresh)
 check('the pick step runs tools/gated_commit.py with the workflow token and can\'t fail the job',
-      'tools/gated_commit.py' in fresh and 'GITHUB_TOKEN: ${{ github.token }}' in fresh and fresh.count('continue-on-error: true') >= 2, fresh)
+      'tools/gated_commit.py' in fresh and 'GITHUB_TOKEN: ${{ github.token }}' in fresh and fresh.count('continue-on-error: true') >= 3, fresh)
+ask = block(fresh, r'^      - id: asked', r'^      - (?!id: asked)')
+check('a push asks whether these exact files already passed Tests on the branch; a question that fails or hangs means: test',
+      "if: steps.age.outputs.go == 'true' && github.event_name == 'push'" in ask and 'run: python3 tools/tested_already.py' in ask and 'GH_TOKEN: ${{ github.token }}' in ask
+      and 'continue-on-error: true' in ask and 'timeout-minutes: 1' in ask and 'tested: ${{ steps.asked.outputs.run }}' in fresh, ask)
 check('the fresh job keeps its age rule (45 minutes since Dec 12, 2026, set once as MAX_AGE_MIN; tools/test_safety_net.py checks the number)',
       'if [ "$age" -ge "$MAX_AGE_MIN" ]' in fresh and 'MAX_AGE_MIN: "45"' in fresh and 'go: ${{ steps.age.outputs.go }}' in fresh, fresh)
 check('the build job waits for fresh and still needs go', re.search(r'needs: fresh\s+if: needs.fresh.outputs.go == \'true\'', build) is not None, build)
@@ -439,12 +443,12 @@ COND = {n: job_if(n) for n in ('part', 'gate', 'build', 'deploy')}
 bad = []
 for ev in ('push', 'schedule', 'workflow_dispatch', 'workflow_run'):
     for go in ('true', 'false', ''):
-        for pick in ('skip', 'run', ''):
+        for pick, tested in [(p, t) for p in ('skip', 'run', '') for t in ('no', 'yes', '')]:
             for tests in ('success', 'failure', 'cancelled'):
                 for made in ('success', 'failure', 'cancelled'):
                     for pages in ('true', 'false', ''):
-                        v = {'github.event_name': ev, 'needs.fresh.result': 'success', 'needs.fresh.outputs.go': go, 'needs.fresh.outputs.gate': pick}
-                        must = go == 'true' and (ev == 'push' or pick != 'skip')   # as before: a push, or anything but a sure "skip"
+                        v = {'github.event_name': ev, 'needs.fresh.result': 'success', 'needs.fresh.outputs.go': go, 'needs.fresh.outputs.gate': pick, 'needs.fresh.outputs.tested': tested}
+                        must = go == 'true' and (tested != 'no' if ev == 'push' else pick != 'skip')   # a push unless these files surely passed Tests (the word "no"); another run unless the pick is a sure "skip"
                         v['needs.part.result'] = tests if eval(COND['part'], {'v': v}) else 'skipped'
                         joined = 'success' if v['needs.part.result'] == 'success' else 'failure'
                         v['needs.gate.result'] = joined if eval(COND['gate'], {'v': v}) else 'skipped'
@@ -453,10 +457,10 @@ for ev in ('push', 'schedule', 'workflow_dispatch', 'workflow_run'):
                         out = bool(eval(COND['deploy'], {'v': v}))
                         want = go == 'true' and made == 'success' and pages == 'true' and (tests == 'success' if must else True)
                         if (v['needs.part.result'] != 'skipped') != must or (v['needs.gate.result'] != 'skipped') != must or out != want:
-                            bad.append((ev, go, pick, tests, made, pages, out, want))
+                            bad.append((ev, go, pick, tested, tests, made, pages, out, want))
 check('in every case the gate runs when it must and only then, and the deploy goes out only with a build that worked and a gate that passed (or none needed)', not bad, bad[:5])
 for lost in ('failure', 'cancelled', 'skipped'):   # a gate job that ended badly though its machines did well
-    v = {'github.event_name': 'push', 'needs.fresh.result': 'success', 'needs.fresh.outputs.go': 'true', 'needs.fresh.outputs.gate': 'run', 'needs.gate.result': lost, 'needs.build.result': 'success', 'needs.build.outputs.pages': 'true'}
+    v = {'github.event_name': 'push', 'needs.fresh.result': 'success', 'needs.fresh.outputs.go': 'true', 'needs.fresh.outputs.gate': 'run', 'needs.fresh.outputs.tested': 'yes', 'needs.gate.result': lost, 'needs.build.result': 'success', 'needs.build.outputs.pages': 'true'}
     check(f'a push whose gate job ended "{lost}" publishes nothing', not eval(COND['deploy'], {'v': v}), COND['deploy'])
 gj, pj, dj = jobs['gate'], jobs['part'], jobs['deploy']
 nums = [int(x) for x in re.search(r'part: \[([\d, ]+)\]', pj).group(1).split(',')]
@@ -486,8 +490,18 @@ SAME = r"""      - name: What goes out is what was tested
         run: |
           [ -n "$TESTED" ] && [ "$TESTED" = "$BUILT" ] || { echo "::error::The build is not what the gate tested (built $BUILT, tested $TESTED), so nothing was published. Run all jobs again."; exit 1; }
 """
+mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
+LESS = r"""      - name: Without tests here, only the compressed code goes out, as Tests had it
+        if: github.event_name == 'push' && needs.gate.result == 'skipped'
+        env:
+          MIN: ${{ needs.build.outputs.min }}
+        run: |
+          [ "$MIN" = yes ] || { echo "::error::The code couldn't be compressed this time, and Tests tested it compressed, so nothing was published. Run all jobs again."; exit 1; }
+"""
+check('a push published on the strength of its Tests run goes out only as the compressed code, which is what Tests tested: the word comes from the one line that puts it in place',
+      'min: ${{ steps.min.outputs.min }}' in build and 'id: min\n' in mini and wf.count('min=yes') == 1 and 'cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css; echo "min=yes" >> "$GITHUB_OUTPUT"\n          else' in mini, mini)
 check('before anything is published the deploy compares the attempt, commit and code that were built with what was tested, in exactly this step; an empty answer is no match',
-      dj[dj.index('    steps:\n') + 11:].startswith(SAME + '      - id: deployment\n        uses: actions/deploy-pages@v5\n') and 'code: ${{ steps.join.outputs.code }}' in gj and 'code: ${{ steps.shipped.outputs.code }}' in build, dj[:1800])
+      dj[dj.index('    steps:\n') + 11:].startswith(SAME + LESS + '      - id: deployment\n        uses: actions/deploy-pages@v5\n') and 'code: ${{ steps.join.outputs.code }}' in gj and 'code: ${{ steps.shipped.outputs.code }}' in build, dj[:1800])
 UPLOAD = r"""      - id: shipped
         run: echo "code=${{ github.run_attempt }} $(git rev-parse HEAD) $(cd web && sha256sum app.js depth.js relief.js depthwork.js native.js sw.js home.js pages.js friends.js logpage.js boot.js app.css 2>/dev/null | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - if: steps.pages.outputs.on == 'true'
@@ -539,7 +553,6 @@ with tempfile.TemporaryDirectory() as t:
     plain = run_gate.code_mark(os.path.join(t, 'web')); a = subprocess.run(['bash', '-ec', do], cwd=t, capture_output=True, text=True); b = subprocess.run([sys.executable, 'tools/app_sums.py', 'min', '--rest', 'web'], cwd=t, capture_output=True, text=True)
     marks = [run_gate.code_mark(os.path.join(t, d)) for d in ('web', 'min')]; check('with the checksums in, both still find one number, another than without them', a.returncode == b.returncode == 0 and marks[0] == marks[1] != plain, [a.stderr[-300:], b.stderr[-300:], marks, plain])
 if step: check('the checksums come right after minifying and before anything is tested or numbered', build.index("name: Minify the app's code") < build.index(step[0]) < build.index('name: Smoke test the build') and not re.search(r'^      - ', build[build.index("name: Minify the app's code"):build.index(step[0])], re.M), step[0])
-mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
 check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
       'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)
 pos = lambda s: build.find(s)
@@ -580,6 +593,44 @@ check('minify: neither minifies home.js, friends.js or sw.js', not any({'home.js
 for what, text in (('daily.yml', mini), ('minify_web.sh', sh)):
     check(f'minify: {what} copies back only after every output parses and is not empty',
           'node --check "$f"' in text and '-s ' in text and 'app.css' in text and 'code goes out as written' in text, text[-600:])
+
+# A minifier that says it worked but leaves one file out, or empty (found in review, Jan 1, 2027: depth.js went out as written under the word "compressed",
+# so a push proven by its Tests run would have published code nobody tested). Both builders run as written, with a stand-in for esbuild.
+STAND_IN = r"""#!/bin/bash
+out=; files=()
+for a in "$@"; do case "$a" in --outdir=*) out="${a#*=}";; --outfile=*) out="$(dirname "${a#*=}")";; -*|esbuild@*) ;; *) files+=("$a");; esac; done
+for f in "${files[@]}"; do n="$(basename "$f")"; [ "$n" = "$MISSING" ] && continue; if [ "$n" = "$EMPTY" ]; then : > "$out/$n"; else echo "/**/" > "$out/$n"; fi; done
+"""
+
+
+def minify_with(builder, missing='', empty=''):
+    """(exit code, did it say "compressed", were all the files left as written)"""
+    with tempfile.TemporaryDirectory() as t:
+        for x in ('web', 'bin'): os.makedirs(os.path.join(t, x))
+        for f in sorted(SEVEN) + ['app.css']:
+            with open(os.path.join(t, 'web', f), 'w') as o: o.write('/* as written */\n')
+        npx = os.path.join(t, 'bin', 'npx')
+        with open(npx, 'w') as o: o.write(STAND_IN)
+        os.chmod(npx, 0o755)
+        env = dict(os.environ, PATH=os.path.join(t, 'bin') + os.pathsep + os.environ['PATH'], MISSING=missing, EMPTY=empty, GITHUB_OUTPUT=os.path.join(t, 'out'), MINIFY_STRICT='1')
+        open(env['GITHUB_OUTPUT'], 'w').close()
+        if builder == 'daily.yml':
+            code = textwrap.dedent(mini[mini.index('run: |\n') + 7:]).replace('/tmp/min', os.path.join(t, 'min'))
+            r = subprocess.run(['bash', '-e', '-c', code], cwd=t, env=env, capture_output=True, text=True, timeout=120)
+        else:
+            r = subprocess.run(['bash', sh_path, 'web'], cwd=t, env=env, capture_output=True, text=True, timeout=120)
+        said = 'min=yes' in open(env['GITHUB_OUTPUT']).read() if builder == 'daily.yml' else r.returncode == 0
+        plain = all('as written' in open(os.path.join(t, 'web', f)).read() for f in FIVE + ['app.css'])
+        return r.returncode, said, plain
+
+
+for b in ('daily.yml', 'minify_web.sh'):
+    r = minify_with(b)
+    check(f'minify: {b} with every file there: compressed, and it says so', r == (0, True, False), r)
+    for f in FIVE + ['app.css']:
+        for how in ('missing', 'empty'):
+            r = minify_with(b, **{how: f})
+            check(f'minify: {b} with {f} {how} though esbuild said it worked: not called compressed, and every file stays as written', r == (0 if b == 'daily.yml' else 3, False, True), r)
 
 print('ALL PASS' if not fails else f'FAILED: {fails}')
 sys.exit(1 if fails else 0)

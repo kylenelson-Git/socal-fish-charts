@@ -76,14 +76,15 @@ async def main():
             south["properties"].update(changes)
             return reply(la, south)
         ctx, errs, again, g = await phone(outer_pair("same"), "localStorage.setItem('sfc.state', '{\"port\":0}');")
-        check("same_offshore_timeline_once", full(g) and g["home"].count(GALE) == 1 and "Offshore: " + GALE in g["home"]
-              and "Offshore south" not in g["home"] and "Outer waters, Santa Cruz Island" in g["plan"]
+        check("same_offshore_timeline_once", full(g) and g["home"].count(GALE) == 1 and "Gale Warning now" in g["home"]
+              and "Times vary by area" not in g["home"] and "Outer waters, Santa Cruz Island" in g["plan"]
               and "10 to 60 nm off San Diego County" in g["plan"] and not errs, [g, errs])
         for tag, change in (("later_end", dict(ends=ago(-35))), ("earlier_start", dict(onset=ago(0.75))),
                             ("different_certainty", dict(certainty="Possible")), ("different_event", dict(event=STORM))):
             g = await again(outer_pair(tag, **change))
-            check(tag + "_keeps_both_rows", "Offshore: " + GALE in g["home"]
-                  and "Offshore south: " + change.get("event", GALE) in g["home"] and not errs, [g, errs])
+            mark = {"different_event": STORM, "different_certainty": "May apply"}.get(tag, "Times vary by area")
+            check(tag + "_keeps_the_difference", GALE in g["home"] and mark in g["home"]
+                  and "Outer waters" in g["plan"] and "10 to 60 nm" in g["plan"] and not errs, [g, errs])
         await ctx.close()
 
         # A future bulletin stays visible but cannot date an otherwise undated first check.
@@ -108,9 +109,8 @@ async def main():
             south = warning("south", south_event, IN if land else OFF, age)
             south["properties"]["ends"] = ago(-end)
             ctx, errs, again, g = await phone(reply(primary, south), "localStorage.setItem('sfc.state', '{\"port\":0}');")
-            area = "Inshore" if land else "Offshore"
-            check("coverage_" + tag, full(g) and area + ": " + main_event in g["home"]
-                  and (area + " south:" not in g["home"] if hide else area + " south: " + south_event in g["home"])
+            check("coverage_" + tag, full(g) and main_event in g["home"] and south_event in g["home"]
+                  and g["home"].count(main_event) == 1
                   and ("Inner waters" if land else "Outer waters") in g["plan"]
                   and ("Inside 10 nm" if land else "10 to 60 nm") in g["plan"]
                   and main_event in g["plan"] and south_event in g["plan"] and not errs, [g, errs])
@@ -136,7 +136,7 @@ async def main():
         for repeat in ("same", "other"):
             first = reply(warning("same", GALE, "PZZ676", 0.5), warning(repeat, GALE, "PZZ676", 0.5), gale)
             ctx, errs, again, g = await phone(first, "localStorage.setItem('sfc.state', '{\"port\":0}');")
-            check(f"offshore_repeated_{repeat}_id", full(g) and g["home"].count(GALE) == 1 and "Offshore: " + GALE in g["home"]
+            check(f"offshore_repeated_{repeat}_id", full(g) and g["home"].count(GALE) == 1 and "Gale Warning now" in g["home"]
                   and "Outer waters" in g["plan"] and "10 to 60 nm" in g["plan"] and not errs, [g, errs])
             await ctx.close()
 
@@ -145,14 +145,14 @@ async def main():
             init = f"localStorage.setItem('sfc.state', '{json.dumps(dict(port=port))}');"
             ctx, errs, again, _ = await phone(reply(warning("south-inner", GALE, IN, 0.5)), init)
             pg = ctx.pages[0]
-            await pg.wait_for_function("JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1", timeout=20000)
+            await pg.wait_for_function("() => (JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1)", timeout=20000)
             g = await pg.evaluate(TOLD)
             stamp = await pg.locator("#stamp").get_attribute("aria-label") or ""
             expect = port in (0, 11, 2)
             check(f"south_near_{port}", full(g) and g["names"] == [GALE] and not errs and
                   (GALE in g["home"]) == ("Inside 10 nm" in g["plan"]) == ("gale warning" in stamp.lower()) == expect
                   and (not expect or "offshore" not in stamp.lower())
-                  and (port not in (0, 11) or "Inshore south: " + GALE in g["home"]), [g, stamp, errs])
+                  and (port not in (0, 11) or g["home"].count(GALE) == 1), [g, stamp, errs])
             if port in (0, 11, 9, 10):
                 both = warning("crossing", GALE, "PZZ655", 0.25)
                 both["properties"]["geocode"]["UGC"].append(OFF)
@@ -172,7 +172,7 @@ async def main():
             expect = extra or port == 2
             ctx, errs, again, _ = await phone(reply(gale), f"localStorage.setItem('sfc.state', '{json.dumps(dict(port=port))}');")
             pg = ctx.pages[0]
-            await pg.wait_for_function("JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1", timeout=20000)
+            await pg.wait_for_function("() => (JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1)", timeout=20000)
             await pg.evaluate("new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok())))")
             g = await pg.evaluate(TOLD)
             info = await pg.evaluate("""() => {
@@ -184,13 +184,14 @@ async def main():
             check(f"outer_{port}_received", g["at"] and g["names"] == [GALE] and saved["port"] == port
                   and (not extra or saved["z"] == ["PZZ655", "PZZ676"]) and not errs, [g, info, errs])
             check(f"outer_{port}_home_and_map", info["chip"] == info["label"] == (GALE in g["home"]) == expect
-                  and (not extra or "Offshore south: " + GALE in info["said"]), [g, info])
+                  and (not extra or "10 to 60 nm off San Diego County" in g["plan"]), [g, info])
             check(f"outer_{port}_details", (GALE in g["plan"]) == expect == ("10 to 60 nm off San Diego County" in g["plan"]), g)
             if port == 0:
                 # The southern gale must not take over another zone's timeline.
                 g = await again(reply(gale, warning("la", SCA, "PZZ676", 1), warning("coast", STORM, "PZZ655", 2)))
-                check("three_distinct_warning_rows", all(area + ": " + event in g["home"] for area, event in
-                      (("Offshore south", GALE), ("Offshore", SCA), ("Inshore", STORM))) and not errs, [g, errs])
+                check("three_distinct_warnings", g["home"].startswith(STORM + " now, until ") and all(event + " now" in g["home"] for event in (GALE, SCA))
+                      and all(re.search(event + " Fri, Dec 11, [^·]+ · Scheduled to end [^·]+ PT · NWS severity · Moderate " + place, g["plan"]) for event, place in
+                              ((GALE, "10 to 60 nm off San Diego County"), (SCA, "Outer waters"), (STORM, "Inner waters"))) and not errs, [g, errs])
             await ctx.close()
 
         # ---- the first check on a phone

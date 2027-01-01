@@ -129,8 +129,8 @@ class SpotPreviewTest(unittest.TestCase):
         page.clock.set_fixed_time(datetime.fromisoformat(CHART["built"]))
         page.goto(f"{ORIGIN}/index.html", wait_until="domcontentloaded")
         page.locator("body[data-ready='1']").wait_for(state="attached")
-        page.wait_for_function("window.sfcHomeUp && document.body.dataset.ready === '1'")
-        page.wait_for_function("window.sfcT && sfcT.labels.areas().length === 1")
+        page.wait_for_function("() => (window.sfcHomeUp && document.body.dataset.ready === '1')")
+        page.wait_for_function("() => (window.sfcT && sfcT.labels.areas().length === 1)")
         self.assertTrue(page.evaluate("""async () => !navigator.onLine &&
             (await navigator.serviceWorker.getRegistrations()).length === 0"""))
         page.evaluate("document.fonts.ready")

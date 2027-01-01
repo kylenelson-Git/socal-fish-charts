@@ -58,6 +58,10 @@ def test_files():
     return sorted(f for f in os.listdir(TOOLS) if TEST_FILE.match(f) and os.path.isfile(os.path.join(TOOLS, f)))
 
 
+# wait_for_function with a plain expression. One with a function (function, x =>, (x) =>) is read once and then only called again.
+BARE_WAIT = re.compile(r"""\.wait_for_function\(\s*[rf]{0,2}(?:\"{3}|'{3}|"(?!"")|'(?!''))(?!\s*(?:async\s+)?(?:function\b|\w+\s*=>|\([^()]*\)\s*=>))(.{1,60})""")
+
+
 def check_lists(s):
     errs, seen = [], {}
     for k in s.get('lists', {}):
@@ -77,6 +81,9 @@ def check_lists(s):
     for f in s.get('lists', {}).get('known_bugs', []):
         if not s.get('bugs', {}).get(f):
             errs.append(f'{f} is a known bug but "bugs" in tools/suites.json names no bug for it')
+    for f in sorted(n for n in os.listdir(TOOLS) if n.endswith('.py') and n != 'test_safety_net.py'):   # (that one holds a wrong example)
+        for m in BARE_WAIT.finditer(open(os.path.join(TOOLS, f), encoding='utf-8').read()):
+            errs.append(f'{f} waits for {m[1].strip()[:60]!r}: the page\'s security policy refuses to read words as code a second time, so on a slow machine it fails at once. Write it as a function: "() => ..."')
     for k in ('alone', 'first'):   # a misspelled name here would quietly do nothing
         errs += [f'{f} is in "{k}" in tools/suites.json but in no list' for f in s.get(k, []) if f not in seen]
     return errs

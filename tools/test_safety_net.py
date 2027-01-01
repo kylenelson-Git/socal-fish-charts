@@ -137,6 +137,11 @@ check('known bugs and unsorted files are counted, not run in the gate',
       rc == 0 and '1 known bugs' in summary(out) and '1 unsorted' in summary(out), out)
 rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK, 'test_orphan.py': OK}), '--check-lists')
 check('--check-lists alone finds the orphan', rc != 0 and 'test_orphan.py' in out, out)
+WAIT = "pg.wait_for_function(%s, timeout=9000)\n"
+rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK + "if 0: " + WAIT % '"window.n > 0"'}), '--check-lists')
+check('a wait the page would refuse to ask twice is named', rc != 0 and 'test_ok.py' in out and '() =>' in out, out)
+rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK + "if 0: " + WAIT % '"() => window.n > 0"' + "if 0: " + WAIT % '"""({a, b}) => a > b"""' + "if 0: " + WAIT % 'READY'}), '--check-lists')
+check('a wait written as a function is fine', rc == 0 and 'LISTS OK' in out, out)
 
 # 3. anything that isn't a clean pass is a failure
 rc, out = run(mini({'gate': ['test_hang.py']}, {'test_hang.py': HANG}, timeouts={'test_hang.py': 3}))
@@ -636,15 +641,20 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Install the browser
         run: |
+      - name: Get the minifier (a second try if npm doesn't answer)
+        run: npx --yes esbuild@0.25.0 --version || { sleep 15; npx --yes esbuild@0.25.0 --version; }
       - name: Run this machine's part of the tests
-        run: python3 tools/run_gate.py --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
+        run: python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result "$RUNNER_TEMP/part.json"
       - name: Hand its answer to the last job
         id: answer
         if: ${{ !cancelled() }}
         run: echo "p${{ matrix.part }}=$(cat "$RUNNER_TEMP/part.json")" >> "$GITHUB_OUTPUT"
+      - name: The checks that read the app's code as written
+        if: matrix.part == 1
+        run: python3 tools/run_gate.py --only test_pipeline_fixes.py
   browser:
     needs: [need, part]
     if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}
@@ -654,14 +664,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Every listed file ran once and passed
         env:
           PARTS: ${{ toJSON(needs.part.outputs) }}
           RESULT: ${{ needs.part.result }}
         run: |
           printf '%s' "$PARTS" > "$RUNNER_TEMP/parts.json"
-          python3 tools/run_gate.py --join "$RUNNER_TEMP/parts.json"
+          python3 tools/run_gate.py --minified --join "$RUNNER_TEMP/parts.json"
           [ "$RESULT" = success ] || { echo "::error::a machine did not end well ($RESULT)"; exit 1; }
 '''
 ty = '\n'.join(re.sub(r'\s+#.*$', '', x) for x in open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read().splitlines() if not x.strip().startswith('#')) + '\n'
@@ -751,6 +761,15 @@ for name, kw in (('GitHub says no (403)', dict(answer=(403, b'{"message": "Resou
     rc, left, said = program(**kw)
     check(f'as the workflow runs it: {name}: it leaves run=yes and ends well, so the parts run', rc == 0 and left == 'run=yes\n', (rc, left, said))
 srv.shutdown()
+# GitHub compares words without regard to capitals, so "NO" in the output would skip too: the script may only ever write these two words
+for odd in ('NO', 'No', ' no', 'no ', 'yes', '', None, True):
+    was, tested_already.decide = tested_already.decide, lambda *a, odd=odd: (odd, 'a made-up answer')
+    keep = {k: os.environ.get(k) for k in ('GITHUB_OUTPUT',)}; os.environ['GITHUB_OUTPUT'] = os.path.join(d, 'github-output'); open(os.environ['GITHUB_OUTPUT'], 'w').close()
+    try: tested_already.main(); left = open(os.environ['GITHUB_OUTPUT']).read()
+    finally:
+        tested_already.decide = was; os.environ.pop('GITHUB_OUTPUT')
+        if keep['GITHUB_OUTPUT'] is not None: os.environ['GITHUB_OUTPUT'] = keep['GITHUB_OUTPUT']
+    check(f'an answer that is not exactly "no" ({odd!r}) is written as run=yes', left == 'run=yes\n', left)
 check('tests.yml: only the exact word "no" skips the parts, on both jobs, and a failed question still runs them',
       ty.count("if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}") == 2 and 'needs: need\n' in ty and 'needs: [need, part]\n' in ty, '')
 check('tests.yml: seven machines, so that two branches and a publish (6) fit GitHub\'s 20 at once', nums == [1, 2, 3, 4, 5, 6, 7], nums)
@@ -759,7 +778,17 @@ check('tests.yml: every branch has a queue of its own: a new start cancels only 
 check('tests.yml: it can still be started by hand', re.search(r'^on:\n(?:  .*\n)*?  workflow_dispatch:\n', ty, re.M) is not None, '')
 dy = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
 check('daily.yml: the publishing step still runs the whole gate on the compressed code, in parts and added up',
-      'python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result' in dy and 'python3 tools/run_gate.py --minified --join' in dy and 'tested_already' not in dy, '')
+      'python3 tools/run_gate.py --minified --part ${{ matrix.part }}/${{ strategy.job-total }} --part-result' in dy and 'python3 tools/run_gate.py --minified --join' in dy, '')
+# Since Jan 1, 2027 (Kyle's yes) a push that Tests already passed is published without testing the same files again. That holds only while Tests
+# does everything the publishing step's machines do: the compressed code, the same Python, the same versions. What skips there runs as written too.
+ins = lambda y, job: sorted(re.findall(r'\b[a-z0-9]+==[\d.]+', re.search(rf'^  {job}:\n(.*?)(?=^  \w+:)', y, re.M | re.S)[1]))
+tj = open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read()
+py = lambda y: set(re.findall(r'python-version: "([\d.]+)"', y))
+check('tests.yml tests what the publishing step would: the compressed code, the same Python and the same pinned versions',
+      ty.count('tools/run_gate.py --minified --part') == 1 and ty.count('tools/run_gate.py --minified --join') == 1 and py(tj) == py(dy) and len(py(tj)) == 1 and ins(tj, 'part') == ins(dy, 'part') and len(ins(tj, 'part')) == 8
+      and re.findall(r'esbuild@[\d.]+', ty) == ['esbuild@0.25.0'] * 2, (py(tj), py(dy), ins(tj, 'part'), ins(dy, 'part')))
+skips = re.search(r'^SKIPS_MINIFIED = \{(.*?)\}', open(RUNNER).read(), re.M)[1]
+check('tests.yml: every file that leaves checks out on the compressed code also runs on the code as written', sorted(re.findall(r'test_\w+\.py', skips)) == sorted(re.findall(r'run_gate\.py --only (test_\w+\.py)', ty)) != [], skips)
 
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):

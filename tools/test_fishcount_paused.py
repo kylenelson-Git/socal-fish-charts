@@ -79,7 +79,7 @@ async def main():
             return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText.replace(/\\s+/g, ' ')"), top
         async def plan_page(pg):
             await pg.evaluate("location.hash = '#plan'")
-            try: await pg.wait_for_function("(() => { const c = document.querySelector('#hpage [data-card=counts] .hcsum'); return c && c.innerText.trim() && !/Loading/.test(c.innerText); })()", timeout=20000)
+            try: await pg.wait_for_function("() => ((() => { const c = document.querySelector('#hpage [data-card=counts] .hcsum'); return c && c.innerText.trim() && !/Loading/.test(c.innerText); })())", timeout=20000)
             except Exception: pass
             await pg.wait_for_timeout(300)
             return await pg.evaluate(PLANCARD)

@@ -248,7 +248,7 @@ async def words(b):
     await pg.context.close()
     ports = json.loads((Path(__file__).resolve().parent.parent / "web/data/spots.json").read_text())["ports"]
     pg = await open_app(b, dt.datetime(2026, 12, 20, 20, tzinfo=UTC), state=json.dumps({"port": next(i for i, p in enumerate(ports) if "Ensenada" in p["n"])}))
-    await pg.evaluate("document.querySelector('.tabs [data-tab=today]')?.click()"); await pg.wait_for_function("document.querySelector('#alertBox .mxline')")
+    await pg.evaluate("document.querySelector('.tabs [data-tab=today]')?.click()"); await pg.wait_for_function("() => (document.querySelector('#alertBox .mxline'))")
     t = await pg.evaluate("document.querySelector('#alertBox .mxline').textContent"); check("a Mexican harbor's card", "Each person needs a Mexican fishing permit. Check Mexico’s boat and entry paperwork before you cross." in t, t)
     await pg.context.close()
 
