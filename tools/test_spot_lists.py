@@ -821,17 +821,24 @@ def saved_navigation(ctx, page, panel, errors, missing, source):
 
 
 def blocked_navigation(ctx, page, panel, errors):
-    # A hazard and a built-in spot must not inherit the personal pin exception.
+    # Neither list row offers a shortcut. Only the saved mark keeps navigation in its panel.
     for label in (HAZ, REEF):
         item = row(panel, label)
         no_go(item)
         item.locator("[data-spot]").tap()
         card = page.locator("#readout")
         expect(card.locator("#rdName")).to_contain_text(label)
-        expect(card.locator("#goIt, #routeIt")).to_have_count(0)
         if label == HAZ:
             expect(card).to_contain_text("Hazard", use_inner_text=True)
+            can_go(card)
+            route = card.locator("#routeIt")
+            if not route.is_visible():
+                card.locator("#rdMore").tap()
+            expect(route).to_be_visible()
+            expect(route).to_be_enabled()
             page, panel = reopen(ctx, page, errors)
+        else:
+            expect(card.locator("#goIt, #routeIt"), "closed or unchecked built-in spot").to_have_count(0)
 
 
 def run_saved_navigation(browser, web):
