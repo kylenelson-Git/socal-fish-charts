@@ -34,8 +34,8 @@ def check(browser, width, enabled, indexed=None):
         js, _ = (fixture.WEB / "app.js").read_text().rsplit('})();', 1)
         js += ';CFG.playPasses=' + json.dumps(enabled) + ';'
         js += """
-        ;if (sessionStorage.getItem('checkBaja')) CFG.bajaPassCheck = true;
         window.crossings = {
+          checkBaja: CFG.bajaPassCheck,
           offered: async t => passSequence(await historyIndex('baja')).some(p=>p.t===Date.parse(t)),
           refresh: loadPass,
           admits: (j, on) => { CFG.bajaPassCheck=on; return !!passFrom(j,'baja'); },
@@ -132,6 +132,38 @@ def check(browser, width, enabled, indexed=None):
     choose()
     if not enabled:
         assert "Play passes" not in shelf.inner_text() and "Back to today" in latest.inner_text()
+        # Exercise the ordinary day picker without overriding the shipped Baja check.
+        assert page.evaluate("crossings.checkBaja"), "main-only passes listed with Baja check disabled"
+        passes = indexes["baja"]["passes"]
+        for i, row in enumerate(passes):
+            obj = json.loads(files["baja", row["file"]])
+            obj["pass"]["buoys"] = dict(n=0, mid=None, check="main-only")
+            passes[i] = put("baja", row["day"], obj, t=row["t"], seen=row["seen"])
+        page.evaluate("b=>crossings.move(b)", dict(v=1, t=south))
+        page.wait_for_function("()=>document.querySelector('#wbShelf .dayRow') && !crossings.sample()[4]")
+        choose()
+        assert page.evaluate("crossings.sample()") == ["baja","2026-12-23",65,None,True,True]
+        page.evaluate("window.lost=true; dispatchEvent(new Event('offline'))")
+        page.wait_for_function("()=>document.querySelector('#wbShelf .dayPlay')?.innerText.includes('Play saved')")
+        note = "No buoys here to check it."
+        assert note in shelf.inner_text()
+        layout = shelf.evaluate("""(panel, note) => {
+          const [back, play] = panel.querySelectorAll('.dayHeading button');
+          const text = panel.querySelector('p').firstChild, start = text.data.indexOf(note);
+          const range = document.createRange();
+          range.setStart(text, start);
+          range.setEnd(text, start + note.length);
+          const box = panel.getBoundingClientRect(), line = range.getBoundingClientRect();
+          return {back:back.offsetTop, play:play.offsetTop, scroll:panel.scrollTop,
+                  fits:back.offsetLeft + back.offsetWidth <= play.offsetLeft &&
+                       play.getBoundingClientRect().right <= box.right &&
+                       back.scrollWidth <= back.clientWidth && play.scrollWidth <= play.clientWidth,
+                  visible:line.top >= box.top && line.bottom <= Math.min(box.bottom, innerHeight)
+                          && line.left >= box.left && line.right <= box.right && line.height > 0};
+        }""", note)
+        assert layout["back"] == layout["play"] and layout["fits"], layout
+        assert layout["scroll"] == 0 and layout["visible"], layout
+        print("PASS Baja main-only note with Play saved", width, layout, flush=True)
         assert not errors, errors
         page.close()
         print("PASS original daily controls with switch off", flush=True)
@@ -310,7 +342,6 @@ def check(browser, width, enabled, indexed=None):
     row = southern[1]
     row["sourceBuilt"] = "2026-12-24T06:00:00+00:00"
     feed.update({"held":[], "built":"2026-12-25T18:30Z", "pass":newest})
-    page.evaluate("sessionStorage.setItem('checkBaja','1')")
     page.reload(wait_until="domcontentloaded")
     page.locator('body[data-ready="1"]').wait_for()
     page.evaluate("document.querySelector('#mapTile').click()")
@@ -347,4 +378,5 @@ if __name__ == "__main__":
         check(browser, 390, True)
         check(browser, 320, True)
         check(browser, 390, False)
+        check(browser, 320, False)
         browser.close()

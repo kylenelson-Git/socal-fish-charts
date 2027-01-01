@@ -2168,6 +2168,11 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 @media (max-width: 430px) {   /* Back to today, Play and Compare share the line */
   #wbShelf .dayHeading.withBack > :is(h6,span) { display: none; }
 }
+/* Keep Back and Play saved together above the Baja buoy note on small phones. */
+@media (max-width: 359px) {
+  #wbShelf .dayHeading.withBack:not(.passHeading):has(.dayPlay:last-child) { gap: 4px; }
+  #wbShelf .dayHeading.withBack:not(.passHeading):has(.dayPlay:last-child) button { padding-inline: 4px; font-size: 13px; }
+}
 @media (max-width: 359px) and (min-height: 540px) { #wbShelf.withDays:has(.backToday) { gap: 3px; max-height: 39vh; max-height: 39dvh; } }   /* (a day's or a pass's own buttons whole) */
 @media (max-height: 360px) { #wbShelf.withDays .dayRow { order: -1; } #lowLeft:has(#wbShelf.withDays:not([hidden])) :is(#difDays, #scaleNm) { display: none; } }   /* the shortest screens: the days first, the rest a scroll away */
 #wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }

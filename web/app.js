@@ -16,7 +16,7 @@ const CFG = {
   colorDays: true,              // archived water color, only loaded from the day picker
   dayChange: true,               // two observed daily temperatures on the main chart
   bajaPass: true,
-  bajaPassCheck: false,          // Mark passes checked only on the northern chart
+  bajaPassCheck: true,           // Mark passes checked only on the northern chart
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
   playPasses: false,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
