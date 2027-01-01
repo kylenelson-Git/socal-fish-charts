@@ -72,21 +72,32 @@ async def main():
                 return await p.evaluate("""() => {
                   const q = s=>document.querySelector(s);
                   return {turn:q('.nd-big').textContent,tiles:[...document.querySelectorAll('.nd-grid b')].map(e=>e.textContent),eta:q('#navNums .nb:last-child b').textContent,
-                          warning:q('.nd-msg').innerText, more:q('.nd-more').textContent, from:JSON.parse(localStorage['sfc.navTo']).from,
+                          warning:q('.nd-msg').checkVisibility() ? q('.nd-msg').innerText : '', more:q('.nd-more').textContent, from:JSON.parse(localStorage['sfc.navTo']).from,
                           toast:q('#toast').hidden ? '' : q('#toast').textContent};
                 }""")
             dest=33.4115
             s=await sample(dest+.05,12,120)
             check('closing_speed_6kn_not_boat_speed_12kn',s['tiles'][4]=='30' and '30 min' in s['eta'] and 'right' in s['turn'],s)
             for i,(lat,kn,head) in enumerate([(dest,73,100),(dest+.04,80,110)]):
+                # The position is reachable, but 73 and 80 knots are still spikes.
+                await p.clock.fast_forward(240000)
                 s=await sample(lat,kn,head)
                 check(f'jump_{i}_reject_guidance',s['turn']=='—' and 'Rough GPS' in s['warning'] and 'Current' not in s['more'] and all(s['tiles'][n]=='—' for n in [0,2,4,5,6,7,8]) and s['eta']=='—' and 'You’re at' not in s['toast'],s)
                 await gone(p,f'jump_{i}_no_line')
             s=await sample(dest+.05,12,120)
             check('turn_recovers_after_spikes',s['tiles'][4]=='30' and 'right' in s['turn'],s)
-            for i,lat in enumerate([dest,dest+.05]):
+            # Both positions are impossible from the last accepted fix. A return to
+            # that fix is real recovery, not a second jump from the rejected point.
+            for i,lat in enumerate([dest,dest+.01]):
                 s=await sample(lat,None,None)
                 check(f'inferred_jump_{i}',s['turn']=='—' and s['tiles'][4]=='—' and s['eta']=='—' and 'You’re at' not in s['toast'],s)
+                check(f'jump_{i}_visibly_lost', 'GPS lost' in s['warning'], s)
+            s=await sample(dest+.05,None,None)
+            check('back_at_accepted_point', not s['warning'] and s['turn']=='Steer 180°T' and s['eta']!='—',s)
+            await p.clock.fast_forward(120000)
+            s=await sample(dest+.05+1852/111195,12,180)
+            check('one_nm_after_two_minutes',not s['warning'] and s['tiles'][3]=='4.00' and s['turn']=='On course',s)
+            await p.clock.fast_forward(300000)  # travel the remaining four miles before arriving
             await p.evaluate("sfcT.say('Test notice', 0)")
             s=await sample(dest,0,None)
             check('arrival_preserves_pending_notice',s['toast']=='Test notice',s)
@@ -107,7 +118,7 @@ async def main():
             return await p.evaluate("""() => {
               const q = s => document.querySelector(s);
               return {dash:q('.nd-big').textContent, course:q('.nd-grid b').textContent,
-                      warning:q('.nd-msg').textContent, compact:q('#navSub').textContent,
+                      warning:q('.nd-msg').checkVisibility() ? q('.nd-msg').textContent : '', compact:q('#navSub').textContent,
                       eta:q('#navNums .nb:last-child b').textContent,
                       toast:q('#toast').hidden ? '' : q('#toast').textContent};
             }""")
@@ -148,7 +159,8 @@ async def main():
                   };
                   point(0,5,0);
                 }""")
-                await p.clock.fast_forward(3000)
+                # Isolate the reported speed spike from a position jump.
+                await p.clock.fast_forward(9000)
                 stamp = await p.evaluate("point(230,48,90)")
                 await p.clock.fast_forward(500)
                 await p.evaluate("t => point(230,5,0,t)", stamp)

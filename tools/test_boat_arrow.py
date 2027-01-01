@@ -292,6 +292,7 @@ async def run(browser, base):
             await fix(None, None, north=offset)
         check("Sustained movement with frequent fixes updates direction",
               (await p.evaluate(ICON))["degrees"] == 0)
+        await p.clock.fast_forward(1500)  # give the return from 30 m to 8 m its own GPS time
         await fix(0, None, north=8)  # isolate subsequent controls from derived course
         await fix(5, 90)
         await fix()
