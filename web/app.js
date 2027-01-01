@@ -4573,7 +4573,7 @@ const TDB = (() => {
       }
       return kept;
     }, 8000 + list.reduce((n, x) => n + x.pts.length, 0) / 50),   // the whole track goes in and the pieces it was recorded in go out, in one step
-    del: x => run('readwrite', (t, l) => { t.delete(x.id); if (Number.isFinite(x.start)) l.delete(pieces(x.start)); }), piece: x => run('readwrite', (t, l) => { l.put(x); }), clearLive: start => run('readwrite', (t, l) => { l.delete(pieces(start)); }),
+    del: x => run('readwrite', (t, l) => { t.delete(x.id); if (Number.isFinite(x.start)) l.delete(pieces(x.start)); }), piece: (x, current) => run('readwrite', (t, l) => { if (!current || current()) l.put(x); }), clearLive: start => run('readwrite', (t, l) => { l.delete(pieces(start)); }),
     wipe: but => run('readwrite', (t, l) => { t.clear(); if (but == null) l.clear(); else { l.delete(IDBKeyRange.upperBound([but, 0], true)); l.delete(IDBKeyRange.lowerBound([but, Infinity], true)); } }),   // but: the start of a recording under way
     cut: () => dbp ? dbp.then(db => db.close()) : null };   // (cut: tests only, a connection that dropped)
 })();
@@ -4738,7 +4738,7 @@ const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' :
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
+  rec = { era: keptRaw('tracksEmptied'), start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
@@ -4750,7 +4750,21 @@ function startTrack() {
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true, lastFix.t, false);   // the boat shows right away where it was last seen
   soon(lit, 1000).then(() => { if (rec === r) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
 }
+// A storage clear, failed removal or ordinary track change is not a
+// completed Remove. Check here too if the window missed the storage event.
+function removedRecording(r) {
+  const era = keptRaw('tracksEmptied');
+  return r.discarded || (!!era && era !== r.era);
+}
+function dropRemovedRecording() {
+  if (!rec || !removedRecording(rec)) return;
+  const r = detachRecording();
+  r.discarded = true;
+  tailDrop(r.start);
+  renderMine();
+}
 function onFix(p) {
+  dropRemovedRecording();
   if (!rec) return;
   const c = p.coords, now = Date.now(), ll = L.latLng(c.latitude, c.longitude), kn = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
   clockCheck();
@@ -4799,15 +4813,20 @@ function recSave(r) {
   if (r.ok && n - r.part > 100) r.part = n - 1;
   r.ok = tail(r.part); if (r.ok) r.bad = false;
   if (r.busy || (r.ok && n < r.next)) return;
-  r.busy = true; r.next = n + 25; TDB.piece(bit(r.kept)).then(() => { r.kept = n; r.bad = r.told = false; if (r.done) return;
+  r.busy = true; r.next = n + 25; TDB.piece(bit(r.kept), () => !removedRecording(r)).then(() => { r.kept = n; r.bad = r.told = false; if (r.done || removedRecording(r)) return;
     if (r.pts.length === n || tail(n)) { r.part = n; r.ok = true; tailDrop(r.start, n); } }, () => {
     if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000, 'saveError'); }).finally(() => { r.busy = false; });
 }
 const trackOf = t => ({ id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: Math.max(0, t.pts[t.pts.length - 1][2]) });   // (never below zero: the clock may have been set back meanwhile)
-async function stopTrack(quiet) {
-  if (!rec) return;
+function detachRecording() {
   const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; wakeOff();
   map.removeLayer(r.line); map.removeLayer(r.casing); boatDone('track'); $('#recPill').classList.remove('confirm'); trackUI();
+  return r;
+}
+async function stopTrack(quiet) {
+  dropRemovedRecording();
+  if (!rec) return;
+  const r = detachRecording();
   if (r.pts.length < 2) { if (quiet !== true || r.pts.length || r.rough) toast(trackWhy(r, quiet === true), 5000); tailDrop(r.start); renderMine(); drawSaved(); return; }
   const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
@@ -15198,31 +15217,49 @@ async function emptyPhone() {
       const recovery = () => Object.keys(localStorage).filter(k=>k.startsWith('sfc.recent.'));
       for (const key of recovery()) localStorage.removeItem(key);
       if (recovery().length) return false;
-      const ok = await emptyActivePhone();
-      return ok && !recovery().length;
+      return emptyActivePhone(() => !recovery().length);
     });
   } catch { return false; }
 }
-async function emptyActivePhone() {   // Remove from this phone: the person's own things, here only. Never told as deletes
+async function emptyActivePhone(ready = () => true) {   // Remove from this phone: the person's own things, here only. Never told as deletes
   if (form) formShut(); savedOff(true); store.set('unheard', null); let ok = true;
   if (CFG.defaultSpots) {
     if (!store.set(spotChangeKey,null)) ok = false;
     applyChoices();
   }
   for (const [k] of Object.values(listsOf)) localStorage.removeItem(`sfc.${k}`);   // (room first, on a full phone)
-  store.set('emptied', `${Date.now()}.${Math.random().toString(36).slice(2, 8)}`); for (const q of Object.keys(localStorage)) if (/^sfc\.gone\.(marks|routes|tracks)\./.test(q)) localStorage.removeItem(q);   // the other tabs empty their lists too, and no note of a deleted spot stays (groups aren't touched here, nor what says one was left)
+  const stamp = `${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  if (!store.set('emptied', stamp)) return false;
+  for (const q of Object.keys(localStorage)) if (/^sfc\.gone\.(marks|routes|tracks)\./.test(q)) localStorage.removeItem(q);   // the other tabs empty their lists too, and no note of a deleted spot stays (groups aren't touched here, nor what says one was left)
   for (const [k, get] of Object.values(listsOf)) { if (!store.set(k, [])) { ok = false; continue; } get().length = 0; Object.assign(kept[k], { raw: keptRaw(k), objs: [], gone: new Set(), heal: false, era: keptRaw('emptied'), told: new Map() }); }
   shown.routes.clear(); for (const k of ['logLast', 'logBaits', 'logMethods', 'logSpecies', 'pastDone', 'pastBad']) store.set(k, null);
-  try { await tracksReady; await TDB.wipe(rec ? rec.start : null); for (const k of ['tracks', 'tracksOff', 'tracksGone', 'trackLive', ...tailKeys().filter(k => !rec || !k.startsWith(`tail.${rec.start}.`))]) store.set(k, null);
-    tracks.length = 0; for (const s of [unsaved, gone, hidden, tellAs]) s.clear(); store.set('tracksEmptied', store.get('emptied', '')); tracksEra = keptRaw('tracksEmptied'); tracksNews(); } catch (e) { console.error(e); ok = false; }
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
   if (store.get('fbQueue', []).length) { await Promise.race([fbFlush(), nap(5e3)]); store.set('fbQueue', null); }   // feedback still waiting to go gets one more try: it has the person's words and address
   try { sessionStorage.removeItem('sfc.view'); } catch (e) { /* private mode */ }
-  return ok;
+  // Leave the recorder and its checkpoints alone until all the other
+  // removal steps have succeeded. Publish completion only after IDB commits.
+  if (!ok || !ready()) return false;
+  try {
+    await tracksReady;
+    for (const key of ['tracks', 'tracksOff', 'tracksGone']) if (!store.set(key, null)) return false;
+    if (!ready()) return false;
+    await TDB.wipe(null);
+    if (!store.set('tracksEmptied', stamp)) return false;
+    tracksEra = keptRaw('tracksEmptied');
+    for (const key of ['trackLive', ...tailKeys()]) store.set(key, null);
+    tracks.length = 0;
+    for (const s of [unsaved, gone, hidden, tellAs]) s.clear();
+    dropRemovedRecording();
+    tracksNews();
+    drawSaved();
+    renderMine();
+    return true;
+  } catch (e) { console.error(e); return false; }
 }
 let emptyEra = keptRaw('emptied');
 function underWayOff(now) {   // what's under way or half done holds places and names too: a running Go To, the anchor watch, a share with no answer yet, feedback being written, a Trip Plan. The other tabs come here as well
+  dropRemovedRecording();
   const era = keptRaw('emptied'); if (era === emptyEra && now !== true) return; emptyEra = era;
   // Stop the watch before removing its checkpoint, also in other tabs. Ending normally would offer Undo.
   DRIFT?.close(); store.set('drift', null); store.set('driftOwner', null);
@@ -15230,7 +15267,7 @@ function underWayOff(now) {   // what's under way or half done holds places and 
   if (navTo) stopNav(); if (anchor) anStop(); for (const k of ['navTo', 'anchor', 'shareTries', 'shareOut', 'fbWho', 'fbDraft']) store.set(k, null); $('#fbWho').value = $('#fbText').value = '';
   if (lastPlan || planStatus) invalidateTripPlan('Your spots and catches were removed from this phone. Make a new plan.');   // (it can name them)
 }
-window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.emptied') underWayOff(); }); window.addEventListener('pageshow', underWayOff); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') underWayOff(); });
+window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.emptied' || e.key === 'sfc.tracksEmptied') underWayOff(); }); window.addEventListener('pageshow', underWayOff); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') underWayOff(); });
 Object.assign(window.sfcDoor, { can, toast: text => toast(String(text), 5000), icon: name => /^[a-z]{1,20}$/.test(name) ? `<i class="ic ic-${name}" aria-hidden="true"></i>` : '',
   pages: names => { for (const [n, back] of Array.isArray(names) ? names.map(n => [n]) : Object.entries(names || {})) if (typeof n === 'string' && /^[a-z]{1,20}$/.test(n)) PAGES.set(n, typeof back === 'string' ? back : 'settings'); homeHook('pages'); },
   open: name => { if (window.sfcHomeUp) homeHook('open', name); else if (name === 'map') setClose(); else if (name === 'settings' || PAGES.has(name)) setOpen(); }, title: text => homeHook('title', String(text)),

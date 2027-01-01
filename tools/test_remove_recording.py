@@ -1,0 +1,126 @@
+"""Invented positions in temporary, offline browser contexts only."""
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+from test_late_history import WEB, BASE, chart
+
+
+def serve(route):
+    url = urlsplit(route.request.url)
+    if url.netloc != urlsplit(BASE).netloc:
+        return route.abort()
+    name = url.path.lstrip('/') or 'index.html'
+    if name == 'data/app.json':
+        return route.fulfill(json=chart())
+    if name == 'data/spots.json':
+        return route.fulfill(json=dict(ports=[dict(n='Test', lat=32, lon=-117)], spots=[], boundary=[]))
+    path = WEB / name
+    if name.startswith('data/') or not path.is_file() or not path.resolve().is_relative_to(WEB.resolve()):
+        return route.fulfill(status=404, json={})
+    return route.fulfill(path=path)
+
+
+def phone(browser):
+    ctx = browser.new_context(service_workers="block")
+    ctx.route("**/*", serve)
+    ctx.add_init_script("""localStorage.setItem('sfc.test','1');
+      window.watches = new Map();
+      let id = 0;
+      Object.defineProperty(navigator,'geolocation',{value:{
+        watchPosition: cb => {watches.set(++id,cb);return id},
+        clearWatch: k=>watches.delete(k),getCurrentPosition:()=>{}
+      }});""")
+    for _ in range(2):
+        page = ctx.new_page()
+        page.set_default_timeout(5000)
+        page.goto(BASE, wait_until='domcontentloaded')
+        page.wait_for_function("()=>window.sfcT?.trk?.ready() && !!window.sfcDoor?.clear")
+    return ctx
+
+
+def record(page):
+    page.evaluate("""() => {
+      document.querySelector('#btnTrack').click();
+      window.fix = [...watches.values()].at(-1);
+      for(let i=0;i<28;i++) fix({timestamp:Date.now()-30000+i*1000,coords:{
+        latitude:32+i*.00012,longitude:-117,accuracy:3,speed:null,heading:null}});
+    }""")
+    page.wait_for_function('async () => (await sfcT.trk.db.all()).live.length > 0')
+    page.wait_for_function("()=>Object.keys(localStorage).some(k=>k.startsWith('sfc.tail.'))")
+
+
+def state(page):
+    return page.evaluate("""async () => {
+      const db=await sfcT.trk.db.all();
+      return [document.body.classList.contains('tracking'), [...watches.values()].includes(window.fix),
+        Object.keys(localStorage).filter(k=>k.startsWith('sfc.tail.') || k==='sfc.trackLive'),
+        db.tracks.length, db.live.length, (await sfcDoor.count()).track];
+    }""")
+
+
+def remove(browser, other):
+    ctx = phone(browser)
+    a, b = ctx.pages
+    record(a)
+    a.evaluate("localStorage.setItem('sfc.trackLive',localStorage[Object.keys(localStorage).find(k=>k.startsWith('sfc.tail.'))])")
+    # Cancellation at the host boundary means no call to the clear API.
+    before = state(a)
+    assert before[0] and before[1] and before[2] and before[4], before
+    b.evaluate("window.finishRemoval=confirmed=>confirmed && sfcDoor.clear()")
+    assert not b.evaluate("finishRemoval(false)")
+    assert state(a) == before
+    assert (b if other else a).evaluate('sfcDoor.clear()')
+    a.wait_for_timeout(300)
+    a.evaluate("""fix({timestamp:Date.now(),coords:{latitude:32.1,longitude:-117,accuracy:2}})""")
+    for page in (a, b):
+        assert state(page) == [False, False, [], 0, 0, 0], state(page)
+    # A fresh recording after a confirmed removal is not the old one.
+    record(a)
+    assert state(a)[0] and state(a)[4]
+    assert a.evaluate('sfcDoor.clear()')
+    for page in (a, b):
+        assert state(page) == [False, False, [], 0, 0, 0], state(page)
+        page.reload(wait_until='domcontentloaded')
+        page.wait_for_function("()=>window.sfcT?.trk?.ready() && !!window.sfcDoor?.clear")
+        assert state(page) == [False, False, [], 0, 0, 0], state(page)
+    ctx.close()
+    print("PASS confirmed removal, other window", other)
+
+
+def controls(browser):
+    ctx = phone(browser)
+    a, b = ctx.pages
+    record(a)
+    # An ordinary store update and a single-track deletion must not stop GPS.
+    b.evaluate("""async () => {
+      localStorage.setItem('sfc.tracksAt','"update"');
+      await sfcT.trk.db.del({id:'other', start:100});
+    }""")
+    a.wait_for_timeout(100)
+    assert state(a)[0] and state(a)[4]
+    # Simulate a rejected removal after the earlier, general storage notice.
+    b.evaluate("""() => {window.originalWipe=sfcT.trk.db.wipe;
+      sfcT.trk.db.wipe=async()=>{throw Error('invented storage refusal')} }""")
+    assert not b.evaluate("sfcDoor.clear()")
+    a.wait_for_timeout(150)
+    still = state(a)
+    assert still[0] and still[1] and still[2] and still[4], still
+    b.evaluate("() => {sfcT.trk.db.wipe=window.originalWipe}")
+    b.evaluate("Object.defineProperty(navigator,'locks',{value:null})")
+    assert not b.evaluate("sfcDoor.clear()")
+    assert state(a)[0] and state(a)[4]
+    b.evaluate("localStorage.clear()")
+    a.wait_for_timeout(150)
+    assert state(a)[0] and state(a)[4]
+    a.evaluate("document.querySelector('#btnTrack').click()")
+    a.wait_for_function('async () => (await sfcT.trk.db.all()).tracks.length===1')
+    ctx.close()
+    print("PASS other delete, update, refusal, storage clear, normal stop")
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        remove(br, True)
+        remove(br, False)
+        controls(br)
+        br.close()
