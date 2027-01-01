@@ -35,7 +35,11 @@ const plain = (r, b) => { const h = new Headers(r.headers); h.delete('Content-En
 function good(path, r, b) {   // what came is what was asked for: not a login page in a file's place, and data that can be read
   if (/^text\/html\b/i.test(r.headers.get('Content-Type') || '') && !/(\/|\.html|\/[^/.]+)$/.test(path)) return false;
   if ([at('./').pathname, at('index.html').pathname].includes(path) && !text(b).includes('app.js')) return false;   // the app's own page names its scripts, a login page doesn't
-  if (path.endsWith('.json')) try { JSON.parse(new TextDecoder().decode(b)); } catch (e) { return false; }
+  if (path.endsWith('.json')) try {
+    const data = JSON.parse(new TextDecoder().decode(b));
+    // A bare {} must not displace a saved file. Empty lists can be a complete answer.
+    if (data !== null && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length === 0) return false;
+  } catch (e) { return false; }
   return b.length > 0;
 }
 const right = async (f, b) => { const want = SUMS[f === './' ? 'index.html' : f]; return !want || [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(x => x.toString(16).padStart(2, '0')).join('') === want; };   // an old file under the new number is refused; the next opening asks again
