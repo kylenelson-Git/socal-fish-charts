@@ -761,6 +761,15 @@ for name, kw in (('GitHub says no (403)', dict(answer=(403, b'{"message": "Resou
     rc, left, said = program(**kw)
     check(f'as the workflow runs it: {name}: it leaves run=yes and ends well, so the parts run', rc == 0 and left == 'run=yes\n', (rc, left, said))
 srv.shutdown()
+# GitHub compares words without regard to capitals, so "NO" in the output would skip too: the script may only ever write these two words
+for odd in ('NO', 'No', ' no', 'no ', 'yes', '', None, True):
+    was, tested_already.decide = tested_already.decide, lambda *a, odd=odd: (odd, 'a made-up answer')
+    keep = {k: os.environ.get(k) for k in ('GITHUB_OUTPUT',)}; os.environ['GITHUB_OUTPUT'] = os.path.join(d, 'github-output'); open(os.environ['GITHUB_OUTPUT'], 'w').close()
+    try: tested_already.main(); left = open(os.environ['GITHUB_OUTPUT']).read()
+    finally:
+        tested_already.decide = was; os.environ.pop('GITHUB_OUTPUT')
+        if keep['GITHUB_OUTPUT'] is not None: os.environ['GITHUB_OUTPUT'] = keep['GITHUB_OUTPUT']
+    check(f'an answer that is not exactly "no" ({odd!r}) is written as run=yes', left == 'run=yes\n', left)
 check('tests.yml: only the exact word "no" skips the parts, on both jobs, and a failed question still runs them',
       ty.count("if: ${{ !cancelled() && needs.need.outputs.run != 'no' }}") == 2 and 'needs: need\n' in ty and 'needs: [need, part]\n' in ty, '')
 check('tests.yml: seven machines, so that two branches and a publish (6) fit GitHub\'s 20 at once', nums == [1, 2, 3, 4, 5, 6, 7], nums)

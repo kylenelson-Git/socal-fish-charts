@@ -1,6 +1,6 @@
 """Data runs deploy only a commit whose push run passed the gate (tools/gated_commit.py), and the workflow wires it in.
 Plain Python: no browser, no network (a local server stands in for GitHub).   python3 tools/test_gated_commit.py"""
-import json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, subprocess, sys, tempfile, textwrap, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -593,6 +593,44 @@ check('minify: neither minifies home.js, friends.js or sw.js', not any({'home.js
 for what, text in (('daily.yml', mini), ('minify_web.sh', sh)):
     check(f'minify: {what} copies back only after every output parses and is not empty',
           'node --check "$f"' in text and '-s ' in text and 'app.css' in text and 'code goes out as written' in text, text[-600:])
+
+# A minifier that says it worked but leaves one file out, or empty (found in review, Jan 1, 2027: depth.js went out as written under the word "compressed",
+# so a push proven by its Tests run would have published code nobody tested). Both builders run as written, with a stand-in for esbuild.
+STAND_IN = r"""#!/bin/bash
+out=; files=()
+for a in "$@"; do case "$a" in --outdir=*) out="${a#*=}";; --outfile=*) out="$(dirname "${a#*=}")";; -*|esbuild@*) ;; *) files+=("$a");; esac; done
+for f in "${files[@]}"; do n="$(basename "$f")"; [ "$n" = "$MISSING" ] && continue; if [ "$n" = "$EMPTY" ]; then : > "$out/$n"; else echo "/**/" > "$out/$n"; fi; done
+"""
+
+
+def minify_with(builder, missing='', empty=''):
+    """(exit code, did it say "compressed", were all the files left as written)"""
+    with tempfile.TemporaryDirectory() as t:
+        for x in ('web', 'bin'): os.makedirs(os.path.join(t, x))
+        for f in sorted(SEVEN) + ['app.css']:
+            with open(os.path.join(t, 'web', f), 'w') as o: o.write('/* as written */\n')
+        npx = os.path.join(t, 'bin', 'npx')
+        with open(npx, 'w') as o: o.write(STAND_IN)
+        os.chmod(npx, 0o755)
+        env = dict(os.environ, PATH=os.path.join(t, 'bin') + os.pathsep + os.environ['PATH'], MISSING=missing, EMPTY=empty, GITHUB_OUTPUT=os.path.join(t, 'out'), MINIFY_STRICT='1')
+        open(env['GITHUB_OUTPUT'], 'w').close()
+        if builder == 'daily.yml':
+            code = textwrap.dedent(mini[mini.index('run: |\n') + 7:]).replace('/tmp/min', os.path.join(t, 'min'))
+            r = subprocess.run(['bash', '-e', '-c', code], cwd=t, env=env, capture_output=True, text=True, timeout=120)
+        else:
+            r = subprocess.run(['bash', sh_path, 'web'], cwd=t, env=env, capture_output=True, text=True, timeout=120)
+        said = 'min=yes' in open(env['GITHUB_OUTPUT']).read() if builder == 'daily.yml' else r.returncode == 0
+        plain = all('as written' in open(os.path.join(t, 'web', f)).read() for f in FIVE + ['app.css'])
+        return r.returncode, said, plain
+
+
+for b in ('daily.yml', 'minify_web.sh'):
+    r = minify_with(b)
+    check(f'minify: {b} with every file there: compressed, and it says so', r == (0, True, False), r)
+    for f in FIVE + ['app.css']:
+        for how in ('missing', 'empty'):
+            r = minify_with(b, **{how: f})
+            check(f'minify: {b} with {f} {how} though esbuild said it worked: not called compressed, and every file stays as written', r == (0 if b == 'daily.yml' else 3, False, True), r)
 
 print('ALL PASS' if not fails else f'FAILED: {fails}')
 sys.exit(1 if fails else 0)

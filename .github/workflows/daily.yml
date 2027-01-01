@@ -95,6 +95,7 @@ jobs:
         run: python3 tools/gated_commit.py
       # A push: did these exact files pass Tests (the same tests on the same compressed code) in a run started by hand on the branch that was merged?
       # Kyle's yes, Jan 1, 2027. Only the word "no" (don't test again) skips the machines below; an error, no answer or any doubt tests everything here.
+      # (GitHub compares words without regard to capitals. The script writes "no" or "yes" and nothing else; tools/test_safety_net.py checks that.)
       - id: asked
         if: steps.age.outputs.go == 'true' && github.event_name == 'push'
         continue-on-error: true
@@ -444,7 +445,8 @@ jobs:
           if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
-          if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
+          for f in app.js depth.js relief.js depthwork.js native.js app.css; do [ -s "/tmp/min/$f" ] || ok=0; done   # all six or none: "compressed" is what lets a release go out on its Tests run
+          if [ "$ok" = 1 ]; then
             wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css; echo "min=yes" >> "$GITHUB_OUTPUT"
           else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
       # A checksum of every code file and page goes into the offline code (web/sw.js), so a phone never keeps an old file under a new version's number.

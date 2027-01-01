@@ -12,7 +12,8 @@ M="$(mktemp -d)" && ok=1 || { M=; ok=0; }
 if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 "$W/app.js" "$W/depth.js" "$W/relief.js" "$W/depthwork.js" "$W/native.js" --minify-whitespace --minify-syntax --outdir="$M" --log-level=warning; then ok=0; fi
 if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 "$W/app.css" --minify --outfile="$M/app.css" --log-level=warning; then ok=0; fi
 if [ "$ok" = 1 ]; then for f in "$M"/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
-if [ "$ok" = 1 ] && [ -s "$M/app.js" ] && [ -s "$M/app.css" ]; then
+for f in app.js depth.js relief.js depthwork.js native.js app.css; do [ -s "$M/$f" ] || ok=0; done   # all six or none
+if [ "$ok" = 1 ]; then
   wc -c "$W/app.js" "$W/app.css"; cp "$M"/*.js "$M/app.css" "$W/"; wc -c "$W/app.js" "$W/app.css"
   rm -rf "$M"
 else
