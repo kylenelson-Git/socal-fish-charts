@@ -96,6 +96,14 @@ def interrupted(browser):
     assert card.is_visible()
     other.evaluate("sfcT.imp.restore('wrong file')")
     assert card.is_visible()
+    # Retry with Settings already showing the previous interruption in two tabs.
+    retry = open_app(ctx)
+    settings(retry)
+    retry.locator(NOTICE).wait_for()
+    interrupt(retry)
+    card.wait_for(state='detached')
+    assert retry.locator(NOTICE).count() == 0
+    assert other.evaluate("k => localStorage.getItem(k) !== null", KEY)
     third = open_app(ctx)
     third.evaluate("""() => {
       const count = IDBObjectStore.prototype.count;
@@ -105,6 +113,14 @@ def interrupted(browser):
       };
     }""")
     settings(third)
+    third.wait_for_function("""async () => (await navigator.locks.query()).pending.filter(
+        l=>l.name==='sfc-manual-restore' && l.mode==='shared').length >= 2""")
+    assert card.count() == third.locator(NOTICE).count() == 0
+    retry.close()
+    card.wait_for()
+    other.wait_for_function("""() => [...document.querySelectorAll('#restoreNotice dd')]
+        .map(e=>e.textContent).join(',')==='2,1,0,0,0'""")
+    assert 'Sample reef' not in card.inner_text() and 'Sample route' not in card.inner_text()
     third.locator(NOTICE).get_by_text('Unknown', exact=True).wait_for()
     assert third.locator('#restoreNotice dd').last.inner_text() == 'Unknown'
     clipped = third.locator(NOTICE).evaluate("""async card => {

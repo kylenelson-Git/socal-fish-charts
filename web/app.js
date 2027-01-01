@@ -16041,7 +16041,7 @@ const cleanOf = {
       photo: typeof e.photo === 'string' && PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
 }, PHOTO_ID = /^p\w{1,30}$/;
-// A single bit, never a file, its name or its contents. The lock lasts until the result
+// One marker, never a file, its name or its contents. The lock lasts until the result
 // is shown or the tab goes away. A second tab must not call an active restore interrupted.
 const restoreKey = 'restorePending', restoreLock = 'sfc-manual-restore';
 async function watchRestore(apply) {
@@ -16050,25 +16050,34 @@ async function watchRestore(apply) {
   try {
     return await navigator.locks.request(restoreLock, async () => {
       started = true;
-      try { localStorage.setItem('sfc.' + restoreKey, '1'); } catch { /* still allow the restore */ }
+      // The writer gets no storage event. Alternate pending values so other tabs
+      // hear every retry without a gap where the interruption marker is missing.
+      $('#restoreNotice')?.remove();
+      try { localStorage.setItem('sfc.' + restoreKey, keptRaw(restoreKey) === '1' ? '2' : '1'); }
+      catch { /* still allow the restore */ }
       const result = await apply();
       try { localStorage.removeItem('sfc.' + restoreKey); } catch { /* storage unavailable */ }
       $('#restoreNotice')?.remove();
       return result;
     });
   } catch (error) {
-    if (started) throw error;   // never repeat work after the callback ran
+    if (started) { restoreNotice(); throw error; }   // never repeat work after the callback ran
     return apply();
   }
 }
 
 function restoreNotice() {
   if (!CFG.interruptedRestore || !navigator.locks?.request) return;
-  const pending = () => !S.hide && keptRaw(restoreKey) === '1';
-  if (!pending()) { $('#restoreNotice')?.remove(); return; }
-  if ($('#setCard').hidden) return;
+  // Hide the last result immediately, before waiting behind an active writer.
+  $('#restoreNotice')?.remove();
+  const pending = () => {
+    const value = !S.hide && keptRaw(restoreKey);
+    return value === '1' || value === '2' ? value : null;
+  };
+  if (!pending() || $('#setCard').hidden) return;
   navigator.locks.request(restoreLock, { mode: 'shared' }, () => {
-    if (!pending() || $('#setCard').hidden) return;
+    const marker = pending();
+    if (!marker || $('#setCard').hidden) return;
     const card = document.createElement('section');
     card.id = 'restoreNotice';
     card.className = 'hsetcard';
@@ -16088,7 +16097,9 @@ function restoreNotice() {
     $('#restoreNotice')?.remove();
     const cards = $('#hsetCards');
     if (cards) cards.prepend(card); else $('#setCard .lf-head').after(card);
-    $('#restoreChoose').onclick = () => $('#setRestore').click();
+    $('#restoreChoose').onclick = () => {
+      if (card.isConnected && pending() === marker) $('#setRestore').click();
+    };
     $('#restoreReview').onclick = () => {
       if (!window.sfcHomeUp) setClose();
       tab('marks');
