@@ -110,8 +110,9 @@
   <button type="button" id="btnLayers" aria-label="Layers" title="Layers" aria-haspopup="dialog" aria-expanded="false" aria-controls="optPanel">
     <i class="ic ic-layers" aria-hidden="true"></i>
   </button>
-  <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
+  <button type="button" id="btnLocate" aria-describedby="locateNote" aria-label="Show my position" title="My position">
     <i class="ic ic-locate" aria-hidden="true"></i>
+    <span id="locateNote" hidden role="status"></span>
   </button>
   <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
     <i class="ic ic-mark" aria-hidden="true"></i>
@@ -434,8 +435,9 @@
       <div class="planhead"><h2><i class="ic ic-calendar" aria-hidden="true"></i> Plan for</h2><button id="planCurrents" class="linkbtn" type="button">Currents ›</button></div>
       <div class="plandays" id="planDays" role="group" aria-label="Day to plan for"></div>
       <label class="trip-port" for="planPort">Leave from
-        <select id="planPort" aria-describedby="tripPortNote"></select>
+        <select id="planPort" aria-describedby="tripPortNote departureNote"></select>
       </label>
+      <p class="fine" id="departureNote" role="status" hidden></p>
       <p class="fine" id="tripPortNote" hidden>For this trip only. Your home port stays the same.</p>
       <div class="plantrip" id="planTrip" role="group" aria-label="Trip length">
         <button type="button" data-trip="half"><b>Half day</b><small>30 min out</small></button><button type="button" data-trip="full"><b>Full day</b><small>1½ h out</small></button><button type="button" data-trip="long"><b>Long day</b><small>3 h out</small></button>

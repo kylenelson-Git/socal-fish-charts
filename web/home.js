@@ -484,13 +484,19 @@ window.sfcHomeStart = A => {
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
     if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && convos().length === 1 && !convos()[0].gone) { try { crewChatOpen(convos()[0].i); } catch (err) { console.error(err); } }
   });
-  onClick($('#mapTile'), e => { e.preventDefault(); go('map'); });
+  onClick($('#mapTile'), e => {
+    e.preventDefault();
+    const cell = e.target.closest('.hcell');
+    go('map');
+    if (cell?.querySelector('.hsub')?.textContent === 'Satellite blend')
+      toast('Water temperature estimated from combined satellite readings.', 5000);
+  });
   onClick($('#warnChip'), e => {
     e.preventDefault();
     lastTab.plan = 'today';
     if (cur === 'plan') tab('today'); else go('plan');
   });
-  onClick($('#portBtn'), () => { if (choices()?.length) pickPort(false); else toast(failed ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'The harbors are still loading. Try again in a moment.', 5000); });   // (no harbors to pick from until their list is in)
+  onClick($('#portBtn'), () => { if (choices()?.length) pickPort(false); else toast(!A.harborLoading ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'Loading harbors… Stay on Home to choose yours.', 5000); });   // (no harbors to pick from until their list is in)
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
   // Near port: the forecast Plan's card shows. 20 nm out: the wind map at a point fixed for each harbor, each checked to be 20 nm from the harbor,
@@ -647,7 +653,7 @@ window.sfcHomeStart = A => {
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
       const blend = !!(A.tempsBlend && A.tempsBlend());
-      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `${blend ? 'Blend' : 'Satellite'}, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
+      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: blend ? 'Satellite blend' : day ? `Satellite, ${A.lab(day)}` : 'Satellite map', sub2: blend && day ? A.lab(day) : '', old: tempsOld() });
       words.push(`water ${sat.toFixed(1)} degrees on the ${blend ? 'satellite blend' : 'satellite map'}${day ? ` of ${A.lab(day)}` : ''}`);
     } else none('Water', why(wt));
     if(home){
@@ -658,8 +664,8 @@ window.sfcHomeStart = A => {
         const spokenHeight=t.height.replace(/^-/, 'minus ').replace(/ ft$/, ' feet');
         words.push((A.tideSaved?'saved prediction, ':'prediction, ')+'next tide '+t.kind.toLowerCase()+', '+spokenHeight+' at '+when+' Pacific time');
       }else{
-        none('Tide','No data');
-        words.push('next tide unavailable');
+        none('Tide', A.tideLoading ? 'Checking the next tide…' : 'No data');
+        words.push(A.tideLoading ? 'Checking the next tide…' : 'next tide unavailable');
       }
     }else{
       const c = curNow(hp.lat, hp.lng), d = c ? curDesc(c) : null;
@@ -683,9 +689,9 @@ window.sfcHomeStart = A => {
     const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;
     const no = dataReady && A.noSea ? A.noSea() : '';   // today's ocean data isn't included: the picture's place says why, and the button leads to where that changes
     if (no) { const b = retryBtn(); b.hidden = false; if (!retrying) b.textContent = { signin: 'Sign in', plan: 'See plans' }[A.seaNo.app] || 'Open Account'; }
-    else if (failed) { retryBtn().hidden = false; if (!retrying) retryBtn().textContent = 'Try again'; } else if ($('#homeRetry')) $('#homeRetry').hidden = true;
-    if (failed && !no) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
-    if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and next tide.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
+    else if (failed || (!dataReady && !choices()?.length && A.harborLoading === false)) { retryBtn().hidden = false; if (!retrying) retryBtn().textContent = 'Try again'; } else if ($('#homeRetry')) $('#homeRetry').hidden = true;
+    if (failed && !no) { el.innerHTML = `<span class="hwait hfail">${esc(!choices()?.length && !A.harborLoading ? 'Harbors didn’t load.' : A.chartFailureText())}</span>`; el.setAttribute('aria-label', ''); return; }
+    if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and next tide.') : !choices()?.length && !portSet() ? (A.harborLoading ? 'Loading harbors… Stay on Home to choose yours.' : 'Harbors didn’t load.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
     el.setAttribute('aria-label', l.sentence);
     el.innerHTML = l.cells.map(c => `<span class="hcell${c.warn ? ' hwarnc' : ''}"><span class="hlab">${esc(c.label)}</span><b class="hval">${c.gust ? `<span class="hrange">${esc(c.value)}</span> <small class="hgust">${esc(c.gust)}</small>` : esc(c.value)}</b><span class="hsub${c.old ? ' old' : ''}">${esc(c.sub)}</span>${c.sub2 ? `<span class="hsub hsub2">${esc(c.sub2)}</span>` : ''}</span>`)
       .join('<span class="hrule" aria-hidden="true"></span>');

@@ -156,6 +156,9 @@ const portSet = () => portPicked || !!store.get('portSet', 0);
 const portKeep = index => {
   const first = !portSet();
   portPicked = true;
+  if (SP.ports[index] && $('#planPort').value === '') {
+    $('#planPort').value = String(index); departureNote(''); planPortUI();
+  }
   // The picker calls us before setPort. Never confirm the previous default on disk.
   // A changed port goes through save() in setPort, the current port needs its own save.
   if (index === S.port) { save(); if (first) renderAlerts(); }
@@ -1195,6 +1198,10 @@ let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { sp
 // CH: the chart itself, the same every day: grid, coastline (land, rings), fathom lines and rough depths. It comes with the day's data (D). While the day is unavailable
 // it comes from data/chart.json, a file of the app's own (tools/chart_file.py), so the names, the coastline and the depth lines stay. No temperatures are in it
 let CH = null, chartFile = null;
+function chartFailureText() {
+  if (CH) return 'Today’s readings didn’t load. The chart is available.';
+  return chartFile ? 'Today’s readings didn’t load. Still loading the chart.' : 'Today’s readings and chart didn’t load.';
+}
 const hasChart = c => c?.grid && c.depth && Array.isArray(c.contFm);
 const setChart = c => {
   if (!hasChart(c)) throw new Error('Incomplete chart');
@@ -1203,7 +1210,13 @@ const setChart = c => {
   if (navTo) lineNote();
 };
 const chartAlone = () => chartFile || (chartFile = pullWhole('data/chart.json').then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then(c => {
-  if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => { chartFile = null; }));   // (late: what's on the map already is drawn again with it)
+  if (CH) return; setChart(c); buildLines(); if (harborsIn) buildMarkers(); detailCheck(); redrawChartReadout(); }).catch(e => console.warn('chart.json', e)).finally(() => {
+    chartFile = null;
+    if (loadBad && !D) {
+      homeHook('draw');
+      if (toast.message === 'Today’s readings didn’t load. Still loading the chart.') toast(chartFailureText(), 5000);
+    }
+  }));   // (late: what's on the map already is drawn again with it)
 // a water-color day's label: "Dec 13", or "Dec 13 (Aqua, estimated calibration)" when that day is mostly from a satellite on its usual match (chl.est, big_chl.py, Dec 15, 2026)
 // Credit each composite independently. Water days are in order, without years, and cover only a few weeks.
 function copyYears() {
@@ -5880,7 +5893,14 @@ function locHelp(what) {
   el.querySelector('#locTry').onclick = () => {
     const b = el.querySelector('#locTry'); if (locBusy || !('geolocation' in navigator)) return; locBusy = true; b.disabled = true; b.textContent = 'Checking…';
     const done = (ok, position = false) => { locBusy = false; if (el.hidden || !b.isConnected) return;   // closed, or opened again, while it was checking
-      if (ok) { el.hidden = true; toast(position ? '✅ Location is on.' : 'No position yet. Try again under open sky.'); const f = LOC_RETRY[locWhat]; if (f) f(); }
+      if (ok) {
+        el.hidden = true;
+        const f = LOC_RETRY[locWhat];
+        if (position) toast('✅ Location is on.');
+        else if (!f || locWhat !== 'locate') toast('No position yet. Try again under open sky.');
+        if (f) f();
+        if (locWhat === 'locate' && watch != null && firstFix) locateNote('retry');
+      }
       else { b.disabled = false; b.textContent = 'Try again'; const st = el.querySelector('#locStill'); st.textContent = P.still || 'Still blocked.'; st.hidden = false; if (st.scrollIntoView) st.scrollIntoView({ block: 'nearest' }); } };
     navigator.geolocation.getCurrentPosition(() => done(true, true), e => done(e.code !== 1), { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 });   // no fix yet is fine: only "blocked" counts
   };
@@ -5888,18 +5908,26 @@ function locHelp(what) {
 document.addEventListener('click', e => { const b = e.target.closest ? e.target.closest('[data-lochelp]') : null; if (b) { e.preventDefault(); locHelp(b.dataset.lochelp); } });
 
 // ---------- GPS ----------
-let watch = null, firstFix = true;
+let watch = null, firstFix = true, locateRun = 0;
+function locateNote(state) {
+  const box = $('#locateNote');
+  if (!box) return;
+  box.hidden = !state;
+  box.textContent = state === 'retry' ? 'Still looking for your position. No need to tap again.'
+    : state ? 'Finding your position… Tap again to stop.' : '';
+}
 $('#btnLocate').onclick = () => {
-  const btn = $('#btnLocate');
-  if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate'); return; }
+  const btn = $('#btnLocate'), run = ++locateRun;
+  if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); locateNote(); boatDone('locate'); return; }
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  btn.classList.add('on'); firstFix = true; toast('Finding your position…');
+  btn.classList.add('on'); firstFix = true; locateNote('start');
   watch = navigator.geolocation.watchPosition(p => {
+    if (run !== locateRun) return;
     const ll = L.latLng(p.coords.latitude, p.coords.longitude), c = p.coords;
     boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix, fixTime(p));
     if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) };
-    if (firstFix) { rdHeld = true; if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}. Tap the boat to copy your position.`, 4500); }
-  }, err => { boatTrouble(err.code === 1 ? 'off' : 'lost'); if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate');
+    if (firstFix) { locateNote(); rdHeld = true; if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}. Tap the boat to copy your position.`, 4500); }
+  }, err => { if (run !== locateRun) return; locateRun++; boatTrouble(err.code === 1 ? 'off' : 'lost'); if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); locateNote(); boatDone('locate');
     if (err.code === 1) { dismissToast(); locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 };
@@ -6961,12 +6989,18 @@ $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!
 const setPort = (v, earlyPort) => {
   // The picker can precede the chart. The normal load will draw the chosen port.
   if (earlyPort && !SP.ports.length) {
-    S.port = +v; keepWaters(earlyPort); save(); renderAlerts(); homeHook('port'); return;
+    $('#planPort').replaceChildren(new Option(earlyPort.n, String(v)));
+    S.port = +v; keepWaters(earlyPort);
+    const saved = save() && !!store.get('portSet', 0);
+    departureNote(saved ? 'Harbor saved. Loading your trip options…' : 'Loading your trip options…');
+    renderAlerts(); homeHook('port'); return;
   }
   const changed = +v !== S.port;
   S.port = +v; keepWaters();
   if (changed && !$('#readout').hidden) { rdDist(); rdFrom(); }
-  if (changed) { pickedDeparture = null; $('#planPort').value = String(S.port); planPortUI(); }
+  if (changed || ($('#planPort').value === '' && portSet())) {
+    pickedDeparture = null; $('#planPort').value = String(S.port); departureNote(''); planPortUI();
+  }
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
   baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); setTimeout(mapToPort); };   // (after the listener that notes a port was picked)
 // ---------- Temps and Currents buttons, the options panel and the credits (spec: "Less covering the map", release 2; Kyle approved the pictures Dec 22, 2026) ----------
@@ -8460,7 +8494,7 @@ const tideDue = () => !!tideFor && !tideFor.endsWith(laDay(new Date(Date.now() -
 async function loadTides() {
   const request = ++tideRequest;
   const st = tideStation();
-  if (!st) { tideData = null; tideFor = ''; harborTideCached = false; renderTides(); homeHook('draw'); return; }
+  if (!st) { tideOut = false; tideData = null; tideFor = ''; harborTideCached = false; renderTides(); homeHook('draw'); return; }
   const y = laParts(new Date(Date.now() - 864e5)), begin = `${y.year}${y.month}${y.day}`, key = `tide.${st[0]}.${begin}`;
   tideErr = '';
   if (tideFor !== key) {
@@ -8471,7 +8505,7 @@ async function loadTides() {
   if (!Array.isArray(data) || !data.length || data.some(q => !q || typeof q.h !== 'boolean' || !Number.isFinite(q.v) || typeof q.t !== 'string')) data=null;
   let fromCache = !!data; const book = bookReady(), day = `${y.year}-${y.month}-${y.day}`;   // (asked for when the day's table is here already too: the file is for the days to come)
   if (!data) {
-    try { tideOut = true; await book; if (request !== tideRequest || tideFor !== key) return;
+    try { tideOut = true; homeHook('draw'); await book; if (request !== tideRequest || tideFor !== key) return;
       data = bookDays(st[0], day);
       if (!data) { const url = `${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${st[0]}&time_zone=lst_ldt&units=english&interval=hilo&format=json`;
       const response = await fetch(url);
@@ -8965,6 +8999,15 @@ const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.sl
 const dayWk = s => WEEKDAY[dayNoon(s).getUTCDay()];
 // The selection belongs to this open planner, never to the saved Home settings.
 let pickedDeparture = null;
+function departureChosen(port) {
+  return !!port && (port === pickedDeparture || (portSet() && port === SP.ports[S.port]));
+}
+const chooseDeparture = 'Choose your departure harbor.';
+const printDeparture = 'Choose a departure harbor before printing.';
+function departureNote(text) {
+  const el = $('#departureNote');
+  if (el) { el.hidden = !text; el.textContent = text; }
+}
 function departurePort() {
   const index = $('#planPort').value;
   return SP.ports[index === '' ? S.port : Number(index)];
@@ -9889,7 +9932,7 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
   list.routeMissing=routeMissing;
   // "None found" needs all of it: the trip's times, a known forecast zone for the harbor and every stop (a bay has none), and no loaded warning, at any hour, on those zones or without one.
   // The planner fills in a default before the first harbor choice. Still check it for warnings.
-  const chosen = !!departure && (departure === pickedDeparture || (portSet() && departure === SP.ports[S.port]));
+  const chosen = departureChosen(departure);
   list.none=chosen&&!scope.unknown&&!zs.includes('bay')&&!!plan.trip&&!list.length&&!list.outsideFeed&&!ALERTS.some(a=>!a.zones?.length||a.zones.some(x=>mine.has(x)||strong.has(x)));
   list.cancelled=alertNotices.filter(n=>n.zones.some(k=>mine.has(k)||legs.some(l=>l?.zone===k)));
   return list;
@@ -10128,7 +10171,7 @@ function showPlanStatus(message) {
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))
     .sort((a,b) => (doubt(a) || endUnverified(a, now)) - (doubt(b) || endUnverified(b, now)) || strongerFirst(a, b));   // certain ones first, as in a plan
-  const html = [`<p class="fine" role="status"${(planDropped || planNo()) && $('#planWhy') ? ' hidden' : ''}>${esc(message)}</p>`];
+  const html = [`<p class="fine" role="status"${(planDropped || planNo()) && $('#planWhy') ? ' hidden' : ''}>${esc(message === 'Working it out…' ? 'Checking fishing areas, weather and tides…' : message)}</p>`];
   const notice = $('#bubbleCaution');
   const warning = warnings.find(a => a.rank >= 3);
   notice.hidden = !warning;
@@ -10185,6 +10228,12 @@ async function makePlan(id, speedEdit) {
   const port = departurePort(); if (!port || !D) {
     invalidateTripPlan(planNo() || 'Trip data unavailable. Make a new plan when the data loads.');
     toast(orNo('app', 'Today’s data isn’t loaded yet.'));
+    return;
+  }
+  if (!departureChosen(port)) {
+    invalidateTripPlan(chooseDeparture);
+    departureNote(printDeparture);
+    $('#planPort').focus();
     return;
   }
   const fishSel = $('#planFish').value, range = +$('#planRange').value || 15, bayOnly = !!S.planBay;
@@ -10632,7 +10681,7 @@ function shareEditMessage(P) {
 // Print data only. No preview is retained after a change to the open plan.
 // The displayed rows own the rounding, times, units and area wording.
 function planPaper(includeSpots=false) {
-  if (!lastPlan || planStatus || !$('#planShare')) return null;
+  if (!lastPlan || planStatus || !$('#planShare') || !departureChosen(departurePort())) return null;
   refreshPlanWarnings();
   const P = lastPlan, now = Date.now(), root = $('#planOut');
   if (!P || planStatus || shareEditMessage(P) || !root.querySelector('#planShare')) return null;
@@ -11333,9 +11382,10 @@ function updatePlanShare() {
   if (!button || !lastPlan) return;
   const message = shareEditMessage(lastPlan);
   button.disabled = !!message;
-  if ($('#planPrint')) $('#planPrint').disabled = !!message;
+  const needsPort = !departureChosen(departurePort());
+  if ($('#planPrint')) $('#planPrint').disabled = !!message || needsPort;
   const hint = $('#planShareHint');
-  if (hint) hint.textContent = message || (lastPlan.hasMark
+  if (hint) hint.textContent = needsPort ? printDeparture : message || (lastPlan.hasMark
     ? 'Your saved spots and personal catch counts stay hidden, along with times, forecasts and area rules that could hint at where they are. Marine warnings, public places and whether a stop looks rough are still shared.'
     : 'Saved spot names and personal catch counts stay hidden. Times and public places may reveal your route.');
 }
@@ -11618,7 +11668,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     share.lastChild.textContent=' Share';
     share.parentNode.classList.add('withPaper');
     share.insertAdjacentHTML('afterend','<button type="button" class="btn ghost" id="planPrint" aria-describedby="planShareHint"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V3h12v6M6 17H2V9h20v8h-4M6 14h12v7H6zM16 11h2"/></svg> Print or save PDF</button>');
-    $('#planPrint').disabled=share.disabled;
+    $('#planPrint').disabled=share.disabled || !departureChosen(departurePort());
     $('#planPrint').onclick=openTripPaper;
   }
   $('#planShare').onclick = () => {
@@ -11768,6 +11818,7 @@ $('#offFish').onchange = e => {
 
 $('#planPort').onchange = () => {
   pickedDeparture = $('#planPort').value === '' ? null : departurePort();
+  departureNote(pickedDeparture ? '' : printDeparture);
   planPortUI();
   moreDrifts = false;
   const rerun = !!lastPlan || planStatus === 'Working it out…';
@@ -12738,7 +12789,12 @@ function wxAsForecast(ll, from = -Infinity, to = Infinity) {   // the plan's fal
 // ---------- live bait at the bait barges (data/bait.json: Everingham Bros. Bait Co.'s report, read every 2 hours) ----------
 let BAIT = null;
 const baitL = L.layerGroup();
+let baitRequests = 0, countRequests = 0;
 async function loadBait() {
+  baitRequests++; homeHook('draw');
+  try { await readBait(); } finally { baitRequests--; homeHook('draw'); }
+}
+async function readBait() {
   try { BAIT = await sea('bait', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   renderBait(); drawBait();
 }
@@ -12825,6 +12881,10 @@ const PRESET_SP = { yellowtail: 'Yellowtail', wsb: 'White seabass', calico: 'Cal
 const landTarget = () => PRESET_SP[S.preset] || null;
 const httpsUrl = u => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '';   // links from the data file: plain https addresses only
 async function loadLandings() {
+  countRequests++; homeHook('draw');
+  try { await readLandings(); } finally { countRequests--; homeHook('draw'); }
+}
+async function readLandings() {
   let r, next;
   try {
     r = await sea('landings', { cache: 'no-cache' });
@@ -19011,7 +19071,13 @@ async function pullWhole(u, opt, early) {   // early: the answer boot.js has ask
     return new Response(new Blob(got), { status: r.status, headers: r.headers });
   } finally { clearTimeout(t); }
 }
+let harborRequests = 0;
 async function loadHarbors() {
+  harborRequests++;
+  try { return await readHarbors(); }
+  finally { harborRequests--; homeHook('draw'); }
+}
+async function readHarbors() {
   const r = await pullWhole('data/spots.json');
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const b = await r.json();
@@ -19029,7 +19095,20 @@ function setHarbors(b) {
   // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
   const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
   $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
-  $('#planPort').innerHTML = opts; $('#planPort').value = !first && SP.ports[trip] ? trip : S.port; planPortUI();
+  const planPort = $('#planPort'), previous = !first && pickedDeparture && SP.ports[trip];
+  planPort.innerHTML = opts;
+  if (!previous && !portSet()) {
+    const prompt = new Option(chooseDeparture, '');
+    prompt.disabled = true;
+    planPort.prepend(prompt);
+    planPort.value = '';
+    departureNote(printDeparture);
+  } else {
+    planPort.value = previous ? trip : S.port;
+    if (previous) pickedDeparture = previous;
+    departureNote('');
+  }
+  planPortUI();
   $('#port').value = $('#port2').value = S.port;
 }
 // Wait from the end of each attempt. Coming back to the map can spend one overdue retry.
@@ -19113,7 +19192,7 @@ async function load({ refresh = false, automatic = false, again = null } = {}) {
       homeHook('ready');
     }).catch(err => console.warn('spots.json', err));
     if (automatic) return;   // keep the current screen and the independent warning checks
-    toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
+    toast(chartFailureText(), 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
     homeHook('ready'); if (!refresh) loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
   } finally {
@@ -19861,7 +19940,10 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
-    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, chartFailureText,
+    get harborLoading() { return harborRequests > 0; },
+    get tideLoading() { return tideOut && !tideData; }, get baitLoading() { return baitRequests > 0 && !BAIT; },
+    get countsLoading() { return countRequests > 0 && !LAND; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
