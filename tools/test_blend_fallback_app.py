@@ -112,7 +112,9 @@ async def main():
         check("with_the_panel_closed_the_label_in_sight_has_the_warning_sign_and_says_blend", B['fold'] and 'blend' in B['fold'], B['fold'])
         check("legend_says_blend_no_sharp_map", 'blend, no sharp map' in B['legend'], B['legend'])
         check("control_legend_plain", 'blend' not in N['legend'] and 'sharp map' not in N['legend'], N['legend'])   # (the key names sharp breaks now)
-        check("the_row_of_days_names_the_blends_day_not_today", 'Best guessDec 10' in B['row'] and 'latest map from Dec 10' in B['row'], B['row'])   # ("Latest satellite" and its "No sharp satellite days" went with the row of days, 0.37.3)
+        check("the_row_of_days_names_the_blends_day_not_today",
+              'Best guessDec 10' in B['row'] and 'Latest map from Dec 10' in B['row']
+              and re.search(r'\bLatest\s+Dec 10\b', B['row']) and 'Today' not in B['row'], B['row'])
         check("today_facts_say_the_sharp_map_is_not_in_this_build", re.search(r"Sharp satellite\s*not in this build", B['facts']), B['facts'][:400])
         check("control_today_facts_show_the_sharp_days", re.search(r"Sharp satellite\s*Dec 4.Dec 9", N['facts']), N['facts'][:400])
         check("plan_says_no_breaks_today", 'No temperature breaks today' in B['plan'], B['plan'][:600])
