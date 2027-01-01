@@ -16265,6 +16265,17 @@ function onNavFix(p, now = fixTime(p)) {
     if (!navFix.recovered && Date.now() - now > 60000) { navFix.late = now; navAge(); }
     return;
   }
+  // Even a plausible phone speed can arrive with an impossible position.
+  // Use the line's speed ceiling after allowing for both accuracy circles.
+  // Keep the last accepted point so an outlier can't move the line or cue a turn.
+  if (navFix && !navFix.seen && !navFix.spike && !boatAhead(navFix) &&
+      navFix.acc <= 100 && p.coords.accuracy <= 100 && now > navFix.t) {
+    const minimum = map.distance(navFix.ll, ll) - navFix.acc - p.coords.accuracy;
+    if (minimum * 1.94384 > 60 * (now - navFix.t) / 1000) {
+      navSignalLost(false, false, now);
+      return;
+    }
+  }
   const rawSpeed = sog, rawHeading = cog;   // the boat icon must not inherit the panel's smoothed speed at a stop
   // A measured stop overrides even a reported heading. Only infer or smooth
   // motion across consecutive reliable positions, never across a GPS gap.
