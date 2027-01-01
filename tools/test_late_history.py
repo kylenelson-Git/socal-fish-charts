@@ -496,7 +496,7 @@ def day_row(browser, width, height, night):
     assert len(requests) == 2 and requests[-1].startswith("2026-12-23")
     assert "Dec 23" in page.locator("#stamp").get_attribute("aria-label")
     assert "Dec 23" in page.locator("#tempsDay").inner_text()
-    assert page.evaluate("historyTrial.readingDay()") == "Dec 23"
+    assert page.evaluate("historyTrial.readingDay()") == "Dec 23 · 2 days old"
     assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
         s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 70""")
     options = page.locator('#wbShelf [data-pass]')
@@ -558,7 +558,7 @@ def day_row(browser, width, height, night):
     def check_dec22(stage):
         state = page.evaluate("historyTrial.sample()")
         assert (state["day"], state["temperature"], state["note"]) == ("2026-12-22", 57.2, ""), (stage, state)
-        assert page.evaluate("historyTrial.readingDay()") == "Dec 22", stage
+        assert page.evaluate("historyTrial.readingDay()") == "Dec 22 · 3 days old", stage
         assert row.locator('[aria-pressed=true]').get_attribute("data-day") == "2026-12-22", stage
         assert page.locator('#wbShelf .dayChoices [data-day="2026-12-22"][aria-pressed=true]').is_visible(), stage
         assert "No clear pass" in page.locator("#wbShelf").inner_text(), stage
@@ -741,7 +741,7 @@ def day_row(browser, width, height, night):
         assert 'a day behind' in page.locator('#wbShelf').inner_text()
         assert 'Dec 24' in page.locator('#tempsDay').inner_text()
         page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
-        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23', 1]
+        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23 · 2 days old', 1]
         assert 'Baja' in page.locator('#stamp').inner_text()
         assert 'buoys' in page.locator('#wbShelf').inner_text()
         assert page.evaluate('historyTrial.scale()') == [61,77]
