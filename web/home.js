@@ -647,8 +647,8 @@ window.sfcHomeStart = A => {
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
       const blend = !!(A.tempsBlend && A.tempsBlend());
-      cells.push({ label: 'Water', value: `${A.chartDegrees(sat)}°`, sub: day ? `${blend ? 'Blend' : 'Satellite'}, ${A.lab(day)}` : 'Temperature date unknown', old: tempsOld() });
-      words.push(`water ${A.chartDegrees(sat)} degrees on the ${blend ? 'satellite blend' : 'satellite map'}${day ? ` of ${A.lab(day)}` : ', temperature date unknown'}`);
+      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `${blend ? 'Blend' : 'Satellite'}, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
+      words.push(`water ${sat.toFixed(1)} degrees on the ${blend ? 'satellite blend' : 'satellite map'}${day ? ` of ${A.lab(day)}` : ''}`);
     } else none('Water', why(wt));
     if(home){
       const t=upcomingTide();
@@ -756,8 +756,8 @@ window.sfcHomeStart = A => {
     const cv = $('#homePic'), age = $('#ageChip'), sc = $('#picScale'), p = port();
     const no = A.D ? '' : A.noSea ? A.noSea() : ''; picMissing(!!no, no || undefined);
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
-    age.hidden = !ok || !A.tempsLabel();
-    if (!age.hidden) { const label = A.tempsLabel(); age.querySelector('.ht').textContent = label; age.classList.toggle('old', tempsOld()); age.classList.toggle('aged', / old$/.test(label)); }
+    age.hidden = !day;
+    if (day) { const label = A.tempsLabel(); age.querySelector('.ht').textContent = label; age.classList.toggle('old', tempsOld()); age.classList.toggle('aged', / old$/.test(label)); }
     if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || PIC_H; } return; }
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || PIC_H);
     const pc = picColors();

@@ -48,6 +48,17 @@ CASES = ("single", "share", "multiple-first", "multiple-second", "hazard", "circ
          "adjacent-pin", "adjacent-canvas", "adjacent-pin-route", "adjacent-canvas-route")
 
 
+def until(pg, condition, arg=None):
+    """Wait for a condition in the page. wait_for_function asks again with a
+    script of its own, which the page's security policy refuses, so on a slow
+    machine it fails on the second look. evaluate is allowed every time."""
+    for _ in range(100):
+        if pg.evaluate(condition, arg):
+            return
+        pg.wait_for_timeout(50)
+    raise AssertionError("still not true after 5 seconds: " + condition)
+
+
 def serve(route, web, traffic):
     url = urlsplit(route.request.url)
     if url.scheme != "https" or url.netloc != "spot-catch.invalid" or route.request.method != "GET":
@@ -132,7 +143,7 @@ def ready(pg, case, out):
     """ % json.dumps(marks))
     pg.goto(ORIGIN+"index.html#map", wait_until="domcontentloaded")
     pg.wait_for_selector("body[data-ready='1'] #map")
-    pg.wait_for_function("n=>window.sfcT?.marks.length===n && sfcT.map.getZoom()===10", arg=len(marks))
+    until(pg, "n=>window.sfcT?.marks.length===n && sfcT.map.getZoom()===10", arg=len(marks))
     pg.evaluate("document.fonts.ready")
     if adjacent:
         pg.evaluate("ll=>{sfcT.map.setView(ll,13,{animate:false})}",HERE)
@@ -170,7 +181,7 @@ def ready(pg, case, out):
 
 
 def paint(pg):
-    pg.wait_for_function("() => !sfcT.map._animatingZoom && !sfcT.map._panAnim?._inProgress")
+    until(pg, "() => !sfcT.map._animatingZoom && !sfcT.map._panAnim?._inProgress")
     pg.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
 
 
@@ -248,7 +259,7 @@ def exercise(pg, case, pixels, out):
                 x,y,hit = point(pg,ll)
                 print("  route touch",x,y,hit)
                 pg.touchscreen.tap(x,y)
-                pg.wait_for_function("i=>sfcT.labels.route().length>=i",arg=i)
+                until(pg, "i=>sfcT.labels.route().length>=i",arg=i)
             pts = pg.evaluate("sfcT.labels.route()")
             print("  route",pts,"expected",[START,WEST])
             assert pts == [START,WEST], "Route missed neighboring hazard"
@@ -333,7 +344,7 @@ def exercise(pg, case, pixels, out):
         expect(pg.locator("#routebar")).to_be_visible()
         for i, ll in enumerate([EAST, HERE], 1):
             pg.touchscreen.tap(*point(pg,ll)[:2])
-            pg.wait_for_function("i=>sfcT.labels.route().length>=i", arg=i)
+            until(pg, "i=>sfcT.labels.route().length>=i", arg=i)
         pts = pg.evaluate("sfcT.labels.route()")
         print("  route", pts)
         assert len(pts)==2 and pts[1]==HERE and max(abs(a-b) for a,b in zip(pts[0],EAST))<.001
@@ -351,7 +362,7 @@ def exercise(pg, case, pixels, out):
         return
     if case == "hide":
         pg.evaluate("document.querySelector('#hideBtn').click()")
-        pg.wait_for_function("sfcT.S.hide")
+        until(pg, "sfcT.S.hide")
         paint(pg)
         expect(pg.locator("#map")).not_to_contain_text("Kelp Ridge")
         expect(pg.locator("#map .mk:visible, #map .ck:visible")).to_have_count(0)
@@ -369,7 +380,7 @@ def exercise(pg, case, pixels, out):
               [a[0].lat,a[0].lon]=ll; localStorage.setItem('sfc.marks',JSON.stringify(a))}""", EAST)
         finally:
             peer.close()
-        pg.wait_for_function("x=>sfcT.marks[0].lon===x",arg=EAST[1])
+        until(pg, "x=>sfcT.marks[0].lon===x",arg=EAST[1])
         paint(pg)
         tap(pg,EAST)
         spot(pg,0)
@@ -377,7 +388,7 @@ def exercise(pg, case, pixels, out):
     if case == "delete":
         pg.evaluate("document.querySelector('#markList [data-del]').click()")
         pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click()
-        pg.wait_for_function("sfcT.marks.length===0")
+        until(pg, "sfcT.marks.length===0")
         paint(pg)
         expect(pg.locator("#map")).not_to_contain_text("Kelp Ridge")
     tap(pg, EAST if case == "away" else HERE)
@@ -406,13 +417,13 @@ def exercise(pg, case, pixels, out):
         pg.screenshot(path=out/(case+"-card.png"), animations="disabled")
     if case == "share":
         share.tap()
-        pg.wait_for_function("Boolean(window.shared?.url)")
+        until(pg, "Boolean(window.shared?.url)")
         payload = pg.evaluate("window.shared.url").split("#spots=")[1]
         assert json.loads(base64.urlsafe_b64decode(payload+"==="))["s"] == [["Kelp Ridge",*HERE,"pin"]]
         return
     if case == "circles":
         card.locator("#goIt").tap()
-        pg.wait_for_function("!!localStorage.getItem('sfc.navTo')")
+        until(pg, "!!localStorage.getItem('sfc.navTo')")
         n = pg.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))")
         assert [n["lat"],n["lon"],n["name"]]==[*HERE,"Kelp Ridge"]
         return

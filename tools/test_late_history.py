@@ -351,8 +351,7 @@ def compare_maps(browser, width, height, night):
     assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"  # 64.68 to 64.84
     assert page.evaluate("historyTrial.difference(-117.5)") == "No comparison here"
     assert "Not seen" in page.evaluate("historyTrial.details(-117.5)")
-    # Chart values use half degrees. The change above still uses tenths.
-    assert "Dec 24 · 65°F" in page.evaluate("historyTrial.details(-117.5)")
+    assert "64.8°F" in page.evaluate("historyTrial.details(-117.5)")
     assert page.evaluate("historyTrial.checkPaint()")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.locator('[data-side="0"]').tap()
