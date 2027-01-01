@@ -57,8 +57,13 @@ async def saved(pg, k="marks"):   # what the phone holds, not what's on screen
     return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
 async def shows(pg, k="mark"): return await pg.evaluate("k => [...document.querySelectorAll(`#${k}List li .t`)].map(x => x.childNodes[0].textContent)", k)
 names = lambda l: [x["name"] for x in l]
+async def confirm_delete(pg):
+    await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(timeout=8000)
+    await pg.wait_for_timeout(150)
 async def row(pg, name, b, k="mark"):   # a button in the list, on the row with that name
-    await pg.evaluate("([k, n, b]) => { const li = [...document.querySelectorAll(`#${k}List li`)].find(x => x.textContent.includes(n)); li.querySelector(`button[data-${b}]`).click(); }", [k, name, b]); await pg.wait_for_timeout(120)
+    await pg.evaluate("([k, n, b]) => { const li = [...document.querySelectorAll(`#${k}List li`)].find(x => x.textContent.includes(n)); li.querySelector(`button[data-${b}]`).click(); }", [k, name, b])
+    if b in ("del", "rdel", "tdel"): await confirm_delete(pg)
+    else: await pg.wait_for_timeout(120)
 async def undo(pg): await pg.evaluate("document.querySelector('#toast .undo').click()"); await pg.wait_for_timeout(250)
 async def log_it(pg):   # a new catch where the map was tapped, in the whole form (a tap on a fish would save it: test_fast_catch.py, and test_way_in.py for what that tells)
     await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(900); await pg.evaluate("document.querySelector('#lfMore').click()"); await pg.wait_for_timeout(900)
@@ -114,7 +119,7 @@ async def catches(b):
     await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300)
     await pg.set_input_files("#lfPhoto", {"name": "p.jpg", "mimeType": "image/jpeg", "buffer": base64.b64decode(jpeg((10, 200, 10)).split(",")[1])}); await pg.wait_for_timeout(800); await pg.evaluate("document.querySelector('#lfSave').click()"); await done()
     e = [x for x in await pg.evaluate("sfcT.DB.all()") if x["id"] == "c1"][0]; t = await told(pg); check("a_new_photo_on_an_old_catch", t == [["photo", e["photo"], "add", "person"], ["catch", "c1", "change", "person"], ["photo", "pone1", "delete", "person"]] and e["photo"] != "pone1", (t, e["photo"]))
-    await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click(); document.querySelector('#lfDelete').click()"); await done()
+    await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click()"); await confirm_delete(pg); await done()
     t = await told(pg); check("a_deleted_catch", t == [["catch", "c1", "delete", "person"], ["photo", e["photo"], "delete", "person"]], t)
     await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await log_it(pg)
     await pg.evaluate("document.querySelector('#lfSave').click()"); await done(); t = await told(pg); new = t[0][1] if t else None; check("a_new_catch", t == [["catch", new, "add", "person"]] and bool(new), t)
@@ -189,9 +194,19 @@ async def pg_restore(pg, marks): await pg.evaluate("t => sfcT.imp.restore(t)", b
 
 async def at_once(b):   # three tabs saving at the same moments: every new spot is kept, every deleted one stays away
     ctx = await phone(b, [A, B]); tabs = [await tab(ctx) for _ in range(3)]
-    go = """async n => { const out = []; for (let i = 0; i < 24; i++) { sfcT.as.mark({ name: `${n}${i}_`, lat: 32 + Math.random(), lon: -117 - Math.random(), type: 'pin', t: new Date().toISOString() });
-      if (i % 4 === 3) { const li = [...document.querySelectorAll('#markList li')].find(l => l.textContent.includes(`${n}${i - 1}_`)); if (li) { li.querySelector('button[data-del]').click(); out.push(`${n}${i - 1}_`); } } await new Promise(r => setTimeout(r, Math.random() * 40)); } return out; }"""
-    dead = {x for l in await asyncio.gather(*(q.evaluate(go, n) for q, n in zip(tabs, "xyz"))) for x in l}; await tabs[0].wait_for_timeout(1500)
+    async def go(pg, n):
+        dead = []
+        for i in range(24):
+            await pg.evaluate("""name => sfcT.as.mark({ name, lat: 32 + Math.random(), lon: -117 - Math.random(),
+                type: 'pin', t: new Date().toISOString() })""", f"{n}{i}_")
+            if i % 4 == 3:
+                name = f"{n}{i - 1}_"
+                await row(pg, name, "del")
+                dead.append(name)
+            await pg.evaluate("new Promise(r => setTimeout(r, Math.random() * 40))")
+        return dead
+    dead = {x for l in await asyncio.gather(*(go(q, n) for q, n in zip(tabs, "xyz"))) for x in l}
+    await tabs[0].wait_for_timeout(1500)
     want = {"Alpha", "Bravo"} | {f"{n}{i}_" for n in "xyz" for i in range(24)} - dead; got = names(await saved(tabs[0])); check("three_tabs_at_once_lose_nothing", set(got) == want and len(got) == len(want) and len(dead) > 9, {"lost": sorted(want - set(got)), "back": sorted(set(got) - want), "twice": len(got) - len(set(got)), "deleted": len(dead)})
     s = [set(names(await q.evaluate("sfcDoor.list('mark')"))) for q in tabs]; check("and_all_show_the_same", s[0] == s[1] == s[2] == want, [len(x) for x in s]); await ctx.close()
 
@@ -208,10 +223,22 @@ async def rows(b):   # the lists on screen are old: a tap still acts on the row 
     ctx = await phone(b, [A, B, C], [R, R2], [K]); pg = await tab(ctx)
     await pg.evaluate("sfcT.map.setView([32.6, -117.35], 11, { animate: false }); 0"); await pg.evaluate("sfcT.short.open({ lat: 32.65, lon: -117.31 })"); await pg.wait_for_timeout(250); await log_it(pg)
     await pg.evaluate("document.querySelector('#lfMove').hidden || document.querySelector('#lfMove').click()"); await pg.wait_for_timeout(200); await pg.evaluate("document.querySelector('#lfWays button[data-way=spots]').click()"); await pg.wait_for_timeout(200)
-    got = await pg.evaluate("""() => { const li = [...document.querySelectorAll('#markList li')], mine = [...document.querySelectorAll('#lfMineL button')].find(x => x.textContent.includes('Coral')), go = li[1].querySelector('[data-del]'), rt = document.querySelectorAll('#routeList li')[1].querySelector('[data-rdel]');
-      li[0].querySelector('[data-del]').click(); document.querySelectorAll('#routeList li')[0].querySelector('[data-rdel]').click();
-      const keep = document.querySelector('#markList'), old = document.createElement('li'); keep.append(li[1]); go.click(); document.querySelector('#routeList').append(rt.closest('li')); rt.click(); mine.click();
-      return [JSON.parse(localStorage.getItem('sfc.marks')).map(x => x.name), JSON.parse(localStorage.getItem('sfc.routes')).map(x => x.name)]; }"""); await pg.wait_for_timeout(250)
+    # Keep the original buttons, even across redraws while the other rows are deleted.
+    await pg.evaluate("""() => {
+      window.oldRows = ['#markList', '#routeList'].map(sel => [...document.querySelectorAll(sel+' li')]);
+      window.oldMine = [...document.querySelectorAll('#lfMineL button')].find(x => x.textContent.includes('Coral'));
+    }""")
+    for index in (0, 1):
+        for kind in (0, 1):
+            await pg.evaluate("""([i,k]) => {
+              const li = oldRows[k][i];
+              if (!li.isConnected) document.querySelector(k ? '#routeList' : '#markList').append(li);
+              li.querySelector(k ? '[data-rdel]' : '[data-del]').click();
+            }""", [index, kind])
+            await confirm_delete(pg)
+    await pg.evaluate("oldMine.click()")
+    await pg.wait_for_timeout(250)
+    got = await pg.evaluate("""['marks','routes'].map(k => JSON.parse(localStorage.getItem('sfc.'+k)).map(x => x.name))""")
     check("a_tap_hits_the_row_that_was_tapped", got == [["Coral"], []], got); check("and_the_right_spot_for_a_catch", "Coral" in await pg.evaluate("document.querySelector('#logForm').innerText"), await pg.evaluate("document.querySelector('#logForm').innerText.slice(0, 300)")); await ctx.close()
 
 async def run():

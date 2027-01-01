@@ -48,7 +48,10 @@ async def main():
         async def saved(pg, k="marks"): return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
         async def shows(pg, l="mark"): return await pg.evaluate("l => [...document.querySelectorAll(`#${l}List li`)].filter(x => x.querySelector('button')).map(x => { const i = x.querySelector('input'); return i ? i.value : (x.querySelector('.t') || x.querySelector('b')).childNodes[0].textContent.trim(); })", l)
         async def row(pg, name, btn, l="mark"):   # a button in the list, on the row with that name
-            await pg.evaluate("([l, n, b]) => [...document.querySelectorAll(`#${l}List li`)].find(x => x.textContent.includes(n))?.querySelector(`[data-${b}]`)?.click()", [l, name, btn]); await pg.wait_for_timeout(150)
+            await pg.evaluate("([l, n, b]) => [...document.querySelectorAll(`#${l}List li`)].find(x => x.textContent.includes(n))?.querySelector(`[data-${b}]`)?.click()", [l, name, btn])
+            if btn in ("del", "rdel"):
+                await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(timeout=8000)
+            await pg.wait_for_timeout(150)
         async def undo(pg): await pg.evaluate("document.querySelector('#toast .undo')?.click()"); await pg.wait_for_timeout(200)
         async def save_edit(pg, name=None, icon=None):
             await pg.evaluate("([n, i]) => { const li = document.querySelector('#markList li input')?.closest('li'); if (!li) return; if (n) li.querySelector('input').value = n; if (i) li.querySelector('select').value = i; li.querySelector('[data-ok]').click(); }", [name, icon]); await pg.wait_for_timeout(150)
