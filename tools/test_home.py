@@ -130,7 +130,7 @@ async def main():
         check("the_one_line_reads_the_buoys_and_next_harbor_tide_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
         # (Tester fixes 1: a banner above the picture for each of the harbor's waters; it was a chip on the picture)
-        check("a_gale_warning_offshore_shows_as_a_red_banner_with_its_end", h["chip"] == "Offshore: Gale Warning\nUntil Sat 12:15 PM" and h["chipBg"] == "rgb(149, 59, 35)", {"chip": h["chip"], "bg": h["chipBg"]})
+        check("a_gale_warning_offshore_shows_as_a_red_banner_with_its_end", h["chip"] == "Gale Warning now, until Sat 12:15 PM\nSee all areas" and h["chipBg"] == "rgb(149, 59, 35)", {"chip": h["chip"], "bg": h["chipBg"]})
         # v0.29.1 (review): the chip says what the top bar's stamp says of the temperatures (the sharp satellite day, Dec 9 in the pinned
         # data, two days before its clock), and it's orange because that day is before yesterday
         agec = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old'), bg: getComputedStyle(c).backgroundColor }; })()")

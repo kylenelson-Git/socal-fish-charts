@@ -216,6 +216,8 @@ class TemperatureDayPicker(unittest.TestCase):
     def assert_temperature(self, page, day, fahrenheit):
         # The readout can pan the map to keep its pin visible. Tap the same
         # geographic point on both charts, even if it moved on screen.
+        # That move takes 0.3 s: a place read while it runs is off by the time of the tap.
+        page.wait_for_function("() => !sfcT.map._panAnim?._inProgress && !sfcT.map._animatingZoom")
         x, y = page.evaluate("""() => {
             const map = sfcT.map, box = map.getContainer().getBoundingClientRect();
             window.probePoint ??= map.containerPointToLatLng([innerWidth / 2 - box.x, innerHeight / 2 - box.y]);

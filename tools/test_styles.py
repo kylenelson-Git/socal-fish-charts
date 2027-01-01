@@ -467,7 +467,7 @@ async def main():
             ctx, pg, errs = await page(state={"port": 2, **PICKS[sd]}, alerts=GALE)
             w = await pg.evaluate("""(() => { const c = document.querySelector('#warnChip'), a = document.querySelector('#ageChip'), i = a.querySelector('i');
               return { words: c.innerText.trim(), old: a.classList.contains('old'), mark: getComputedStyle(i).borderRadius, markShown: i.getBoundingClientRect().width > 0 }; })()""")
-            check(f"{sd}: the_warning_banner_has_words_and_old_temps_a_square_mark", w["words"].startswith("Offshore: Gale Warning\n") and w["old"] and w["mark"] == "0px" and w["markShown"], w)
+            check(f"{sd}: the_warning_banner_has_words_and_old_temps_a_square_mark", w["words"].startswith("Gale Warning now, until ") and w["old"] and w["mark"] == "0px" and w["markShown"], w)
             fresh = await pg.evaluate("(() => { const a = document.querySelector('#ageChip'); a.classList.remove('old'); const r = getComputedStyle(a.querySelector('i')).borderRadius; a.classList.add('old'); return r; })()")
             check(f"{sd}: fresh_temps_have_a_round_dot_so_old_and_fresh_differ_by_shape", fresh == "50%", fresh)
             await ctx.close()
@@ -648,7 +648,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v221" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v222" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []

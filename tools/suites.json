@@ -185,6 +185,7 @@
     "test_copy_position.py",
     "test_track_lines.py",
     "test_track_position_jump.py",
+    "test_home_notice.py",
     "test_two_tabs.py",
     "test_group_delivery.py",
     "test_offline_update.py",
