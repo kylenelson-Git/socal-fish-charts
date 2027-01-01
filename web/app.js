@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.16';
 const CFG = {
+  driftPlanPage: false,
   currentSpeedColor: false,  // Layers switch, unset until chosen on this phone
   oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
@@ -12404,11 +12405,30 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     h.push(row('about', 'About this plan', 'sources and age', body)); }
   h.push('</div>');
   if (priorityAlert) h.push('</details>');
+  if (CFG.driftPlanPage && DRIFT && !P.season && P.spots.some(s => !S.hide || !s.mine))
+    h.push('<details id="driftPlanPage" data-row="drift-plan"><summary>Drift plan</summary></details>');
   h.push(`<div class="row planshare"><button type="button" class="btn ghost" id="planShare" aria-describedby="planShareHint"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div><p id="planShareHint" role="status" class="fine"></p>`);
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
+  const preview = $('#driftPlanPage');
+  if (preview) DRIFT.planner(preview, {
+    windAge: FC_SAY_H * 36e5, currentAge: CUR_OLD_H * 36e5,
+    fish: P.pick, day: WEEKDAY[P.day.getUTCDay()],
+    spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n, lat:s.ll.lat, lon:s.ll.lng })),
+    hours: ['08','12','16'].map((hh,i) => ({ label:['8 AM','Noon','4 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
+    stamp: t => fmtStamp.format(t),
+    at: (p,t) => {
+      const current = fcAt(p.lat,p.lon,t);
+      const f = W?.T?.length ? W.T.reduce((b,x,i) => Math.abs(x-t) < Math.abs(W.T[b]-t) ? i : b, 0) : -1;
+      const wind = f >= 0 && Math.abs(W.T[f]-t) <= 3*36e5 && !W.held && !W.reused ? wxPoint(L.latLng(p.lat,p.lon), f) : null;
+      const source = wind?.far ? W.far : W;
+      return { wind, current, issued:source?.held || source?.reused ? NaN : Date.parse(source?.built), origin:current?.origin };
+    },
+    changeFish: () => { $('#planFish').focus(); $('#planFish').scrollIntoView({block:'center'}); },
+    leave: () => { preview.open = false; setSheet('closed'); }
+  });
   for (const d of $$('#planOut details[data-row]')) {
     if (openRows.includes(d.dataset.row)) d.open = true;
     if (d.dataset.row === 'skipped') {

@@ -198,9 +198,9 @@ function attach(A) {
     return { ...p, d: doubt ? null : d, doubt, r, wait };
   }
   const DANA_AREA = { rings: [DANA] };
-  function line(from, v, min, basin = false) {   // every point of a straight drift, cut where it meets land, Dana Point Harbor's outline or, for a first guess, any other harbor. t: the last point's minute
+  function line(from, v, min, basin = false, preview = false) {   // every point of a straight drift, cut where it meets land, Dana Point Harbor's outline or, for a first guess, any other harbor. t: the last point's minute
     const a = [], done = stop => ({ a, stop, t: a.length ? a[a.length - 1].t : 0 }); for (let i = 0, was = from; i <= 120; i++) { const t = min * i / 120, p = move(from, v, t * 60);
-      if (barred(p) || contact(was, p, DANA_AREA) <= 1) return done('harbor'); was = p; if (basin && A.harbor(p)) return done('basin'); const s = sample({ ...p, t }); if (s.d != null ? s.d <= 0 : A.land(p)) return done('land'); a.push(s); }
+      if (barred(p) || contact(was, p, DANA_AREA) <= 1) return done('harbor'); was = p; if (basin && A.harbor(p)) return done('basin'); const s = preview ? { ...p, t } : sample({ ...p, t }); if (s.d != null ? s.d <= 0 : A.land(p)) return done('land'); a.push(s); }
     return done('');
   }
   const tidy = a => { for (let i = 1; i < a.length - 1; i++) if (a[i - 1].r === a[i + 1].r) a[i].r = a[i - 1].r; return a; };   // one odd point isn't a stretch
@@ -616,8 +616,125 @@ function attach(A) {
   }
   // Where the planner itself last saw the boat. stale: it no longer takes the GPS's word for it (lost, or rough), or the app was opened again and has none yet.
   const place = () => { const W = D?.watch, p = W && W.now[W.now.length - 1], st = p && W.state(now()).st; return p ? { lat: p.lat, lng: p.lon, t: W.seen, stale: st === 'lost' || st === 'rough' } : null; };
+  // Trip Plan uses the same vector, limits, protected waters and boat watch as the map.
+  // Only the preview is local. Never replace a running watch, write a spot, or start navigation.
+  function planner(host, opt) {
+    const { spots, hours, stamp } = opt, $p = s => host.querySelector(s);
+    const choices = rows => rows.map((s, i) => `<option value="${i}">${esc(s)}</option>`).join('');
+    let measured = !!D?.watch, index = 0, slot = hours.findIndex(h => h.time >= now()), timer;
+    if (slot < 0) slot = 1;
+    host.insertAdjacentHTML('beforeend', `<div class="drp">
+      <div class="drpTabs"><button type="button" data-measured>Measured drift</button><button type="button" data-forecast>Forecast drift</button></div>
+      <div class="drpFields"><label>Spot<select data-spot>${choices(spots.map(p => p.name))}</select></label>
+        <label>Time<select data-time>${choices(hours.map(h => h.label))}</select></label>
+        <button type="button" data-fish>Fish<br>${esc(opt.fish)}</button></div>
+      <div data-answer aria-live="polite"></div>
+      <div data-day><h4>Drift through the day</h4><p>${esc(opt.day)} · Pacific</p><div class="drpTabs">${hours.map((h,i) =>
+        `<button type="button" data-hour="${i}">${esc(h.label)}<br><span></span></button>`).join('')}</div></div>
+      <button type="button" data-trial>Start a 3-minute trial drift</button></div>`);
+
+    function prediction(p, h) {
+      if (!ok(h.time) || h.time < now()) return { reason: 'That time has passed. Choose a later time.' };
+      if (barred(p) || A.harbor(p)) return { reason: 'No first guess inside a harbor.' };
+      let input;
+      try { input = opt.at(p, h.time); }
+      catch { return { reason: 'Wind or current forecast unavailable.' }; }
+      const { wind, current, issued, origin } = input || {};
+      const problems = [];
+      if (!wind || !ok(wind.kt) || wind.kt < 0 || !ok(wind.dir) || wind.dir < 0 || wind.dir > 360 || !ok(issued)) problems.push('Wind forecast unavailable.');
+      else if (!ok(opt.windAge) || issued > now() || now() - issued > opt.windAge) problems.push('Wind forecast too old or time unverified.');
+      if (!current || !ok(current.u) || !ok(current.v) || !ok(origin)) problems.push('Current forecast unavailable.');
+      else if (!ok(opt.currentAge) || origin > now() || now() - origin > opt.currentAge) problems.push('Current forecast too old or time unverified.');
+      if (problems.length) return { reason: problems.join(' ') };
+      const v = guess(current, wind);
+      if (!sure(v) || !ok(v.kn)) return { reason: 'Too slow to estimate a direction.' };
+      const from = start(p, v, 5);
+      if (!from) return { reason: 'No start outside the harbor.' };
+      const c = vec(current.u, current.v);
+      return { v, from, source: `Wind ${Math.round(wind.kt)} kn${wind.kt ? ' from ' + comp(wind.dir) : ''} · Current ${kn(c)}.
+        Wind forecast issued ${stamp(issued)} Pacific. Radar hour ${stamp(origin)} Pacific.` };
+    }
+
+    function measurement() {
+      const s = D?.watch?.state(now());
+      if (s?.st !== 'drift') return { reason: s?.st === 'lost' || s?.st === 'rough' ? 'GPS signal too old or uncertain.'
+        : 'Drift in neutral for 3 minutes with a steady GPS signal to measure your boat’s drift.' };
+      if (!sure(s.v, 'boat')) return { reason: 'Measured drift too slow to call a direction.' };
+      return { v: s.v, from: s.at, source: 'Measured by this boat’s GPS at ' + stamp(s.at.t) + ' Pacific.' };
+    }
+
+    function result({ reason, from, v, source }, p) {
+      const warn = text => `<p class="drpNote">${text}</p>`;
+      if (reason) return warn(reason);
+      const kind = measured ? 'boat' : 'guess', mins = 15;
+      const run = line(from, v, mins, true, true);
+      if (run.stop) return warn('The line would reach land or a harbor. No estimate shown.');
+      const edges = edgesOf(from, v, mins, kind), x = crosses(run.a, 'plan', edges);
+      const alerts = [...x.red.map(r => r.txt), ...x.note].map(warn).join('');
+      if (x.red.length) return alerts;
+      const end = run.a[run.a.length-1], offset = far(p, from), dist = far(from, end);
+      const feet = n => `${Math.round(n).toLocaleString('en-US')} ft`;
+      const point = q => { const [e,n] = xy(from,q); return [e,-n]; };
+      const outline = [...edges.left, ...edges.right.slice().reverse()];
+      const scale = Math.min(...outline.map(q => { const [x,y] = point(q); return Math.min(126/Math.abs(x),68/Math.abs(y)); }));
+      const project = q => point(q).map((v,i) => (i ? 88 : 150) + v*scale).join(',');
+      const mark = measured ? '' : `<circle transform="translate(${project(p)})" r="5" stroke="white" fill="#cf226b"/>`;
+      const pair = (label,value) => `<div>${label}<strong>${value}</strong></div>`;
+      return `${alerts}<svg viewBox="0 0 300 176" role="img" aria-label="Drift toward ${comp(v.to)}, north up. Shading shows uncertainty.">
+        <path d="M0 53 Q75 20 150 53 T300 53 M0 70 Q75 37 150 70 T300 70 M0 128 Q75 95 150 128 T300 128" fill="none" stroke="#9bced6"/>
+        <polygon points="${outline.map(project).join(' ')}" fill="#15738a33" stroke="#197489" stroke-dasharray="4 3"/>
+        <path d="M150 88 L${project(end)}" stroke="#102c44" stroke-width="3"/>
+        <circle cx="150" cy="88" r="5" fill="white" stroke="#102c44" stroke-width="2"/>${mark}
+        <path transform="translate(${project(end)}) rotate(${v.to})" d="M0 -6L6 7L0 4L-6 7Z" fill="#102c44"/>
+        <text x="278" y="18" fill="#102c44">N</text></svg>
+        <div class="drpNums">${measured ? pair('Start','Boat now') : pair('Start, from spot',feet(offset.ft)+' '+comp(offset.to))}
+        ${pair(measured ? 'Measured drift' : 'Likely drift',v.kn.toFixed(1)+' kn '+comp(v.to))}${pair('In 15 min',feet(dist.ft))}</div>
+        ${warn(`<b>${measured ? 'Measured drift' : 'First guess'}</b><br>In 15 min it can be ${feet(side(kind,mins))} or more off.
+        ${measured ? '' : 'Drift in neutral for 3 minutes and the line corrects itself.'}`)}
+        <p>${esc(source)} The shaded area shows how far the drift may shift. Diagram only.</p>`;
+    }
+
+    function render() {
+      if (!host.open || !host.isConnected) { clearInterval(timer); return; }
+      $p('[data-measured]').setAttribute('aria-pressed', measured);
+      $p('[data-forecast]').setAttribute('aria-pressed', !measured);
+      $p('.drpFields').hidden = $p('[data-day]').hidden = measured;
+      $p('[data-time]').value = slot;
+      const p = spots[index], values = measured ? [] : hours.map(h => prediction(p,h));
+      values.forEach(({ v }, i) => {
+        const b = $p(`[data-hour="${i}"]`);
+        b.setAttribute('aria-pressed', i === slot);
+        const label = v ? `${v.kn.toFixed(1)} kn ${comp(v.to)}` : '—';
+        if (b.lastChild.textContent !== label) b.lastChild.textContent = label;
+      });
+      const answer = $p('[data-answer]');
+      let html;
+      try { html = result(measured ? measurement() : values[slot],p); }
+      catch { html = 'Drift unavailable.'; }
+      if (html !== answer.last) { answer.innerHTML = html; answer.last = html; }
+      $p('[data-trial]').hidden = !!D?.watch;
+    }
+    $p('[data-spot]').onchange = e => { index = +e.target.value; render(); };
+    $p('[data-time]').onchange = e => { slot = +e.target.value; render(); };
+    $p('[data-fish]').onclick = opt.changeFish;
+    $p('[data-measured]').onclick = () => { measured = true; render(); };
+    $p('[data-forecast]').onclick = () => { measured = false; render(); };
+    host.querySelectorAll('[data-hour]').forEach(b => b.onclick = () => { slot = +b.dataset.hour; render(); });
+    $p('[data-trial]').onclick = () => {
+      if (D?.watch) return;
+      opt.leave();
+      const trial = { mode:'live', min:15, over:0 };
+      newOwner(trial);
+      begin(trial, new Watch());
+      measured = true; render();
+    };
+    function update() { clearInterval(timer); if (host.open) { render(); timer = setInterval(render, 3000); } }
+    host.ontoggle = update;
+    update();
+  }
+
   resume(A.kept());
-  return { place, close, on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show, seen };
+  return { planner, place, close, on: () => !!(D && D.watch), offer: (la, lo) => !barred({ lat: la, lon: lo }), plan: (l, min) => { end('That ended the drift you were on.'); begin({ mode: 'plan', at: pt(l), min: [15, 30, 60].includes(min) ? min : 30, over: 0 }); }, retry: () => { if (D && D.watch) { const w = D.watch; unwatch(); watch(w); show(); } }, state: () => D, show, seen };
 }
 
 window.SFCDrift = { guess, sure, start, move, side, fan, Watch, way, next, runs, shut, within, enters, fanTouch, southOf, offer, barred, DANA, attach };
