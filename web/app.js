@@ -13577,9 +13577,35 @@ let catches = [], lastFix = null, logFilter = 'All', openEntry = null, openAsk =
 const catchesL = L.layerGroup();
 const curSimple = w => !w ? null : /uphill/i.test(w) ? 'uphill' : /downhill/i.test(w) ? 'downhill' : 'slack or cross';
 const soon = (p, ms = 5000) => Promise.race([p, new Promise(r => setTimeout(() => r(undefined), ms))]);   // v0.18.4: on a weak signal a catch is saved without the slow extras, not held up by them
+// A catch reads the latest main grid, even with an older layer open.
+// Match sampler's nonzero contributors. A blend of dates has no single day.
+function catchColorDay(ll) {
+  if (!chlAge || !D?.chl?.days || !chlNow?.raw || !G) return null;
+  const { v, floor } = chlNow.raw;
+  const x = (ll.lng - G.lon0) / G.res, y = (ll.lat - G.lat0) / G.res;
+  const labels = new Set();
+  for (let j = Math.floor(y); j <= Math.ceil(y); j++) {
+    for (let i = Math.floor(x); i <= Math.ceil(x); i++) {
+      const k = j * G.nx + i;
+      if (v[k] > floor) labels.add(D.chl.days[chlAge[k]]);
+    }
+  }
+  if (labels.size !== 1) return null;
+  let [day] = labels;
+  if (validReportDay(day)) return day;
+  const parts = /^([A-Z][a-z]{2}) (\d{1,2})$/.exec(day || '');
+  const month = parts ? MON.indexOf(parts[1]) + 1 : 0, built = Date.parse(D.built);
+  if (!month || !Number.isFinite(built)) return null;
+  const anchor = laDay(new Date(built)), md = String(month).padStart(2, '0') + '-' + parts[2].padStart(2, '0');
+  day = (+anchor.slice(0, 4) - (md > anchor.slice(5) ? 1 : 0)) + '-' + md;
+  return validReportDay(day) ? day : null;
+}
 function chartReads(ll) {   // what the day's chart says at a place
   const o = {}, tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) o.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
-  const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) o.chl = { mg: +(10 ** ch).toFixed(2) };
+  const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) {
+    const day = catchColorDay(ll);
+    o.chl = { mg: +(10 ** ch).toFixed(2), ...(day ? { day } : {}) };
+  }
   return o;
 }
 // Read from the chart kept on this phone while the site's newest was still on its way: read again when it comes, if the catch still has that place, time and reading
@@ -13659,7 +13685,7 @@ function condRows(c, when, ll = null, noPosition = false) {   // [name, words, t
   if (c.moon) r.push(['Moon', `${MOON_ICON[c.moon.name] || ''} ${c.moon.name}, ${c.moon.lit}% lit`.trim()]);
   if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''}${catchReadingTime(c.waves, when)} (${c.waves.at})`]);
   if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''}${catchReadingTime(c.wind, when)} (${c.wind.at})`]);
-  if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
+  if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³${sstChart(c, when, c.chl.day || null)}`]);
   if (c.spot) r.push(['Near', `${c.spot.n} (${c.spot.nm.toFixed(1)} nm)`]);
   if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${catchBearing(c.port,when,ll)} from ${c.port.n}`]);
   if (c.block) r.push(['CDFW block', String(c.block)]);
@@ -13749,8 +13775,7 @@ const pastOn = () => !!(CFG.pages && CFG.pages.logFill && CFG.pages.logPast) && 
 const pastFilled = (c, k) => !!(c && c.filled && c.filled[k] && typeof c.filled[k] === 'object');   // (true = worked out from the time and place)
 const gapText = (c, k) => { const w = c && c.past && c.past[k]; if (!pastOn() && (w === 'wait' || w === 'more')) return ''; return typeof w === 'string' ? (typeof PAST_WHY[w] === 'string' ? PAST_WHY[w] : (PAST_WHY[k] || {})[w]) || '' : ''; };
 // Chart dates are calendar days in California, even when the phone is elsewhere.
-function sstChart(c, when) {
-  const day = c.sst.day;
+function sstChart(c, when, day = c.sst.day) {
   if (!validReportDay(day) || !Number.isFinite(when)) return '';
   const caught = laDay(when);
   if (day === caught) return '';
