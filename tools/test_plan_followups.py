@@ -158,7 +158,7 @@ async def main():
         check("and_the_lead_does_not_flip_between_15_25_and_40_nm", orders['15'][:1] == orders['25'][:1] == orders['40'][:1] == ['Box Canyon'], orders)
         kc = await page(known=K5, clear_brk=True, tAt=[[33.2795, -117.5747, 1.5, 60.0]]); Pc, _ = await plan(kc); await done(kc)
         check("box_canyon_in_60_degree_water_drops_below_every_ground_in_its_fishs_range", kn(Pc)[:4] == GN[1:] and kn(Pc)[4:5] == ['Box Canyon'], kn(Pc))
-        check("and_says_why_in_plain_words", 'moved down: 60°F, below the 63°F low end of its range' in why_of(Pc, 'Box Canyon'), why_of(Pc, 'Box Canyon'))
+        check("and_says_why_in_plain_words", 'moved down: 60.0°F, below the 63°F low end of its range' in why_of(Pc, 'Box Canyon'), why_of(Pc, 'Box Canyon'))
         kw = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy9, '*': calm}); Pw, tw = await plan(kw); await done(kw)
         check("box_canyon_9_kn_windier_than_the_rest_moves_down", kn(Pw) == GN[1:] + ['Box Canyon'], kn(Pw))
         check("and_says_by_how_much_against_which_ground", 'moved down: forecast 9 kn windier than Aliso pipe' in why_of(Pw, 'Box Canyon'), why_of(Pw, 'Box Canyon'))

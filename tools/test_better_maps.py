@@ -249,12 +249,7 @@ async def main():
                 out.sort((a, b) => b[0] - a[0]); const wet = []; for (let i = 0; i < 30; i++) wet.push(sfcT.temp(32.62 + i * .004, -117.33)); return { n: out.length, hot: out[0], wet: Math.max(...wet) }; }""")
             check("the_beach_takes_the_waters_number_not_the_lands", r["n"] > 50 and r["hot"][0] < r["wet"] + 2, r)
             if r["hot"]:
-                await pg.evaluate("q => sfcT.short.tap(q[1], q[2])", r["hot"])
-                await pg.wait_for_timeout(300)
-                read = pg.locator("#rdNums .nm > span:first-child")
-                expected = f"{M.floor(r['hot'][0] * 2 + .5) / 2:g}°F"
-                check("and_so_does_a_tap_there", "Nearest water" in await read.text_content()
-                      and await read.locator("b").text_content() == expected, [await read.text_content(), r["hot"]])
+                await pg.evaluate("q => sfcT.short.tap(q[1], q[2])", r["hot"]); await pg.wait_for_timeout(300); t = await pg.evaluate("document.querySelector('#rdNums').textContent"); m = re.search(r"(\d\d\.\d)°F", t); check("and_so_does_a_tap_there", "Nearest water" in t and m and abs(float(m[1]) - r["hot"][0]) < .06, [t, r["hot"]])
             await close(ctx, pg, "hotland")
             ctx, pg = await page(pic="steep"); await at(pg, OFFSHORE, 9); r = await pg.evaluate("sfcT.maps.lightBands()")   # four bands: usual, in the shade, usual, flat
             check("deep_water_as_a_whole_isnt_darker", r and all(abs(r[i]) <= 5 for i in (0, 2)), r); check("a_deep_slope_still_shows", r and r[1] <= -25 and 5 <= r[3] <= 30, r); await close(ctx, pg, "steep")
@@ -277,18 +272,7 @@ async def main():
             ctx, pg = await page(files={"app": flat}); await at(pg, OFFSHORE, 10); r = await pg.evaluate("({ n: sfcT.maps.drawn().shown, t: document.querySelectorAll('.brkt').length, out: sfcT.D.brk.length, v: sfcT.temp(32.6, -118.6) })")
             check("no_break_line_where_the_water_doesnt_change", r["n"] == 0 and r["t"] == 0 and r["out"] > 50 and abs(r["v"] - 65) < .01, r); await close(ctx, pg, "flat")
             ctx, pg = await page(); await until(pg, "sfcT.maps.breaks().length"); g = await pg.evaluate("sfcT.maps.breaks().flatMap(l => l.g)"); check("and_no_real_line_is_near_that_limit", min(g) > .15, min(g)); await close(ctx, pg, "real")
-            # Taps show the chart estimate to the nearest half degree, even beyond the last reading.
-            ctx, pg = await page(files={"app": gappy}); await at(pg, LOMA, 11)
-            r = await pg.evaluate("""() => {
-              const q = sfcT.maps.strip();
-              let bad = 0;
-              for (const [a, o, v] of q) {
-                sfcT.short.tap(a, o);
-                const text = document.querySelector('#rdNums b').textContent;
-                if (!Number.isFinite(v) || text !== Math.round(v * 2) / 2 + '°F') bad++;
-              }
-              return [q.length, bad];
-            }""")
+            ctx, pg = await page(files={"app": gappy}); await at(pg, LOMA, 11); r = await pg.evaluate("""() => { let bad = 0; const q = sfcT.maps.strip(); for (const [a, o, v] of q) { sfcT.short.tap(a, o); const t = parseFloat(document.querySelector('#rdNums b').textContent); if (!(Math.abs(t - v) < .06)) bad++; } return [q.length, bad]; }""")
             check("every_painted_pixel_past_the_last_reading_reads_as_painted", r[0] > 100 and r[1] == 0, r); await close(ctx, pg, "strip")
             # water color close in: a tap on a painted pixel past the last reading gives the reading painted there
             ctx, pg = await page(state={"ov": "chl"}); got = 0

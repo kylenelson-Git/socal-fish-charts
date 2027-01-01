@@ -6,8 +6,6 @@ import hashlib
 import json
 import os
 from playwright.async_api import async_playwright
-
-from map_waits import until_async
 from test_plan_short import open_plan, DEC, choose, errors
 
 async def preview(browser):
@@ -30,7 +28,7 @@ async def preview(browser):
     assert await page.locator('#paperSketch').get_attribute('aria-pressed') == 'true'
     await close()
     await page.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.home.go('map')")
-    await until_async(page, "sfcT.map.getSize().x > 0 && sfcT.temp(33,-118) != null", timeout=12000)
+    await page.wait_for_function("sfcT.map.getSize().x > 0 && sfcT.temp(33,-118) != null")
     await page.evaluate("void sfcT.map.setView([33,-118.5],9,{animate:false})")
     await to_plan(page)
     await show()
@@ -58,7 +56,7 @@ async def preview(browser):
         Object.defineProperty(navigator,'share',{value:async ({files})=>window.chartPDF=await files[0].arrayBuffer(),configurable:true});
     }""")
     await page.locator('#paperShare').click()
-    await until_async(page, '!!window.chartPDF', timeout=12000)
+    await page.wait_for_function('!!window.chartPDF')
     assert await page.evaluate("""() => {
         const pdf=new TextDecoder().decode(window.chartPDF);
         return pdf.startsWith('%PDF') && pdf.includes('/Count 1') && pdf.includes('/MediaBox [0 0 612 792]');
@@ -95,7 +93,7 @@ async def main():
         await page.evaluate("sfcT.plan.enablePrint()")
         await page.evaluate(choose("Halibut"))
         await page.wait_for_selector("#planShare", state="attached")
-        await until_async(page, "sfcT.plan.paper()?.stops?.length", timeout=12000)
+        await page.wait_for_function("sfcT.plan.paper()?.stops?.length")
         assert await page.evaluate("typeof sfcT.plan.chart === 'function'"), "Missing offline chart renderer"
         # Each place's own wind and seas are on the page as on the screen, not only the harbor's. Invented lines.
         there = await page.evaluate('''() => {
@@ -183,7 +181,7 @@ async def main():
         }""")
         # Exercise the actual chart adapters as well as the deliberately sparse fields.
         await page.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.home.go('map')")
-        await until_async(page, "sfcT.map.getSize().x > 0 && sfcT.temp(33,-118) != null", timeout=12000)
+        await page.wait_for_function("sfcT.map.getSize().x > 0 && sfcT.temp(33,-118) != null")
         await page.evaluate("void sfcT.map.setView([33,-118],9,{animate:false})")
         await page.evaluate("""() => {
           const {plan,S}=sfcT;

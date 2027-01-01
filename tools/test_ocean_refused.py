@@ -172,15 +172,15 @@ def fresh_refresh(f):
 def open_card(f):
     f.show_map()
     f.more()
-    assert "65°F" in f.p.inner_text("#rdWater")
+    assert "65.0°F" in f.p.inner_text("#rdWater")
     f.answer = 11
     f.refresh()
     f.advance(7500)
     f.shot("more")
     water = f.p.inner_text("#rdWater")
     assert f.p.get_attribute("#rdMore", "aria-expanded") == "true"
-    assert "Dec 11" in f.p.text_content("#stamp") and "Dec 11" in water and "67°F" in water, water
-    assert "Dec 10" not in water and "67°F" in f.p.text_content("#rdNums")
+    assert "Dec 11" in f.p.text_content("#stamp") and "Dec 11" in water and "67.0°F" in water, water
+    assert "Dec 10" not in water and "67.0°F" in f.p.text_content("#rdNums")
 
 
 def chart(f):
@@ -198,7 +198,7 @@ def chart(f):
     assert "≈" in f.p.inner_text("#rdDepth") and "°F" not in f.p.inner_text("#rdWater")
     f.answer = 11
     f.advance(25000)
-    assert "67°F" in f.p.inner_text("#rdWater") and f.charts == 1
+    assert "67.0°F" in f.p.inner_text("#rdWater") and f.charts == 1
 
 
 def late_chart(f):

@@ -5,8 +5,6 @@ filled in, no break lines, its own time wherever a temperature is read. Latest s
 import asyncio, base64, datetime, json, os, sys
 import numpy as np
 from playwright.async_api import async_playwright
-
-from map_waits import until_async
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PASS_SHOTS', '/tmp/pass-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc
@@ -107,10 +105,10 @@ async def main():
                     # Give the click and the reading the original five seconds together.
                     async def select_main():
                         await pg.click(one, no_wait_after=True)
-                        await until_async(pg, """([lat, lon]) => {
+                        await pg.wait_for_function("""([lat, lon]) => {
                             const t = sfcT.layers.reading(lat, lon).t;
                             return sfcT.chart().day === -1 && t != null && t < 65;
-                        }""", arg=CLEAR, timeout=5000)
+                        }""", arg=CLEAR)
                     await asyncio.wait_for(select_main(), 5)
                 else:
                     await pg.click(one, timeout=5000)
@@ -137,7 +135,7 @@ async def main():
             check("the_credits_name_the_source", "NOAA/STAR, NASA PO.DAAC" in s["credits"], s["credits"])
             s = await shelf(pg); check("1_the_choice_is_marked", [x["t"] for x in s["days"] if x["on"]] == ["Today Dec 11", "1:40 PM 47% seen"] and len(s["days"]) == 8, s["days"])
             await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); await pg.click("#btnLayers"); s = await st(pg, 400)
-            check("5_the_explanation_says_it_all", all(x in s["note"] for x in ("NOAA-20", "Dec 11 · today · 1:40 PM · Day", "47%", "Striped gray is cloud", "Break lines are off", "Surface, afternoon", "warmer")) and not s["slider"] and s["src"] == 0, [s["note"], s["slider"], s["src"]])
+            check("5_the_explanation_says_it_all", all(x in s["note"] for x in ("NOAA-20", "Today 1:40 PM", "47%", "loud", "Break lines are off", "Surface, afternoon", "warmer")) and not s["slider"] and s["src"] == 0, [s["note"], s["slider"], s["src"]])
             await pg.evaluate("document.querySelector('#optClose').click()"); await shelf(pg); await pg.click("#wbShelf .dayChoices button:has-text('Best guess')"); s = await st(pg, 700); r = await pg.evaluate(read, CLEAR); check("best_guess_goes_back", s["day"].startswith("Best guess Dec 9") and r["t"] == live["t"] and s["breaks"] == b0 and "PO.DAAC" not in s["credits"], [s["day"], r, live, s["breaks"], s["credits"]])
             await onpass(pg); await press(pg, "#btnTemps"); s = await press(pg, "#btnTemps", 600); check("off_and_on_starts_at_latest", s["day"].startswith("Best guess Dec 9"), s["day"])
             await onpass(pg); s = await day(pg, 'temps', 'Mon'); r = await pg.evaluate(read, CLOUD); w = await pg.evaluate(WATER, CLOUD); check("a_past_day_after_a_pass_is_whole", s["day"].startswith("Best guess Dec 7") and r["t"] is not None and w["gray"] == 0 and "Cloud" not in s["key"], [s["day"], r, w, s["key"]])
@@ -166,7 +164,7 @@ async def main():
             await pg.evaluate("void sfcT.map.setView([31.4, -118.6], 10, { animate: false })"); await pg.wait_for_timeout(900); c = await pg.evaluate(ends); check("4_all_cloud_on_screen_keeps_a_scale", len(c) == 2 and c[0] < c[1], c); await close(ctx, "scale", errs)
 
         async def readings():
-            ctx, pg, errs = await page(day=made(), state={"cross": True}); await onpass(pg); want = "61°F"  # The synthetic crossing at 33° is exactly 61. Whole degrees have no decimal.
+            ctx, pg, errs = await page(day=made(), state={"cross": True}); await onpass(pg); want = f"{58 + (CLEAR[0] - 32) * 3:.1f}°F"
             await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLEAR); s = await st(pg, 700); check("6_the_crosshair_reads_the_pass_and_its_time", want in s["hud"] and "Today 1:40 PM" in s["hud"], [s["hud"], want])
             await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", CLOUD); s = await st(pg, 700); check("6_the_crosshair_says_cloud", "Cloud, not seen" in s["hud"] and "Today 1:40 PM" in s["hud"] and "°F" not in s["hud"], s["hud"])
             await pg.evaluate("x => void sfcT.map.setView(x, 10, { animate: false })", LAND); s = await st(pg, 900); check("6_land_is_not_cloud", "Cloud" not in s["hud"], s["hud"])

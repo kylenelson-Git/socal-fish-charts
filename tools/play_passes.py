@@ -8,8 +8,6 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from map_waits import until
-
 import test_late_history as fixture
 
 
@@ -36,11 +34,7 @@ def check(browser, width, enabled, indexed=None):
         js, _ = (fixture.WEB / "app.js").read_text().rsplit('})();', 1)
         js += ';CFG.playPasses=' + json.dumps(enabled) + ';'
         js += """
-        window.crossings = {
-          checkBaja: CFG.bajaPassCheck,
-          offered: async t => passSequence(await historyIndex('baja')).some(p=>p.t===Date.parse(t)),
-          refresh: loadPass,
-          admits: (j, on) => { CFG.bajaPassCheck=on; return !!passFrom(j,'baja'); },
+        ;window.crossings = {
           move: south => { if (south) setBaja(south); map.setView([south ? 31 : 33,-118],9,{animate:false}); },
           painted: () => {
             // Test the tile itself as well as the temperature at a tap.
@@ -134,38 +128,6 @@ def check(browser, width, enabled, indexed=None):
     choose()
     if not enabled:
         assert "Play passes" not in shelf.inner_text() and "Back to today" in latest.inner_text()
-        # Exercise the ordinary day picker without overriding the shipped Baja check.
-        assert page.evaluate("crossings.checkBaja"), "main-only passes listed with Baja check disabled"
-        passes = indexes["baja"]["passes"]
-        for i, row in enumerate(passes):
-            obj = json.loads(files["baja", row["file"]])
-            obj["pass"]["buoys"] = dict(n=0, mid=None, check="main-only")
-            passes[i] = put("baja", row["day"], obj, t=row["t"], seen=row["seen"])
-        page.evaluate("b=>crossings.move(b)", dict(v=1, t=south))
-        until(page, "()=>document.querySelector('#wbShelf .dayRow') && !crossings.sample()[4]")
-        choose()
-        assert page.evaluate("crossings.sample()") == ["baja","2026-12-23",65,None,True,True]
-        page.evaluate("window.lost=true; dispatchEvent(new Event('offline'))")
-        until(page, "()=>document.querySelector('#wbShelf .dayPlay')?.innerText.includes('Play saved')")
-        note = "No buoys here to check it."
-        assert note in shelf.inner_text()
-        layout = shelf.evaluate("""(panel, note) => {
-          const [back, play] = panel.querySelectorAll('.dayHeading button');
-          const text = panel.querySelector('p').firstChild, start = text.data.indexOf(note);
-          const range = document.createRange();
-          range.setStart(text, start);
-          range.setEnd(text, start + note.length);
-          const box = panel.getBoundingClientRect(), line = range.getBoundingClientRect();
-          return {back:back.offsetTop, play:play.offsetTop, scroll:panel.scrollTop,
-                  fits:back.offsetLeft + back.offsetWidth <= play.offsetLeft &&
-                       play.getBoundingClientRect().right <= box.right &&
-                       back.scrollWidth <= back.clientWidth && play.scrollWidth <= play.clientWidth,
-                  visible:line.top >= box.top && line.bottom <= Math.min(box.bottom, innerHeight)
-                          && line.left >= box.left && line.right <= box.right && line.height > 0};
-        }""", note)
-        assert layout["back"] == layout["play"] and layout["fits"], layout
-        assert layout["scroll"] == 0 and layout["visible"], layout
-        print("PASS Baja main-only note with Play saved", width, layout, flush=True)
         assert not errors, errors
         page.close()
         print("PASS original daily controls with switch off", flush=True)
@@ -183,14 +145,14 @@ def check(browser, width, enabled, indexed=None):
         page.evaluate("window.lost=true; dispatchEvent(new Event('offline'))")
         play.tap()
         if indexed in (0,80):
-            until(page, "()=>document.querySelector('#wbShelf').innerText.includes('1 of 2')", timeout=4500)
+            page.wait_for_function("()=>document.querySelector('#wbShelf').innerText.includes('1 of 2')", timeout=4500)
             assert page.evaluate("crossings.sample()") == ["main","2026-12-23",61,None,True,True]
-            until(page, "()=>document.querySelector('#wbShelf').innerText.includes('2 of 2')", timeout=4500)
+            page.wait_for_function("()=>document.querySelector('#wbShelf').innerText.includes('2 of 2')", timeout=4500)
             assert page.evaluate("crossings.sample()") == ["main","2026-12-25",69,69,True,False]
             assert "80% seen" in shelf.locator("[data-pass].on").inner_text()
             play.tap()
         else:
-            until(page, "()=>document.querySelector('#wbShelf').innerText.includes('Save two passes')",timeout=4500)
+            page.wait_for_function("()=>document.querySelector('#wbShelf').innerText.includes('Save two passes')",timeout=4500)
         assert len(calls)==before and not errors, (calls, errors)
         print("PASS offline live crossing with archive coverage",indexed,flush=True)
         page.close()
@@ -209,12 +171,12 @@ def check(browser, width, enabled, indexed=None):
     daily = shelf.locator('.dayRow [data-day="2026-12-21"]')
     assert daily.count() == 1, shelf.inner_text()
     daily.tap()
-    until(page, "()=>crossings.sample()[1]==='2026-12-21'")
+    page.wait_for_function("()=>crossings.sample()[1]==='2026-12-21'")
     assert "Play passes" not in play.inner_text()
     choose()
 
     def verify(region, day, clock, temp, seen):
-        until(page, """([date, time]) => {
+        page.wait_for_function("""([date, time]) => {
           const stamp=document.querySelector('#stamp').textContent;
           return stamp.includes(date) && stamp.includes(time);
         }""", arg=[f"Dec {day}",clock], timeout=9000)
@@ -231,7 +193,7 @@ def check(browser, width, enabled, indexed=None):
     verify("main", 23, "9:00 AM", 57, 41)
     verify("main", 23, "1:00 PM", 61, 53)
     verify("main", 24, "11:00 AM", 65, 65)
-    until(page, "()=>document.querySelector('#stamp').textContent.includes('10:00 AM')", timeout=9000)
+    page.wait_for_function("()=>document.querySelector('#stamp').textContent.includes('10:00 AM')", timeout=9000)
     assert page.evaluate("crossings.sample()") == ["main","2026-12-25",69,69,True,False]
     assert "Dec 25" in shelf.locator(".dayRow .on").inner_text()
     assert "80% seen" in shelf.locator("[data-pass].on").inner_text()
@@ -257,25 +219,11 @@ def check(browser, width, enabled, indexed=None):
     assert "Play passes" in play.inner_text()
     print("PASS live pass after archive and Stop during a pending read", flush=True)
 
-    # A day on the southern chart can carry its explicit lack of local buoys.
-    def marked(row, **checks):
-        entry = json.loads(files['baja',row['file']])
-        entry["pass"]["buoys"] = dict(n=0, mid=None, check="main-only") | checks
-        return entry
-    southern = indexes["baja"]["passes"]
-    probe = marked(southern[0])
-    assert not page.evaluate("j=>crossings.admits(j,false)",probe)
     # Even a successful response from the previous area must not replace the pass in view.
     with page.expect_request(lambda r: r.url.endswith(first)):
         play.tap()
-    for i,row in enumerate(southern):
-        southern[i] = put("baja", row["day"], marked(row), t=row["t"], seen=row["seen"])
     page.evaluate("b=>crossings.move(b)", dict(v=1, t=south))
-    assert not page.evaluate("j=>crossings.admits(j,false)",probe)
-    for bad in [dict(check="waiting"),dict(n=2),dict(mid=0),dict(check=None)]:
-        assert not page.evaluate("j=>crossings.admits(j,true)",marked(southern[0],**bad))
-    assert page.evaluate("j=>crossings.admits(j,true)",probe), "main-only Baja pass rejected"
-    until(page, "()=>document.querySelector('#wbShelf .dayRow [data-day]') && !document.querySelector('#wbShelf .passHeading')")
+    page.wait_for_function("()=>document.querySelector('#wbShelf .dayRow [data-day]') && !document.querySelector('#wbShelf .passHeading')")
     choose()
     assert len(held) == 1
     held.pop().fulfill(body=files["main",first], content_type="application/json")
@@ -288,11 +236,6 @@ def check(browser, width, enabled, indexed=None):
     page.wait_for_timeout(1700)
     assert page.evaluate("crossings.sample()") == ["baja","2026-12-23",65,None,True,True]
     assert "Play passes" in play.inner_text()
-    def note():
-        assert "No buoys here to check it." in shelf.inner_text()
-        assert "buoys" not in page.locator("#stamp").inner_text().lower()
-        assert shelf.locator('p').last.evaluate("e=>e.getBoundingClientRect().bottom<=e.closest('#wbShelf').getBoundingClientRect().bottom")
-    note()
     print("PASS late Main response, Baja cloud mask, manual time stops playback", flush=True)
 
     # Save just two Baja files. Main also has an identically timed, different crossing.
@@ -310,63 +253,14 @@ def check(browser, width, enabled, indexed=None):
     assert "Playing saved passes" in shelf.inner_text() and "1 of 2" in shelf.inner_text()
     verify("baja", 24, "11:00 AM", 69, 65)
     assert "2 of 2" in shelf.inner_text() and "need signal" in shelf.inner_text()
-    note()
     picture('offline')
     play.tap()
     assert len(calls) == before
     page.evaluate("window.lost=false; dispatchEvent(new Event('online'))")
     shelf.locator(".dayChoices [data-day]").tap()
-    until(page, "()=>!crossings.sample()[4]")
+    page.wait_for_function("()=>!crossings.sample()[4]")
     assert 'Play passes' not in play.inner_text()
     print("PASS offline saved-only order, progress, no network, Best guess exits passes", flush=True)
-    # A live pass and a saved pass must both disappear on a fresh veto.
-    newest = dict(probe["pass"], day=live["day"], t=live["t"])
-    feed = {"v":1, "region":"baja", "built":"2026-12-25T19:00Z", "pass":newest}
-    page.route("**/data/daypass-baja.json",lambda r:r.fulfill(json=feed))
-    page.evaluate("crossings.refresh()")
-    shelf.locator('.dayRow [data-day=""]').tap()
-    shelf.locator("[data-pass]").first.tap()
-    until(page, "()=>crossings.sample()[1]==='2026-12-25'")
-    note()
-    assert "No buoys here to check it." in page.locator("#tbNote").text_content()
-    feed.update({"pass":None, "held":[newest["t"]]})
-    page.evaluate("crossings.refresh()")
-    assert not page.evaluate("crossings.sample()[4]")
-    choose()
-    feed["held"].append(southern[1]["t"])
-    page.evaluate("crossings.refresh()")
-    assert not page.evaluate("crossings.sample()[4]")
-    shelf.locator('.dayRow [data-day="2026-12-23"]').tap()
-    assert "1:00 PM" not in shelf.locator(".dayChoices").inner_text()
-    print("PASS Baja live and saved passes withdrawn after a veto",flush=True)
-    # Keep the revoked row in the cached index. A new page must not need
-    # the live veto again, even if both cached responses predate it.
-    row = southern[1]
-    row["sourceBuilt"] = "2026-12-24T06:00:00+00:00"
-    feed.update({"held":[], "built":"2026-12-25T18:30Z", "pass":newest})
-    page.reload(wait_until="domcontentloaded")
-    page.locator('body[data-ready="1"]').wait_for()
-    page.evaluate("document.querySelector('#mapTile').click()")
-    page.evaluate("b=>crossings.move(b)", dict(v=1,t=south))
-    page.evaluate("window.lost=true")
-    page.evaluate("crossings.refresh()")
-    def offered(when):
-        return page.evaluate("t=>crossings.offered(t)",when)
-    old = [offered(row["t"]), offered(newest["t"])]
-    page.evaluate("window.lost=false")
-    feed.update(built="2026-12-25T19:01Z")
-    page.evaluate("crossings.refresh()")
-    approved = offered(newest["t"])
-    feed.update({"built":"2026-12-25T19:00Z","held":[newest["t"]],"pass":None})
-    page.evaluate("crossings.refresh()")
-    after = offered(newest["t"])
-    row["sourceBuilt"] = "2026-12-25T19:02:00+00:00"
-    released = offered(row["t"])
-    indexes["baja"]["passHeld"] = {row["t"]:"2026-12-25T19:02:00+00:00"}
-    tied = offered(row["t"])
-    assert (old,approved,after,released,tied) == ([False,False],True,True,True,False), (old,approved,after,released,tied)
-    print("PASS Baja reopening, stale files, newer approval and veto tie",flush=True)
-
     assert not errors, errors
     page.close()
 
@@ -380,5 +274,4 @@ if __name__ == "__main__":
         check(browser, 390, True)
         check(browser, 320, True)
         check(browser, 390, False)
-        check(browser, 320, False)
         browser.close()

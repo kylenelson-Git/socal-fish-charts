@@ -308,7 +308,7 @@ def readings(ctx, page, panel, errors):
     for item, distance, minutes in ((row(panel, REEF), "3.0", 9), (normal, "6.0", 18)):
         expect(item).to_contain_text(f"{distance} nm", use_inner_text=True)
         expect(item).to_contain_text(f"{minutes} min", use_inner_text=True)
-        expect(item.locator(".v:visible")).to_have_text("61.5\u00b0")
+        expect(item.locator(".v:visible")).to_have_text("61.3\u00b0")
         expect(item).to_contain_text(re.compile(r"Current [^\n]*1\.0 kn"), use_inner_text=True)
     note = row(panel, IN_AREA).locator(".spnote:visible")
     expect(note.filter(has_text="Inside Invented Reserve: No fishing")).to_be_visible()

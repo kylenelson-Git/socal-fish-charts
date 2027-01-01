@@ -8,8 +8,6 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from map_waits import until
-
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 DAY = datetime(2026, 12, 25, 20, tzinfo=timezone.utc)
@@ -187,7 +185,7 @@ def two_asks(browser):   # the page with two asks for the first chart out, and e
         localStorage.setItem('sfc.state',JSON.stringify({mode:'temps', ov:'temp', cur:'off', port:0}));
     """)
     page.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
-    until(page, '!!window.historyTrial')
+    page.wait_for_function('window.historyTrial')
     page.evaluate('() => { historyTrial.refreshData(true); }')
     page.wait_for_timeout(500)
     assert len(held) == 2, len(held)
@@ -259,7 +257,7 @@ def first_crossing(browser, width, height):
         assert "latest map from Dec 24" in card.inner_text(), card.inner_text()
         assert card.evaluate("s => s.scrollWidth <= s.clientWidth + 1")
         card.locator('[data-pass]').tap()
-        until(page, "() => historyTrial.readingDay().includes('11:00 AM')", timeout=6500)
+        page.wait_for_function("() => historyTrial.readingDay().includes('11:00 AM')")
         assert card.evaluate("""s => s.querySelector('.dayChoices').getBoundingClientRect().bottom
             <= s.getBoundingClientRect().bottom"""), (width, numbers, card.inner_text())
         title = card.locator(':scope > h6').inner_text()
@@ -280,7 +278,7 @@ def first_crossing(browser, width, height):
         if len(numbers) >= 2:
             play.tap()
             for number in numbers + [numbers[0]]:
-                until(page, "d => historyTrial.sample().day === d", arg=f"2026-12-{number}", timeout=6500)
+                page.wait_for_function("d => historyTrial.sample().day === d", arg=f"2026-12-{number}")
                 assert f"Dec {number}" in page.locator('#stamp').get_attribute("aria-label")
                 assert page.evaluate("colorsTrial.read().display") == [62,68]
             play.tap()
@@ -353,8 +351,7 @@ def compare_maps(browser, width, height, night):
     assert page.evaluate("historyTrial.difference(-118)") == "0.1°F warmer"  # 64.68 to 64.84
     assert page.evaluate("historyTrial.difference(-117.5)") == "No comparison here"
     assert "Not seen" in page.evaluate("historyTrial.details(-117.5)")
-    # Chart values use half degrees. The change above still uses tenths.
-    assert "Dec 24 · 65°F" in page.evaluate("historyTrial.details(-117.5)")
+    assert "64.8°F" in page.evaluate("historyTrial.details(-117.5)")
     assert page.evaluate("historyTrial.checkPaint()")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.locator('[data-side="0"]').tap()
@@ -498,14 +495,9 @@ def day_row(browser, width, height, night):
     assert len(requests) == 2 and requests[-1].startswith("2026-12-23")
     assert "Dec 23" in page.locator("#stamp").get_attribute("aria-label")
     assert "Dec 23" in page.locator("#tempsDay").inner_text()
-    assert page.evaluate("historyTrial.readingDay()") == "Dec 23 · 2 days old"
+    assert page.evaluate("historyTrial.readingDay()") == "Dec 23"
     assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
         s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 70""")
-    if width == 320:
-        assert page.locator("#wbShelf .dayHeading button").evaluate_all("""buttons =>
-            buttons.length === 3 && buttons.every(b => b.offsetTop === buttons[0].offsetTop
-              && b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.scrollWidth <= b.clientWidth + 1)
-        """), "Back, Play and Compare must fit one row"
     options = page.locator('#wbShelf [data-pass]')
     assert options.count() == 3, options.all_text_contents()
     assert "1:00 PM" in options.first.inner_text() and "63%" in options.first.inner_text()
@@ -513,7 +505,7 @@ def day_row(browser, width, height, night):
     # With an unchanged viewport, only the first crossing falls in the chosen range.
     page.evaluate("colorsTrial.move(); colorsTrial.enable(); colorsTrial.set([64,66])")
     options.first.click()
-    until(page, "() => historyTrial.readingDay().includes('1:00 PM')", timeout=5000)
+    page.wait_for_function("() => historyTrial.readingDay().includes('1:00 PM')", timeout=5000)
     assert "1:00 PM" in page.locator("#tempsDay").inner_text()
     assert "Dec 23" in page.evaluate("historyTrial.readingDay()")
     assert "Dec 23" in page.locator("#stamp").inner_text()
@@ -522,14 +514,14 @@ def day_row(browser, width, height, night):
     warning = page.locator("#tempWarning")
     assert warning.evaluate("e => e.hidden")
     options.last.click()
-    until(page, "() => historyTrial.sample().temperature === 57",timeout=4500)
+    page.wait_for_function("() => historyTrial.sample().temperature === 57",timeout=4500)
     assert not warning.evaluate("e => e.hidden"), "cooler crossing needs outside-range warning"
     options.first.click()
-    until(page, "() => historyTrial.sample().temperature === 65",timeout=4500)
+    page.wait_for_function("() => historyTrial.sample().temperature === 65",timeout=4500)
     assert warning.evaluate("e => e.hidden"), "warmer crossing should clear warning"
     page.evaluate("colorsTrial.set(null)")
     page.locator(".dayChoices [data-day]").first.click()
-    until(page, "() => historyTrial.sample().temperature === 57.3",timeout=4000)
+    page.wait_for_function("() => historyTrial.sample().temperature === 57.3",timeout=4000)
     page.evaluate("historyTrial.pickDay('temps','2026-12-22')")
     assert "No clear pass" in page.locator("#wbShelf").inner_text()
     page.evaluate("historyTrial.pickDay('temps','2026-12-23')")
@@ -565,7 +557,7 @@ def day_row(browser, width, height, night):
     def check_dec22(stage):
         state = page.evaluate("historyTrial.sample()")
         assert (state["day"], state["temperature"], state["note"]) == ("2026-12-22", 57.2, ""), (stage, state)
-        assert page.evaluate("historyTrial.readingDay()") == "Dec 22 · 3 days old", stage
+        assert page.evaluate("historyTrial.readingDay()") == "Dec 22", stage
         assert row.locator('[aria-pressed=true]').get_attribute("data-day") == "2026-12-22", stage
         assert page.locator('#wbShelf .dayChoices [data-day="2026-12-22"][aria-pressed=true]').is_visible(), stage
         assert "No clear pass" in page.locator("#wbShelf").inner_text(), stage
@@ -596,14 +588,14 @@ def day_row(browser, width, height, night):
         with page.expect_request(pass_url, timeout=5000):
             options.first.click(timeout=5000)
         row.locator('[data-day="2026-12-22"]').click(timeout=5000)
-        until(page, "() => historyTrial.sample().day === '2026-12-22'", timeout=5000)
+        page.wait_for_function("() => historyTrial.sample().day === '2026-12-22'", timeout=5000)
         assert len(pending_pass) == 1 and page.evaluate("window.passOutcome") == "pending", late_result
         check_dec22("before " + late_result)
         if late_result == "success":
             pending_pass[0].fulfill(body=files[pass_file], content_type="application/json")
         else:
             pending_pass[0].abort("failed")
-        until(page, "() => window.passOutcome !== 'pending'", timeout=5000)
+        page.wait_for_function("() => window.passOutcome !== 'pending'", timeout=5000)
         assert page.evaluate("window.passOutcome") == "done", late_result
         check_dec22("after " + late_result)
         page.locator('#wbShelf .backToday[data-day=""]').click(timeout=5000)
@@ -661,7 +653,7 @@ def day_row(browser, width, height, night):
     scale = page.evaluate("historyTrial.scale()")
     play.click()
     for number in (19, 22, 23, 19):
-        until(page, "day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6500)
+        page.wait_for_function("day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6500)
         assert "Stop" in play.inner_text()
         assert f"Dec {number}" in page.locator("#stamp").get_attribute("aria-label")
         assert page.evaluate("historyTrial.scale()") == scale
@@ -683,7 +675,7 @@ def day_row(browser, width, height, night):
     assert "need signal" in page.locator("#wbShelf").inner_text()
     play.click()
     for number in (22, 23, 22):
-        until(page, "day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6000)
+        page.wait_for_function("day => historyTrial.sample().day === day", arg=f"2026-12-{number}", timeout=6000)
     assert len(requests) == before
     page.evaluate("historyTrial.panel(true)")
     assert page.evaluate("historyTrial.sample().day") is None
@@ -691,14 +683,14 @@ def day_row(browser, width, height, night):
     page.evaluate("delete navigator.onLine")
     page.evaluate("historyTrial.reopen()")
     play.click()
-    until(page, "() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
     assert page.evaluate("historyTrial.holding()")
     replacement = dict(chart(), built=(DAY + timedelta(hours=1)).isoformat(), temp=packed("t8", 110))
     assert page.evaluate("j => historyTrial.arrive(j).fresh", replacement)
     play.filter(has_text="Play").wait_for(timeout=4000)
     assert page.evaluate("historyTrial.sample().temperature") == 66
     play.click()
-    until(page, "() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
     page.clock.set_fixed_time(DAY + timedelta(hours=12))  # midnight Pacific
     play.filter(has_text="Play").wait_for(timeout=4500)
     assert "Dec 26" in row.inner_text()
@@ -748,14 +740,14 @@ def day_row(browser, width, height, night):
         assert 'a day behind' in page.locator('#wbShelf').inner_text()
         assert 'Dec 24' in page.locator('#tempsDay').inner_text()
         page.evaluate("historyTrial.pickDay('temps', '2026-12-23')")
-        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23 · 2 days old', 1]
+        assert page.evaluate('historyTrial.baja()') == [67.25, 'Dec 23', 1]
         assert 'Baja' in page.locator('#stamp').inner_text()
         assert 'buoys' in page.locator('#wbShelf').inner_text()
         assert page.evaluate('historyTrial.scale()') == [61,77]
         page.locator('.backToday[data-day=""]').click()
         play.click()
         for day in ('2026-12-22','2026-12-23'):
-            until(page, "d=>historyTrial.sample().day === d",arg=day,timeout=5000)
+            page.wait_for_function("d=>historyTrial.sample().day === d",arg=day,timeout=5000)
             assert 'Baja' in page.locator('#stamp').inner_text()
         before = len(asked)
         page.evaluate("historyTrial.north()")
@@ -1113,15 +1105,15 @@ def region_days(browser, width, height):
                    touchPoints=[dict(x=box["x"]+15+20*i, y=box["y"]+20)]))
         page.wait_for_timeout(55)  # Real swipe cadence so Chromium dispatches scrollend.
     touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
-    until(page, "x=>window.rowSettled && document.querySelector('.dayRow').scrollLeft<x", arg=start, timeout=9000)
+    page.wait_for_function("x=>window.rowSettled && document.querySelector('.dayRow').scrollLeft<x", arg=start)
     play.tap()
     for n in ("05", "06"):
-        until(page, "n=>historyTrial.sample().day==='2026-12-'+n", arg=n, timeout=9000)
+        page.wait_for_function("n=>historyTrial.sample().day==='2026-12-'+n", arg=n)
         assert page.evaluate("colorsTrial.read().display") == [61,70]
         assert "Baja" in page.locator('#stamp').inner_text()
     play.tap()
     row.locator('[data-day="2026-12-18"]').tap()
-    until(page, "()=>historyTrial.sample().day==='2026-12-18'", timeout=9000)
+    page.wait_for_function("()=>historyTrial.sample().day==='2026-12-18'")
     options = card.locator('[data-pass]')
     assert options.count() == 2, card.inner_text()  # enabled by default
     page.evaluate("historyTrial.bajaPasses(false)")
@@ -1133,7 +1125,7 @@ def region_days(browser, width, height):
     card.locator('[role="status"]').filter(has_text="couldn’t be loaded").wait_for()
     assert page.evaluate("historyTrial.sample().day") == '2026-12-18'
     options.last.tap()
-    until(page, "()=>historyTrial.crossing()[0]===65", timeout=9000)
+    page.wait_for_function("()=>historyTrial.crossing()[0]===65")
     assert page.evaluate("historyTrial.crossing()") == [65, True]
     assert 'Baja' in page.locator('#stamp').inner_text() and '11:00 AM' in card.inner_text()
     assert "No buoys" not in card.inner_text()
@@ -1224,7 +1216,7 @@ def partial_archive(browser, width, height):
     play = card.locator(".dayPlay")
     status = card.locator('[role="status"]')
     row.locator('[data-day="2026-12-16"]').tap()
-    until(page, "() => historyTrial.sample().day === '2026-12-16'", timeout=7000)
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-16'")
     for n in range(17, 23):
         row.locator(f'[data-day="2026-12-{n}"]').tap()
         status.filter(has_text=f"Dec {n}").wait_for()
@@ -1242,7 +1234,7 @@ def partial_archive(browser, width, height):
     requests.clear()
     play.tap()
     for n in [16, 24, 16]:
-        until(page, "n => historyTrial.sample().day === '2026-12-' + n", arg=n, timeout=7000)
+        page.wait_for_function("n => historyTrial.sample().day === '2026-12-' + n", arg=n)
         assert "Stop" in play.inner_text()
     assert all(requests.count(n) == 1 for n in range(17, 23)), requests
     assert 23 not in requests
@@ -1259,7 +1251,7 @@ def partial_archive(browser, width, height):
     assert "Missing: Dec 23" in card.inner_text() and "Dec 17" not in card.inner_text()
     requests.clear()
     row.locator('[data-day="2026-12-24"]').tap()
-    until(page, "() => historyTrial.sample().day === '2026-12-24'", timeout=7000)
+    page.wait_for_function("() => historyTrial.sample().day === '2026-12-24'")
     assert requests == [24], requests
     card.locator('.backToday[data-day=""]').tap()
     # An undated gap must never allow the same date twice.

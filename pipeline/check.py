@@ -435,14 +435,7 @@ def check_daypass(d, live=False, now=None, *, baja=False):
     if len(cells) != g["nx"] * g["ny"]: p.append("the map is the wrong size")
     if not 20 <= x["seen"] <= 100 or not 0.5 <= len(v) / (g["nx"] * g["ny"] * 0.7 * x["seen"] / 100) <= 2: p.append(f"it says it saw {x['seen']}% of the water and holds {len(v)} readings")
     if v and not (45.9 <= min(v) and max(v) <= 82.1): p.append(f"temperatures of {min(v):.1f} to {max(v):.1f} F")
-    if (baja and not live and type(b.get("n")) is int
-            and b == {"n": 0, "mid": None, "check": "main-only"}):
-        from day_pass import matched_baja
-        if not matched_baja(d):
-            p.append("no matching main chart decision")
-    elif ("check" in b or type(b.get("n")) is not int or b["n"] < 3
-          or type(b.get("mid")) not in (int, float) or not -2 <= b["mid"] <= 2):
-        p.append("invalid buoy check")
+    if b["n"] < 3 or abs(b["mid"]) > 2: p.append(f"{b['mid']} F from {b['n']} buoys")
     return p
 
 

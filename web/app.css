@@ -1013,7 +1013,7 @@ body.navigating.routing :is(#optPanel, #mqP) { --bar: calc(var(--rbh, 130px) + 1
 .optrow button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
 #dayPlay { flex: none; width: 44px; height: 44px; border-radius: 22px; border: 0; background: #0b2239; color: #fff; font-size: 16px; }
 #daySlider { flex: 1; min-width: 60px; accent-color: #1d6fe0; height: 44px; }
-#dayLabel { flex: none; max-width: 52%; white-space: normal; text-align: right; font-weight: 800; font-size: 14px; text-wrap: balance; }
+#dayLabel { flex: none; font-weight: 800; font-size: 14px; white-space: nowrap; }
 
 /* feedback */
 .fbbtn, .setlink { display: block; width: 100%; margin-top: 16px; }
@@ -1626,9 +1626,9 @@ button.beta::after { inset: -13px -8px; }
 #planOut .plannodep { font-size:15.5px; font-weight:650; }
 #planOut .planchk { margin:4px 0; line-height:1.4; }
 #planOut .planspots { list-style:none; counter-reset:place; padding:0; margin:0; }
-#planOut .planspots li { counter-increment:place; position:relative; margin:0; padding:7px 0 3px 34px; }
+#planOut .planspots li { counter-increment:place; position:relative; margin:0; padding:9px 0 9px 34px; }
 #planOut .planspots li + li { border-top:1px solid var(--line); }
-#planOut .planspots li::before { content:counter(place); position:absolute; left:0; top:7px; width:22px; height:22px; border:1.5px solid currentColor; border-radius:50%; text-align:center; font:700 13px/22px inherit; font-size:13px; font-weight:700; line-height:22px; }
+#planOut .planspots li::before { content:counter(place); position:absolute; left:0; top:9px; width:22px; height:22px; border:1.5px solid currentColor; border-radius:50%; text-align:center; font:700 13px/22px inherit; font-size:13px; font-weight:700; line-height:22px; }
 .planplace .fine { display:inline-block; }
 #planOut .planspot { overflow-wrap:anywhere; max-width:100%; }
 .planplace .planspot { font-size:16.5px; padding:11px 0; margin:-11px 6px -11px 0; }
@@ -2168,19 +2168,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 @media (max-width: 430px) {   /* Back to today, Play and Compare share the line */
   #wbShelf .dayHeading.withBack > :is(h6,span) { display: none; }
 }
-/* Keep Back and Play saved together above the Baja buoy note on small phones. */
-@media (max-width: 359px) {
-  #wbShelf .dayHeading.withBack:not(.passHeading):has(.dayPlay:last-child) { gap: 4px; }
-  #wbShelf .dayHeading.withBack:not(.passHeading):has(.dayPlay:last-child) button { padding-inline: 4px; font-size: 13px; }
-}
 @media (max-width: 359px) and (min-height: 540px) { #wbShelf.withDays:has(.backToday) { gap: 3px; max-height: 39vh; max-height: 39dvh; } }   /* (a day's or a pass's own buttons whole) */
-/* With Compare on the northern chart, wrap within each control and leave the map visible. */
-@media (max-width: 359px) and (min-height: 540px) {
-  #wbShelf .dayHeading.withBack:has([data-compare]) { flex-wrap: nowrap; gap: 3px; }
-  #wbShelf .dayHeading.withBack:has([data-compare]) button { min-width: min-content; padding-inline: 2px; font-size: 13px; white-space: normal; line-height: 1.25; }
-  #wbShelf .dayHeading.withBack:has([data-compare]) .dayPlay { min-width: 54px; }
-  #wbShelf.withDays:has(.dayHeading.withBack [data-compare]) { max-height: 37vh; max-height: 37dvh; }
-}
 @media (max-height: 360px) { #wbShelf.withDays .dayRow { order: -1; } #lowLeft:has(#wbShelf.withDays:not([hidden])) :is(#difDays, #scaleNm) { display: none; } }   /* the shortest screens: the days first, the rest a scroll away */
 #wbShelf .dayRow { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
 #wbShelf .dayRow button, #wbShelf .dayChoices button { flex: none; min-width: 54px; height: auto; min-height: 48px; padding: 3px 5px; scroll-snap-align: center; }
