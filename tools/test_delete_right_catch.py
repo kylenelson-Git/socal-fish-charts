@@ -1,4 +1,4 @@
-"""Offline Chromium regression for the catch form's two-tap Delete.
+"""Offline Chromium regression for the catch form's Delete, which asks first.
 
     python -B tools/test_delete_right_catch.py
 """
@@ -88,43 +88,40 @@ def exercise(page):
         assert event["trusted"] and event["notes"] == "Example " + key
         return event["ms"]
 
-    def arm_and_close():
-        start = tap_delete("A")
-        assert delete.text_content() == "Tap again to delete"
-        page.locator("#lfClose").tap()
-        assert form.is_hidden()
-        return start
+    ask = page.locator("#deleteAsk[open]")
+    def button(name): return ask.get_by_role("button", name=name, exact=True)
 
-    def still_armed(label, expected):
+    def asked(label, expected):
+        ask.wait_for(state="visible")
         page.wait_for_timeout(300)  # allow any mistaken asynchronous deletion to finish
         actual = snapshot(page)
         print(label, actual["rows"], sorted(actual["photos"]), "closed", form.is_hidden(), flush=True)
-        assert actual == expected, (label, "first tap changed catches or photos", actual)
-        assert form.is_visible() and delete.text_content() == "Tap again to delete", label
+        assert actual == expected, (label, "the question changed catches or photos", actual)
+        assert form.is_visible(), label
 
-    first = arm_and_close()
-    second = tap_delete("B")
-    assert second - first < 3000, "missed the cross-catch confirmation window"
-    still_armed("B first tap", before)
-    delete.tap()
+    def ask_and_keep(expected):
+        tap_delete("A")
+        asked("A asked", expected)
+        button("Keep it").tap()
+        ask.wait_for(state="detached")
+        assert snapshot(page) == expected, "Keep it must keep everything"
+        page.locator("#lfClose").tap()
+        assert form.is_hidden()
+
+    # A question answered with Keep it on A must not count for B.
+    ask_and_keep(before)
+    tap_delete("B")
+    asked("B asked", before)
+    button("Delete").tap()
     form.wait_for(state="hidden")
-    assert snapshot(page) == only_a, "second tap must remove only B and its photo"
-    print("PASS B required two taps and A is intact")
+    page.wait_for_timeout(300)
+    assert snapshot(page) == only_a, "Delete must remove only B and its photo"
+    print("PASS B went only after its own Delete and A is intact")
 
-    # Reopening the very same ID starts a new confirmation. Cross the original
-    # deadline while the new tap is still well inside its own three seconds.
-    first = arm_and_close()
-    page.wait_for_timeout(1300)
-    second = tap_delete("A")
-    assert second - first < 3000, "missed the same-catch confirmation window"
-    still_armed("reopened A first tap", only_a)
-    page.wait_for_timeout(max(0, first + 3200 - page.evaluate("performance.now()")))
-    now = page.evaluate("performance.now()")
-    assert first + 3000 < now < second + 3000, "missed the interval between the timers"
-    assert delete.text_content() == "Tap again to delete", "old timer cleared the new confirmation"
-    page.locator("#lfClose").tap()
-    assert snapshot(page) == only_a
-    print("PASS reopened A and photo survived, old timer did not clear the new confirmation")
+    # Opening A again asks again, and Keep it still keeps the catch and its photo.
+    ask_and_keep(only_a)
+    ask_and_keep(only_a)
+    print("PASS A was asked about each time, and it and its photo survived")
 
 
 def main():
