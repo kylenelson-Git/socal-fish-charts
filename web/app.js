@@ -12411,9 +12411,11 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
+  const driftChoice = sameplan ? $('#driftPlanPage')?.driftChoice?.() : null;
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
   const preview = $('#driftPlanPage');
   if (preview) DRIFT.planner(preview, {
+    keep: driftChoice,
     windAge: FC_SAY_H * 36e5, currentAge: CUR_OLD_H * 36e5,
     fish: P.pick, day: WEEKDAY[P.day.getUTCDay()],
     spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n, lat:s.ll.lat, lon:s.ll.lng })),

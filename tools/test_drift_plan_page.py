@@ -20,10 +20,18 @@ with sync_playwright() as pw:
       document.body.append(host);
       const issued = Date.now();
       window.data = {wind:{kt:8,dir:270},current:{u:.6*.514444,v:0},issued,origin:issued};
-      trial.api.planner(host, {windAge:12*3600000,currentAge:6*3600000,fish:'Halibut', spots:[{name:'Reef 01', lat:0,lon:0},{name:'Bank',lat:0,lon:.001}],
+      const settings = {windAge:12*3600000,currentAge:6*3600000,fish:'Halibut', spots:[{name:'Reef 01', lat:0,lon:0},{name:'Bank',lat:0,lon:.001}],
         hours:[8,12,16].map(h=>({label:h===12?'Noon':h===8?'8 AM':'4 PM',time:issued+h*3600000})),
-        day:'Saturday', at:(p,t)=>{if(window.broken)throw Error('bad input');return {...data, current:p.lon ? null : data.current}},
-        stamp:()=> '12:15 PM', leave:()=>{}, changeFish:()=>{}});
+        day:'Saturday', at:(p,t)=>{if(window.broken)throw Error('bad input');return p.lon && window.opposite ? {...data,wind:{kt:8,dir:90},current:{u:-.6*.514444,v:0}} : {...data, current:p.lon ? null : data.current}},
+        stamp:()=> '12:15 PM', leave:()=>{}, changeFish:()=>{}};
+      trial.api.planner(host,settings);
+      window.refreshWarning = (spots) => {
+        const old = document.querySelector('#trialPage');
+        const keep = old.driftChoice?.();
+        const next = old.cloneNode(false);
+        old.replaceWith(next);
+        trial.api.planner(next,{...settings,spots:spots.map(i=>settings.spots[i]),keep});
+      };
     }""")
     panel = page.locator('#trialPage')
     def check(ok, name):
@@ -43,6 +51,16 @@ with sync_playwright() as pw:
     check(panel.locator('[data-time]').input_value() == '2', 'time changes')
     panel.locator('[data-spot]').select_option('1')
     check(not drawn() and 'current' in panel.inner_text().lower(), 'no coverage at other spot')
+    page.evaluate('window.opposite=true')
+    refresh()
+    check('1.0 kn W' in panel.inner_text(), 'opposite drift at stop two')
+    page.evaluate('refreshWarning([0,1])')
+    check('1.0 kn W' in panel.inner_text() and panel.locator('[data-time]').input_value()=='2',
+          'warning update keeps west stop and 4 PM')
+    page.evaluate('refreshWarning([1,0])')
+    check(panel.locator('[data-spot]').input_value()=='0' and '1.0 kn W' in panel.inner_text(), 'identity after reorder')
+    page.evaluate('refreshWarning([0])')
+    check(not drawn() and 'unavailable' in panel.inner_text().lower(), 'removed stop clears result')
     panel.locator('[data-spot]').select_option('0')
     for key, value in [('issued','Date.now()-13*3600000'), ('origin','Date.now()-7*3600000'),
                        ('wind','null'), ('current','null'), ('issued','NaN'), ('origin','Date.now()+10000'),
@@ -62,6 +80,8 @@ with sync_playwright() as pw:
     check('Trial patch' in panel.inner_text() and not drawn(), 'reserve warning retained')
     page.evaluate('trial.supply({reserve:false})')
     panel.locator('[data-measured]').evaluate('e=>e.click()')
+    page.evaluate('refreshWarning([0])')
+    check(panel.locator('[data-measured]').get_attribute('aria-pressed')=='true','keeps measured mode')
     check(not drawn() and page.evaluate('trial.count()') == 0, 'no fabricated measurement or automatic GPS')
     panel.locator('[data-trial]').evaluate('e=>e.click()')
     check(page.evaluate('trial.count()') == 1, 'one existing boat watcher')

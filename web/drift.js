@@ -623,6 +623,14 @@ function attach(A) {
     const choices = rows => rows.map((s, i) => `<option value="${i}">${esc(s)}</option>`).join('');
     let measured = !!D?.watch, index = 0, slot = hours.findIndex(h => h.time >= now()), timer;
     if (slot < 0) slot = 1;
+    // Warning refreshes rebuild the DOM. Restore the original stop, never its old index.
+    const same = (a, b) => a?.lat === b?.lat && a?.lon === b?.lon && a?.name === b?.name;
+    if (opt.keep) {
+      measured = opt.keep.measured;
+      index = spots.findIndex(p => same(p, opt.keep.spot));
+      slot = hours.findIndex(h => h.time === opt.keep.time);
+    }
+    host.driftChoice = () => ({ measured, spot: spots[index], time: hours[slot]?.time });
     host.insertAdjacentHTML('beforeend', `<div class="drp">
       <div class="drpTabs"><button type="button" data-measured>Measured drift</button><button type="button" data-forecast>Forecast drift</button></div>
       <div class="drpFields"><label>Spot<select data-spot>${choices(spots.map(p => p.name))}</select></label>
@@ -699,8 +707,9 @@ function attach(A) {
       $p('[data-measured]').setAttribute('aria-pressed', measured);
       $p('[data-forecast]').setAttribute('aria-pressed', !measured);
       $p('.drpFields').hidden = $p('[data-day]').hidden = measured;
-      $p('[data-time]').value = slot;
-      const p = spots[index], values = measured ? [] : hours.map(h => prediction(p,h));
+      $p('[data-spot]').selectedIndex = index;
+      $p('[data-time]').selectedIndex = slot;
+      const p = spots[index], values = measured ? [] : hours.map(h => p ? prediction(p,h) : { reason: 'Stop unavailable. Choose a spot.' });
       values.forEach(({ v }, i) => {
         const b = $p(`[data-hour="${i}"]`);
         b.setAttribute('aria-pressed', i === slot);
@@ -709,7 +718,7 @@ function attach(A) {
       });
       const answer = $p('[data-answer]');
       let html;
-      try { html = result(measured ? measurement() : values[slot],p); }
+      try { html = result(measured ? measurement() : values[slot] || { reason: 'Time unavailable. Choose a time.' },p); }
       catch { html = 'Drift unavailable.'; }
       if (html !== answer.last) { answer.innerHTML = html; answer.last = html; }
       $p('[data-trial]').hidden = !!D?.watch;
