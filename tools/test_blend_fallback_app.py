@@ -1,7 +1,7 @@
 """What the app says about a chart built without NOAA's sharp map (SFC_BLEND_FALLBACK, Dec 13, 2026; tools/test_blend_fallback.py
 checks the pipeline side). The pinned app.json is served as such a build makes it (no sharp days, stats.src "blend" and the
 blend's day, no breaks, the build's heads-up line), and, as a control, as it is. Checked on a phone-size screen:
-  - Home's chip and the stamp say "Temps <blend day> · blend", never a sharp day; yesterday's isn't marked old (by age only, Dec 23);
+  - Home's chip and the stamp say "Temps <blend day> · <age> · blend", never a sharp day; yesterday's isn't marked old (by age only, Dec 23);
   - the map's Temps line says it's the blend, with no breaks; with the panel closed the label at the top carries the heads-up sign; the legend says "blend, no sharp map";
   - Plan's Today facts say the sharp map is not in this build; "Latest satellite" says there are no sharp days in this build;
   - a trip plan for an open-water fish says no breaks are drawn and scores no spot on a break;
@@ -105,9 +105,9 @@ async def main():
         B = await run(blend, "blend"); N = await run(same, "normal")
         print(json.dumps({'blend': {k: v for k, v in B.items() if k not in ('plan', 'facts')}, 'normal': {k: v for k, v in N.items() if k not in ('plan', 'facts')}}, ensure_ascii=False)[:2500])
         check("no_page_errors", not B['errs'] and not N['errs'], (B['errs'], N['errs']))
-        check("home_chip_says_blend_and_yesterdays_isnt_old", B['chip'] and B['chip']['t'] == 'Temps Dec 10 · blend' and not B['chip']['old'], B['chip'])
+        check("home_chip_says_blend_and_yesterdays_isnt_old", B['chip'] and B['chip']['t'] == 'Temps Dec 10 · 1 day old · blend' and not B['chip']['old'], B['chip'])
         check("control_home_chip_sharp_day_no_blend", N['chip'] and N['chip']['t'] == 'Temps Dec 9 · 2 days old' and 'blend' not in N['chip']['t'], N['chip'])
-        check("stamp_says_blend", B['stamp'].startswith('Temps Dec 10 · blend'), B['stamp'])
+        check("stamp_says_blend", B['stamp'].startswith('Temps Dec 10 · 1 day old · blend'), B['stamp'])
         check("temps_line_leads_with_the_blend_and_no_breaks", not B['warn'] and re.match(r"NASA’s gap-free blend \(Dec 10, 1 day old\), no sharp map or breaks", B['note'].strip()), B['note'])
         check("with_the_panel_closed_the_label_in_sight_has_the_warning_sign_and_says_blend", B['fold'] and 'blend' in B['fold'], B['fold'])
         check("legend_says_blend_no_sharp_map", 'blend, no sharp map' in B['legend'], B['legend'])

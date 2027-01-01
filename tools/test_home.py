@@ -660,7 +660,7 @@ async def main():
         # temperatures from yesterday aren't old; the satellite stand-in for the water says its day too
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: (d["stats"].update(fromSharp="2026-12-10"), d.update(heads=[])))
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return [c.innerText.trim(), c.classList.contains('old'), document.querySelector('#stamp').textContent]; })()")
-        check("yesterdays_temps_are_not_old", a[0] == "TEMPS DEC 10" and not a[1] and a[2].startswith("Temps Dec 10 ·"), a)
+        check("yesterdays_temps_are_not_old", a[0] == "TEMPS DEC 10 · 1 DAY OLD" and not a[1] and a[2].startswith("Temps Dec 10 · 1 day old"), a)
         await ctx.close()
         # Kyle's rule, Dec 23, 2026 (replaces the Dec 12 one, where a build note marked Home too): "Old" goes by age only, on Home and the map alike.
         # Yesterday's temps from the last good copy aren't old; Plan still lists the build's note
