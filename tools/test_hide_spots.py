@@ -123,6 +123,56 @@ def layouts(ctx,p,panel,errors):
     print('PASS 320/390, four themes, 2x action lettering and accessible names')
 
 
+def late_catalog(ctx, page, panel, errors):
+    export = "async()=>JSON.parse(await sfcT.links.backup())"
+    restore = "d=>sfcDoor.restore(new File([JSON.stringify(d)],'invented.json'))"
+    wanted = {'app:cafe01', 'own:mpinon01'}
+    pick = page.evaluate(export)
+    pick['hiddenPins'] = sorted(wanted) + ['own:missing', 'own:mcopper02', 'app:', 'app:unknown', None]
+    held = []
+
+    def restart():
+        page.reload(wait_until='domcontentloaded')
+        for _ in range(80):
+            if held and page.evaluate("!!window.vis && !!window.sfcDoor?.restore"):
+                break
+            page.wait_for_timeout(50)
+        assert page.evaluate("!!window.vis && !!window.sfcDoor?.restore")
+
+    def verify(pending=False):
+        saved = page.evaluate(export)
+        assert set(saved['hiddenPins']) == (wanted | {'app:unknown'} if pending else wanted), saved['hiddenPins']
+        assert saved['marks'] == pick['marks']
+
+    page.route("**/data/spots.json*", lambda route: held.append(route))
+    restart()
+    assert held
+    assert page.evaluate("sfcDoor.clear()")
+    page.evaluate(restore, pick)
+    verify(pending=True)
+    held.pop().abort()
+    restart()
+    verify(pending=True)
+    assert held
+    held.pop().fallback()
+    for _ in range(80):
+        if page.evaluate("vis.counts()") == [1, 2]:
+            break
+        page.wait_for_timeout(50)
+    assert page.evaluate("vis.counts()") == [1, 2]
+    verify()
+    page.unroute("**/data/spots.json*")
+    page.reload(wait_until='domcontentloaded')
+    expect(page.locator('#hiddenPins')).to_contain_text('2 spots hidden')
+    assert page.evaluate("vis.counts()") == [1, 2]
+    verify()
+    page.evaluate("vis.show()")
+    assert page.evaluate("vis.counts()") == [2, 3]
+    assert not page.evaluate(export).get('hiddenPins')
+    assert not errors, errors
+    print('PASS restore before catalog, offline backup, delayed catalog, reload and Show all')
+
+
 def instrument(web,route,enabled):
     if route.request.url.split('?')[0].endswith('/app.js'):
         js=(web/'app.js').read_text(encoding='utf8').rsplit('})();',1)[0]
@@ -144,4 +194,5 @@ if __name__ == '__main__':
         with patch('test_spot_lists.intercept',instrument):
             run(browser,WEB,check)
             run(browser,WEB,layouts)
+            run(browser,WEB,late_catalog)
         browser.close()

@@ -8280,8 +8280,23 @@ function pinFile() {
 function restorePins(keys) {
   if (!CFG.defaultSpots || !Array.isArray(keys) || !keys.length) return;
   const ids = new Set([...visibleSpots().map(s=>'app:'+s.id), ...marks.filter(m=>m.type!=='hazard').map(m=>'own:'+m.id)]);
-  for (const key of keys) if (ids.has(key)) localStorage.setItem(pinPref+key,'restored');
+  for (const key of keys) {
+    if (ids.has(key)) localStorage.setItem(pinPref+key,'restored');
+    else if (!harborsIn && typeof key === 'string' && /^app:[^\x00-\x1f]{1,100}$/.test(key) && key.slice(4).trim()) {
+      // A backup made offline must carry the choice until we can check the catalog.
+      if (localStorage.getItem(pinPref+key) === null) localStorage.setItem(pinPref+key,'pending');
+    }
+  }
   paintPins();
+}
+function checkPendingPins() {
+  const ids = new Set(visibleSpots().map(s=>'app:'+s.id));
+  for (const key of pinChoices()) {
+    if (localStorage.getItem(pinPref+key) !== 'pending') continue;
+    if (ids.has(key)) localStorage.setItem(pinPref+key,'restored');
+    else localStorage.removeItem(pinPref+key);
+  }
+  offChart = pinChoices();
 }
 $('#hiddenPins').onclick = pinPanel;
 window.addEventListener('storage',e=>{
@@ -19622,6 +19637,10 @@ async function loadHarbors() {
 }
 function setHarbors(b) {
   SP = b;
+  if (CFG.defaultSpots) {
+    try { checkPendingPins(); }
+    catch { toast('Couldn’t change the map. Check phone storage.',7000,'saveError'); }
+  }
   if (CFG.defaultSpots) { spotChanges = readChoices(); void retiredSpots(); }
   const first = !harborsIn, trip = $('#planPort').value;   // trip: the harbor picked in Plan, kept when the list comes again
   harborsIn = true; if (S.port >= SP.ports.length) S.port = boatWas.port = 0; if (first) door.tell('idle', { kind: 'setting', id: 'port' });
