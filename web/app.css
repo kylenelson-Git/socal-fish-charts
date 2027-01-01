@@ -2321,7 +2321,8 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
     #seaNote span {font-size:12px} #seaNote small{font-size:12px;line-height:1.15} #seaNote em{font:inherit; text-transform:uppercase; background:#d89a35;color:#0b1218;padding:0 5px;border-radius:4px}
     @media (max-width: 359px) and (max-height: 600px) {
       /* Keep enlarged source text clear of the eddy center on small phones. */
-      #seaNote:not([hidden]) { padding-block: 3px; line-height: 1.15; }
+      #seaNote:not([hidden]) { padding-block: 1px; line-height: 1.06; }
+      #seaNote:not([hidden]) small { line-height: 1.06; }
     }
 
 .seaTurn { display:flex; gap:3px; align-items:center; justify-content:center; background:var(--panel);color:var(--ink);border:2px solid var(--ink);border-radius:9px;font-size:14px; }
@@ -2596,3 +2597,63 @@ html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdn
 #packing .packCaution { border-inline-start:4px solid currentColor; padding-inline-start:10px }
 #packing p { margin:8px 0 }
 #packing progress { width:100%; display:block; height:12px }
+
+html[data-sd="nv"] :is(#seaNote, #tempColors) { filter:url(#sdnv); }
+
+/* With doubled text, keep the dates above the layer buttons and the source
+   beside the tool rail. Each strip can scroll independently of the map. */
+@media (max-width:899px) {
+  body.largeMapText #modes, body.largeMapText #waterBtns, body.largeMapText #fcRow {
+    flex-wrap:nowrap; overflow-x:auto; max-width:100%; overscroll-behavior-x:contain; pointer-events:auto!important;
+  }
+  body.largeMapText #topLeft > #views #modes button { flex:none; min-height:44px; min-width:max-content; padding-inline:6px }
+  body.largeMapText #topLeft > #views #modes button::before { inset:0 }
+  body.largeMapText #waterBtns .wb, body.largeMapText #btnFc, body.largeMapText #fcRow button {
+    height:auto; min-height:48px; line-height:1.15; min-width:max-content;
+  }
+  body.largeMapText #waterBtns .wbon { line-height:1.1 }
+  body.largeMapText #wbShelf.withDays { min-height:96px; max-height:26dvh }
+  body.largeMapText #wbShelf.withDays .dayRow { order:-1 }
+  body.largeMapText #wbShelf.withDays .dayRow button { min-width:max-content }
+  body.largeMapText #wbShelf.withDays button { height:auto; min-height:48px; min-width:44px }
+  body.largeMapText:has(#wbShelf.withDays:not([hidden])) #scaleNm { display:none }
+  body.largeMapText:has(#wbShelf.withDays:not([hidden])) #topLeft #views:has(#seaNote:not([hidden])) > :is(#modes,#legend) { display:none }
+  body.largeMapText #topLeft #seaNote:not([hidden]) {
+    line-height:1.04; padding-block:2px; row-gap:6px;
+    right:calc(64px + var(--safe-r)); overflow:auto; overscroll-behavior:contain; pointer-events:auto;
+    max-height:var(--seaRoom); box-sizing:border-box;
+  }
+  body.largeMapText #credits { height:auto; min-height:17px; line-height:1.1; }
+  body.largeMapText #crSrc { flex-basis:36%; min-width:72px }
+  body.largeMapText #credits .nfn { white-space:normal; flex:1; min-width:min-content; text-align:center }
+  body.largeMapText #scaleNm { height:auto }
+  body.largeMapText #topLeft #legend.mini { overflow-x:auto; max-width:100%; box-sizing:border-box }
+  body.largeMapText #topLeft .keystrip { flex-wrap:nowrap; align-items:center }
+  body.largeMapText #topLeft .keystrip b { flex-basis:auto }
+  body.largeMapText #tempColors {
+    z-index:1001;
+    top:calc(8px + var(--safe-content-top))!important;
+    max-height:calc(100dvh - 16px - var(--safe-content-top) - var(--safe-b))!important;
+  }
+  body.largeMapText #tempColors .colorsHead b { overflow-wrap:anywhere }
+}
+
+@media (max-height:480px) and (max-width:899px) {
+  body.largeMapText #topLeft { max-width:calc(100vw - 78px - var(--safe-l) - var(--safe-r)) }
+  body.largeMapText #topLeft #seaNote:not([hidden]) { padding-block:0 }
+  body.largeMapText #seaNote b { font-size:12px; line-height:1 }
+  body.largeMapText #topLeft #modes { width:55%; min-width:0; }
+  body.largeMapText #topLeft #views #modes button .ic { display:none }
+  body.largeMapText #topLeft #legend.mini { min-width:0; align-self:center }
+  body.largeMapText #lowLeft { grid-template-columns:minmax(0, 1fr) minmax(0, auto) }
+  body.largeMapText #fcRow { max-width:42vw }
+  body.largeMapText #wbShelf.withDays { min-height:64px; max-height:24dvh }
+  body.largeMapText #wbShelf.withDays .dayRow button { display:flex; align-items:center; gap:6px; line-height:1.1 }
+  body.largeMapText #wbShelf.withDays .dayRow button small { margin:0 }
+}
+
+@media (max-width:899px) and (min-height:481px) and (max-height:630px) {
+  body.largeMapText:has(#seaNote:not([hidden])) #lowLeft { gap:4px }
+  body.largeMapText:has(#seaNote:not([hidden])) #wbShelf.withDays { max-height:96px!important }
+  body.largeMapText #seaNote b { font-size:12px }
+}

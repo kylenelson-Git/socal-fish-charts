@@ -848,6 +848,8 @@ let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), $('#mapAt'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
+    const largeMap = innerWidth < 900 && parseFloat(getComputedStyle($('#btnTemps b')).fontSize) >= 20;
+    document.body.classList.toggle('largeMapText', largeMap);
     if (!nav.hidden) {
       const size = parseFloat(getComputedStyle($('#navEnd')).fontSize), scroll = $('#navScroll');
       // Short phones held sideways can still fit the three rows of helm tiles at 150%.
@@ -900,6 +902,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
       if (question.top < bottom && panel.right > question.left) ask.classList.add('tight');
     }
     if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
+    if (CFG.seaHeight && !$('#seaNote').hidden) placeSeaNote($('#seaNote'));
     if (onFit) onFit();
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen
       const tops = [...over, ...[act, $('#navAsk')].filter(e => e.getBoundingClientRect().top > nav.getBoundingClientRect().bottom)].map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
@@ -8335,7 +8338,7 @@ function creditsUI() {
   const el = $('#crSrc'), t = tempsOn() && S.ov !== 'none', sat = map.hasLayer(satL) || (map.hasLayer(landL) && map.getZoom() >= LAND_Z), esri = sat && !!CFG.esriKey;
   const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && !(D && D.chl && D.chl.s3 === false) && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
   if (`${src}` !== crWas) {   // (no size is read before this: innerWidth lays the page out too)
-    if (crRO) crWas = `${src}`; $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
+    if (crRO) crWas = `${src}`; $('#crAll').textContent = innerWidth < 360 || (innerWidth < 530 && document.body.classList.contains('largeMapText')) ? 'All' : 'All credits';
     for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
   }
   if (!$('#credCard').hidden) credShow(true);
@@ -21456,6 +21459,16 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get bkMax() 
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, season: (name, iso) => seasonIssue(name, new Date(iso)), fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 // Optional daily absolute dynamic topography, drawn independently of temperatures.
+// The stamp can move the key without resizing it. Refit after the bars settle,
+// including when the phone's text size changes with the layer already open.
+function placeSeaNote(note) {
+  const top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom) + 6;
+  note.style.top = top + 'px';
+  if (document.body.classList.contains('largeMapText')) {
+    const edge = $('#lowLeft').getBoundingClientRect().top || innerHeight;
+    note.style.setProperty('--seaRoom', Math.max(52, edge - top - 6) + 'px');
+  }
+}
 function initSeaHeight() {
   const control = $('#seaOpt'), button = $('#seaOpt button'), note = $('#seaNote');
   const layer = L.layerGroup(), credit = 'Generated using E.U. Copernicus Marine Service Information';
@@ -21651,7 +21664,7 @@ function initSeaHeight() {
     if (visible !== grid) { grid = visible; geometry = null; }
     const age = grid ? (Date.parse(today)-Date.parse(grid.day))/864e5 : 0;
     const date = grid ? lab(grid.day) : '', badArea = grid && (grid.region === 'main' && bajaView() || grid.region === 'baja' && !bajaView());
-    note.style.top = Math.max($('#views').getBoundingClientRect().bottom, $('#stamp').getBoundingClientRect().bottom)+6+'px';
+    placeSeaNote(note);
     if (grid && CH && !badArea && age>=0 && age<=7 && (!geometry || geometry.coast!==CH || geometry.south!==BT))
       geometry=contours(grid);
     const text = !grid ? (loading ? 'Loading sea height…' : 'Sea height not available. No saved map.') :
