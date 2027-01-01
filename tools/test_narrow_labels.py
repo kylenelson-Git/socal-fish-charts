@@ -21,7 +21,7 @@ def local(route):
     return serve(route)
 
 
-def check(browser, area, width=320):
+def check(browser, area, width=320, offline=False):
     page = browser.new_page(viewport={'width': width, 'height': 844 if width == 390 else 568}, locale='en-US', is_mobile=True,
                             has_touch=True, service_workers='block', reduced_motion='reduce',
                             timezone_id='America/Los_Angeles')
@@ -33,6 +33,8 @@ def check(browser, area, width=320):
         localStorage.setItem('sfc.state',JSON.stringify({port:0,mode:'temps',screen:'day'}));
     """)
     page.clock.set_fixed_time(DAY)
+    if offline:
+        page.context.set_offline(True)
     page.goto(BASE + 'index.html')
     page.wait_for_selector("body[data-ready='1']")
     if area != 'home':
@@ -44,6 +46,13 @@ def check(browser, area, width=320):
                   'plan': '#hpage #port2', 'spots': '#hpage #p-spots'}[area]).wait_for()
     if area == 'home':
         page.locator('#warnChip').filter(has_text='Gale Warning').wait_for()
+    if offline:
+        assert not page.evaluate('navigator.onLine')
+        page.locator('#hch-now .hccs').filter(has_text='Satellite blend').wait_for()
+        page.locator('#hch-warn').wait_for()
+        assert page.locator('#hch-now .hcc').evaluate_all("""cells =>
+            cells.length === 3 && new Set(cells.map(c => c.offsetTop)).size === 1
+        """), 'ordinary text keeps one row'
     page.evaluate("document.fonts.ready")
     # Measure first so inherited sizes only double once.
     page.evaluate("""async () => {
@@ -66,6 +75,11 @@ def check(browser, area, width=320):
         '''), 'Test Harbor must fit on two lines or fewer'
     if area == 'plan':
         assert page.locator('#hpage #port2').evaluate('e => e.clientWidth >= 100'), 'harbor collapsed'
+    if offline:
+        assert page.locator('#hch-now').evaluate("""e =>
+            e.scrollWidth <= e.clientWidth + 1 &&
+            [...e.querySelectorAll('.hcc,.hclab,.hcaside')].every(c => c.scrollWidth <= c.clientWidth + 1)
+        """), 'offline Now card overflow'
     failures = page.evaluate("""() => {
       const bad = [];
       for (const el of document.querySelectorAll('button,[role=button]')) {
@@ -92,4 +106,6 @@ if __name__ == '__main__':
         for screen in ('home', 'plan', 'spots', 'log', 'settings'):
             check(browser, screen)
         check(browser, 'home', 390)
+        for width in (320, 390):
+            check(browser, 'plan', width, offline=True)
         browser.close()
