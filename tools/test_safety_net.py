@@ -137,6 +137,11 @@ check('known bugs and unsorted files are counted, not run in the gate',
       rc == 0 and '1 known bugs' in summary(out) and '1 unsorted' in summary(out), out)
 rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK, 'test_orphan.py': OK}), '--check-lists')
 check('--check-lists alone finds the orphan', rc != 0 and 'test_orphan.py' in out, out)
+WAIT = "pg.wait_for_function(%s, timeout=9000)\n"
+rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK + "if 0: " + WAIT % '"window.n > 0"'}), '--check-lists')
+check('a wait the page would refuse to ask twice is named', rc != 0 and 'test_ok.py' in out and '() =>' in out, out)
+rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK + "if 0: " + WAIT % '"() => window.n > 0"' + "if 0: " + WAIT % '"""({a, b}) => a > b"""' + "if 0: " + WAIT % 'READY'}), '--check-lists')
+check('a wait written as a function is fine', rc == 0 and 'LISTS OK' in out, out)
 
 # 3. anything that isn't a clean pass is a failure
 rc, out = run(mini({'gate': ['test_hang.py']}, {'test_hang.py': HANG}, timeouts={'test_hang.py': 3}))

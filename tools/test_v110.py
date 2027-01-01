@@ -57,7 +57,7 @@ async def run():
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         await enable_targets(pg)
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-        await pg.wait_for_function("document.querySelectorAll('.landicon').length > 0", timeout=20000)
+        await pg.wait_for_function("() => (document.querySelectorAll('.landicon').length > 0)", timeout=20000)
 
         # ---- the landings ----
         labs = await pg.evaluate("[...document.querySelectorAll('.landicon')].map(e => [e.querySelector('.lml').textContent, e.querySelector('.lm').classList.contains('old')])")
@@ -100,7 +100,7 @@ async def run():
         es += [dict(id=f"b{i}", t=f"2026-11-1{i + 1}T15:00:00.000Z", lat=B[0] + i * .001, lon=B[1], species="Yellowtail", count=2, kept="kept", seen={"cur": other(nb["dir"])}, cond={"live": True}) for i in range(3)]
         es += [dict(id=f"c{i}", t=f"2026-11-2{i + 1}T15:00:00.000Z", lat=B[0], lon=B[1] + i * .001, obs=True, species="", count=0, seen={"cur": seen(nb["dir"])}, cond={"live": True}) for i in range(2)]
         await pg.evaluate("async es => { for (const e of es) await sfcT.DB.put(e); await sfcT.loadCatches(); }", es)
-        await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_function("document.querySelectorAll('#logSpots .sm').length === 2", timeout=10000)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_function("() => (document.querySelectorAll('#logSpots .sm').length === 2)", timeout=10000)
         sm = await pg.evaluate("[...document.querySelectorAll('#logSpots .sm')].map(li => [li.className, li.innerText])"); out["spot_match"] = [c for c, _ in sm]
         check("spot_on_todays_current_first", "sm-go" in sm[0][0] and "32°51" in sm[0][1], sm)
         check("spot_that_hates_it_last", "sm-no" in sm[1][0] and "no-bite stops here were too" in sm[1][1], sm[1][1][:300] if len(sm) > 1 else sm)

@@ -49,7 +49,7 @@ async def main():
             await pg.route("**/data/app.json", app)
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"features": list(alerts)})))
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-            await pg.wait_for_function("sfcT.wind ? !!sfcT.wind() : true", timeout=20000); await pg.wait_for_timeout(900)
+            await pg.wait_for_function("() => (sfcT.wind ? !!sfcT.wind() : true)", timeout=20000); await pg.wait_for_timeout(900)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
             await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300)
             return ctx, pg, errs

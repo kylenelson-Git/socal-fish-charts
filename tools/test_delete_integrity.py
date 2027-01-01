@@ -263,7 +263,7 @@ def failed_write(phone):
       }
     }""")
     delete(p)
-    p.wait_for_function("window.writeFaults > 0")
+    p.wait_for_function("() => (window.writeFaults > 0)")
     # Check the reopened phone even when the original window falsely reports success.
     problems = []
     for test in (lambda: check_saved(p, A, B),
@@ -352,7 +352,7 @@ def hidden(phone):
     p = phone.spots()
     manage(p)
     p.locator("#hideBtn").click()
-    p.wait_for_function("sfcT.S.hide")
+    p.wait_for_function("() => (sfcT.S.hide)")
     p.close()
     p = phone.spots()
     box = p.locator("#hlogSpots")

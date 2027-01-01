@@ -192,7 +192,7 @@ async def run(browser, base):
         await p.clock.install(time=NOW)
         await p.goto(base + "index.html#map", wait_until="domcontentloaded")
         await p.wait_for_selector("body[data-ready='1']", state="attached", timeout=30000)
-        await p.wait_for_function("!!window.sfcT?.map")
+        await p.wait_for_function("() => (!!window.sfcT?.map)")
         await p.locator("#btnLocate").tap()
         await watches(1)
         await fix()

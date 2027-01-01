@@ -145,7 +145,7 @@ async def main():
             init = f"localStorage.setItem('sfc.state', '{json.dumps(dict(port=port))}');"
             ctx, errs, again, _ = await phone(reply(warning("south-inner", GALE, IN, 0.5)), init)
             pg = ctx.pages[0]
-            await pg.wait_for_function("JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1", timeout=20000)
+            await pg.wait_for_function("() => (JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1)", timeout=20000)
             g = await pg.evaluate(TOLD)
             stamp = await pg.locator("#stamp").get_attribute("aria-label") or ""
             expect = port in (0, 11, 2)
@@ -172,7 +172,7 @@ async def main():
             expect = extra or port == 2
             ctx, errs, again, _ = await phone(reply(gale), f"localStorage.setItem('sfc.state', '{json.dumps(dict(port=port))}');")
             pg = ctx.pages[0]
-            await pg.wait_for_function("JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1", timeout=20000)
+            await pg.wait_for_function("() => (JSON.parse(localStorage.getItem('sfc.alerts') || '{}').list?.length === 1)", timeout=20000)
             await pg.evaluate("new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok())))")
             g = await pg.evaluate(TOLD)
             info = await pg.evaluate("""() => {

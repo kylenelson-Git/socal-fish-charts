@@ -602,7 +602,7 @@ async def main():
         })()""")
         await pg.reload(wait_until="domcontentloaded")
         await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-        await pg.wait_for_function("typeof window.finishLogOpen === 'function'")
+        await pg.wait_for_function("() => (typeof window.finishLogOpen === 'function')")
         await pg.evaluate("""() => {
           const key = 'sfc.marks', rows = JSON.parse(localStorage.getItem(key));
           rows[0].name = 'Renamed in another tab';

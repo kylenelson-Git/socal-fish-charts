@@ -14,7 +14,7 @@ def check(browser, base, width, height):
     page.goto(base, wait_until="domcontentloaded")
     page.wait_for_selector("body[data-ready='1']", state="attached")
     page.evaluate("""() => document.querySelector('[data-sd-pick="nv"]').click()""")
-    page.wait_for_function("document.documentElement.dataset.sd === 'nv'")
+    page.wait_for_function("() => (document.documentElement.dataset.sd === 'nv')")
     page.evaluate("document.fonts.ready")
     message = 'Open this invitation link: https://example.invalid/#crew=' + 'sample' * 38
     metrics = page.evaluate("""text => {

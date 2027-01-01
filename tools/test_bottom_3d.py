@@ -1001,7 +1001,7 @@ class Bottom3D(unittest.TestCase):
         self.assertNotEqual((pan["x"],pan["y"]), (drag["x"],drag["y"]))
         self.assertEqual((pan["turn"],pan["tilt"]), (drag["turn"],drag["tilt"]))
         self.page.mouse.wheel(0, -250)
-        self.page.wait_for_function(f"v.look().zoom > {drag['zoom']}")
+        self.page.wait_for_function(f"() => (v.look().zoom > {drag['zoom']})")
         self.page.locator("canvas").focus()
         before = self.js("() => v.look()")
         self.page.keyboard.press("Shift+ArrowLeft")

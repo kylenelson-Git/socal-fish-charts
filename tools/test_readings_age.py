@@ -81,7 +81,7 @@ async def main():
 
         async def s_model():   # 4
             CUR = "([a, o]) => { const c = sfcT.curAt(a, o), d = sfcT.curAt(a, o, 'day'); return [c && c.model ? 'model' : c ? 'radar' : null, d && d.model ? 'model' : d ? 'radar' : null]; }"
-            f = await Phone().open(b); await f.pg.wait_for_function("!!sfcT.C", timeout=20000); await f.go('map'); pg = f.pg
+            f = await Phone().open(b); await f.pg.wait_for_function("() => (!!sfcT.C)", timeout=20000); await f.go('map'); pg = f.pg
             await pg.evaluate("([a, o]) => { sfcT.S.cur = 'now'; sfcT.S.curDepth = 50; sfcT.map.setView([a, o], 9, { animate: false }); sfcT.layers.apply(); sfcHome('draw'); sfcT.layers.tick(); }", BANKS); await pg.wait_for_timeout(700)
             btn = "[document.querySelector('#curDay').innerText.replace(/\\s+/g, ' ').trim(), document.querySelector('#curDay').getAttribute('aria-label')]"; DRAWN = "[...sfcT.map.getPane('cur').querySelectorAll('canvas')].some(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(x => x))"
             tap = lambda: pg.evaluate("async ([a, o]) => { sfcT.short.tap(a, o); await new Promise(r => setTimeout(r, 300)); const t = [document.querySelector('#rdCur').innerText, (document.querySelector('#rdCurDeep') || {}).innerText || '']; document.querySelector('#readout .x').click(); return t; }", list(BANKS))
