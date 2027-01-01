@@ -29,7 +29,8 @@ from zoneinfo import ZoneInfo
 
 VERSION = 1
 KEEP_DAYS = 20
-KEEP_BAJA_PASSES = False   # Uses the same --passes run and the local daypass-baja.json only.
+BAJA_PASS_CHECK = False  # Accept the explicit main-only decision for Baja.
+KEEP_BAJA_PASSES = True  # Uses the same --passes run and the local daypass-baja.json only.
 BAJA_PASS_GRID = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
 BAJA_COLOR_DAYS = False  # takes a local baja-color.json when enabled
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -390,6 +391,13 @@ def pass_files(data, carry, previous, today, index, shards, passes):
     region = index['region']
     south = region == 'baja'
     recorded, latest, identities = set(), {}, {}
+    held = {}
+
+    def revoke(when, built):
+        t = timestamp(when)
+        if (south and BAJA_PASS_CHECK and t and built and t <= built
+                and str(pacific_day(t)) in window and (t not in held or built > held[t])):
+            held[t] = built
 
     def accept(t, built, row):
         # Remember the newest identity even when its file is damaged. Never
@@ -405,9 +413,15 @@ def pass_files(data, carry, previous, today, index, shards, passes):
         if south:
             checks = one.get('buoys')
             if (one.get('grid') != BAJA_PASS_GRID or not isinstance(checks, dict)
-                    or type(checks.get('n')) is not int or checks['n'] < 3
-                    or not number_in(checks.get('mid'), -2, 2)):
+                    or type(checks.get('n')) is not int):
                 return
+            if 'check' in checks:
+                if not BAJA_PASS_CHECK or checks != dict(n=0, mid=None, check='main-only'):
+                    return
+            elif checks['n'] < 3 or not number_in(checks.get('mid'), -2, 2):
+                return
+        elif isinstance(one.get('buoys'), dict) and 'check' in one['buoys']:
+            return
         day, t = one.get('day'), timestamp(one.get('t'))
         if (not t or not isinstance(day, str) or day not in window or str(pacific_day(t)) != day
                 or t > built or not number_in(one.get('seen'), 20, 100)
@@ -437,6 +451,9 @@ def pass_files(data, carry, previous, today, index, shards, passes):
         old = read_object(read('index.json'))
         if old.get('v') != 1 or old.get('region') != region:
             continue
+        if isinstance(old.get('passHeld'), dict):
+            for when, built in old['passHeld'].items():
+                revoke(when, timestamp(built))
         if isinstance(old.get('passDays'), list):
             recorded.update(d for d in old['passDays'] if isinstance(d, str) and d in window)
         for key in ('passes', 'passRepair'):
@@ -457,18 +474,30 @@ def pass_files(data, carry, previous, today, index, shards, passes):
                     if shard.get('v') == 1 and shard.get('region', 'main') == region:
                         keep(shard.get('pass'), built, row)
 
-    if not passes and not identities and not recorded:
+    if not passes and not identities and not recorded and not held:
         return
     path = data / 'daypass-baja.json' if south else (data / 'daypass.json' if passes is True else passes)
     feed = read_object(read_bytes(path)) if passes else {}
     built = timestamp(feed.get('built'))
     if (feed.get('v') == 1 and feed.get('region', 'main') == region
             and built and str(pacific_day(built)) in window):
+        if isinstance(feed.get('held'), list):
+            for when in feed['held']:
+                revoke(when, built)
         keep(feed.get('pass'), built)
         if isinstance(feed.get('passes'), list):
             recorded.add(str(pacific_day(built)))
             for one in feed['passes']:
                 keep(one, built)
+    # Keep rejections across restores from a second, older archive.
+    for t, built in list(held.items()):
+        if t in latest and latest[t][0] > built:
+            del held[t]
+        else:
+            latest.pop(t, None)
+            identities.pop(t, None)
+    if held:
+        index['passHeld'] = {t.strftime('%Y-%m-%dT%H:%MZ'): held[t].isoformat() for t in sorted(held)}
     repair = [identities[t][1] for t in sorted(identities, reverse=True) if t not in latest]
     if repair:
         index["passRepair"] = repair

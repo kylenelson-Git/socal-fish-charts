@@ -531,7 +531,7 @@ class TemperatureLoopTest(unittest.TestCase):
         temp_loop.write(self.data, self.carry, TODAY)
         self.assertFalse(self.index('baja').get('passes'))
         # With Baja retention enabled, --passes must include the crossing in both outputs.
-        self.enterContext(patch.object(temp_loop, "KEEP_BAJA_PASSES", True))
+        self.assertTrue(temp_loop.KEEP_BAJA_PASSES)
         temp_loop.write(self.data, self.carry, TODAY, passes=True)
         rows = self.index('baja').get('passes', [])
         self.assertEqual([row['t'] for row in rows], [t])

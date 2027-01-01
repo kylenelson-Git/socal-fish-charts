@@ -164,7 +164,9 @@ async def main():
             check("a_past_day_hides_live_buoy_tags_and_the_label_says_its_source", s0["tags"] > 0 and s["tags"] == 0 and "Mon Dec 7" in s["stamp"] and "atellite" in s["stamp"], [s0["tags"], s["tags"], s["stamp"]])
             check("a_past_day_has_its_own_breaks", breaks0 and await pg.evaluate("sfcT.layers.breaks()") != breaks0)
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", COOLER); s = await st(pg, 600); txt = await pg.inner_text('#readout')
-            check("a_tapped_spot_reads_that_day", "Dec 7" in txt and f"{past['t']:.1f}°F" in txt, txt[:300])
+            # The stored sample keeps its precision. Only the chart rounds to half degrees.
+            shown = int(past['t'] * 2 + .5) / 2
+            check("a_tapped_spot_reads_that_day", "Dec 7" in txt and f"{shown:g}°F" in txt.splitlines(), txt[:300])
             check("both_buttons_step_aside_and_layers_stay", not s["temps"] and not s["curs"] and s["mode"] == "temps" and s["credBox"] and not hit(s["read"], s["credBox"]), [s["temps"], s["read"], s["credBox"]])
             await pg.click("#readout .x"); s = await day(pg, 'temps', 'Today'); back = await pg.evaluate(read, COOLER)
             check("latest_brings_todays_map_and_tags_back", back["t"] == live["t"] and s["tags"] == s0["tags"] and "2 days old" in s["stamp"], [back, live, s["tags"], s["stamp"]])

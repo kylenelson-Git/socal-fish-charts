@@ -147,9 +147,9 @@ async def spot_updates(app, spots, rows):
     await pg.route("**/data/baja.json*", lambda r: r.fulfill(json=baja))
     await pg.evaluate("sfcT.loadBaja(true)")
     after = await rows(pg)
-    check("13_late_southern_temperature_and_current", R["south"]["temp"] == "—" and after["south"]["temp"] == "73.0°" and "1.0 kn (model)" in after["south"]["text"], after["south"])
+    check("13_late_southern_temperature_and_current", R["south"]["temp"] == "—" and after["south"]["temp"] == "73°" and "1.0 kn (model)" in after["south"]["text"], after["south"])
     check("13_each_chart_says_its_own_day", "Dec 9" in (await pg.evaluate(ST))["note"] and "Dec 10" in after["south"]["text"] and "Dec 10" not in after["open13"]["text"], after["south"])
-    check("13_blended_water_names_both_days", after["blend"]["temp"] == "70.0°" and all(d in after["blend"]["text"] for d in ("Dec 9", "Dec 10")), after["blend"])
+    check("13_blended_water_names_both_days", after["blend"]["temp"] == "70°" and all(d in after["blend"]["text"] for d in ("Dec 9", "Dec 10")), after["blend"])
     check("13_no_page_errors", not pg.errs, pg.errs)
     baja_browser = pg.context.browser
     await pg.context.close()
@@ -460,7 +460,7 @@ async def main():
         check("2_distance_and_run_time_at_20_knots", R and not bad, bad[:4])
         bad = [(x["n"], x["dep"], R.get(x["n"], {}).get("text")) for x in SPOTS if x.get("dep") and x["n"] in ("14 Mile Bank", "Eagle Reef", "The 286") and x["dep"] not in R.get(x["n"], {}).get("text", "")]
         check("2_depth_of_the_top_as_the_map_says_it", R and not bad, bad)
-        check("2_water_temperature_and_current", re.fullmatch(r"\d\d\.\d°", R.get("14 Mile Bank", {}).get("temp", "")) and re.search(r"current (slack|\S.* \d\.\d kn)", R["14 Mile Bank"]["text"], re.I), R.get("14 Mile Bank"))
+        check("2_water_temperature_and_current", R.get("14 Mile Bank", {}).get("temp") == "72°" and re.search(r"current (slack|\S.* \d\.\d kn)", R["14 Mile Bank"]["text"], re.I), R.get("14 Mile Bank"))
         check("2_the_line_on_top_says_harbor_day_and_speed", all(w in s["note"] for w in ("46 spots", "Long Beach", "Dec 9", "20 kn", "straight line")), s["note"])
 
         # ---- 3. notes: Mexican waters, protected areas, closed
