@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.15';
 const CFG = {
+  oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
   seaHeight: true,
@@ -12653,8 +12654,37 @@ const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${la
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
 // The stations may have changed while Wind was closed, even when the
 // pier readings are fresh enough to skip another request on reopening.
-const wxL = L.layerGroup().on('add', drawWx);
+let wxAgeTimer;
+function stopWxClock() { clearTimeout(wxAgeTimer); }
+// Keep the original observation as the anchor. Only offset a label if the
+// extra line would meet another station, by the nearest free vertical gap.
+function fitWxAges() {
+  const rects = [...map.getPane('marks').querySelectorAll('.wxm')].map(e => {
+    const r = e.getBoundingClientRect();
+    return { e, age: !!e.querySelector('.wxAge'), left:r.left, right:r.right, top:r.top, bottom:r.bottom };
+  });
+  const placed = [];
+  for (const b of rects.sort((a,b) => a.age-b.age || a.top-b.top)) {
+    if (b.age) {
+      const near = placed.filter(a => a.right>b.left && b.right>a.left);
+      const clear = y => near.every(a => b.top+y>=a.bottom || b.bottom+y<=a.top);
+      if (!clear(0)) {
+        const dy = near.flatMap(a => [Math.floor(a.top-b.bottom-1), Math.ceil(a.bottom-b.top+1)])
+          .sort((a,b) => Math.abs(a)-Math.abs(b)).find(clear);
+        if (dy != null) {
+          b.e.style.marginTop = dy+'px';
+          b.top+=dy; b.bottom+=dy;
+        }
+      }
+    }
+    placed.push(b);
+  }
+}
+const wxL = L.layerGroup().on('add', drawWx).on('remove', stopWxClock);
 function drawWx() {
+  stopWxClock();
+  const now = Date.now();
+  let wake = Infinity;
   wxL.clearLayers(); if (!wxLiveOn()) return;
   const pts = LIVE.filter(liveOk).map(o => ({ ...o })), young = t => obsAgeH(t) <= 12;
   if (NOW) for (const q of NOW.stations) { const s = { ...q, windKn: young(q.windT) ? q.windKn : null, waveFt: young(q.waveT) ? q.waveFt : null };   // (too old: the forecast there is what shows)
@@ -12670,14 +12700,41 @@ function drawWx() {
   for (const p of pts) {
     const calm = p.kn != null && p.kn < 1, at = map.latLngToContainerPoint([p.lat, p.lon]);
     const hit = tags.find(g => g.n < 2 && Math.abs(g.pt.x - at.x) < 44 && Math.abs(g.pt.y - at.y) < 20), tag = hit ? hit.b : null, left = hit ? hit.n++ > 0 : false;
-    const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
+    const wind = p.kn == null ? '' : `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>`;
+    const seas = p.waveFt == null ? '' : `<i>${p.waveFt.toFixed(0)}′</i>`;
+    const spoken = [p.name];
+    function field(value, label, time) {
+      if (!value || !CFG.oldReadingClock) return value;
+      const age = now-time, hours = Math.floor(age/36e5), unknown = !Number.isFinite(age) || age<0;
+      if (Number.isFinite(age)) {
+        const next = unknown ? time : Math.min(time + Math.max(3,hours+1)*36e5, time+OBS_OLD_MS+1);
+        wake = Math.min(wake, next);
+      }
+      spoken.push(label + ', ' + (unknown ? 'age unknown' : hours>=3 ? hours+' hours old' :
+        'less than 3 hours old, at '+fmtClock.format(time)));
+      if (!unknown && hours<3) return value;
+      return `<span class="wxField">${value}<span class="wxAge"><svg viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6.7"/><path d="M8 4v4l3 2"/></svg>${unknown ? '?' : hours+'h'}</span></span>`;
+    }
+    const fields = field(wind, wind ? 'Wind '+windTxt(p) : '', p.t) +
+      field(seas, 'Seas '+p.waveFt+' feet', obsMillis(p.waveT));
+    const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}${CFG.oldReadingClock ? ' timed' : ''}">${fields}</div>`;
     const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
-      const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + ageTxt(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
+      const when = t => CFG.oldReadingClock && t>Date.now() ? 'age unknown' : ageTxt(t);
+      const wind = p.kn != null && liveOk(p) ? windTxt(p) + ' · ' + when(p.t) : p.noWind || p.kn != null ? 'no wind reading in the last 12 hours' : 'no wind sensor';
       const seas = p.waveFt != null && young(p.waveT)
-        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${ageTxt(obsMillis(p.waveT))}` : '';
+        ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''} · ${when(obsMillis(p.waveT))}` : '';
       toast(`${p.name}: ${wind}${seas}${p.live ? '' : ' (buoy)'}`, 6000); });
+    if (CFG.oldReadingClock) m.on('add', () => {
+      const el = m.getElement().querySelector('.wxm');
+      el.setAttribute('role','img');
+      el.setAttribute('aria-label',spoken.join('. '));
+    });
     wxL.addLayer(m);
+  }
+  if (CFG.oldReadingClock && map.hasLayer(wxL)) {
+    fitWxAges();
+    if (Number.isFinite(wake)) wxAgeTimer = setTimeout(drawWx, Math.max(1,wake-Date.now()));
   }
   labelsSoon();
 }

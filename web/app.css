@@ -535,6 +535,13 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .wxm { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px; background: #fff; color: #0b2239;
   border: 1.5px solid #0b2239; border-radius: 12px; padding: 3px 7px; font: 800 13px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 5px rgba(0, 0, 0, .35); }
 .wxm.buoy { border-style: dashed; }
+.wxm.timed { align-items:flex-start; gap:7px; }
+.wxField, .wxAge { display:flex; align-items:center; }
+.wxField { flex-direction:column; }
+.wxm .wxAge { justify-content:center; gap:3px; font:700 11px/1 system-ui,sans-serif; margin-top:3px; padding-top:3px; border-top:1px solid currentColor; }
+.wxm .wxAge svg { width:11px; height:11px; }
+html[data-sd="nv"] .wxm.timed { color:#ff4000; border-color:#ff4000; background:#100502; }
+html[data-sd="nv"] .wxm.timed :is(b,i) { color:#ff5818; }
 .wxm.side { transform: translate(24px, -50%); }   /* just right of the buoy's temperature tag (42 px wide, centered) */
 .wxm.side.l { transform: translate(calc(-100% - 24px), -50%); }   /* a second station at the same tag goes on its left */
 .wxm b { display: inline-flex; align-items: center; gap: 2px; } .wxm svg { width: 12px; height: 12px; } .wxm i { font-style: normal; color: #174a8b; }

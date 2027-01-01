@@ -1,7 +1,71 @@
 """A buoy's missing bearing must not become north, a gust or a period on Home or Wind."""
 import asyncio
+import datetime as dt
 from playwright.async_api import async_playwright
 from test_warning_connection import phone, sim
+
+
+sim.HOOK += """clockTest:(on,look)=>{CFG.oldReadingClock=on;if(look)screenPick(look)},"""
+
+
+async def ages(p):
+    await p.set_viewport_size(dict(width=320, height=568))
+    await p.evaluate("sfcT.home.go('map');connect(false)")
+    await p.clock.run_for(600)
+    await p.clock.set_system_time(dt.datetime(2027, 1, 1, 7, 59, 55, tzinfo=dt.timezone.utc))
+
+    async def sample(wind, waves, extra=""):
+        return await p.evaluate("""([wind,waves,extra])=>{
+            const time=minutes=>minutes==null?null:new Date(Date.now()-minutes*60000).toISOString();
+            const station={lat:32.74,lon:-117.27,id:'a',name:'Sample',windKn:12,windT:time(wind),waveFt:4,waveT:time(waves)};
+            const other={...station,id:'b',name:'Other',lat:32.764};
+            const pier={id:'c',name:'Pier',live:true,lat:station.lat,lon:station.lon,kn:9,t:Date.now()-wind*60000};
+            sfcT.sampleWind(extra==='pier'?[pier]:[],extra==='pair'?[station,other]:[station]);
+            return document.querySelectorAll('.wxm').length;
+        }""", [wind,waves,extra])
+
+    async def read():
+        return await p.evaluate("""()=>[...document.querySelectorAll('.wxm')].map(e=>[
+          e.querySelector('b')?.textContent,e.querySelector('i')?.textContent,
+          [...e.querySelectorAll('.wxAge')].map(a=>a.textContent),e.getAttribute('aria-label')])""")
+
+    await p.evaluate("sfcT.clockTest(false)")
+    await sample(200, 330)
+    assert (await read())[0][2] == []
+    await p.evaluate("sfcT.clockTest(true)")
+    await sample(179.95, 665)
+    before = (await read())[0]
+    assert before[:3] == ['12','4′',['11h']], before
+    await p.clock.run_for(6000)
+    after = (await read())[0]
+    assert after[2] == ['3h','11h'] and '3 hours old' in after[3] and '11 hours old' in after[3], after
+    await sample(192, 20, 'pier')
+    assert (await read())[0][:3] == ['9','4′',['3h']]
+    await sample(None, -11)
+    assert await read() == []
+    await sample(-2, None)
+    unknown = (await read())[0]
+    assert unknown[1:3] == [None,['?']] and 'unknown' in unknown[3], unknown
+    assert 'age unknown' in await p.evaluate('sfcT.tapWind()')
+    await sample(720, 721)
+    assert (await read())[0][:3] == ['12',None,['12h']]
+    await p.clock.run_for(1100)
+    assert await read() == []
+    await sample(181, 239.95)
+    await p.clock.run_for(4000)
+    assert (await read())[0][2] == ['3h','4h']
+    for look in ('day','sun','night','nv'):
+        await p.evaluate("look=>{sfcT.clockTest(true,look);document.documentElement.style.webkitTextSizeAdjust='200%'}",look)
+        await p.clock.run_for(250)
+        assert await sample(201, 661, 'pair') == 2
+        await p.clock.run_for(180)
+        assert await p.locator('html').get_attribute('data-sd') == look
+        boxes = await p.locator('.wxm').evaluate_all("""es=>es.map(e=>{
+          const b=e.getBoundingClientRect();return [b.top,b.bottom,b.left,b.right,e.scrollWidth<=e.clientWidth+1]
+        })""")
+        a,b=sorted(boxes)
+        assert a[1]<=b[0]+.5 and all(row[4] and row[2]>=0 and row[3]<=320 for row in boxes), (look,boxes)
+    print("PASS separate wind and sea clocks, merged pier, missing and future times, cutoff, offline New Year and four looks")
 
 
 async def main():
@@ -42,6 +106,7 @@ async def main():
                 if known:
                     await p.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
                     await p.clock.run_for(650)
+            await ages(p)
         finally:
             await ctx.close()
             await browser.close()
