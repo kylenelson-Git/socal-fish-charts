@@ -2410,3 +2410,12 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 /* Modal dialogs sit above the map's red overlay. Use the same filter as Log book. */
 html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdnv); }
 #placeEditor .placeActions [data-reset][hidden] + [data-del] { grid-column:1 / -1; }
+
+.fuel { margin: 12px 0; padding: 12px; border: 1px solid currentColor; border-radius: 12px; overflow-wrap: anywhere; min-width: 0; text-align: left }
+.fuel summary { font-size: 1.18em; font-weight: bold; min-height: 44px; padding-block: 10px; cursor: pointer }
+.fuel .fuelGrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(min(100%,8.5em),1fr)); margin-block: 10px }
+.fuel label { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; font-weight: 600 }
+.fuel label input, .fuel label select, .fuel button { display: block; box-sizing: border-box; width: 100%; min-height: 44px; height: auto; min-width: 0; font-size: max(16px,1em); white-space: normal; padding: 8px }
+.fuel label input, .fuel label select { background: var(--panel); color: var(--ink); border: 1px solid currentColor; border-radius: 8px }
+.fuel p { margin: 8px 0; line-height: 1.4 }
+#fuelResult { white-space: pre-line; font-weight: 600; line-height: 1.6; border-block-start: 1px solid currentColor; margin-top: 12px; padding-top: 10px }

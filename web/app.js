@@ -15012,7 +15012,105 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 // A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
 const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
-const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+// Measured fuel rates stay separate from the speed used for navigation.
+// Only explicit boat settings go into a file. Trip inputs belong to this screen.
+const fuelFields = ['Type','Kn','Burn','Tank','Price','Reserve','Troll','Idle'];
+const fuelTrip = ['Miles','Aboard','Trolling','Idling','Split'];
+const fuelEl = k => document.getElementById('fuel'+k);
+function fuelValue(v, allowZero = false) {
+  if (typeof v !== 'string' || v.length > 14 || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)) return null;
+  const n = Number(v);
+  return n > 0 || (allowZero && n === 0) ? n : null;
+}
+function fuelError(s) {
+  if (!s || !['Gasoline','Diesel'].includes(s.Type)) return 'Choose gasoline or diesel.';
+  for (const [key,name] of [['Kn','cruise speed'],['Burn','burn at cruise'],['Tank','tank capacity'],['Price','price per gallon'],['Reserve','reserve'],['Troll','trolling rate'],['Idle','idle rate']]) {
+    if (['Reserve','Troll','Idle'].includes(key) && s[key] === '') continue;
+    if (!fuelValue(s[key])) return 'Enter a positive '+name+'.';
+  }
+  if (fuelValue(s.Reserve) > fuelValue(s.Tank)) return 'Your reserve exceeds tank capacity.';
+  return '';
+}
+function fuelBoatData(s) {
+  if (fuelError(s)) return null;
+  return Object.fromEntries(fuelFields.map(k => [k,s[k]]));
+}
+function fuelBackup() {
+  const fuel = fuelBoatData(store.get('fuel',null));
+  return fuel ? { fuel } : {};
+}
+function fuelEstimate(s, t) {
+  const problem = fuelError(s);
+  if (problem) return 'In Fuel settings, '+problem[0].toLowerCase()+problem.slice(1);
+  const nm = fuelValue(t.Miles), on = fuelValue(t.Aboard), cap = fuelValue(s.Tank);
+  const split = t.Split === '' ? 1 : fuelValue(t.Split);
+  if (!nm) return 'Enter a positive cruise distance out and back.';
+  if (!on) return 'Enter positive fuel aboard.';
+  if (on > cap) return 'Fuel aboard exceeds tank capacity.';
+  if (!Number.isSafeInteger(split)) return 'Enter a whole number of people above zero or leave split blank.';
+  const round = n => Number(n.toFixed(2)).toString();
+  const show = n => n > 0 && n < 0.01 ? 'under 0.01' : round(n);
+  const money = n => n < 0.01 ? 'under $0.01' : '$'+n.toFixed(2);
+  const lines = [];
+  let total = 0;
+  for (const [label,hours,rate] of [['Cruise',nm/fuelValue(s.Kn),s.Burn],
+      ['Trolling',fuelValue(t.Trolling,true),s.Troll],['Idle',fuelValue(t.Idling,true),s.Idle]]) {
+    if (hours === null) return 'Enter '+label.toLowerCase()+' time in hours, or 0 for none.';
+    if (hours === 0) continue;
+    if (!fuelValue(rate)) return 'Enter a '+label.toLowerCase()+' rate in Fuel settings.';
+    const gal = hours*fuelValue(rate);
+    total += gal;
+    lines.push(label+' · '+show(hours)+' h × '+rate+' gal/h ≈ '+show(gal)+' gal');
+  }
+  const cost = total*fuelValue(s.Price), left = on-total, reserve = fuelValue(s.Reserve);
+  if (Math.max(total,cost,nm/fuelValue(s.Kn)) > Number.MAX_SAFE_INTEGER/100) return 'Check distance, time, rates and price. Estimate too large.';
+  const eps = 8*Number.EPSILON*Math.max(total,on);
+  lines.push('Estimated burn · '+show(total)+' gal');
+  if (total > cap+eps) lines.push('Estimated burn exceeds tank capacity.');
+  lines.push(left < -eps ? 'Estimated shortfall · '+show(-left)+' gal' : 'Estimated fuel left · '+show(Math.abs(left)<=eps ? 0 : left)+' gal');
+  lines.push('Estimated cost · '+money(cost));
+  if (split > 1) lines.push('Split '+split+' ways · '+money(cost/split)+' each');
+  lines.push(!reserve ? 'Reserve not set.' : 'Estimate · '+(Math.abs(left-reserve)<=eps ? 'at' : left < reserve ? 'below' : 'above')+' your reserve.');
+  return lines.join('\n');
+}
+function fuelRead(keys) {
+  return Object.fromEntries(keys.map(k => [k,fuelEl(k).value.trim()]));
+}
+function fuelDraw() {
+  const s = fuelBoatData(store.get('fuel',null));
+  const dirty = fuelFields.some(k => fuelEl(k).value.trim() !== (s?.[k] || ''));
+  fuelEl('Boat').textContent = s ? s.Type+' · '+s.Kn+' kn · '+s.Burn+' US gal/h' : '';
+  fuelEl('Result').textContent = dirty ? (fuelError(fuelRead(fuelFields)) || 'Save changes in Fuel settings for this estimate.') : fuelEstimate(s,fuelRead(fuelTrip));
+}
+function fuelLoad(reset = false) {
+  const s = fuelBoatData(store.get('fuel',null));
+  for (const k of fuelFields) fuelEl(k).value = s?.[k] || '';
+  if (reset) for (const k of fuelTrip) fuelEl(k).value = '';
+  fuelEl('Note').textContent = '';
+  fuelDraw();
+}
+if (fuelEl('Plan') && fuelEl('Settings')) {
+  fuelLoad();
+  fuelEl('Plan').oninput = fuelDraw;
+  fuelEl('Plan').ontoggle = fuelDraw;
+  fuelEl('Settings').oninput = () => { fuelEl('Note').textContent = 'Unsaved changes. Save to update your estimate.'; fuelDraw(); };
+  fuelEl('Save').onclick = () => {
+    const s = fuelRead(fuelFields);
+    fuelEl('Note').textContent = fuelError(s) || (store.set('fuel',s) ? 'Saved on this phone.' : 'Could not save. Check phone storage.');
+    fuelDraw();
+  };
+  fuelEl('Edit').onclick = () => {
+    if (window.sfcHomeUp) homeHook('open','settings'); else setOpen();
+    const el = fuelEl('Settings');
+    el.open = true;
+    requestAnimationFrame(() => { el.querySelector('summary').focus(); el.scrollIntoView({block:'center'}); });
+  };
+  window.addEventListener('storage', e => {
+    if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
+  });
+}
+
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...fuelBackup() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -15233,11 +15331,21 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   failed.catch += bad; failed.photo += noPhoto;
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
   let spotMessage = '';
+  const boat = fuelBoatData(d.fuel);
+  if (boat && store.get('fuel', null) == null && !sum.full) {
+    if (store.set('fuel',boat)) {
+      if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad();
+      spotMessage = ' Restored boat fuel settings.';
+    } else {
+      if (quiet) throw Error('Could not restore boat fuel settings.');
+      spotMessage = ' Could not save boat fuel settings.';
+    }
+  }
   if (CFG.defaultSpots && of('spotChanges').length) {
     try {
       if (!SP?.spots?.length || S.hide) throw Error('Spots unavailable');
       sum.spotChanges = await restoreSpotChanges(of('spotChanges'));
-      if (sum.spotChanges) spotMessage = ' Restored '+nOf(sum.spotChanges,'spot change')+'.';
+      if (sum.spotChanges) spotMessage += ' Restored '+nOf(sum.spotChanges,'spot change')+'.';
     } catch (err) {
       sum.spotChangesFailed = true;
       if (quiet) throw Error('Could not restore changes to app spots.');
@@ -15333,6 +15441,8 @@ async function emptyActivePhone() {   // Remove from this phone: the person's ow
   try { await tracksReady; await TDB.wipe(rec ? rec.start : null); for (const k of ['tracks', 'tracksOff', 'tracksGone', 'trackLive', ...tailKeys().filter(k => !rec || !k.startsWith(`tail.${rec.start}.`))]) store.set(k, null);
     tracks.length = 0; for (const s of [unsaved, gone, hidden, tellAs]) s.clear(); store.set('tracksEmptied', store.get('emptied', '')); tracksEra = keptRaw('tracksEmptied'); tracksNews(); } catch (e) { console.error(e); ok = false; }
   try { await DB.empty(); } catch (e) { console.error(e); ok = false; }
+  if (!store.set('fuel',null)) ok = false;
+  if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad(true);
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
   if (store.get('fbQueue', []).length) { await Promise.race([fbFlush(), nap(5e3)]); store.set('fbQueue', null); }   // feedback still waiting to go gets one more try: it has the person's words and address
   try { sessionStorage.removeItem('sfc.view'); } catch (e) { /* private mode */ }
