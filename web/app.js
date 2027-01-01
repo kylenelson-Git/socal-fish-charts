@@ -10,6 +10,7 @@ const CFG = {
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
   seaHeight: true,
   safeDeletes: true,
+  interruptedRestore: false,  // Settings reminder after closing during a manual restore
   defaultSpots: true,
   tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
   twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
@@ -2352,6 +2353,8 @@ const Safety = (() => {
       const severity = ['Extreme','Severe','Moderate','Minor','Unknown'].includes(a.severity) ? a.severity : null;
       const row={id,event:a.event,severity,limitedArea,zones,onset,ends,expires,issued,sender:a.sender||'',
         bulletin:[a.headline, a.description, a.instruction].filter(t => typeof t === 'string' && t.trim()).join('\n'),
+        // Keep the source text with this revision for printing, including saved bulletins.
+        description:String(a.description||'').trim(), instruction:String(a.instruction||'').trim(),
         certainty:String(a.certainty||''),what:String(detail?.[1]||a.headline||'').replace(/\s+/g,' ').trim(),
         rank:/Warning/i.test(a.event)?3:/Advisory|Watch/i.test(a.event)?2:1};
       const malformed=!zones.length||(a.onset!=null&&!finite(onset))||(a.ends!=null&&!finite(ends))||(a.expires!=null&&!finite(expires));
@@ -10743,14 +10746,18 @@ function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's fore
 }
 function planNews(P) {   // what's newer and rougher than the plan, or null. Reads only what's on the phone. Each stop's own is kept with it (sp.news), the harbor's in P.fresh.news
   const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
-  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
+  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, updated: q.src === "grid" ? null : q.updated, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
   if (now < F.end) {   // (after the plan's last hour, what was known by then stays)
     const p = harborPoint(3, P.port), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
     let n = fAt > F.fcAt && fAt > (F.at || 0) ? look(F.src, f, kept) : null, nAt = fAt;
     if (mapAt > F.mapAt && mapAt > (F.at || 0) && !(n && (n.what || n.all))) {   // no newer whole forecast for the harbor: the wind map's, against what the map itself said there
       const q = wxAsForecast(p), m = look(F.map0 || F.src, q, kept); if (m && (m.what || !n)) { n = m; nAt = mapAt; if (!m.what && m.all && F.map0) m.all = !(look(F.src, q)?.what); }
     }
-    if (n) { const made = nAt === fAt ? fcMade(f) : fcTime(nAt); F.news = n.what ? { wx: n.wx, readAt: n.readAt, at: nAt, made, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; } }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
+    if (n) {
+      const made = nAt === fAt ? fcMade(f) : fcTime(nAt);
+      F.news = n.what ? { wx: n.wx, readAt: n.readAt, updated: n.updated, at: nAt, made, what: n.what } : null;
+      if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; }
+    }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
       if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
       const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
@@ -11403,6 +11410,14 @@ function planPaper(includeSpots=false) {
   const lines = (selector, node = root) => [...node.querySelectorAll(selector)].map(e => e.textContent.trim()).filter(Boolean);
   const advisories = hidden ? shareAdvisories(P, now) : P.advs;
   const warnings = warningGroups(advisories).flatMap(([heading, group]) => [heading, ...group.map(a => advTxt(a, P.port))]);
+  const notices = [...advisories].sort(strongerFirst).map(a => {
+    const full = a.description || a.what || '';
+    const instruction = a.instruction && !full.includes(a.instruction) ? a.instruction : '';
+    const area = a.zones.map(z=>MZ[z]).filter(Boolean).join(', ') || a.where;
+    const facts = advTxt({...a, where:area, what:''}, P.port);
+    const [[group]] = warningGroups([a]);
+    return { title:a.event, group, facts, full, instruction };
+  });
   // The warnings release supplies the shared check. Older charts still need
   // to protect hidden stops, missing zones and trips beyond the US feed.
   const checked = typeof planWarningsChecked === 'function' ? planWarningsChecked(advisories, now, hidden)
@@ -11429,10 +11444,12 @@ function planPaper(includeSpots=false) {
     const note = withoutHeadline(t).replace(/Marine warnings checked [^.]*? PT\.(?: This time is for the regional bulletin list only\.)?/gi, '');
     return (checked ? note : note.replace(/Checked forecast zones, not an exact route\./gi, '')).trim();
   }).filter(Boolean);
-  const paper = { hidden, warning, warnings, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
+  const paper = { hidden, warning, warnings, notices, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
     weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
     sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
   if (hidden) {
+    // Keep the public harbor’s waters with its name without retaining coordinates.
+    paper.harbor = printPlace(P.port.n, P.port);
     paper.notes = paperNotes(planNotice({ ...P, advs: advisories }, now, true));
     paper.notes.push('Saved spots and trip details are hidden. Check all area rules.');
     if (P.season) paper.rules.push(P.season.txt);
@@ -11440,6 +11457,13 @@ function planPaper(includeSpots=false) {
   }
   const source = P.fresh.news || P.fresh.src;
   const read = fcTime(source?.readAt ?? source?.at);
+  // Print only a source timestamp with an explicit zone. Never infer a different
+  // hour from a timestamp that is later than the read or the print clock.
+  const raw = source?.updated;
+  const issued = source?.src !== 'grid' && typeof raw === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
+    ? Date.parse(raw) : NaN;
+  if (paper.weather && issued>0 && issued<=read && read<=now)
+    paper.forecastIssued = 'Forecast issued '+fmtStamp.format(issued)+' PT';
   if (paper.weather && read && read <= now) paper.forecastRead = 'Forecast read '+fmtStamp.format(read)+' PT';
   const places = [...root.querySelectorAll('.planspots > li')];
   if (places.length !== P.spots.length) return null;
@@ -11488,7 +11512,7 @@ function paperMap(c, p, x, y, w, h) {
   const a=px(port.lon), b=py(port.lat);
   c.fillStyle='#fff'; c.fillRect(a-4,b-4,8,8); c.strokeRect(a-4,b-4,8,8);
   c.textBaseline='alphabetic'; c.font='bold 15px Arial'; c.fillStyle='#111';
-  const label=port.n.replace(/ Harbor$/,'');
+  const label=printPlace(port.n.replace(/ Harbor$/,''),port);
   const left=Math.max(4,Math.min(w-140,a+17));
   c.beginPath(); c.moveTo(a,b); c.lineTo(left+4,b-20); c.stroke();
   c.fillText(label,left,b-23,135);
@@ -11520,6 +11544,13 @@ function chartBottom(lat, lon) {
   const m = depth?.(lat,lon);
   return m == null ? null : DL.lowWaterFt(m * 3.28084,lat,lon);
 }
+// Use the selected file, even when another day or region has loaded since.
+function printBajaSource(src) {
+  if (/MUR/i.test(src)) return 'NASA MUR';
+  if (/Geo-Polar/i.test(src)) return 'NOAA Geo-Polar';
+  return 'Satellite blend';
+}
+const printPlace=(name,s)=>inMexico({lat:s.lat,lng:s.lon}) ? name+' · Mexican waters' : name;
 function localChart() {
   const b=map.getBounds(), bounds=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
   const land=[CH?.land,...(CH?.rings||[])].filter(Boolean);
@@ -11529,12 +11560,19 @@ function localChart() {
     bands:S.tone==='bands',range:RFIT && S.tone!=='bands' ? [RFIT.lo,RFIT.hi] : [0,6000]};
   if (!tempsOn() || change) return null;
   if (S.ov==='chl' && colorData()) return {kind:'chl',field:colorField(),range:chlBounds(),
+    region:southColor?'Baja':'Main',source:southColor?'Copernicus estimate':
+      colorData().s3===false?'NOAA-21':'Sentinel-3 composite',
     day:southColor ? estimateDay() : colorFrame?.day || tempsDayNow(),land,bajaLand,bounds};
   if (S.ov!=='temp' || !temp) return null;
   const pass=passWater(temp) ? PASS : null;
   // A pass and a picked day each own one grid. Only Latest can mix two.
-  const regional=!!(temp.chart && BT && !dayOn());
+  const selected=dayOn(), regional=!!(temp.chart && BT && !selected);
+  const south=selected?.region==='baja';
+  const source=pass ? 'NOAA-20 pass' : south ? printBajaSource(selected.source) :
+    selected ? 'Satellite + daily blend' : tempsBlend() ? 'Daily blend' :
+    D?.sharpVia ? 'NOAA via NASA + blend' : 'NOAA satellite + blend';
   return {kind:'temp',field:temp,range:mapTempsRange(),land,bajaLand,bounds,
+    region:south?'Baja':'Main',source,bajaSource:regional ? printBajaSource(BT.src) : '',
     regional,day:regional ? tempsLook()?.day : tempsDayNow(),bajaDay:regional ? BT.day : null,
     time:pass ? fmtClock.format(pass.t)+' PT' : '',
     cloudWater:pass && (pass.region==='baja' ? BT?.f : todayTemp()?.chart)};
@@ -11590,10 +11628,11 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   const bottom=f.kind==='bottom', chl=f.kind==='chl';
   const font=getComputedStyle(document.body).fontFamily;
   const mid=(north+south)/2, cos=Math.cos(mid*Math.PI/180);
-  const scale=Math.min((width-88)/((east-west)*cos),(height-116)/(north-south));
+  const extra=bottom || f.source ? 16 : 0;
+  const scale=Math.min((width-88)/((east-west)*cos),(height-116-extra)/(north-south));
   const w=Math.floor((east-west)*cos*scale), h=Math.floor((north-south)*scale);
   if (w<85 || h<85) return false;
-  const x=Math.round(left+(width-w)/2),y=Math.round(top+47+(height-116-h)/2);
+  const x=Math.round(left+(width-w)/2),y=Math.round(top+47+extra+(height-116-extra-h)/2);
   const px=lon=>x+(lon-west)*w/(east-west), py=lat=>y+(north-lat)*h/(north-south);
   const W=w*2,H=h*2;
   const lat=Array.from({length:H},(_,j)=>north-(j+.5)*(north-south)/H);
@@ -11622,6 +11661,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     } else {
       hasData=true;
       if (sources) regions |= sources[k] || 1;
+      if (bottom && regions!==3) regions |= inChartGrid(lat[Math.floor(k/W)],lon[k%W]) ? 1 : 2;
       const col=colors[Math.max(0,Math.min(255,Math.round((v-low)*255/(high-low))))];
       a[i]=col[0]; a[i+1]=col[1]; a[i+2]=col[2];
     }
@@ -11646,13 +11686,29 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   };
   const title=bottom?'Bottom depth':chl?'Water color':'Water temperature';
   const dayName=new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:TZ});
-  const stamp=[date?.replace(/\d{4}-\d{2}-\d{2}/g,d=>dayName.format(new Date(d+'T12:00Z'))),f.time].filter(Boolean).join('   ·   ');
+  const year=laDay(new Date()).slice(0,4);
+  const printDate=d=>dayName.format(new Date(d+'T12:00Z'))+(d.slice(0,4)===year?'':', '+d.slice(0,4));
+  const stamp=[date?.replace(/\d{4}-\d{2}-\d{2}/g,printDate),f.time].filter(Boolean).join('   ·   ');
   c.textAlign='left';
   word(title,left,top+12,19,width*.4,true);
   if (stamp) {
     c.textAlign='right';
     word('Chart day   '+stamp,left+width,top+12,15,width*.59,true);
     copy.splice(-2,2,title+'   ·   Chart day   '+stamp);
+  }
+  if (extra) {
+    const age=d=>{
+      const days=daysSince(d);
+      return days<0 ? 'Check phone date' : daysOld(days);
+    };
+    const parts=[];
+    if (bottom) parts.push((regions===3?'Main + Baja':regions===2?'Baja':'Main')+' · NOAA depth · survey date unknown');
+    else if (sources) {
+      if (regions&1) parts.push('Main · '+f.source+' · '+age(f.day));
+      if (regions&2) parts.push('Baja · '+f.bajaSource+' · '+age(f.bajaDay));
+    } else parts.push(f.region+' · '+f.source+' · '+age(f.day));
+    c.textAlign='left';
+    word(parts.join('   /   '),left,top+33,13,width);
   }
   c.textAlign='center';
   c.save(); c.beginPath(); c.rect(x,y,w,h); c.clip();
@@ -11705,7 +11761,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
       c.fillStyle='#fff'; c.beginPath(); c.arc(X,Y,9,0,Math.PI*2); c.fill(); c.stroke();
       word(i?String(i):'H',X,Y,12,16,true);
       if (X<x || X>x+w || Y<y || Y>y+h || w<245) return;
-      const label=i?s.name:s.n, size=Math.min(112,c.measureText(label).width+6);
+      const label=printPlace(i?s.name:s.n,s), size=Math.min(112,c.measureText(label).width+6);
       const start=X+size+13>x+w ? X-12-size : X+12;
       c.fillStyle='#fff'; c.fillRect(start,Y-8,size,16);
       word(label,start+size/2,Y,12,size-4,true);
@@ -11717,7 +11773,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     const a=Math.max(x+42,Math.min(x+w-42,X));
     const b=Y<y+23 ? Y+17 : Y-15;
     c.fillStyle='#fff'; c.fillRect(a-42,b-7,84,14);
-    word(spot.name,a,b,11,82,true);
+    word(printPlace(spot.name,spot),a,b,11,82,true);
     c.fillStyle='#151515'; c.strokeStyle='#fff'; c.lineWidth=2;
     c.beginPath(); c.arc(X,Y,4,0,2*Math.PI); c.fill(); c.stroke();
   }
@@ -11780,7 +11836,7 @@ function printCurrentChart(frame,enabled=CFG.printChart,plan=null) {
   return tripSheet(p,f);
 }
 
-function tripSheet(p, chart=null) {
+function tripSheet(p, chart=null, overflow=false) {
   const el=document.createElement('canvas');
   el.width=1632; el.height=2112;
   const c=el.getContext('2d'), copy=[];
@@ -11806,20 +11862,38 @@ function tripSheet(p, chart=null) {
   text('SALTWATER DASHBOARD    /    TRIP PLAN',38,32,13,true);
   text(date.format(new Date(p.day+'T12:00Z')).toUpperCase()+'    ·    PACIFIC TIME',494,32,13,true,284);
   rule(56);
-  text(p.harbor,38,67,30,true,493);
-  const speciesX=48+Math.min(493,c.measureText(p.harbor).width);
+  const harbor=p.port ? printPlace(p.harbor,p.port) : p.harbor;
+  text(harbor,38,67,30,true,493);
+  const speciesX=48+Math.min(493,c.measureText(harbor).width);
   text('/ '+p.fish,speciesX,67,30,!!chart,778-speciesX);
   let y=121;
   if (chart && !chart.ink) {
     c.fillStyle='#fff3d7'; c.fillRect(38,110,740,45);
     c.fillStyle='#11283a';
   }
-  text(p.headline,54,y,19,true,706); y+=24;
+  // Try the original one-page layout first. Never compress a warning to make it fit.
+  const notices=p.notices || [];
+  if (overflow) {
+    text(notices.length+' marine warning'+(notices.length===1?'':'s'),54,y,19,true,450);
+    c.textAlign='right'; text('Warnings: page 2',762,y,19,true,235); c.textAlign='left';
+  } else text(p.headline,54,y,19,true,706);
+  y+=24;
   // The plan can repeat a bulletin verbatim in its cautions. Print that text once.
-  const body=new Set([...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,'')));
+  const bulletin=overflow ? [p.warning] : p.bulletin;
+  const body=new Set([...bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,'')));
   const compact=p.warnings.length>=3;
+  // The normal screen summary can omit the rest of a Weather Service bulletin.
+  // Put additional instructions on paper too, without repeating the WHAT line.
+  if (!overflow) for (const a of notices) {
+    const more=a.full.replace(/^\*\s*WHAT\.\.\./i,'').replace(/\s+/g,' ').trim();
+    if (more && !p.bulletin.some(t=>t.includes(more))) body.add(more);
+    if (a.instruction) body.add(a.instruction);
+  }
   for (const note of body) {
-    for (const line of rows(note,706,14)) { text(line,54,y,14,false,706); y+=17; }
+    for (const line of rows(note,706,14)) {
+      if (!overflow && notices.length && (y>971 || c.measureText(line).width>706)) return tripSheet(p,chart,true);
+      text(line,54,y,14,false,706); y+=17;
+    }
   }
   c.lineWidth=chart?1.5:3; c.strokeRect(38,110,740,y-99);
   c.save();
@@ -11836,6 +11910,7 @@ function tripSheet(p, chart=null) {
   const side=p.hidden ? [] : [['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['HARBOR WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
+    ...(p.forecastIssued ? rows(p.forecastIssued,249,15).map(line=>[line]) : []),
     ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),[tide?'Predicted tides':'Read time unavailable']];
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
@@ -11864,7 +11939,7 @@ function tripSheet(p, chart=null) {
     else if (line) summary.at(-1).push(line);
   }
   const strips=summary.flatMap(group=>rows(group.join('   ·   '),740,13));
-  const areaHeight=p.waters?rows(p.waters,736,13).length*15:0;
+  const areaHeight=!overflow && p.waters?rows(p.waters,736,13).length*15:0;
   const tableHeight=p.stops.length ? 27+(compact?24:27)*(1+p.stops.length) : 0;
   const room=971-y-areaHeight-23-tableHeight-10-detailRows().length*16;
   const minimum=compact ? side.length*19+24 : Math.max(351,side.length*19+37);
@@ -11873,11 +11948,15 @@ function tripSheet(p, chart=null) {
   const bottom=across ? strips.length*16+6 : 0;
   const height=chart ? Math.max(minimum,Math.min(578,room-bottom)) : minimum;
   if (chart) {
-    if (!drawPrintChart(c,p,chart,38,y,across?740:465,height,copy)) return null;
+    // A tall chart may be too narrow under the full bulletins. Give it
+    // the space on page one before falling back to a sketch.
+    if (!drawPrintChart(c,p,chart,38,y,across?740:465,height,copy)) {
+      return !overflow && notices.length ? tripSheet(p,chart,true) : null;
+    }
   } else paperMap(c,p,38,y,side.length?465:740,height);
   // Keep the complete area description near the chart without painting over
   // a stop. The bulletin above stays legible at its normal size.
-  if(p.waters) {
+  if(!overflow && p.waters) {
     const area=rows(p.waters,736,13);
     for(const [i,line] of area.entries()) text(line,38,y+height+6+i*15,13,false,736);
   }
@@ -11902,7 +11981,7 @@ function tripSheet(p, chart=null) {
     const offset=chart && CFG.bearingChoice && S.magnetic ? bearingOffset(origin,when) : null;
     const magnetic=offset && !offset.reason;
     if (chart) {
-      text('One-way runs from '+p.harbor,38,y,18,true,443);
+      text('One-way runs from '+harbor,38,y,18,true,443);
       c.textAlign='right';
       const setting=magnetic?'magnetic':offset?'true ('+offset.reason+')':'true';
       text([speed,'Bearings '+setting].filter(Boolean).join('   ·   '),778,y+2,15,true,286);
@@ -11919,7 +11998,7 @@ function tripSheet(p, chart=null) {
       const [distance,run]=s.run?.split(' · ')||[];
       const point=chart ? [location(s.lat,true),location(s.lon,false),
         displayBearing(bearing(origin,{lat:s.lat,lng:s.lon}),origin,when).split(' ')[0]] : [];
-      return [String(i+1),s.name,...point,distance,run?.replace(/ run$/,'')];
+      return [String(i+1),printPlace(s.name,s),...point,distance,run?.replace(/ run$/,'')];
     })];
     for (const [i,row] of entries.entries()) {
       row.forEach((t,j)=>text(t,columns[j],y+6,chart?14:15,!i||!j,chart?columns[j+1]-columns[j]-7:[32,430,130,110][j]));
@@ -11929,19 +12008,91 @@ function tripSheet(p, chart=null) {
   y+=10;
   while(size>12 && y+detailRows().length*(size+2)>971) size--;
   const lines=detailRows();
-  if(y+lines.length*(size+2)>971) return null;
+  if(y+lines.length*(size+2)>971) return !overflow && notices.length ? tripSheet(p,chart,true) : null;
   for(const line of lines) { text(line,38,y,size); y+=size+2; }
+  const extra=overflow ? warningSheets(p,date,harbor) : [];
+  const printed='Printed '+date.format(new Date())+' · '+fmtClock.format(Date.now())+' PT';
   rule(978);
   text('Not for navigation',38,988,15,true);
-  text('Printed '+date.format(new Date())+' · '+fmtClock.format(Date.now())+' PT   /   1 of 1',400,988,14,true,378);
+  text(printed+'   /   Page 1 of '+(1+extra.length),400,988,14,true,378);
   text(chart ? 'Chart from this phone.    NOAA • NWS • NASA • CDFW • Saltwater Dashboard' : 'Coast and depth lines only. Map tiles unavailable.    NOAA • NWS • NASA • CDFW • Saltwater Dashboard',38,1011,13,false);
   el.setAttribute('aria-label',copy.join('\n'));
+  el.warningPages=extra;
   return el;
 }
 
-// Minimal single-page PDF. Offsets are byte counts, including the binary JPEG.
-function tripPDF(canvas) {
-  const jpeg=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.95).split(',')[1]),s=>s.charCodeAt(0));
+// Paginate measured lines before drawing. Keep a bulletin together if it fits
+// on a fresh sheet. Longer bulletins continue at the same size.
+function warningSheets(p,date,harbor) {
+  const measure=document.createElement('canvas').getContext('2d');
+  const font=(size,bold)=>(bold?'bold ':'')+size+'px Arial';
+  const sheets=[[]], top=164, bottom=958;
+  let y=top;
+  function wrap(t) {
+    measure.font=font(15,false);
+    const lines=[];
+    for (const paragraph of t.split(/\n+/)) {
+      let line='';
+      for (const word of paragraph.trim().split(/\s+/)) {
+        if (line && measure.measureText(line+' '+word).width>696) { lines.push(line); line=''; }
+        if (line) line+=' ';
+        if (measure.measureText(word).width<=696) { line+=word; continue; }
+        for (const ch of word) {
+          if (measure.measureText(line+ch).width>696) { lines.push(line); line=''; }
+          line+=ch;
+        }
+      }
+      if (line) lines.push(line);
+    }
+    return lines;
+  }
+  function next() { sheets.push([]); y=top; }
+  for (const [i,a] of p.notices.entries()) {
+    const lines=[a.facts,a.full,a.instruction].flatMap(wrap);
+    const need=35+lines.length*20;
+    if (y>top && (y+76>bottom || (need<=bottom-top && y+need>bottom))) next();
+    const heading=continued=>{
+      sheets.at(-1).push({t:(i+1)+'. '+a.title+'   /   '+a.group+(continued?' (continued)':''),y,title:true});
+      y+=35;
+    };
+    heading(false);
+    for (const t of lines) {
+      if (y+20>bottom) { next(); heading(true); }
+      sheets.at(-1).push({t,y});
+      y+=20;
+    }
+    y+=24;
+  }
+  return sheets.map((lines,i)=>{
+    const page=document.createElement('canvas'), c=page.getContext('2d'), copy=[];
+    page.width=1632; page.height=2112; c.scale(2,2);
+    c.fillStyle='white'; c.fillRect(0,0,816,1056);
+    c.fillStyle='#151515'; c.textBaseline='top';
+    const put=(t,x,y,size,bold=false,width=740)=>{
+      c.font=font(size,bold); c.fillText(t,x,y,width); copy.push(t);
+    };
+    put('SALTWATER DASHBOARD    /    TRIP PLAN',38,32,13,true);
+    put(date.format(new Date(p.day+'T12:00Z')).toUpperCase()+'    ·    PACIFIC TIME',494,32,13,true,284);
+    c.fillRect(38,56,740,1.4);
+    put('Marine warnings   /   '+harbor,38,67,26,true);
+    c.strokeRect(38,108,740,37); put(p.warning,54,118,15,true,706);
+    for (const line of lines) {
+      if (line.title) c.fillRect(38,line.y,6,22);
+      put(line.t,54,line.y,line.title?19:15,!!line.title,706);
+    }
+    c.fillRect(38,978,740,1.4);
+    put('Not for navigation',38,988,15,true);
+    c.textAlign='right'; put('Page '+(i+2)+' of '+(sheets.length+1),778,988,15,true);
+    page.setAttribute('aria-label',copy.join('\n'));
+    return page;
+  });
+}
+
+const tripPages=first=>[first,...(first.warningPages || [])];
+
+// Offsets are byte counts, including the binary JPEG on each Letter page.
+function tripPDF(first) {
+  const pages=tripPages(first);
   const pieces=[], offsets=[], enc=new TextEncoder();
   let bytes=0;
   function append(part) {
@@ -11953,17 +12104,23 @@ function tripPDF(canvas) {
   }
   append('%PDF-1.4\n');
   obj('<< /Type /Catalog /Pages 2 0 R >>\nendobj');
-  obj('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj');
-  obj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Chart 4 0 R >> >> /Contents 5 0 R >>\nendobj');
-  obj('<< /Type /XObject /Subtype /Image /Width '+canvas.width+' /Height '+canvas.height+
-    ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream');
-  append(jpeg); append('\nendstream\nendobj\n');
-  const paint='q 612 0 0 792 0 0 cm /Chart Do Q';
-  obj('<< /Length '+paint.length+' >>\nstream\n'+paint+'\nendstream\nendobj');
+  const kids=pages.map((_,i)=>(3+3*i)+' 0 R').join(' ');
+  obj('<< /Type /Pages /Kids ['+kids+'] /Count '+pages.length+' >>\nendobj');
+  for (const [i,canvas] of pages.entries()) {
+    const image=4+i*3;
+    const jpeg=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.95).split(',')[1]),s=>s.charCodeAt(0));
+    obj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Chart '+image+' 0 R >> >> /Contents '+(image+1)+' 0 R >>\nendobj');
+    obj('<< /Type /XObject /Subtype /Image /Width '+canvas.width+' /Height '+canvas.height+
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream');
+    append(jpeg); append('\nendstream\nendobj\n');
+    const paint='q 612 0 0 792 0 0 cm /Chart Do Q';
+    obj('<< /Length '+paint.length+' >>\nstream\n'+paint+'\nendstream\nendobj');
+  }
+  const count=offsets.length+1;
   const index=bytes;
-  append('xref\n0 6\n0000000000 65535 f \n');
+  append('xref\n0 '+count+'\n0000000000 65535 f \n');
   offsets.forEach(at=>append(String(at).padStart(10,'0')+' 00000 n \n'));
-  append('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+index+'\n%%EOF');
+  append('trailer\n<< /Size '+count+' /Root 1 0 R >>\nstartxref\n'+index+'\n%%EOF');
   return new File(pieces,'Trip-plan.pdf',{type:'application/pdf'});
 }
 
@@ -11981,6 +12138,13 @@ function watchPaperMap() {
 }
 if (CFG.printChart) watchPaperMap();
 
+function showTripPages(dialog,first,label) {
+  const pages=tripPages(first);
+  dialog.querySelector('main').replaceChildren(...pages);
+  dialog.querySelector('header span').textContent=pages.length===1?'1 / 1':pages.length+' pages';
+  dialog.querySelector('p').textContent=label+' · '+pages.length+(pages.length===1?' page':' pages');
+}
+
 function chartPreview(dialog,original) {
   dialog.classList.add('mapPaper');
   dialog.querySelector('main').insertAdjacentHTML('beforebegin',
@@ -11991,7 +12155,7 @@ function chartPreview(dialog,original) {
   const [status,hint]=dialog.querySelectorAll('p');
   status.setAttribute('role','status');
   hint.insertAdjacentHTML('beforebegin','<label><input type="checkbox" id="paperSpots" autocomplete="off">Show my spots on this page</label>');
-  const spots=$('#paperSpots'), picture=dialog.querySelector('main');
+  const spots=$('#paperSpots');
   spots.checked=false;
   spots.disabled=!!S.hide;
   hint.textContent=S.hide?'Hide my stuff is on.':'Off again next time.';
@@ -12036,7 +12200,6 @@ function chartPreview(dialog,original) {
     for (const [id,on] of [['Map',useMap],['Sketch',!useMap],['Ink',ink],['Color',!ink]]) {
       $('#paper'+id).setAttribute('aria-pressed',String(on));
     }
-    status.textContent=(useMap ? layer : requested ? 'Map unavailable · Trip sketch' : 'Trip sketch')+' · US Letter · 1 page';
     // The preview scales with the screen. The filter uses fractions of the Letter page.
     if (page.chartBox && page.scaleBox && $('#sdPaper')) {
       $$('#sdPaper feFlood').forEach((mask,i) => {
@@ -12046,7 +12209,7 @@ function chartPreview(dialog,original) {
       });
       page.classList.add('paperChart');
     }
-    picture.replaceChildren(page);
+    showTripPages(dialog,page,(useMap ? layer : requested ? 'Map unavailable · Trip sketch' : 'Trip sketch')+' · US Letter');
     shown=JSON.stringify(p);
     preview=page;
     return page;
@@ -12065,8 +12228,8 @@ function chartPreview(dialog,original) {
 function openTripPaper() {
   const p=planPaper();
   if (!p) { updatePlanShare(); return; }
-  const sheet=tripSheet(p);
-  if (!sheet) { toast('This plan won’t fit on one page. Review the full plan.'); return; }
+  const sheet=CFG.printChart ? null : tripSheet(p);
+  if (!CFG.printChart && !sheet) { toast('This plan won’t fit on one page. Review the full plan.'); return; }
   const dialog=document.createElement('dialog');
   dialog.id='tripPaper';
   dialog.setAttribute('aria-label','Print or save PDF');
@@ -12075,7 +12238,7 @@ function openTripPaper() {
     '<button type="button" id="paperShare">Share PDF</button><button type="button" id="paperPrint">Print</button>';
   if(p.hidden) dialog.querySelector('p+p').textContent=p.notes.find(t=>t.startsWith('Saved spots'));
   document.body.append(dialog);
-  dialog.querySelector('main').append(sheet);
+  if (!CFG.printChart) showTripPages(dialog,sheet,'US Letter · Portrait');
   dialog.onclose=()=>dialog.remove();
   $('#paperClose').onclick=()=>dialog.close();
   const reviewed=CFG.printChart ? chartPreview(dialog,p) : null;
@@ -12087,7 +12250,7 @@ function openTripPaper() {
       dialog.close(); toast('Plan updated. Review the latest warnings before sharing.'); return null;
     }
     const page=tripSheet(next);
-    if (page) dialog.querySelector('main').replaceChildren(page);
+    if (page) showTripPages(dialog,page,'US Letter · Portrait');
     return page;
   }
   $('#paperShare').onclick=async()=>{
@@ -14173,7 +14336,8 @@ const DB = (() => {
     });
   }
 
-  return { changeCatch, all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
+  return { changeCatch, count: name => run(name, 'readonly', s => s.count()),
+    all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
     step: (ids, fn, start) => { let bad = null; return run('log', 'readwrite', s => { bad = null; start(); for (const id of ids) { const q = s.get(id); q.onsuccess = () => {   // several in one step: all of it is saved, or none. fn gets each as it is now: what to save, null to delete, or nothing. start: a try begins (a second one starts over)
       if (bad) return; const x = fn(id, q.result || null); try { if (x) s.put(x); else if (x === null) s.delete(id); } catch (e) { bad = e; s.transaction.abort(); } }; } }).catch(e => { throw bad || e; }); },
@@ -16039,14 +16203,102 @@ const cleanOf = {
       photo: typeof e.photo === 'string' && PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
 }, PHOTO_ID = /^p\w{1,30}$/;
+// One marker, never a file, its name or its contents. The lock lasts until the result
+// is shown or the tab goes away. A second tab must not call an active restore interrupted.
+const restoreKey = 'restorePending', restoreLock = 'sfc-manual-restore';
+async function watchRestore(apply) {
+  if (!navigator.locks?.request) return apply();
+  let started = false;
+  try {
+    return await navigator.locks.request(restoreLock, async () => {
+      started = true;
+      // The writer gets no storage event. Alternate pending values so other tabs
+      // hear every retry without a gap where the interruption marker is missing.
+      $('#restoreNotice')?.remove();
+      try { localStorage.setItem('sfc.' + restoreKey, keptRaw(restoreKey) === '1' ? '2' : '1'); }
+      catch { /* still allow the restore */ }
+      const result = await apply();
+      try { localStorage.removeItem('sfc.' + restoreKey); } catch { /* storage unavailable */ }
+      $('#restoreNotice')?.remove();
+      return result;
+    });
+  } catch (error) {
+    if (started) { restoreNotice(); throw error; }   // never repeat work after the callback ran
+    return apply();
+  }
+}
+
+function restoreNotice() {
+  if (!CFG.interruptedRestore || !navigator.locks?.request) return;
+  // Hide the last result immediately, before waiting behind an active writer.
+  $('#restoreNotice')?.remove();
+  const pending = () => {
+    const value = !S.hide && keptRaw(restoreKey);
+    return value === '1' || value === '2' ? value : null;
+  };
+  if (!pending() || $('#setCard').hidden) return;
+  navigator.locks.request(restoreLock, { mode: 'shared' }, () => {
+    const marker = pending();
+    if (!marker || $('#setCard').hidden) return;
+    const card = document.createElement('section');
+    card.id = 'restoreNotice';
+    card.className = 'hsetcard';
+    card.setAttribute('aria-labelledby', 'restoreTitle');
+    card.innerHTML = `<div><h2>Saved items</h2>
+      <div class="restoreAlert" role="status"><strong id="restoreTitle">Restore interrupted</strong>
+        <p>The restore stopped before it finished. Some items may be missing.</p></div>
+      <h3>On this device</h3>
+      <dl><dt>Spots</dt><dd>…</dd><dt>Routes</dt><dd>…</dd><dt>Tracks</dt><dd>…</dd>
+        <dt>Log entries</dt><dd>…</dd><dt>Photos</dt><dd>…</dd></dl>
+      <p>These totals include items you already had. We couldn’t check them against the file.</p>
+      <h3>Use the same file again</h3>
+      <p>Choose your original backup to finish restoring. Existing copies are skipped. Keep the app open until the results appear.</p>
+      <button type="button" class="btn" id="restoreChoose">Choose backup file</button>
+      <button type="button" class="btn ghost" id="restoreReview">Review saved items</button>
+      <p>Keep your original file until you’ve checked the restored items.</p></div>`;
+    $('#restoreNotice')?.remove();
+    const cards = $('#hsetCards');
+    if (cards) cards.prepend(card); else $('#setCard .lf-head').after(card);
+    $('#restoreChoose').onclick = () => {
+      if (card.isConnected && pending() === marker) $('#setRestore').click();
+    };
+    $('#restoreReview').onclick = () => {
+      if (!window.sfcHomeUp) setClose();
+      tab('marks');
+      if (!window.sfcHomeUp) setSheet('full');
+    };
+    // Read only. Don't refresh, repair, or write any list just to count it.
+    const total = key => {
+      const raw = localStorage.getItem('sfc.' + key);
+      return raw === null ? 0 : listIn(raw)?.length;
+    };
+    const counts = [() => total('marks'), () => total('routes'),
+      async () => { await tracksReady; return tracksFail || dbLost || unsaved.size || tracksSeen !== newsOf() ? null : tracks.length; },
+      () => logLost || logFailed ? null : DB.count('log'), () => logLost || logFailed ? null : DB.count('photos')];
+    card.querySelectorAll('dd').forEach(async (el, i) => {
+      let n;
+      try { n = await counts[i](); } catch { /* don't claim zero */ }
+      el.textContent = n ?? 'Unknown';
+    });
+  }).catch(() => {});   // Without the lock another tab may still be working.
+}
+if (CFG.interruptedRestore) {
+  window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.' + restoreKey) restoreNotice(); });
+  window.addEventListener('pageshow', restoreNotice);
+}
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
 async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
-  const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
+  const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); };
   if (file.size > bkMax) return no('Nothing restored. Choose a backup of 300 MB or less.');
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
+  const apply = () => restoreItems(d, groups, quiet, okL);
+  return CFG.interruptedRestore && !own && !quiet ? watchRestore(apply) : apply();
+}
+async function restoreItems(d, groups, quiet, okL) {
+  const zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
   await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), staged = new Map(), of = k => Array.isArray(d[k]) ? d[k] : [];
   const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
   for (const m of miss.map(cleanOf.mark)) { m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
@@ -16391,6 +16643,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 function setHide(v) {
   if (v) { $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
+  if (CFG.interruptedRestore) restoreNotice();
   packingSync(true);
   if (CFG.defaultSpots) {
     if (v) {
@@ -21093,6 +21346,7 @@ function setOpen() {
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
   $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
   const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true'); optShow(false); drawTop();
+  restoreNotice();
 }
 function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); homeHook('setClosed'); }
 $('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };

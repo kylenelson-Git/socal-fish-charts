@@ -30,6 +30,19 @@ def at(book, name, age):
     return g
 
 
+def forecast(hour):
+    # Synthetic grid with the timing and geometry fields the app's decodeFc reads.
+    nx, ny = 20, 15
+    cells = nx * ny
+    grid = dict(name="2 km", t0h=hour, nx=nx, ny=ny, cells=cells,
+                lat0=33.0, lon0=-118.0, dlat=0.02, dlon=0.02,
+                p=base64.b64encode(bytes(26 * cells)).decode(),
+                ago=base64.b64encode(bytes(cells)).decode())
+    return json.dumps(dict(v=1, hours=72, t0h=hour, tauB=96, tauF=6,
+                           per=[12.4206012, 12.0, 12.65834751, 23.93447213, 25.81933871],
+                           grids=[grid], score=dict(near={str(h): {"dir": 80} for h in (6, 12, 24)}))).encode()
+
+
 class RadarGate(unittest.TestCase):
     def setUp(self):
         self.current = json.loads((FIXTURE / "currents.json").read_bytes())
@@ -41,6 +54,8 @@ class RadarGate(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "currents.json"
+        self.curfc = self.path.with_name("curfc.json")
+        self.curfc.write_bytes(forecast(int(check.time.time() // 3600)))
 
     def publish(self, old=True, dry=False, now=NOW):
         self.path.write_text(json.dumps(self.current))
@@ -53,6 +68,114 @@ class RadarGate(unittest.TestCase):
             check.main()
             if dry: fetch.assert_not_called()
         return json.loads(self.path.read_bytes()) if self.path.exists() else None
+
+    def missing_run(self, payload, *, dry=False, now=NOW):
+        log = io.StringIO()
+        with patch.object(check, "NOW", now), patch.object(check, "DATA", self.temp.name), \
+             patch.object(check, "live_copy", return_value=payload) as fetch, \
+             patch.object(check, "restore_wind", return_value=None), \
+             patch.object(sys, "argv", ["check.py"] + (["--dry"] if dry else [])), \
+             contextlib.redirect_stdout(log):
+            check.main()
+        return fetch, log.getvalue()
+
+    def test_missing_uses_only_live_grids_with_original_times(self):
+        # One radar already absent from the published copy. Never fill it from older history.
+        self.old["grids"].remove(grid(self.old, "6 km"))
+        near = grid(self.old, "2 km")
+        near.update(reused=True, keptNewer=True, freshEnd=grid(self.current, "6 km")["nowEnd"])
+        fetch, log = self.missing_run(json.dumps(self.old).encode())
+        self.assertTrue(self.path.exists(), "missing currents.json was not restored")
+        fetch.assert_called_once_with("currents.json")
+        pub = json.loads(self.path.read_bytes())
+        expected = copy.deepcopy(self.old)
+        for g in expected["grids"]:
+            g["reused"] = True
+            g.pop("keptNewer", None)
+            g.pop("freshEnd", None)
+        self.assertEqual(pub, expected)
+        with patch.object(check, "NOW", NOW):
+            self.assertFalse(check.check_currents(pub))
+        self.assertIn("currents.json: not built this run", log)
+        self.assertIn("kept the last good copy", log)
+
+    def test_missing_respects_live_limit(self):
+        for g in self.old["grids"]:
+            at(self.old, g["name"], 48)
+        limit = NOW.replace(minute=0, second=0)
+        payload = json.dumps(self.old).encode()
+        self.missing_run(payload, now=limit)
+        self.assertTrue(self.path.exists(), "48 hours should pass")
+        self.path.unlink()
+        _, log = self.missing_run(payload, now=limit + dt.timedelta(seconds=1))
+        self.assertFalse(self.path.exists())
+        self.assertIn("left out", log)
+
+    def test_missing_unusable_live_file_warns_and_stays_missing(self):
+        at(self.old, "2 km", 49)
+        for payload in (None, b"{", b"null", b'{"grids":[]}', json.dumps(self.old).encode()):
+            with self.subTest(payload=payload and payload[:10]):
+                fetch, log = self.missing_run(payload)
+                self.assertFalse(self.path.exists())
+                fetch.assert_called_once_with("currents.json")
+                self.assertRegex(log, r"(?i)warning.*currents\.json: not built this run.*left out")
+
+    def test_missing_dry_and_normal_build_need_no_rescue(self):
+        payload = json.dumps(self.old).encode()
+        fetch, _ = self.missing_run(payload, dry=True)
+        fetch.assert_not_called()
+        self.assertFalse(self.path.exists())
+        at(self.current, "6 km", 3)
+        fresh = json.dumps(self.current).encode()
+        self.path.write_bytes(fresh)
+        fetch, _ = self.missing_run(payload)
+        fetch.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), fresh)
+
+    def forecast_only(self):
+        # Simulate forecast_currents hitting the time limit after the radar finished.
+        at(self.current, "6 km", 3)
+        self.path.write_bytes(json.dumps(self.current).encode())
+        self.curfc.unlink()
+
+    def test_missing_forecast_preserves_bytes_at_40_hours(self):
+        self.forecast_only()
+        payload = forecast(490000)
+        with patch.object(check.time, "time", return_value=490040 * 3600):
+            fetch, log = self.missing_run(payload)
+        fetch.assert_called_once_with("curfc.json")
+        self.assertEqual(self.curfc.read_bytes(), payload)
+        self.assertIn("curfc.json: not built this run; kept the last good copy", log)
+
+    def test_missing_forecast_rejects_over_age_future_bad_or_absent(self):
+        self.forecast_only()
+        for payload in (forecast(490000), forecast(490043), b'{"t0h":490040}', b"{", None):
+            with self.subTest(payload=payload and payload[:60]), patch.object(check.time, "time", return_value=490040 * 3600 + 1):
+                fetch, log = self.missing_run(payload)
+                fetch.assert_called_once_with("curfc.json")
+                self.assertFalse(self.curfc.exists())
+                self.assertRegex(log, r"(?i)warning.*curfc\.json: not built this run.*left out")
+
+    def test_missing_forecast_dry_and_good_build_skip_rescue(self):
+        self.forecast_only()
+        payload = forecast(490040)
+        with patch.object(check.time, "time", return_value=490040 * 3600):
+            fetch, _ = self.missing_run(payload, dry=True)
+            fetch.assert_not_called()
+            self.assertFalse(self.curfc.exists())
+            self.curfc.write_bytes(payload)
+            fetch, _ = self.missing_run(None)
+            fetch.assert_not_called()
+            self.assertEqual(self.curfc.read_bytes(), payload)
+
+    def test_bad_build_keeps_existing_48_hour_forecast_limit(self):
+        self.forecast_only()
+        self.curfc.write_bytes(b"{")
+        payload = forecast(490000)
+        with patch.object(check.time, "time", return_value=490048 * 3600):
+            fetch, _ = self.missing_run(payload)
+        fetch.assert_called_once_with("curfc.json")
+        self.assertEqual(self.curfc.read_bytes(), payload)
 
     def test_late_offshore_keeps_nearshore_and_models(self):
         grid(self.old, "model")["src"] = "old"

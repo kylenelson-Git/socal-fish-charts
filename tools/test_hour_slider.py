@@ -3,6 +3,7 @@ Kyle Dec 25, 2026). Built switched off with the place's bars (CFG.hourBars in we
     python3 tools/run_gate.py --only test_hour_slider.py        (ONLY=turn,shownow runs those parts; changes has its own file, test_hour_changes.py)"""
 import asyncio, base64, datetime, json, os, sys
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('SLIDER_SHOTS', '/tmp/slider-shots'); os.makedirs(OUT, exist_ok=True)
 UTC, PT8 = datetime.timezone.utc, datetime.timedelta(hours=-8)
@@ -301,8 +302,13 @@ async def main():
                 ctx, pg, errs = await page(vp, state={"mode": "wind", "wxCur": True, "cross": cross}, days=False); await pg.wait_for_function("() => document.querySelector('#modes [data-mode=wind]').classList.contains('on')", timeout=9000)
                 k = f"{vp[0]}x{vp[1]}{'_crosshair' if cross else ''}"; await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000)
                 for key in ("shut", "open", "open_ahead", "shut_ahead"):
-                    if key == "open_ahead": await pg.evaluate("[...document.querySelectorAll('#wbShelf .days button')].find(e => /^Sat/.test(e.textContent)).click()"); await pg.wait_for_timeout(500)
-                    if key in ("open", "shut_ahead"): await pg.evaluate("document.querySelector('#legend').click()"); await pg.wait_for_timeout(400)
+                    if key == "open_ahead":
+                        await pg.evaluate("[...document.querySelectorAll('#wbShelf .days button')].find(e => /^Sat/.test(e.textContent)).click()")
+                        await pg.wait_for_timeout(500)
+                    if key in ("open", "shut_ahead"):
+                        await pg.evaluate("document.querySelector('#legend').click()")
+                        await pg.wait_for_timeout(400)
+                    await still_boxes(pg, "#legend", "#wbShelf")
                     hid = await pg.evaluate("[...document.querySelectorAll('#wbShelf button')].filter(e => { const r = e.getBoundingClientRect(), x = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !x || x.closest('button') !== e; }).map(e => [e.textContent, (document.elementFromPoint(e.getBoundingClientRect().left + 20, e.getBoundingClientRect().top + 24) || {}).id])")
                     check(f"key_{key}_{k}_every_button_can_be_tapped", not hid, hid)
                     tag = await pg.evaluate("(() => { const e = document.querySelector('#difDays'), r = e.getBoundingClientRect(); return e.hidden || r.top >= document.querySelector('#legend').getBoundingClientRect().bottom - 2 || [r.top, r.bottom, document.querySelector('#legend').getBoundingClientRect().bottom]; })()")

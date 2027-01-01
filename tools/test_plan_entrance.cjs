@@ -2,17 +2,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const declaration = require('./app_declaration.cjs');
 const src = fs.readFileSync('web/app.js', 'utf8').replaceAll('\r', '');
+const code = declaration(src, 'planEntrance');
 const ports = JSON.parse(fs.readFileSync('web/data/spots.json', 'utf8')).ports;
 const now = Date.UTC(2026, 11, 10, 16), hour = 3600000;
 function render(name, changes = {}, from = now) {
-  const i = src.indexOf('function planEntrance(');
-  assert.ok(i >= 0, 'Trip Plan entrance reference');
-  const code = src.slice(i, src.indexOf('\n}', i) + 2);
   const fcAgeH = at => at > 0 ? (now - at) / hour : Infinity;
   const hrsOld = age => Number.isFinite(age) ? age + ' hours old' : 'of unknown age';
   const fcMade = f => f.made, esc = String;
-  const planEntrance = eval('(' + code + ')');
+  const planEntrance = eval(code);
   const forecast = { made: now - 9 * hour, at: now, swellUnit: 'wmoUnit:m', swell: [[now, hour, 1.2]], ...changes };
   return planEntrance({ port: { n: name }, fresh: { src: forecast }, from });
 }
@@ -36,10 +35,12 @@ test('swell uses its own period of validity, units, and forecast age', () => {
   }
 });
 test('the static note follows all warning groups and a departure change clears the plan', () => {
-  const i = src.indexOf('function renderPlan('), j = src.indexOf("$('#planOut').innerHTML", i);
-  const body = src.slice(i, j);
+  const i = src.indexOf('function renderPlan(');
+  const end = src.slice(i).search(/\$\(["']#planOut["']\)\.innerHTML/);
+  assert.ok(i >= 0 && end > 0);
+  const body = src.slice(i, i + end);
   const note = body.indexOf('h.push(planEntrance(P))');
   assert.ok(note > 0 && note > body.lastIndexOf('warningGroups(') && note > body.lastIndexOf('warningBody('));
-  assert.ok(src.includes("$('#planPort').onchange =") && /pickedDeparture = [^;]+;[^}]+invalidateTripPlan\(/.test(src));
+  assert.match(src, /\$\(["']#planPort["']\)\.onchange\s*=\s*\(\)\s*=>\s*\{\s*pickedDeparture\s*=[^}]+invalidateTripPlan\(/);
   assert.equal(src.split('planEntrance(P)').length, 3);
 });

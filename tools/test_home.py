@@ -8,6 +8,7 @@ The deploy runs this on the minified build (daily.yml minifies before its gate),
     python3 tools/run_gate.py --only test_home.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_home.py)"""
 import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('HOME_SHOTS', '/tmp/home-shots'); os.makedirs(OUT, exist_ok=True)
@@ -162,6 +163,7 @@ async def main():
 
         # ---- 3. the Map tile: the map, no tab bar, a Layers button; the SD mark and the back gesture go Home
         await pg.click('#mapTile'); await pg.wait_for_timeout(500)
+        await still_boxes(pg, "#btnLayers", "#brandHome")
         s2 = await st(pg)
         lay = await pg.evaluate("(() => { const b = document.querySelector('#btnLayers'), r = b.getBoundingClientRect(); return { shown: b.offsetParent !== null, w: r.width, label: b.getAttribute('aria-label') }; })()")
         brand = await pg.evaluate("(() => { const b = document.querySelector('#brandHome'); return { tag: b.tagName, disabled: b.disabled, label: b.getAttribute('aria-label') }; })()")
@@ -427,6 +429,7 @@ async def main():
         check("from_log_book_a_settings_button_returns_to_log_book", s["sec"] == "log" and s["panel"] == ["p-marks"] and s["sheetShown"] and news and not s["card"], {"s": s, "news": news})
         await pg.click('#newsOk'); await pg.click('#brandHome'); await pg.wait_for_timeout(400)
         await pg.click('#tiles [data-go="settings"]'); await pg.wait_for_timeout(400); await pg.click('#setNews'); await pg.wait_for_timeout(700)
+        await still_boxes(pg, "#newsCard", "#newsOk")
         s = await st(pg); news = await pg.evaluate("(() => { const c = document.querySelector('#newsCard'), r = c.getBoundingClientRect(); return !c.hidden && document.elementFromPoint(r.left + r.width / 2, r.top + 30).closest('#newsCard') !== null; })()")
         check("from_home_a_settings_buttons_card_shows_over_the_map", s["sec"] == "map" and not s["home"] and news, {"s": s, "news": news})
         check("no_page_errors_settings", not errs, errs)
@@ -702,6 +705,7 @@ async def main():
         # the panel's drag floor is Home's (no tab bar: 0 px), read when the drag happens
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(600)
+        await still_boxes(pg, "#grab", "#sheet")
         fl = await pg.evaluate("""(() => { const g = document.querySelector('#grab'), r = g.getBoundingClientRect(), sh = document.querySelector('#sheet'), y = r.top + r.height / 2, x = r.left + r.width / 2;
           const ev = (t, yy) => g.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: yy, pointerId: 7, pointerType: 'touch' }));
           ev('pointerdown', y); ev('pointermove', y + 40); ev('pointermove', y + 3000); const tr = sh.style.transform, H = sh.offsetHeight; ev('pointercancel', y + 3000); return { tr, H }; })()""")
@@ -850,6 +854,7 @@ async def main():
             await pg.screenshot(path=f"{OUT}/home-{name.replace(' ', '').lower()}.png")
             if vp[0] == 375:   # Plan's three tabs fit a small phone: 44 px to tap, no label cut short
                 await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(600); await pg.click('.tabs [data-tab="trip"]'); await pg.wait_for_timeout(500)
+                await still_boxes(pg, ".tabs [data-tab=today]", ".tabs [data-tab=trip]", ".tabs [data-tab=spots]")
                 tb = await pg.evaluate("[...document.querySelectorAll('.tabs button')].filter(b => b.offsetParent !== null).map(b => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.width), Math.round(r.height), b.scrollWidth <= b.clientWidth, r.right <= innerWidth]; })")
                 check(f"{name}: plans_three_tabs_fit_with_44_px_targets", [x[0] for x in tb] == ["Today", "Trip plan", "Spots"] and all(w >= 44 and hh >= 44 and fit and inside for _, w, hh, fit, inside in tb), tb)
                 await pg.screenshot(path=f"{OUT}/plan-trip-se.png")

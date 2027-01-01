@@ -24,6 +24,7 @@ import asyncio, json, os, pathlib, re, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from crew_dev import DevServer
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 PARTS = [p for p in os.environ.get("CHAT_SHARE", "").split(",") if p] or list("ABCDEFGHIJKLMNO")
@@ -427,7 +428,9 @@ async def part_g(b):
     async def one(look, w):
         tag = f"{look}_{w}"; a = await phone(b, "Skipper", marks, w=w, h=844 if w == 390 else 568, look=LOOKS[look]); await ready(a); await a.evaluate("l => document.querySelector(`[data-sd-pick=${l}]`).click()", look); await a.wait_for_timeout(300); check(f"g_{tag}_is_the_look", await a.evaluate("document.documentElement.dataset.sd") == look, await a.evaluate("document.documentElement.dataset.sd")); await put_log(a, [fish(i) for i in range(1, 4)]); await make(a, "Saturday crew with a long name"); await chat(a); bad = {}
         async def see(name, sel=None):
-            await a.wait_for_timeout(250); r = await a.evaluate(FIT); r += (await a.evaluate(RED) if look == "nv" else [])
+            await a.wait_for_timeout(250)
+            await still_boxes(a, "#crewCard", sel or (".shgot" if name == "card" else "#shBody"))
+            r = await a.evaluate(FIT); r += (await a.evaluate(RED) if look == "nv" else [])
             if sel: v = await a.evaluate("s => { const e = document.querySelector(s), r = e.getBoundingClientRect(), x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.contains(x) || (x && x.closest(s)) ? 1 : [r.top, r.bottom, innerHeight, x && (x.id || x.className)]; }", sel); r += [] if v == 1 else [["not in reach", sel, v]]
             if name == "pick": r += await a.evaluate("(() => { const f = document.querySelector('.shfoot').getBoundingClientRect(), y = Math.round(f.bottom) + 3, b = document.querySelector('#hbar').getBoundingClientRect().top; const x = y < b ? document.elementFromPoint(40, y) : null; return x && x.closest('.shlist') ? [['the list shows under Next', y, b]] : []; })()")
             if r: bad[name] = r[:6]

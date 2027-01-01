@@ -4,6 +4,7 @@ short options panel; one line of credits, a thin nautical-mile line and the cros
     python3 tools/run_gate.py --only test_layer_buttons.py"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 import patient   # waits count the page's own time
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('LAYER_SHOTS', '/tmp/layer-shots'); os.makedirs(OUT, exist_ok=True)
@@ -331,12 +332,17 @@ async def main():
         async def anchor(k):
             # the anchor watch's distance and Stop stay in sight and in reach, whatever is open at the bottom
             ctx, pg, errs = await page(vp=SIZES[k], state={"cur": "now"}); await pg.evaluate("(b => { b.hidden = false; document.body.classList.add('anchored'); document.querySelector('#anStatus').textContent = 'Holding: 112 ft from the anchor, 150 ft circle'; })(document.querySelector('#anchorBar'))"); await pg.wait_for_timeout(300)
+            await still_boxes(pg, "#anchorBar", "#anBigger", "#anStop", "#anStatus")
             reach = "(() => ['#anBigger', '#anStop', '#anStatus'].map(q => { const r = document.querySelector(q).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('#anchorBar') && r.top >= 0 && r.bottom <= innerHeight; }).every(Boolean))()"
             check(f"anchor_{k}_in_reach", await pg.evaluate(reach)); await pg.screenshot(path=f"{OUT}/anchor-{k}.png")
             s = await st(pg); b = await pg.evaluate("(r => [r.left, r.top, r.right, r.bottom])(document.querySelector('#anchorBar').getBoundingClientRect())"); check(f"anchor_{k}_covers_no_button", not any(hit(b, x) for x in [s["temps"], s["curs"], s["difBox"], *[t["b"] for t in s["tools"]]]), [b, s["temps"], s["difBox"], [t["b"] for t in s["tools"]]])
             await day(pg, 'cur', 'Sun'); check(f"anchor_{k}_in_reach_over_a_shelf", await pg.evaluate(reach))
-            await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(300); check(f"anchor_{k}_in_reach_with_the_panel_open", await pg.evaluate(reach)); await pg.screenshot(path=f"{OUT}/anchor-{k}-panel.png")
-            await pg.evaluate("document.querySelector('#optClose').click()"); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); await pg.wait_for_timeout(500); check(f"anchor_{k}_in_reach_with_a_spot_open", await pg.evaluate(reach)); await pg.screenshot(path=f"{OUT}/anchor-{k}-spot.png"); check(f"spot_{k}_position_clear_of_the_depth", await pg.evaluate("document.querySelector('#rdName .sh').getBoundingClientRect().bottom <= document.querySelector('.rdsub').getBoundingClientRect().top + 2")); await close(ctx, f"anchor_{k}", errs)
+            await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(300)
+            await still_boxes(pg, "#anchorBar", "#anBigger", "#anStop", "#anStatus", "#optPanel")
+            check(f"anchor_{k}_in_reach_with_the_panel_open", await pg.evaluate(reach)); await pg.screenshot(path=f"{OUT}/anchor-{k}-panel.png")
+            await pg.evaluate("document.querySelector('#optClose').click()"); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); await pg.wait_for_timeout(500)
+            await still_boxes(pg, "#anchorBar", "#anBigger", "#anStop", "#anStatus", "#readout")
+            check(f"anchor_{k}_in_reach_with_a_spot_open", await pg.evaluate(reach)); await pg.screenshot(path=f"{OUT}/anchor-{k}-spot.png"); check(f"spot_{k}_position_clear_of_the_depth", await pg.evaluate("document.querySelector('#rdName .sh').getBoundingClientRect().bottom <= document.querySelector('.rdsub').getBoundingClientRect().top + 2")); await close(ctx, f"anchor_{k}", errs)
 
         async def route(k):
             ctx, pg, errs = await page(vp=SIZES[k]); await pg.click("#btnLayers"); await press(pg, "#btnRuler", 500); s = await st(pg); top = s["top"][3]
@@ -395,14 +401,25 @@ async def main():
             r = await pg.evaluate("[document.querySelectorAll('#stamp .ic').length, document.querySelector('#stamp').getAttribute('aria-label')]"); check("a_gale_and_a_data_warning_both_mark_the_label", r[0] == 2 and "Gale" in r[1] and "heads-up" in r[1], r); await pg.screenshot(path=f"{OUT}/gale-and-data.png"); await close(ctx, "gale_heads", errs)
             # a spot opened while a route is up: Layers steps aside, and the route bar doesn't cover the spot
             for k, vp in {**{k: SIZES[k] for k in ("320", "390", "side", "side_small", "wide")}, "side_large": (932, 430), "wide_short": (1280, 600)}.items():
-                ctx, pg, errs = await page(vp=vp); await pg.click("#btnLayers"); await press(pg, "#btnRuler", 500); await pg.click("#btnLayers"); await pg.wait_for_timeout(300); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/route-spot-{k}.png")
+                ctx, pg, errs = await page(vp=vp); await pg.click("#btnLayers"); await press(pg, "#btnRuler", 500); await pg.click("#btnLayers"); await pg.wait_for_timeout(300)
+                await still_boxes(pg, "#optPanel", "#routebar")
+                await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); await pg.wait_for_timeout(600)
+                await still_boxes(pg, "#routebar", "#readout", "#top")
+                s = await pg.evaluate(STATE); await pg.screenshot(path=f"{OUT}/route-spot-{k}.png")
                 rb, ro = await pg.evaluate("['#routebar', '#readout'].map(q => (r => [r.left, r.top, r.right, r.bottom])(document.querySelector(q).getBoundingClientRect()))"); check(f"route_{k}_a_spot_closes_layers", not s["opt"], s["opt"]); check(f"route_{k}_spot_and_route_side_by_side_or_stacked", not hit(rb, ro) and ro[1] >= s["top"][3] - 1 and rb[1] >= 0 and rb[2] <= s["W"] and rb[3] <= s["H"], [rb, ro, s["top"]]); 
-                await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(500); r = await pg.evaluate("(() => { const b = document.querySelector('#readout .x').getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), t = document.querySelector('#top').getBoundingClientRect().bottom; return [b.top, t, !!e && !!e.closest('#readout .x')]; })()"); check(f"route_{k}_everything_open_the_close_stays_in_reach", r[2] and r[0] >= r[1] - 1, r); await close(ctx, f"route_spot_{k}", errs)
+                await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(500)
+                await still_boxes(pg, "#readout .x", "#top")
+                r = await pg.evaluate("(() => { const b = document.querySelector('#readout .x').getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), t = document.querySelector('#top').getBoundingClientRect().bottom; return [b.top, t, !!e && !!e.closest('#readout .x')]; })()"); check(f"route_{k}_everything_open_the_close_stays_in_reach", r[2] and r[0] >= r[1] - 1, r); await close(ctx, f"route_spot_{k}", errs)
             # the anchor bar while a route and Layers are up, and while going somewhere
             for k in ("390", "side", "side_small"):
                 ctx, pg, errs = await page(vp=SIZES[k]); await pg.evaluate("(b => { b.hidden = false; document.body.classList.add('anchored'); document.querySelector('#anStatus').textContent = 'Holding: 112 ft from the anchor, 150 ft circle'; })(document.querySelector('#anchorBar'))")
-                await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(400); reach = "(() => ['#anBigger', '#anStop', '#anStatus'].map(q => { const r = document.querySelector(q).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('#anchorBar') && r.top >= 0 && r.bottom <= innerHeight; }).every(Boolean))()"
+                await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(400)
+                await still_boxes(pg, "#routebar")
+                await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(400)
+                await still_boxes(pg, "#anchorBar", "#anBigger", "#anStop", "#anStatus", "#optPanel")
+                reach = "(() => ['#anBigger', '#anStop', '#anStatus'].map(q => { const r = document.querySelector(q).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('#anchorBar') && r.top >= 0 && r.bottom <= innerHeight; }).every(Boolean))()"
                 check(f"anchor_{k}_in_reach_with_a_route_and_layers", await pg.evaluate(reach)); await pg.evaluate("document.querySelector('#optClose').click(); document.querySelector('#btnRuler').click(); document.body.classList.add('navdash')"); await pg.wait_for_timeout(400)
+                await still_boxes(pg, "#anchorBar", "#low")
                 r = await pg.evaluate("[document.querySelector('#anchorBar').getBoundingClientRect().bottom, document.querySelector('#low').getBoundingClientRect().top]"); check(f"anchor_{k}_stays_off_the_credits_on_the_way", r[0] <= r[1], r); await close(ctx, f"anchor2_{k}", errs)
             # a slow file never overrides a newer choice
             ctx, pg, errs = await page(state={"cur": "now"}); gate = asyncio.Event()

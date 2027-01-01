@@ -1,11 +1,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const src = require('node:fs').readFileSync('web/app.js','utf8').replaceAll('\r','');
-function get(name) {
-  const i = src.indexOf('function '+name+'(');
-  assert.ok(i >= 0, name);
-  return eval('('+src.slice(i,src.indexOf('\n}',i)+2)+')');
-}
+const declaration = require('./app_declaration.cjs');
+function get(name) { return eval(declaration(src, name)); }
 const SWORD = {reef:'Artificial reef',wreck:'Wreck','wreck!':'Dangerous wreck'};
 const L = {latLng:(lat,lng)=>({lat,lng})};
 const reef = ['reef',33,-118,'Topanga Reef',27,'fish haven',{source:'state'}];
@@ -53,9 +50,9 @@ test('chart controls reserve map-relative space with a gap, ignoring hidden cont
 });
 test('night vision tints both the structure symbols and their names',()=>{
   const css=require('node:fs').readFileSync('web/app.css','utf8');
-  assert.ok(/html\[data-sd="nv"\] \.stk, html\[data-sd="nv"\] \.reefWord\s*\{\s*filter: url\(#sdnv\)/.test(css));
-  assert.ok(css.includes('.reefWord { color: #fff; background: #000; }'));
-  assert.ok(src.includes("className: cls + ' reefWord'"));
+  assert.match(css, /html\[data-sd="?nv"?\] \.stk,\s*html\[data-sd="?nv"?\] \.reefWord\s*\{\s*filter:\s*url\(#sdnv\)/);
+  assert.match(css, /\.reefWord\s*\{\s*color:\s*#fff;\s*background:\s*#000;?\s*\}/);
+  assert.match(src, /className:\s*cls\s*\+\s*["'] reefWord["']/);
 });
 
 test('Plan and bait keep eligible wrecks and exclude missing, shallow and hazardous ones', () => {

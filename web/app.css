@@ -1447,6 +1447,18 @@ html[data-sd="nv"] #modes button.on { background: #0e2748; border-color: #0e2748
 .setbtn[aria-expanded=true] { background: #1d6fe0; border-color: #1d6fe0; }
 .setcard h2, .loccard h2 { font-size: 13px; letter-spacing: .2px; color: var(--sub); margin: 16px 0 6px; font-weight: 600; }
 .setcard h2:first-of-type { margin-top: 8px; }
+#restoreNotice { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+#restoreNotice h2, #hset #restoreNotice h2 { line-height: 1.55; }
+#restoreNotice h3 { font-size: 1.12em; margin: 1em 0 .3em; }
+#restoreNotice p { margin: .35em 0; }
+#restoreNotice .restoreAlert { border: 1px solid var(--amber); border-left-width: 5px; padding: .75em; border-radius: 8px; }
+#restoreNotice .restoreAlert strong::before { content: "!"; display: inline-block; margin-right: .45em; width: 1.4em; text-align: center; color: var(--navy); background: var(--amber); border-radius: 50%; }
+html[data-sd=nv] #restoreNotice .restoreAlert { border-color: currentColor; }
+html[data-sd=nv] #restoreNotice .restoreAlert strong::before { color: inherit; background: none; }
+#restoreNotice dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 0 .6em; margin: .35em 0 .6em; }
+#restoreNotice :is(dt, dd) { margin: 0; padding: .35em 0; border-bottom: 1px solid var(--pg-line, var(--line)); }
+#restoreNotice dd { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+#restoreNotice .btn { width: 100%; min-height: 46px; height: auto; margin: .5em 0 .25em; white-space: normal; }
 .setcard .fine { margin: 4px 0 0; }
 .setrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: 15px; }
 .setrow > span:first-child { flex: none; }
@@ -2288,6 +2300,12 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
   @page {size:letter portrait;margin:0}
   body:has(#tripPaper[open]) > :not(#tripPaper), #tripPaper > :not(main), #tripPaper::backdrop {display:none!important}
   body:has(#tripPaper[open]), #tripPaper[open], #tripPaper main, #tripPaper canvas {position:static!important;display:block!important;width:8.5in!important;height:11in!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;box-shadow:none!important;overflow:visible!important}
+  body:has(#tripPaper[open]), #tripPaper[open], #tripPaper main {height:auto!important}
+  #tripPaper canvas {break-inside:avoid;page-break-inside:avoid}
+  #tripPaper canvas + canvas {break-before:page;page-break-before:always}
+}
+@media screen {
+  #tripPaper main canvas + canvas {margin-top:16px}
 }
 
 

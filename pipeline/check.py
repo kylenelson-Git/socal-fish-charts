@@ -362,7 +362,7 @@ def wind_reads(w, n, decode):
     except Exception: return False  # noqa: BLE001
 
 
-def check_curfc(d, live=False):
+def check_curfc(d, live=False, *, missing=False):
     """The current forecast: the pieces per radar cell, and its own two-week score. Too old to use is a failure for a new build
     and for the live copy alike (the app stops using a forecast 72 hours past its start)."""
     import base64, time
@@ -371,7 +371,10 @@ def check_curfc(d, live=False):
     p = []
     if d.get("v") != 1 or d.get("hours") != 72 or len(d.get("per") or []) != 5: p.append("not the format the app reads")
     age = time.time() / 3600 - (d.get("t0h") or 0)
-    if not -2 <= age <= (48 if live else 20): p.append(f"its newest radar hour is {age:.0f} hours old")
+    # A killed forecast job never reaches forecast_currents.keep_live. Use its
+    # 40-hour cutoff only for that missing file, not for a failed validation.
+    limit = 40 if missing else (48 if live else 20)
+    if not -2 <= age <= limit: p.append(f"its newest radar hour is {age:.0f} hours old")
     grids = d.get("grids") or []
     if not grids or sum(g.get("cells", 0) for g in grids) < 300: p.append("too few cells with a forecast")
     for g in grids:
@@ -541,21 +544,28 @@ def main():
                                ("daypass-baja.json", check_baja_daypass, False), ("baja.json", check_baja, False), ("storms.json", check_storms, False),
                                ("tides.json", check_tides, False)):
         path = os.path.join(DATA, name)
-        if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
+        missing = not os.path.exists(path)
+        if missing and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
             got = restore_wind(path)
             if got: warn(f"wind.json: not built this run; restored the last good copy ({got[0]}, built {got[1]})"); continue
             warn("wind.json: not built this run, and no good copy to restore (cache copy or live site): the app goes without the wind forecast this update"); continue
-        if not os.path.exists(path):
-            print(f"{name}: not built this run"); continue
         current = None
-        try:
-            with open(path) as src:
-                current = json.load(src)
-            problems = fn(current)
-        except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
-        if not problems: print(f"{name}: passed"); continue
-        failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
-        if dry: continue
+        if missing:
+            if dry or name not in ("currents.json", "curfc.json"):
+                print(f"{name}: not built this run"); continue
+            # No new rows to compare. Only carry forward the currently published
+            # file, never an archive that could reintroduce a dropped grid or hour.
+            # This cannot detect a new withdrawal during the outage: reuse_currents
+            # marks every grid reused and removes any earlier keptNewer evidence.
+        else:
+            try:
+                with open(path) as src:
+                    current = json.load(src)
+                problems = fn(current)
+            except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
+            if not problems: print(f"{name}: passed"); continue
+            failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
+            if dry: continue
         if name == "wind.json":
             got = restore_wind(path)
             if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
@@ -577,22 +587,28 @@ def main():
                 warn(f"currents.json: isolated delayed radar. Publishing {state}")
                 continue
         try:
-            old_ok = old is not None and not fn(previous if name == "currents.json" else json.loads(old), live=True)
+            if missing and name == "curfc.json":
+                old_ok = old is not None and not check_curfc(json.loads(old), live=True, missing=True)
+            else:
+                old_ok = old is not None and not fn(previous if name == "currents.json" else json.loads(old), live=True)
             if old_ok and name == "currents.json":
                 fallback = reuse_currents(current, previous)
                 old_ok = fallback is not None
                 if old_ok:
                     old = json.dumps(fallback, separators=(",", ":")).encode()
         except Exception: old_ok = False  # noqa: BLE001
+        reason = "not built this run; " if missing else ""
         if old_ok:
             with open(path, "wb") as out: out.write(old)
-            warn(f"{name}: kept the last good copy from the live site")
+            warn(f"{name}: {reason}kept the last good copy from the live site")
             if name == "app.json":
                 live_chart = True; open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
                 day = chart_day(json.loads(old))[1]; days = hours_old(day + "T12:00") / 24
                 if days > 10: warn(f"app.json: the chart's newest satellite day is {day}, {days:.0f} days old. It stays up with its age, and everything else in this update goes out")
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
-        else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
+        else:
+            if not missing: os.remove(path)
+            warn(f"{name}: {reason}left out of this update; the app hides it until a good copy arrives")
     if live_chart and not dry and not stop and os.environ.get("SFC_LANE") not in ("quick", "hourly"): history_with_live_chart(refused=os.path.exists("gate_kept_app"))   # (those lanes took both files from the live site already: lanes.py)
     print(f"publish checks done: {failed} file(s) failed")
     if stop: sys.exit(1)   # fails the build before the deploy step

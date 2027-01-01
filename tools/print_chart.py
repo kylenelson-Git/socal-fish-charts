@@ -8,7 +8,7 @@ import os
 from playwright.async_api import async_playwright
 
 from map_waits import until_async
-from test_plan_short import open_plan, DEC, choose, errors
+from test_plan_short import open_plan, DEC, APR, choose, errors
 
 async def preview(browser):
     from test_trip_restrictions import to_plan
@@ -100,9 +100,129 @@ async def preview(browser):
     await page.context.close()
     print("PASS current map, sketch fallback, ink, optional spots and privacy reset")
 
+async def archived(browser, south):
+    region = "baja" if south else "main"
+    pg = await open_plan(browser, DEC)
+    await pg.evaluate(choose("Halibut"))
+    await pg.wait_for_selector("#planPrint", state="attached")
+    if south:
+        grid = dict(lat0=27, lon0=-119, res=.05, nx=121, ny=101)
+        temp = "t15:"+base64.b64encode(bytes([120])*(121*101)).decode()
+        latest = dict(**grid, brk=[], range=[60,78], day="2026-12-10", temp=temp, src="Geo-Polar")
+        await pg.route("**/data/baja.json*", lambda r: r.fulfill(json=dict(v=1, built="2026-12-11T20:00Z", t=latest)))
+        await pg.evaluate("sfcT.loadBaja(true)")
+        pass_grid = dict(lat0=21.89, lon0=-118.81, nx=497, ny=504, res=.02)
+    else:
+        grid = await pg.evaluate("fetch('data/chart.json').then(r=>r.json()).then(c=>c.grid)")
+        pass_grid = grid
+        temp = "t8:"+base64.b64encode(bytes([120])*(grid['nx']*grid['ny'])).decode()
+    files = {}
+    def put(day, data, **extra):
+        raw = json.dumps(dict(v=1, region=region, **data)).encode()
+        file = day+"."+hashlib.sha256(raw).hexdigest()[:16]+".json"
+        files[file] = raw
+        return dict(file=file, day=day, bytes=len(raw), **extra)
+
+    count = grid['nx']*grid['ny']
+    mask = bytearray([255])*((count+7)//8)
+    mask[-1] &= 255 << (-count % 8)
+    seen = base64.b64encode(mask).decode()
+    days = [put(d, dict(day=d, temp=temp, grid=grid, brk=[], clear=100, source="MUR",
+                         seen=seen, range=[60,78])) for d in ["2026-12-06", "2026-12-07"]]
+    day, t = "2026-12-07", "2026-12-07T19:15Z"
+    crossing = dict(day=day,t=t,seen=77,sat="NOAA-20",credit="Example",grid=pass_grid,
+                    buoys=dict(n=3,mid=.1),t16="t16:"+base64.b64encode(bytes([120])*(pass_grid["nx"]*pass_grid["ny"])).decode())
+    row = put(day, {"pass": crossing}, seen=77, t=t)
+    async def answer(route):
+        name = route.request.url.split("?")[0].split("/")[-1]
+        if name == "index.json":
+            return await route.fulfill(json=dict(v=1, region=region, days=days, missing=[], passes=[row], passDays=[day]))
+        await route.fulfill(body=files[name], content_type="application/json")
+    await pg.route("**/data/temp-loop/"+region+"/**", answer)
+    await pg.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.home.go('map')")
+    await pg.evaluate("lat=>void sfcT.map.setView([lat,-117.5],10,{animate:false})", 29 if south else 33)
+    await pg.locator("#tempsDay").evaluate("e=>e.click()")
+    card = pg.locator("#wbShelf")
+    await card.locator('[data-day="2026-12-07"]').tap(timeout=5000)
+    await card.locator('[data-pass]').first.wait_for(timeout=5000)
+    label = "sfcT.plan.chart(null,true)?.getAttribute('aria-label') || ''"
+    daily = await pg.evaluate(label)
+    await card.locator('[data-pass]').first.tap()
+    await card.locator('[data-pass].on').wait_for(timeout=5000)
+    one = await pg.evaluate(label)
+    for text, src in [(daily,"MUR" if south else "Satellite"),(one,"NOAA-20")]:
+        assert all(t in text for t in [region.title(), "Mon, Dec 7", "4 days old", src]), (region,src,text[:530])
+    assert "11:15 AM PT" in one and "11:15 AM PT" not in daily
+    if not south:
+        await card.locator('.dayChoices [data-day]').tap()
+        await card.locator('[data-compare=start]').tap()
+        await pg.locator('.changeKey').wait_for(timeout=5000)
+        assert await pg.evaluate("sfcT.plan.chart(null,true) === null"), "unsupported comparison must not print a single day"
+    await pg.context.close()
+    print("PASS printed archive and single pass", region)
+
+
+async def hidden_departure(browser):
+    from test_trip_restrictions import to_plan
+    failures = []
+    for port in ("Ensenada", "Point Loma"):
+        page = await open_plan(browser, APR, port=port, only=["coronados"],
+                               marks=[dict(id="m", name="Private cove", type="pin", lat=32.40, lon=-117.24)])
+        await page.evaluate("sfcT.plan.enablePrint(); sfcT.plan.enableChart()")
+        await page.evaluate(choose("Yellowtail", "50"))
+        await page.locator("#planPrint").wait_for()
+        await page.wait_for_function("() => sfcT.plan.paper()?.hidden")
+        paper = await page.evaluate("sfcT.plan.paper(false)")
+        assert paper["port"] is None and not paper["stops"] and "-117.24" not in json.dumps(paper)
+        await page.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.home.go('map')")
+        await page.wait_for_function("() => sfcT.map.getSize().x > 0 && sfcT.temp(33,-118) != null")
+        await page.evaluate("void sfcT.map.setView([33,-118.5],9,{animate:false})")
+        await to_plan(page)
+        await page.evaluate("""() => {
+          const fill = CanvasRenderingContext2D.prototype.fillText;
+          CanvasRenderingContext2D.prototype.fillText = function(word,...args) {
+            (this.canvas.words ||= []).push(word);
+            return fill.call(this,word,...args);
+          };
+          document.querySelector('#planPrint').click();
+        }""")
+        assert not await page.get_by_label('Show my spots on this page').is_checked()
+        for mode in ("Map", "Sketch"):
+            if mode == "Sketch":
+                await page.locator("#paperSketch").click()
+            assert await page.locator("#paper"+mode).get_attribute("aria-pressed") == "true"
+            sheet = page.locator("#tripPaper canvas").first
+            copies = await sheet.evaluate("c=>[c.words.join(' '),c.getAttribute('aria-label')]")
+            for kind, words in zip(("visible","accessible"),copies):
+                assert "Private cove" not in words and "-117.24" not in words
+                if port not in words or ((port+" · Mexican waters" in words) != (port=="Ensenada")):
+                    failures.append((port,mode,kind))
+        await page.context.close()
+    assert not failures, failures
+    print("PASS public departure waters on hidden plans, chart and sketch, visible and accessible")
+
+
+async def mexico(browser):
+    page = await open_plan(browser, APR, port="Point Loma", only=["coronados"])
+    await page.evaluate(choose("Yellowtail", "50"))
+    await page.wait_for_selector("#planPrint", state="attached")
+    paper = await page.evaluate("sfcT.plan.paper()")
+    assert paper["stops"], "fixture must name a place"
+    await page.evaluate("document.querySelector('#planPrint').click()")
+    labels = await page.locator("#tripPaper canvas").first.get_attribute("aria-label")
+    name = paper["stops"][0]["name"]
+    assert name+" · Mexican waters" in labels and "fishing permit for each person" in labels, (name,labels[-1100:])
+    await page.context.close()
+    print("PASS Mexican waters next to named stop and permit note")
+
+
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
+        await hidden_departure(browser)
+        await archived(browser, False)
+        await archived(browser, True)
+        await mexico(browser)
         await preview(browser)
         page = await open_plan(browser, DEC)
         await page.evaluate("sfcT.plan.enablePrint()")
@@ -213,7 +333,7 @@ async def main():
         }""")
         # A regional seam may contain two dates even when the center is on one side.
         south = dict(lat0=27, lon0=-119, res=.05, nx=121, ny=101, brk=[], range=[60,78],
-                     day='2026-12-08', temp='t15:'+base64.b64encode(bytes([120])*(121*101)).decode())
+                     day='2026-12-08', src='NASA JPL MUR', temp='t15:'+base64.b64encode(bytes([120])*(121*101)).decode())
         await page.route('**/data/baja.json*', lambda r: r.fulfill(json=dict(v=1, built='2026-12-11T20:00Z', t=south)))
         await page.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.D.stats.fromSharp='2026-12-10'; sfcT.loadBaja(true)")
         assert await page.evaluate("sfcT.BT?.day") == south["day"]
@@ -221,6 +341,9 @@ async def main():
         async def heading():
             return await page.evaluate("""() => sfcT.plan.chart(null,true)?.getAttribute('aria-label')
                 .split('\\n').find(t=>/^(Water temperature|Water color)/.test(t)) || 'missing chart'""")
+        async def chart_text():
+            return await page.evaluate("sfcT.plan.chart(null,true)?.getAttribute('aria-label') || 'missing chart'")
+
         for lat, zoom, main, baja in [(33,10,True,False), (29,10,False,True), (30.5,9,True,True),
                                        (30.2,9,True,True), (30.375,14,True,True)]:
             await page.evaluate("([lat,z])=>void sfcT.map.setView([lat,-117.5],z,{animate:false})", [lat,zoom])
@@ -228,6 +351,10 @@ async def main():
             if (('Thu, Dec 10' in result) != main or ('Tue, Dec 8' in result) != baja or
                     (main and baja and ('Main' not in result or 'Baja' not in result))):
                 mismatches.append((lat, result))
+            text = await chart_text()
+            if ((main and not all(t in text for t in ["Main", "1 day old"])) or
+                    (baja and not all(t in text for t in ["Baja", "MUR", "3 days old"]))):
+                mismatches.append((lat, "region, source or age missing"))
         # The newest Baja estimate is still a dated file after the phone's clock changes.
         day = '2026-12-10'
         grid = dict(lat0=21.9375, lon0=-118.77083333333334, res=1/24, nx=237, ny=241)
@@ -247,6 +374,15 @@ async def main():
             result = await heading()
             if 'Thu, Dec 10' not in result:
                 mismatches.append(('Baja color clock -'+str(ago), result))
+            text = await chart_text()
+            for word in ["Baja", "Copernicus", "estimate", "1 day old" if not ago else "Check phone date"]:
+                if word not in text:
+                    mismatches.append((ago, word))
+        await page.clock.set_fixed_time(DEC)
+        await page.evaluate("sfcT.S.mode='gray'; void sfcT.map.setView([33,-118],9,{animate:false})")
+        depth = await chart_text()
+        if not all(t in depth for t in ["Bottom depth", "NOAA", "Main", "survey date unknown"]):
+            mismatches.append(("depth", depth[:190]))
         assert not mismatches, mismatches
         print('PASS single regions, both map centers, seam and saved color after clock rollback')
         await browser.close()
