@@ -11150,6 +11150,8 @@ function planPaper(includeSpots=false) {
     weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
     sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
   if (hidden) {
+    // Keep the public harbor’s waters with its name without retaining coordinates.
+    paper.harbor = printPlace(P.port.n, P.port);
     paper.notes = paperNotes(planNotice({ ...P, advs: advisories }, now, true));
     paper.notes.push('Saved spots and trip details are hidden. Check all area rules.');
     if (P.season) paper.rules.push(P.season.txt);
@@ -11205,7 +11207,7 @@ function paperMap(c, p, x, y, w, h) {
   const a=px(port.lon), b=py(port.lat);
   c.fillStyle='#fff'; c.fillRect(a-4,b-4,8,8); c.strokeRect(a-4,b-4,8,8);
   c.textBaseline='alphabetic'; c.font='bold 15px Arial'; c.fillStyle='#111';
-  const label=port.n.replace(/ Harbor$/,'');
+  const label=printPlace(port.n.replace(/ Harbor$/,''),port);
   const left=Math.max(4,Math.min(w-140,a+17));
   c.beginPath(); c.moveTo(a,b); c.lineTo(left+4,b-20); c.stroke();
   c.fillText(label,left,b-23,135);
@@ -11237,6 +11239,13 @@ function chartBottom(lat, lon) {
   const m = depth?.(lat,lon);
   return m == null ? null : DL.lowWaterFt(m * 3.28084,lat,lon);
 }
+// Use the selected file, even when another day or region has loaded since.
+function printBajaSource(src) {
+  if (/MUR/i.test(src)) return 'NASA MUR';
+  if (/Geo-Polar/i.test(src)) return 'NOAA Geo-Polar';
+  return 'Satellite blend';
+}
+const printPlace=(name,s)=>inMexico({lat:s.lat,lng:s.lon}) ? name+' · Mexican waters' : name;
 function localChart() {
   const b=map.getBounds(), bounds=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
   const land=[CH?.land,...(CH?.rings||[])].filter(Boolean);
@@ -11246,12 +11255,19 @@ function localChart() {
     bands:S.tone==='bands',range:RFIT && S.tone!=='bands' ? [RFIT.lo,RFIT.hi] : [0,6000]};
   if (!tempsOn() || change) return null;
   if (S.ov==='chl' && colorData()) return {kind:'chl',field:colorField(),range:chlBounds(),
+    region:southColor?'Baja':'Main',source:southColor?'Copernicus estimate':
+      colorData().s3===false?'NOAA-21':'Sentinel-3 composite',
     day:southColor ? estimateDay() : colorFrame?.day || tempsDayNow(),land,bajaLand,bounds};
   if (S.ov!=='temp' || !temp) return null;
   const pass=passWater(temp) ? PASS : null;
   // A pass and a picked day each own one grid. Only Latest can mix two.
-  const regional=!!(temp.chart && BT && !dayOn());
+  const selected=dayOn(), regional=!!(temp.chart && BT && !selected);
+  const south=selected?.region==='baja';
+  const source=pass ? 'NOAA-20 pass' : south ? printBajaSource(selected.source) :
+    selected ? 'Satellite + daily blend' : tempsBlend() ? 'Daily blend' :
+    D?.sharpVia ? 'NOAA via NASA + blend' : 'NOAA satellite + blend';
   return {kind:'temp',field:temp,range:mapTempsRange(),land,bajaLand,bounds,
+    region:south?'Baja':'Main',source,bajaSource:regional ? printBajaSource(BT.src) : '',
     regional,day:regional ? tempsLook()?.day : tempsDayNow(),bajaDay:regional ? BT.day : null,
     time:pass ? fmtClock.format(pass.t)+' PT' : '',
     cloudWater:pass && (pass.region==='baja' ? BT?.f : todayTemp()?.chart)};
@@ -11307,10 +11323,11 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   const bottom=f.kind==='bottom', chl=f.kind==='chl';
   const font=getComputedStyle(document.body).fontFamily;
   const mid=(north+south)/2, cos=Math.cos(mid*Math.PI/180);
-  const scale=Math.min((width-88)/((east-west)*cos),(height-116)/(north-south));
+  const extra=bottom || f.source ? 16 : 0;
+  const scale=Math.min((width-88)/((east-west)*cos),(height-116-extra)/(north-south));
   const w=Math.floor((east-west)*cos*scale), h=Math.floor((north-south)*scale);
   if (w<85 || h<85) return false;
-  const x=Math.round(left+(width-w)/2),y=Math.round(top+47+(height-116-h)/2);
+  const x=Math.round(left+(width-w)/2),y=Math.round(top+47+extra+(height-116-extra-h)/2);
   const px=lon=>x+(lon-west)*w/(east-west), py=lat=>y+(north-lat)*h/(north-south);
   const W=w*2,H=h*2;
   const lat=Array.from({length:H},(_,j)=>north-(j+.5)*(north-south)/H);
@@ -11339,6 +11356,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     } else {
       hasData=true;
       if (sources) regions |= sources[k] || 1;
+      if (bottom && regions!==3) regions |= inChartGrid(lat[Math.floor(k/W)],lon[k%W]) ? 1 : 2;
       const col=colors[Math.max(0,Math.min(255,Math.round((v-low)*255/(high-low))))];
       a[i]=col[0]; a[i+1]=col[1]; a[i+2]=col[2];
     }
@@ -11363,13 +11381,29 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
   };
   const title=bottom?'Bottom depth':chl?'Water color':'Water temperature';
   const dayName=new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',timeZone:TZ});
-  const stamp=[date?.replace(/\d{4}-\d{2}-\d{2}/g,d=>dayName.format(new Date(d+'T12:00Z'))),f.time].filter(Boolean).join('   ·   ');
+  const year=laDay(new Date()).slice(0,4);
+  const printDate=d=>dayName.format(new Date(d+'T12:00Z'))+(d.slice(0,4)===year?'':', '+d.slice(0,4));
+  const stamp=[date?.replace(/\d{4}-\d{2}-\d{2}/g,printDate),f.time].filter(Boolean).join('   ·   ');
   c.textAlign='left';
   word(title,left,top+12,19,width*.4,true);
   if (stamp) {
     c.textAlign='right';
     word('Chart day   '+stamp,left+width,top+12,15,width*.59,true);
     copy.splice(-2,2,title+'   ·   Chart day   '+stamp);
+  }
+  if (extra) {
+    const age=d=>{
+      const days=daysSince(d);
+      return days<0 ? 'Check phone date' : daysOld(days);
+    };
+    const parts=[];
+    if (bottom) parts.push((regions===3?'Main + Baja':regions===2?'Baja':'Main')+' · NOAA depth · survey date unknown');
+    else if (sources) {
+      if (regions&1) parts.push('Main · '+f.source+' · '+age(f.day));
+      if (regions&2) parts.push('Baja · '+f.bajaSource+' · '+age(f.bajaDay));
+    } else parts.push(f.region+' · '+f.source+' · '+age(f.day));
+    c.textAlign='left';
+    word(parts.join('   /   '),left,top+33,13,width);
   }
   c.textAlign='center';
   c.save(); c.beginPath(); c.rect(x,y,w,h); c.clip();
@@ -11422,7 +11456,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
       c.fillStyle='#fff'; c.beginPath(); c.arc(X,Y,9,0,Math.PI*2); c.fill(); c.stroke();
       word(i?String(i):'H',X,Y,12,16,true);
       if (X<x || X>x+w || Y<y || Y>y+h || w<245) return;
-      const label=i?s.name:s.n, size=Math.min(112,c.measureText(label).width+6);
+      const label=printPlace(i?s.name:s.n,s), size=Math.min(112,c.measureText(label).width+6);
       const start=X+size+13>x+w ? X-12-size : X+12;
       c.fillStyle='#fff'; c.fillRect(start,Y-8,size,16);
       word(label,start+size/2,Y,12,size-4,true);
@@ -11434,7 +11468,7 @@ function drawPrintChart(c,p,f,left,top,width,height,copy) {
     const a=Math.max(x+42,Math.min(x+w-42,X));
     const b=Y<y+23 ? Y+17 : Y-15;
     c.fillStyle='#fff'; c.fillRect(a-42,b-7,84,14);
-    word(spot.name,a,b,11,82,true);
+    word(printPlace(spot.name,spot),a,b,11,82,true);
     c.fillStyle='#151515'; c.strokeStyle='#fff'; c.lineWidth=2;
     c.beginPath(); c.arc(X,Y,4,0,2*Math.PI); c.fill(); c.stroke();
   }
@@ -11523,8 +11557,9 @@ function tripSheet(p, chart=null) {
   text('SALTWATER DASHBOARD    /    TRIP PLAN',38,32,13,true);
   text(date.format(new Date(p.day+'T12:00Z')).toUpperCase()+'    ·    PACIFIC TIME',494,32,13,true,284);
   rule(56);
-  text(p.harbor,38,67,30,true,493);
-  const speciesX=48+Math.min(493,c.measureText(p.harbor).width);
+  const harbor=p.port ? printPlace(p.harbor,p.port) : p.harbor;
+  text(harbor,38,67,30,true,493);
+  const speciesX=48+Math.min(493,c.measureText(harbor).width);
   text('/ '+p.fish,speciesX,67,30,!!chart,778-speciesX);
   let y=121;
   if (chart && !chart.ink) {
@@ -11619,7 +11654,7 @@ function tripSheet(p, chart=null) {
     const offset=chart && CFG.bearingChoice && S.magnetic ? bearingOffset(origin,when) : null;
     const magnetic=offset && !offset.reason;
     if (chart) {
-      text('One-way runs from '+p.harbor,38,y,18,true,443);
+      text('One-way runs from '+harbor,38,y,18,true,443);
       c.textAlign='right';
       const setting=magnetic?'magnetic':offset?'true ('+offset.reason+')':'true';
       text([speed,'Bearings '+setting].filter(Boolean).join('   ·   '),778,y+2,15,true,286);
@@ -11636,7 +11671,7 @@ function tripSheet(p, chart=null) {
       const [distance,run]=s.run?.split(' · ')||[];
       const point=chart ? [location(s.lat,true),location(s.lon,false),
         displayBearing(bearing(origin,{lat:s.lat,lng:s.lon}),origin,when).split(' ')[0]] : [];
-      return [String(i+1),s.name,...point,distance,run?.replace(/ run$/,'')];
+      return [String(i+1),printPlace(s.name,s),...point,distance,run?.replace(/ run$/,'')];
     })];
     for (const [i,row] of entries.entries()) {
       row.forEach((t,j)=>text(t,columns[j],y+6,chart?14:15,!i||!j,chart?columns[j+1]-columns[j]-7:[32,430,130,110][j]));
