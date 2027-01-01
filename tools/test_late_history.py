@@ -502,6 +502,11 @@ def day_row(browser, width, height, night):
     assert page.evaluate("historyTrial.readingDay()") == "Dec 23 · 2 days old"
     assert page.locator("#wbShelf").evaluate("""s => s.scrollWidth <= s.clientWidth + 1 &&
         s.getBoundingClientRect().top > document.querySelector('#views').getBoundingClientRect().bottom + 70""")
+    if width == 320:
+        assert page.locator("#wbShelf .dayHeading button").evaluate_all("""buttons =>
+            buttons.length === 3 && buttons.every(b => b.offsetTop === buttons[0].offsetTop
+              && b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.scrollWidth <= b.clientWidth + 1)
+        """), "Back, Play and Compare must fit one row"
     options = page.locator('#wbShelf [data-pass]')
     assert options.count() == 3, options.all_text_contents()
     assert "1:00 PM" in options.first.inner_text() and "63%" in options.first.inner_text()
