@@ -2336,6 +2336,7 @@ const Safety = (() => {
       // Source severity is separate from the event name and the display rank.
       const severity = ['Extreme','Severe','Moderate','Minor','Unknown'].includes(a.severity) ? a.severity : null;
       const row={id,event:a.event,severity,limitedArea,zones,onset,ends,expires,issued,sender:a.sender||'',
+        bulletin:[a.headline, a.description, a.instruction].filter(t => typeof t === 'string' && t.trim()).join('\n'),
         certainty:String(a.certainty||''),what:String(detail?.[1]||a.headline||'').replace(/\s+/g,' ').trim(),
         rank:/Warning/i.test(a.event)?3:/Advisory|Watch/i.test(a.event)?2:1};
       const malformed=!zones.length||(a.onset!=null&&!finite(onset))||(a.ends!=null&&!finite(ends))||(a.expires!=null&&!finite(expires));
@@ -12415,6 +12416,63 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
   return { area, rank, force: Math.max(...list.map(x => x.force)), warn: rank > 2, unsure: lead.marks.length > 0, soon: rows.some(a => a.rank > 2 && !(a.onset >= now + 12 * 36e5)), title: `${area}: ${name(lead)}${next && next.force > lead.force ? `, ${name(next)} later` : ''}`,
     detail: `${same && same.length ? `${same.join(' · ')} · ` : ''}${cap(text)}` };
 }
+// Only the Home summary groups winds. Never merge uncertain coverage, old
+// bulletins or unrelated hazards into a confirmed period.
+function homeNotices(now) {
+  const at = t => {
+    const day = fmtWkd.format(t) + (Math.abs(t - now) > 6 * 864e5 ? ' ' + fmtMonDay.format(t) : '');
+    const clock = t % 60000 ? new Intl.DateTimeFormat('en-US', {
+      timeZone: TZ, hour: 'numeric', minute: '2-digit', second: '2-digit'
+    }).format(t) : fmtClock.format(t).replace(':00 ', ' ');
+    return day + ' ' + clock;
+  };
+  const groups = new Map();
+  for (const a of ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)).sort(strongerFirst)) {
+    const late = endUnverified(a, now), old = warningOld(a, now), maybe = Safety.possible(a);
+    const wind = /^(?:(?:Gale|Storm|Tropical Storm|Hurricane|Typhoon) (?:Warning|Watch)|Small Craft Advisory|Brisk Wind Advisory)$/i.test(a.event);
+    const key = wind && !maybe && !late && !Safety.outdated(a, now) ? 'wind' : a;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ a, old, late, maybe });
+  }
+  return [...groups.values()].map(group => {
+    const { a, old, late, maybe } = group[0];
+    const lead = group.map(x => x.a).filter(x => x.event === a.event).sort((x, y) => x.onset - y.onset);
+    const from = lead[0].onset, to = Math.max(...lead.map(x => x.ends));
+    const marks = [old && 'Last known', maybe && 'May apply', !a.zones.length && 'Area unknown', a.limitedArea && 'Exact area not checked'].filter(Boolean);
+    const detail = [];
+    let title = [...marks, a.event].join(' · ');
+    const current = x => x.onset <= now && now < x.ends;
+    if (late || maybe || !Number.isFinite(from) || !Number.isFinite(a.ends)) {
+      detail.push(Number.isFinite(from) ? 'Start ' + at(from) : 'Start time unknown');
+      detail.push(late ? 'Was due to end ' + at(a.ends) + ', end unconfirmed' :
+        Number.isFinite(a.ends) ? 'Ends ' + at(a.ends) : 'End time unknown');
+    } else {
+      // Only say "until" for a connected interval. A gap must remain visible.
+      let through = lead[0].ends, gap = false;
+      for (const next of lead.slice(1)) {
+        if (next.onset > through) gap = true;
+        through = Math.max(through, next.ends);
+      }
+      if (gap) {
+        title += (current(lead[0]) && !old ? ' now' : ', ' + at(from)) + ', separate periods through ' + at(to);
+      } else if (current(lead[0]) && !old) title += ' now, until ' + at(to);
+      else title += ', ' + at(from) + ' to ' + at(to);
+      const others = group.map(x => x.a).filter(x => x.event !== a.event);
+      for (const name of new Set(others.map(x => x.event))) {
+        const periods = others.filter(x => x.event === name);
+        const active = !old && periods.some(current);
+        const next = Math.min(...periods.map(x => x.onset));
+        detail.push(name + (active ? ' now' : next > now ? ' from ' + at(next) : ''));
+      }
+      const zones = warningZones().filter(z => lead.some(x => x.zones.includes(z)));
+      const timing = z => lead.filter(x => x.zones.includes(z)).map(x => x.onset + '/' + x.ends).join(',');
+      if (zones.some(z => timing(z) !== timing(zones[0]))) detail.push('Times vary by area');
+    }
+    return { title, detail: detail.join(' · ') || 'See all areas', warn: a.rank > 2, unsure: maybe || old,
+      soon: !Number.isFinite(from) || from <= now + 12 * 3600e3 };
+  });
+}
+
 function areaBanners(now = Date.now()) {
   const [inner, outer, southOuter, southInner] = warningZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
   // Only Home folds a southern bulletin into the matching primary row. Compare
@@ -12565,7 +12623,7 @@ function renderAlerts() {
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
-    <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
+    <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.bulletin || a.what ? `<br><span style="white-space:pre-line">${esc(a.bulletin || a.what)}</span>` : ''}</div>`).join(''):""}).join("")
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
   const mx = homeMx();
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>Each person needs a Mexican fishing permit. ' + MX_PAPERS + '</div>');
@@ -20293,7 +20351,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
+    harborAlert, areaBanners, homeNotices, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, chartDegrees, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },

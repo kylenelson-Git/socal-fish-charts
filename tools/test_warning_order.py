@@ -76,7 +76,7 @@ async def same_waters(b):
         leads(f"storm and gale, {tag}: so has the Notices card", await pg.text_content("#hpage [data-card=warn]"), "Storm warning", "Gale Warning")
         await T.home(pg)
         chip = await pg.evaluate("[...document.querySelectorAll('#warnChip b')].map(x => x.textContent)")
-        T.check(f"storm and gale, {tag}: Home's banners name the storm", chip == ["Offshore: Storm Warning", "Inshore: Storm Warning"], chip)
+        T.check(f"storm and gale, {tag}: Home's banners name the storm", chip == ["Storm Warning now, until Fri 4 PM"], chip)
         await T.to_plan(pg)
         r = await no_plan(pg)
         T.check(f"storm and gale, {tag}: with no plan, the map's plan bubble names the storm", r["bubble"].startswith("Storm Warning"), r)

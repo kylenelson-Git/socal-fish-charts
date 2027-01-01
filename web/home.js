@@ -489,6 +489,13 @@ window.sfcHomeStart = A => {
     e.preventDefault();
     lastTab.plan = 'today';
     if (cur === 'plan') tab('today'); else go('plan');
+    if (PG) PG.reveal('alertBox');
+    const box = $('#alertBox');
+    if (box && !box.hidden) {
+      box.tabIndex = -1;
+      box.focus({ preventScroll: true });
+      box.scrollIntoView({ block: 'nearest' });
+    }
   });
   onClick($('#portBtn'), () => { if (choices()?.length) pickPort(false); else toast(failed ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'The harbors are still loading. Try again in a moment.', 5000); });   // (no harbors to pick from until their list is in)
 
@@ -706,27 +713,32 @@ window.sfcHomeStart = A => {
     return b;
   }
 
-  // the warnings above the picture: one banner for the offshore waters and one for inshore (app.js areaBanners), the same look for one or
-  // several, with a tropical storm near the harbor after its red warnings, or first when there are none. With none, a chip says when they weren't checked.
+  // Summary only. The button opens the complete area notices.
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
     let storms = [], rows = [], failed = false;
     try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
-    try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!rows.length && A.alertsTried && !A.homeMx && (A.watersLost || !A.alertsCurrent(now)));   // v0.31.1: never "no warnings" when they weren't read
+    try { rows = A.homeNotices(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
+    const unchecked = failed || (A.alertsTried && !A.homeMx && (A.watersLost || !A.alertsCurrent(now)));   // v0.31.1: never "no warnings" when they weren't read
     if (storms.length) {
       const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
       const never = !rows.length && !A.alertsTried;
       rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
-      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed && !A.watersLost ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
+      if (never && !unchecked) rows.push({ warn: false, title: 'Checking marine warnings', detail: 'Open Plan and check NWS' });
     }
-    chip.hidden = !(rows.length || unchecked) || !portSet();
+    if (unchecked) {
+      const saved = A.alertsAt && !A.watersLost && !failed;
+      if (!rows.length) {
+        if (!saved || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
+        chip.hidden = !portSet();
+        chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
+        chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
+      }
+      rows.unshift({ warn: false, title: 'Warnings couldn’t be checked',
+        detail: saved ? `Saved ${when(A.alertsAt)} PT · Check NWS` : 'Open Plan and check NWS' });
+    }
+    chip.hidden = !rows.length || !portSet();
     if (chip.hidden) return;
-    if (!rows.length) {
-      if (!A.alertsAt || failed || A.watersLost || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
-      chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
-      chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
-    }
     if (A.alertsPartial) rows = [...rows, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' }];
     chip.className = `hchip multiple ${rows.some(r => r.warn) ? 'warn' : 'adv'}`;
     t.replaceChildren(...rows.map(r => {
