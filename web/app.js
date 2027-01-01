@@ -10,6 +10,7 @@ const CFG = {
   printChart: true,               // the printed page shows the chart on screen (Kyle's yes, Dec 30, 2026). false = the trip sketch only
   seaHeight: true,
   safeDeletes: true,
+  interruptedRestore: false,  // Settings reminder after closing during a manual restore
   defaultSpots: true,
   tempColors: true,              // the map key's Custom temperature colors (Kyle's yes, Dec 29, 2026). false = Auto only
   twentyDays: true,              // the row of days with Play and each day's passes, from data/temp-loop (Kyle's yes, Dec 29, 2026). false = the last days as before
@@ -14173,7 +14174,8 @@ const DB = (() => {
     });
   }
 
-  return { changeCatch, all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
+  return { changeCatch, count: name => run(name, 'readonly', s => s.count()),
+    all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
     step: (ids, fn, start) => { let bad = null; return run('log', 'readwrite', s => { bad = null; start(); for (const id of ids) { const q = s.get(id); q.onsuccess = () => {   // several in one step: all of it is saved, or none. fn gets each as it is now: what to save, null to delete, or nothing. start: a try begins (a second one starts over)
       if (bad) return; const x = fn(id, q.result || null); try { if (x) s.put(x); else if (x === null) s.delete(id); } catch (e) { bad = e; s.transaction.abort(); } }; } }).catch(e => { throw bad || e; }); },
@@ -16039,14 +16041,91 @@ const cleanOf = {
       photo: typeof e.photo === 'string' && PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen; return entry; },
 }, PHOTO_ID = /^p\w{1,30}$/;
+// A single bit, never a file, its name or its contents. The lock lasts until the result
+// is shown or the tab goes away. A second tab must not call an active restore interrupted.
+const restoreKey = 'restorePending', restoreLock = 'sfc-manual-restore';
+async function watchRestore(apply) {
+  if (!navigator.locks?.request) return apply();
+  let started = false;
+  try {
+    return await navigator.locks.request(restoreLock, async () => {
+      started = true;
+      try { localStorage.setItem('sfc.' + restoreKey, '1'); } catch { /* still allow the restore */ }
+      const result = await apply();
+      try { localStorage.removeItem('sfc.' + restoreKey); } catch { /* storage unavailable */ }
+      $('#restoreNotice')?.remove();
+      return result;
+    });
+  } catch (error) {
+    if (started) throw error;   // never repeat work after the callback ran
+    return apply();
+  }
+}
+
+function restoreNotice() {
+  if (!CFG.interruptedRestore || !navigator.locks?.request) return;
+  const pending = () => !S.hide && keptRaw(restoreKey) === '1';
+  if (!pending()) { $('#restoreNotice')?.remove(); return; }
+  if ($('#setCard').hidden) return;
+  navigator.locks.request(restoreLock, { mode: 'shared' }, () => {
+    if (!pending() || $('#setCard').hidden) return;
+    const card = document.createElement('section');
+    card.id = 'restoreNotice';
+    card.className = 'hsetcard';
+    card.setAttribute('aria-labelledby', 'restoreTitle');
+    card.innerHTML = `<div><h2>Saved items</h2>
+      <div class="restoreAlert" role="status"><strong id="restoreTitle">Restore interrupted</strong>
+        <p>The restore stopped before it finished. Some items may be missing.</p></div>
+      <h3>On this device</h3>
+      <dl><dt>Spots</dt><dd>…</dd><dt>Routes</dt><dd>…</dd><dt>Tracks</dt><dd>…</dd>
+        <dt>Log entries</dt><dd>…</dd><dt>Photos</dt><dd>…</dd></dl>
+      <p>These totals include items you already had. We couldn’t check them against the file.</p>
+      <h3>Use the same file again</h3>
+      <p>Choose your original backup to finish restoring. Existing copies are skipped. Keep the app open until the results appear.</p>
+      <button type="button" class="btn" id="restoreChoose">Choose backup file</button>
+      <button type="button" class="btn ghost" id="restoreReview">Review saved items</button>
+      <p>Keep your original file until you’ve checked the restored items.</p></div>`;
+    $('#restoreNotice')?.remove();
+    const cards = $('#hsetCards');
+    if (cards) cards.prepend(card); else $('#setCard .lf-head').after(card);
+    $('#restoreChoose').onclick = () => $('#setRestore').click();
+    $('#restoreReview').onclick = () => {
+      if (!window.sfcHomeUp) setClose();
+      tab('marks');
+      if (!window.sfcHomeUp) setSheet('full');
+    };
+    // Read only. Don't refresh, repair, or write any list just to count it.
+    const total = key => {
+      const raw = localStorage.getItem('sfc.' + key);
+      return raw === null ? 0 : listIn(raw)?.length;
+    };
+    const counts = [() => total('marks'), () => total('routes'),
+      async () => { await tracksReady; return tracksFail || dbLost || unsaved.size || tracksSeen !== newsOf() ? null : tracks.length; },
+      () => logLost || logFailed ? null : DB.count('log'), () => logLost || logFailed ? null : DB.count('photos')];
+    card.querySelectorAll('dd').forEach(async (el, i) => {
+      let n;
+      try { n = await counts[i](); } catch { /* don't claim zero */ }
+      el.textContent = n ?? 'Unknown';
+    });
+  }).catch(() => {});   // Without the lock another tab may still be working.
+}
+if (CFG.interruptedRestore) {
+  window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.' + restoreKey) restoreNotice(); });
+  window.addEventListener('pageshow', restoreNotice);
+}
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
 async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
-  const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); }, zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
+  const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); };
   if (file.size > bkMax) return no('Nothing restored. Choose a backup of 300 MB or less.');
   let d; try { d = JSON.parse(await file.text()); } catch (e) { return no('That isn’t a Saltwater Dashboard backup file.'); }
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
+  const apply = () => restoreItems(d, groups, quiet, okL);
+  return CFG.interruptedRestore && !own && !quiet ? watchRestore(apply) : apply();
+}
+async function restoreItems(d, groups, quiet, okL) {
+  const zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
   await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), staged = new Map(), of = k => Array.isArray(d[k]) ? d[k] : [];
   const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
   for (const m of miss.map(cleanOf.mark)) { m.name = m.name || `Mark ${marks.length + 1}`; marks.push(m); fresh.add(m); added.mark++; }
@@ -16391,6 +16470,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 function setHide(v) {
   if (v) { $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
+  if (CFG.interruptedRestore) restoreNotice();
   packingSync(true);
   if (CFG.defaultSpots) {
     if (v) {
@@ -21093,6 +21173,7 @@ function setOpen() {
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
   $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
   const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true'); optShow(false); drawTop();
+  restoreNotice();
 }
 function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); homeHook('setClosed'); }
 $('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };
