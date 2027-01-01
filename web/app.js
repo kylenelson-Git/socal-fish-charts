@@ -4752,6 +4752,11 @@ function onFix(p) {
   clockCheck();
   const t = fixTime(p), behind = boatReject(t, c.accuracy);
   if (behind && c.accuracy > 60) return;
+  // Track may hear a jump before Go To, or after Go To rejected that same fix.
+  if (navTo && navPositionJump(ll, t, c.accuracy)) {
+    navSignalLost(false, true, t);
+    return;
+  }
   if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
   else if (!navTo && c.accuracy > 300) wayPaint(false);   // too rough to move the marker or keep projecting its course
   if (navTo && c.accuracy > 100) {
@@ -16265,16 +16270,9 @@ function onNavFix(p, now = fixTime(p)) {
     if (!navFix.recovered && Date.now() - now > 60000) { navFix.late = now; navAge(); }
     return;
   }
-  // Even a plausible phone speed can arrive with an impossible position.
-  // Use the line's speed ceiling after allowing for both accuracy circles.
-  // Keep the last accepted point so an outlier can't move the line or cue a turn.
-  if (navFix && !navFix.seen && !navFix.spike && !boatAhead(navFix) &&
-      navFix.acc <= 100 && p.coords.accuracy <= 100 && now > navFix.t) {
-    const minimum = map.distance(navFix.ll, ll) - navFix.acc - p.coords.accuracy;
-    if (minimum * 1.94384 > 60 * (now - navFix.t) / 1000) {
-      navSignalLost(false, false, now);
-      return;
-    }
+  if (navPositionJump(ll, now, p.coords.accuracy)) {
+    navSignalLost(false, false, now);
+    return;
   }
   const rawSpeed = sog, rawHeading = cog;   // the boat icon must not inherit the panel's smoothed speed at a stop
   // A measured stop overrides even a reported heading. Only infer or smooth
@@ -16310,6 +16308,14 @@ function onNavFix(p, now = fixTime(p)) {
   if (sure && lag >= 0) lineProgress();
   if (p.coords.accuracy <= 100 && !alike) navOld = { t: p.timestamp, lag };
   navHud();
+}
+// Use the same last accepted fix for both watches. A plausible speed can
+// accompany an impossible position. Allow for both accuracy circles.
+function navPositionJump(ll, t, acc) {
+  if (!navFix || navFix.seen || navFix.spike || boatAhead(navFix) ||
+      !(navFix.acc <= 100 && acc <= 100 && t > navFix.t)) return false;
+  const minimum = map.distance(navFix.ll, ll) - navFix.acc - acc;
+  return minimum * 1.94384 > 60 * (t - navFix.t) / 1000;
 }
 // The boat and the target together, once per trip, in the open part of the map: every gap the panel, the label, the buttons and the bottom rows leave is tried,
 // and the one that shows them closest wins. Held sideways or on a small phone the big panel leaves little, and padding by its height put both off the screen.
