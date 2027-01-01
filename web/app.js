@@ -4488,11 +4488,14 @@ $('#rbSave').onclick = () => {
 // small store is the fallback. Its own database, so the catch log's never changes. `tracks` is what's saved, `live` is the pieces of a recording under way.
 // The rule everywhere: nothing is cleared from one place before the same points are known to be in another, and a longer copy is never replaced by a shorter one
 let dbLost = store.get('tracksDb', 0) > 1;   // iPhone app: iOS cleared this database and left the rest, and the tracks aren't back from the app's own copy yet (mirrorFill). tracksDb: 1 it's been here, 2 lost, 3 lost and the copy put aside (one digit each, so it fits on a full phone too)
+// Only rows seen in this database can be reconciled by their absence.
+// Losing or replacing the database invalidates that evidence.
+let persistedTracks = new WeakSet();
 const TDB = (() => {
   let dbp = null, line = Promise.resolve();
   const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc-tracks', 1);
-    r.onupgradeneeded = () => { if (NATIVE && store.get('tracksDb', 0)) { dbLost = true; if (store.get('tracksDb', 0) === 1) store.set('tracksDb', 2); } r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
-    r.onsuccess = () => { const db = r.result; if (dbp !== mine) { db.close(); rej(new Error('too late')); return; } db.onversionchange = () => { db.close(); dbp = null; }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
+    r.onupgradeneeded = () => { persistedTracks = new WeakSet(); if (NATIVE && store.get('tracksDb', 0)) { dbLost = true; if (store.get('tracksDb', 0) === 1) store.set('tracksDb', 2); } r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
+    r.onsuccess = () => { const db = r.result; if (dbp !== mine) { db.close(); rej(new Error('too late')); return; } db.onversionchange = () => { persistedTracks = new WeakSet(); db.close(); dbp = null; }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
     return mine; };
   const once = (mode, fn, ms, confirm = false) => new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
     const end = (f, v) => { if (over) return; over = true; clearTimeout(h); f(v); };
@@ -4609,6 +4612,7 @@ async function tracksPut(list, { act, quiet: hush, fromLoad = false } = {}) {
     const safe = () => { tracksNews(); for (const t of l) { unsaved.delete(t); if (Number.isFinite(t.start)) tailDrop(t.start); const a = tellAs.get(t.id); if (a) { tellAs.delete(t.id); said('track', t.id, a); } } };
     if (!quiet) try {
       await TDB.put(l);
+      for (const t of l) persistedTracks.add(t);
       return safe();
     } catch (e) { console.warn('tracks', e); quiet = e.message === 'no answer'; }
     l = l.filter(t => unsaved.has(t)); if (!l.length) return;   // (one deleted meanwhile stays deleted)
@@ -4639,16 +4643,30 @@ async function trackDrop(t) {   // it's gone from here at once; an id the databa
 const newsOf = () => `${keptRaw('emptied')}|${keptRaw('tracksEmptied')}|${keptRaw('tracksAt')}`; let tracksSeen = newsOf();
 const trackOff = t => { forget(t.id); tellAs.delete(t.id); const i = tracks.findIndex(x => x.id === t.id); if (i >= 0) tracks.splice(i, 1); };   // it couldn't be saved, so it isn't shown
 const tracksNews = () => { store.set('tracksAt', `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`); tracksSeen = newsOf(); };
-// What another open copy saved or deleted since they were read here (its news, or before a backup). A track goes only by the note its delete left (sfc.gone.tracks.<id>), or when everything was
-// removed from this phone (sfc.tracksEmptied, written once their database is empty): one that's merely missing may have gone with a database the phone cleared. False when the database couldn't be read
+// A full small store can refuse both the deletion marker and the recovery
+// copy. Reconcile a previously persisted row only after a complete read
+// of both stores, with no local edit or recording still in progress.
 let tracksEra = keptRaw('tracksEmptied');
 async function tracksNow() {
   const era = keptRaw('tracksEmptied'), emptied = era !== null && era !== tracksEra, out = id => goneAt('tracks', id) !== null || listOf(store.get('tracksGone', [])).includes(id), old = tracks.slice(); let db;
-  try { db = (await TDB.all()).tracks; } catch (e) { console.warn('tracks', e); return false; }
-  const there = new Map([...listOf(store.get('tracks', [])).filter(activeSmallTrack), ...db].filter(goodTrack).map(t => [t.id, t]));
+  const checked = new Set(old.filter(t=>persistedTracks.has(t) && !trackBusy(t)));
+  let local, live;
+  try {
+    const snapshot = await TDB.all();
+    db = snapshot.tracks;
+    local = smallTracks();
+    live = new Set([...snapshot.live, ...tails()].map(p=>p.start));
+  } catch (e) { console.warn('tracks', e); return false; }
+  const there = new Map([...local.filter(activeSmallTrack), ...db].filter(goodTrack).map(t => [t.id, t]));
+  const complete = CFG.safeDeletes && !NATIVE && tracksOpen && !tracksFail && !dbLost && db.every(goodTrack);
+  const removed = t => complete && checked.has(t) && persistedTracks.has(t) &&
+    !trackBusy(t) && !live.has(t.start) && !local.some(x=>x.id===t.id);
   for (const t of there.values()) { const mine = tracks.find(x => x.id === t.id); if (out(t.id) || (mine && (isUnsaved(t.id) || mine.pts.length > t.pts.length || JSON.stringify(mine) === JSON.stringify(t)))) continue; gone.delete(t.id); trackIn(t); }
   const archived = id => CFG.safeDeletes && store.get('recent.tracks.'+id,null)?.item?.id===id;
-  tracks = tracks.filter(t => isUnsaved(t.id) || !(out(t.id) || ((emptied || archived(t.id)) && !there.has(t.id)))); tracksEra = era; const off = [...hidden].join(); hidden = new Set(listOf(store.get('tracksOff', [])));
+  tracks = tracks.filter(t => isUnsaved(t.id) || !(out(t.id) ||
+    (!there.has(t.id) && (emptied || archived(t.id) || removed(t)))));
+  for (const t of db) if (goodTrack(t)) persistedTracks.add(t);
+  tracksEra = era; const off = [...hidden].join(); hidden = new Set(listOf(store.get('tracksOff', [])));
   if (tracks.length !== old.length || tracks.some((t, i) => t !== old[i]) || off !== [...hidden].join()) { drawSaved(); renderMine(); } return true;
 }
 const tracksFresh = () => tracksReady.then(tracksNow);
@@ -4660,7 +4678,7 @@ async function tracksLoad() {
   if (got && CFG.safeDeletes && !NATIVE) await finishLocalDrops(got);
   if (got) { const had = new Map(got.tracks.map(t => [t.id, t]));
     for (const t of got.tracks) { if (gone.has(t.id)) { TDB.del(t).then(() => goneEnd(t.id), () => {}); continue; }
-      const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) trackIn(t); }
+      const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) { persistedTracks.add(t); trackIn(t); } }
     if (CFG.safeDeletes && !NATIVE)
       tracks = tracks.filter(t => had.has(t.id) || isUnsaved(t.id) || activeSmallTrack(t));
     const lone = tracks.filter(t => !isUnsaved(t.id) && !(had.has(t.id) && had.get(t.id).pts.length >= t.pts.length)); if (lone.length) TDB.put(lone).catch(e => console.warn('tracks', e)); }
@@ -4685,7 +4703,9 @@ async function tracksLoad() {
   if (back.length) setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500);
 }
 let tracksReady = Promise.resolve();   // begun once the app is up (below); a backup, a restore and the iPhone app's own copy wait for it
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !tracksOpen) return; if (tracksFail) tracksReady = tracksReady.then(() => tracksFail ? tracksLoad() : null); if (unsaved.size) tracksPut([]); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !tracksOpen) return; if (tracksFail) tracksReady = tracksReady.then(() => tracksFail ? tracksLoad() : null);
+  else if (CFG.safeDeletes && !NATIVE) tracksFresh().catch(()=>{});
+  if (unsaved.size) tracksPut([]); });
 
 // ---------- track recording ----------
 let rec = null, wake = null, anchor = store.get('anchor', null);   // anchor: the anchor watch (below), kept so a reload picks it up again
@@ -5375,8 +5395,14 @@ function refreshTrackViews() {
   drawSaved(); renderMine();
   for (const listener of logSubs) try { listener(); } catch (err) { console.error(err); }
 }
+// Other visible windows may get no storage event at quota. A notification
+// asks for a fresh read and carries no track data or authority to delete.
+const trackPulse = CFG.safeDeletes && !NATIVE && typeof BroadcastChannel !== 'undefined' ?
+  new BroadcastChannel('sfc-track-change') : null;
+if (trackPulse) trackPulse.onmessage = () => tracksFresh().catch(()=>{});
 function trackNotice(item,act) {
   tracksNews();
+  try { trackPulse?.postMessage('changed'); } catch { /* also checked on return */ }
   said('track',item.id,act);
   refreshTrackViews();
 }
@@ -5506,6 +5532,7 @@ async function deleteFinished(track) {
       }
       gone.delete(id); goneSet('tracks',id);
       if (snapshot.off) trackHide([id],true);
+      if (!snapshot.pendingDrop) persistedTracks.add(item);
       trackIn(item); trackNotice(item,'restore'); toast(item.name+' is back');
     }).catch(()=>toast('Could not undo. Check saved tracks and storage.',12000,'saveError')));
   } else toastUndo('Deleted ' + item.name,()=>restoreFinished(id,snapshot.token).catch(restoreFailed));
@@ -5536,6 +5563,7 @@ function restoreFinished(id,token) {
       throw err;
     }
     gone.delete(id);
+    persistedTracks.add(item);
     trackIn(item);
     // The active row has committed. A failed remove must not leave the
     // old points blocking later edits or a new deletion of this same id.

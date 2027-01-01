@@ -10,7 +10,7 @@ Two tabs: each keeps the other's new spots, names and deletes, also when it hasn
 """
 import asyncio, base64, io, json, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 from PIL import Image
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 out, fails = {}, []
@@ -103,6 +103,60 @@ async def lines(b):
     pts = "".join(f'<{{0}}pt lat="32.7{i}" lon="-117.4{i}"></{{0}}pt>' for i in range(3))
     await pg.evaluate("t => sfcT.imp.gpx(t)", '<gpx version="1.1" creator="x"><wpt lat="32.72" lon="-117.42"><name>W</name></wpt><rte><name>Imported</name>' + pts.replace("{0}", "rte") + "</rte><trk><name>Imported t</name><trkseg>" + pts.replace("{0}", "trk") + "</trkseg></trk></gpx>"); await pg.wait_for_timeout(300)
     t = await told(pg); check("a_gpx_file", [x[0] for x in t] == ["mark", "route", "track"] and all(x[1] and x[2:] == ["add", "person"] for x in t), t); await ctx.close()
+
+async def full_track_tabs(b):
+    ctx = await phone(b, [], [], [K])
+    one = await tab(ctx)
+    check("drift_saved_to_database", await saved(one, "tracks") == [K])
+    # Simulate a database-only track. Deleting it will free no small-store space.
+    await one.evaluate("localStorage.setItem('sfc.tracks','[]')")
+    other = await tab(ctx)
+    actions = "#trackList [data-tgo], #trackList [data-tgpx]"
+    check("drift_visible_in_peer", await other.evaluate("sfcDoor.list('track')") == [K]
+          and await other.locator(actions).count() == 2)
+    # When the small store can't be checked the other window must keep its copy.
+    await other.evaluate("""() => {
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function(key) {
+        if (key === 'sfc.tracks') throw new DOMException('Unavailable','SecurityError');
+        return read.call(this,key);
+      };
+      window.readAgain = () => { Storage.prototype.getItem = read; };
+    }""")
+    await one.evaluate(FILL)
+    await row(one, "Drift", "tdel", "track")
+    check("full_database_delete_needs_no_small_store_marker",
+          await saved(one, "tracks") == [] and "Undo now only" in await one.locator("#toast").text_content()
+          and await one.evaluate("!localStorage['sfc.recent.tracks.k1'] && !localStorage['sfc.gone.tracks.k1']"))
+    check("a_failed_read_preserves_the_last_copy", await other.evaluate("sfcDoor.list('track')") == [K])
+    await other.evaluate("window.readAgain(); document.dispatchEvent(new Event('visibilitychange'))")
+    await other.wait_for_timeout(500)
+    before = await other.locator(actions).count()
+    tracks = await other.evaluate("sfcDoor.list('track')")
+    check("full_delete_removes_peer_track_and_actions", before == 0 and tracks == []
+          and await other.locator(actions).count() == 0, [before, tracks])
+    await undo(one)
+    await other.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await other.wait_for_timeout(500)
+    check("full_delete_undo_brings_back_one_track_in_both_tabs",
+          await saved(one, "tracks") == [K] and await other.evaluate("sfcDoor.list('track')") == [K]
+          and await other.locator(actions).count() == 2)
+    await ctx.close()
+
+async def full_route_tabs(b):
+    ctx = await phone(b, [], [R, R2])
+    one, peer = await tab(ctx), await tab(ctx)
+    await one.evaluate(FILL)
+    await row(one, "Run out", "rdel", "route")
+    await expect(peer.locator("#routeList [data-rdel]")).to_have_count(1, timeout=4000)
+    after = [await saved(one, "routes"), await shows(one, "route"), await shows(peer, "route")]
+    check("full_route_delete_keeps_other_route_in_both_tabs", after == [[R2], ["Run back"], ["Run back"]],
+          [after, await one.locator("#toast").text_content()])
+    await undo(one)
+    await expect(peer.locator("#routeList [data-rdel]")).to_have_count(2, timeout=4000)
+    check("full_route_undo_restores_exactly_one", await saved(one, "routes") == [R, R2]
+          and await shows(one, "route") == await shows(peer, "route") == ["Run out", "Run back"])
+    await ctx.close()
 
 async def catches(b):
     ctx = await phone(b); pg = await tab(ctx); await told(pg)
@@ -274,7 +328,7 @@ async def rows(b):   # the lists on screen are old: a tap still acts on the row 
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (spots, lines, catches, boat, full, full_from_before, cleared, two_tabs, asleep, old_lists, at_once, twice, rows)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (spots, lines, full_track_tabs, full_route_tabs, catches, boat, full, full_from_before, cleared, two_tabs, asleep, old_lists, at_once, twice, rows)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))
