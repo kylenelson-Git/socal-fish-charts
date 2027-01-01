@@ -16,7 +16,7 @@ const CFG = {
   colorDays: true,              // archived water color, only loaded from the day picker
   dayChange: true,               // two observed daily temperatures on the main chart
   bajaPass: true,
-  bajaPassCheck: false,          // Mark passes checked only on the northern chart
+  bajaPassCheck: true,           // Mark passes checked only on the northern chart
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
   playPasses: true,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
@@ -5127,6 +5127,12 @@ async function deleteCatch(f) {
   try {
     blob = item.photo ? await DB.photo(item.photo) : null;
     if (item.photo && blob!==undefined && (!(blob instanceof Blob) || !blob.size)) throw Error('Missing photo');
+    if (item.photo && blob===undefined) {
+      // A replacement in another window can remove the old photo key.
+      // Offer recovery without a photo only for the exact catch still on disk.
+      const active = (await DB.all()).find(e=>e.id===id);
+      if (!active || inOrder(active)!==inOrder(item)) throw Error('Catch changed');
+    }
   } catch { toast('Couldn’t delete this catch. Its photo is unavailable.',12000,'saveError'); return; }
   // Only a successful read with no matching key proves absence. A failed
   // read must never turn a recoverable picture into a photo-less catch.

@@ -99,10 +99,12 @@ async def main():
             await sleep(one); await wake(two); await edit(two, 'c1'); await photo(two); await save(two)
             # The old photo has been replaced. Never delete a different snapshot.
             latest, photos = await look(two)
+            assert latest['c1']['photo'] != new and latest['c1']['photo'] in photos and new not in photos
             await one.evaluate("i => sfcT.v036.edit(i)", 'c1')
             await tap(one, '#lfDelete')
             await one.wait_for_selector('#toast.saveError:not([hidden])')
             check("stale_photo_delete_refused", await opened(one) and "photo is unavailable" in await toast(one)
+                  and not await one.locator('#deleteAsk[open]').count()
                   and await look(one) == (latest, photos), await toast(one))
             await tap(one, '#lfClose')
             await wake(one)
