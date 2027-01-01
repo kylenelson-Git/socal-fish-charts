@@ -331,9 +331,25 @@ def one_more_refused(page):
     assert [e["species"] for e in page.evaluate("sfcT.DB.all()")] == ["Yellowtail"]
 
 
+def until(page, condition, what):
+    # Storage answers in its own time, which the page's stopped clock doesn't
+    # govern: on a slow machine it can come after the next line of a test.
+    for _ in range(100):
+        if page.evaluate(condition):
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("never happened: " + what)
+
+
+def track_stored(page):
+    until(page, "sfcT.trk.ready() && sfcT.trk.db.all().then(a => a.tracks.length === 1)",
+          "the track moved into the phone's database")
+
+
 def track_recovery(page, update_first=True):
     delete = '#trackList [data-tdel="test-track"]'
     page.wait_for_selector(delete, state="attached")
+    track_stored(page)
     before = page.evaluate("sfcT.trk.db.all()")["tracks"]
     assert len(before) == 1 and len(before[0]["pts"]) == 2
     click(page, delete)
@@ -356,6 +372,7 @@ def track_recovery(page, update_first=True):
         page.evaluate("updateApp()")
     page.locator("#toast .undo").tap()
     page.clock.run_for(200)
+    page.locator("#toast.saveError").wait_for()
     assert page.evaluate("sessionStorage.refused") == "1"
     assert page.evaluate("visit") == 1
     warning = page.locator("#toast").inner_text()
@@ -379,6 +396,7 @@ def track_recovery_after_failure(page):
 
 def track_restore(page, update_first=True):
     page.wait_for_selector('#trackList [data-tdel="test-track"]', state="attached")
+    track_stored(page)
     assert page.evaluate("sfcT.trk.ready()")
     click(page, '#trackList [data-tdel="test-track"]')
     pending(page, "Deleted Test drift")
