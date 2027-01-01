@@ -5777,7 +5777,7 @@ $('#p-marks').addEventListener('click', e => {
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
     li.querySelector('input').focus(); editing.add(marks[i].id); }
-  if (ds.ok) { const i = mi, li = b.closest('li'), box = li.querySelector('input'), v = box.value.trim(), ty = li.querySelector('select').value, had = JSON.parse(li.dataset.had); if (v && box.value !== box.defaultValue) marks[i].name = v; if (ty !== had[0]) marks[i].type = ty;   // only what was changed in this row
+  if (ds.ok) { const i = mi, li = b.closest('li'), box = li.querySelector('input'), v = box.value.trim(), ty = li.querySelector('select').value, had = JSON.parse(li.dataset.had); if (v && box.value !== box.defaultValue) { marks[i].name = v; delete marks[i].gpxUnnamed; } if (ty !== had[0]) marks[i].type = ty;   // only what was changed in this row
     const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.join() !== had[1].join()) { if (tags.length) marks[i].bot = tags; else delete marks[i].bot; }
     li.textContent = ''; keep('marks', marks); keptRows(drawMarks); if (BOT && btOn()) btSoon(); }   // (a name half typed in another row stays: SP3)
   if (ds.rshow) { const r = routes[ri]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
@@ -5800,6 +5800,9 @@ $('#p-marks').addEventListener('click', e => {
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
+// The label for a blank GPX waypoint may also be someone's actual waypoint name.
+// Older marks lack this flag, so keep their literal names.
+const unnamedGpx = m => m.gpxUnnamed === true && typeof m.name === "string" && /^Imported [1-9]\d*$/.test(m.name);
 function plotterFile(kind) {
   if (kind === 'csv') {   // spots only, one row each, for Excel, Numbers or Google Sheets
     const q = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;   // v0.18.4: a name like =HYPERLINK(...) stays text in Excel
@@ -5812,7 +5815,7 @@ function plotterFile(kind) {
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${[...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n')}\n</Document>\n</kml>\n`;
   }
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
-    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
+    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${unnamedGpx(m) ? '' : esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
     ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
     ...tracks.map(t => trackGpx(t)),
   ].join('\n'));
@@ -15003,12 +15006,12 @@ function spotsNotIn(have, list) {
   const ids = new Map(), take = x => { const l = here.get(at(x)), i = l.indexOf(x); if (i >= 0) l.splice(i, 1); return i >= 0; };
   for (const x of have) { const k = at(x); if (here.has(k)) here.get(k).push(x); else here.set(k, [x]); if (x.id) ids.set(x.id, x); }
   for (const same of [(x, m) => named(x, m) && like(x, m) && t(x) === t(m), null, (x, m) => named(x, m) && time(x, m), time, (x, m) => named(x, m) && like(x, m), (x, m) => named(x, m) && (!m.type || !x.type)])   // the surest match first, for all of them
-    list = list.filter(m => { const x = same ? (here.get(at(m)) || []).find(x => same(x, m)) : t(m) ? ids.get(m.id) : null; return !x || !take(x); });
+    list = list.filter(m => { const x = same ? (here.get(at(m)) || []).find(x => unnamedGpx(x) === unnamedGpx(m) && same(x, m)) : t(m) ? ids.get(m.id) : null; return !x || !take(x); });
   return list;
 }
 function spotsMissing(list) {   // the spots of a backup that aren't on the phone
   const at = m => `${m.lat},${m.lon}`, name = m => cleanStr(m.name, 80), seen = new Set();
-  const left = spotsNotIn(marks, list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), TYPES[m.type] ? m.type : 'pin', cleanStr(m.t, 40)]); return !seen.has(k) && !!seen.add(k); }));   // (one written twice counts once)
+  const left = spotsNotIn(marks, list.filter(m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return false; const k = JSON.stringify([at(m), name(m), unnamedGpx(m), TYPES[m.type] ? m.type : 'pin', cleanStr(m.t, 40)]); return !seen.has(k) && !!seen.add(k); }));   // (one written twice counts once)
   const full = new Set([...marks, ...left.filter(name)].map(at));
   return left.filter(m => name(m) || !full.has(at(m)) && !!full.add(at(m)));   // one with no name (never this app's own) only where nothing else is
 }
@@ -15027,7 +15030,7 @@ function trackExtends(have, o) {
 }
 const cleanOf = {
   mark: m => { if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180)) return null; const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
-    return { ...(typeof m.id === 'string' && MARK_ID.test(m.id) ? { id: m.id } : {}), name: cleanStr(m.name, 80), lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }; },
+    return { ...(typeof m.id === 'string' && MARK_ID.test(m.id) ? { id: m.id } : {}), name: cleanStr(m.name, 80), ...(unnamedGpx(m) ? { gpxUnnamed: true } : {}), lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }; },
   route: r => { if (!r || typeof r.id !== 'string' || !Array.isArray(r.pts)) return null;
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
   track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
@@ -15266,10 +15269,8 @@ async function importGpx(file) {
   const pointKey = (lat, lon, name, type) => JSON.stringify([lat, lon, name, type]);
   const seen = new Set();
   for (const m of marks) {
-    const name = cleanStr(m.name, 80).trim(), type = m.type || 'pin';
-    seen.add(pointKey(m.lat, m.lon, name, type));
-    // Unnamed waypoints receive a display name below. Recognize them on a later import.
-    if (/^Imported [1-9]\d*$/.test(name)) seen.add(pointKey(m.lat, m.lon, '', type));
+    const name = unnamedGpx(m) ? '' : cleanStr(m.name, 80).trim();
+    seen.add(pointKey(m.lat, m.lon, name, m.type || 'pin'));
   }
   for (const w of wpts.slice(0, 5000)) {
     const lat = num(w.getAttribute('lat')), lon = num(w.getAttribute('lon')); if (!ok(lat, lon)) { left++; continue; }
@@ -15281,7 +15282,7 @@ async function importGpx(file) {
     if (seen.has(key)) { dup++; continue; }
     seen.add(key);
     const tm = Date.parse(txt(w, 'time')), sb = splitBot(note);   // "Bottom: Mussels." from this app's own files comes back as tags
-    marks.push({ name: name || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(sb.note ? { note: sb.note.slice(0, 300) } : {}), ...(sb.bot.length ? { bot: sb.bot } : {}) }); nm++;
+    marks.push({ name: name || `Imported ${marks.length + 1}`, ...(!name ? { gpxUnnamed: true } : {}), lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(sb.note ? { note: sb.note.slice(0, 300) } : {}), ...(sb.bot.length ? { bot: sb.bot } : {}) }); nm++;
   }
   for (const r of [...doc.getElementsByTagName('rte')].slice(0, 200)) {
     const all = [...r.getElementsByTagName('rtept')].map(p => [num(p.getAttribute('lat')), num(p.getAttribute('lon'))]); if (!all.every(p => ok(p[0], p[1]))) { leftR++; continue; }   // (without that point the line would run somewhere else)
