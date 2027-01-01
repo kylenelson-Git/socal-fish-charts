@@ -10166,7 +10166,10 @@ function showPlanStatus(message) {
   if (message === 'Working it out…') planDropped = false;
   planPart('#planNote', el => { el.textContent = ''; });
   planFormUI();
-  const now = Date.now(), zones = warningZones(departurePort());
+  // A suggested harbor is not a confirmed departure. Until the choice
+  // is explicit, keep every loaded warning and qualify it as possible.
+  const now = Date.now(), departure = departurePort();
+  const zones = departureChosen(departure) ? warningZones(departure) : [];
   const doubt = a => !zones.length || !a.zones.length || Safety.possible(a);
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))

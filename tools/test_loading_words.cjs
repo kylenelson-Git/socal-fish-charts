@@ -2,12 +2,19 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const read = file => require('node:fs').readFileSync('web/' + file + '.js','utf8').replaceAll('\r','');
-const app = read('app'), home = read('home'), pages = read('pages');
+const app = read('app').replace(/\\u2026/gi,'…'), home = read('home'), pages = read('pages');
 function get(src,name,ctx = {}) {
   const i = src.indexOf('function '+name+'(');
   assert.ok(i >= 0, name);
-  const pad = src.slice(src.lastIndexOf('\n',i)+1,i).match(/^ */)[0];
-  return Function(...Object.keys(ctx), 'return '+src.slice(i,src.indexOf('\n'+pad+'}',i)+pad.length+2))(...Object.values(ctx));
+  // Try complete declarations only. A minified file has no line breaks.
+  for (let end=src.indexOf('}',i); end>=0 && end-i<4096; end=src.indexOf('}',end+1)) {
+    try {
+      return Function(...Object.keys(ctx), 'return ('+src.slice(i,end+1)+')')(...Object.values(ctx));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  assert.fail('Could not read '+name);
 }
 test('a plan needs an explicit home or trip choice, including index zero', () => {
   const port = {n:'Demo'}, other = {n:'Test'};

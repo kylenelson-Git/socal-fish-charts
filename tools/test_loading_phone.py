@@ -11,7 +11,7 @@ BASE = 'http://127.0.0.1:7067'
 PORTS = dict(spots=[], ports=[dict(n='Demo Bay', lat=32.67, lon=-117.6, tide=['9999999','Demo'])], boundary=[])
 
 
-def make(br, saved=False):
+def make(br, saved=False, marine=None):
     page = br.new_page(viewport={'width': 390, 'height': 844}, service_workers='block', timezone_id='America/Los_Angeles')
     page.clock.set_fixed_time(DAY)
     page.add_init_script("""localStorage.setItem('sfc.test','1');
@@ -26,6 +26,8 @@ def make(br, saved=False):
 
     def serve(r):
         url = urlsplit(r.request.url)
+        if marine is not None and url.netloc == 'api.weather.gov' and url.path == '/alerts/active':
+            return r.fulfill(json=marine, headers={'Access-Control-Allow-Origin': '*'})
         if url.netloc != urlsplit(BASE).netloc:
             return r.abort()
         name = url.path.lstrip('/') or 'index.html'
@@ -102,16 +104,34 @@ def run():
         page.wait_for_timeout(250)
         page.close()
 
-        page, finish, pending, errors = make(browser)
-        finish('spots', PORTS)
+        # The app's first harbor must not exclude a more distant warning
+        # before the skipper has selected a departure.
+        harbors = dict(PORTS, ports=[dict(PORTS['ports'][0], z=['PZZ740','PZZ745']),
+                                     dict(n='Example Cove', lat=33.7, lon=-118.2, z=['PZZ655','PZZ676'])])
+        gale = dict(id='demo-gale', event='Gale Warning', certainty='Likely',
+                    sent='2026-12-25T18:00:00Z', onset='2026-12-25T19:00:00Z',
+                    ends='2026-12-26T08:00:00Z', geocode={'UGC':['PZZ655']})
+        marine = dict(type='FeatureCollection', updated=DAY.isoformat(), features=[dict(properties=gale)])
+        page, finish, pending, errors = make(browser, marine=marine)
+        finish('spots', harbors)
         finish('app', chart())
+        expect(page.locator('#alertBox')).to_contain_text('Gale Warning')
         page.wait_for_selector('body[data-ready="1"]', timeout=5000)
         assert page.locator('#planPort').input_value() == ''
         page.evaluate("document.querySelector('#planGo').click()")
         assert 'Choose your departure harbor.' in page.locator('#planOut').text_content()
         assert 'Choose a departure harbor before printing.' in page.locator('#departureNote').text_content()
+        caution = page.locator('#bubbleCaution')
+        plan = page.locator('#planOut')
+        assert 'May apply · Gale Warning' in plan.text_content(), plan.text_content()
+        assert 'May apply · Gale Warning' in caution.text_content() and not caution.evaluate('el => el.hidden')
         page.locator('#planPort').evaluate("el => {el.value='0'; el.dispatchEvent(new Event('change'))}")
         assert page.locator('#departureNote').is_hidden()
+        assert 'Gale Warning' not in plan.text_content() and caution.evaluate('el => el.hidden')
+        page.locator('#planPort').evaluate("el => {el.value='1'; el.dispatchEvent(new Event('change'))}")
+        assert 'Gale Warning' in plan.text_content() and 'May apply' not in plan.text_content()
+        assert not caution.evaluate('el => el.hidden') and 'May apply' not in caution.text_content()
+        assert 'Gale Warning' in page.locator('#alertBox').text_content()
         for key in list(pending):
             finish(key)
         assert not errors, errors
