@@ -1,0 +1,98 @@
+"""Home warning summaries. Local browser, invented notices, no network."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+from playwright.async_api import async_playwright
+from test_more_warning_order import open_home, errors, alert, IN, OFF
+
+GALE = "Gale Warning"
+CRAFT = "Small Craft Advisory"
+
+
+async def check(br):
+    async def load(*rows):
+        ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+        page = await open_home(ctx, list(rows))
+        return ctx, page, page.locator("#warnChip")
+
+    first = alert(GALE, 2, 6, IN)
+    second = alert(GALE, 4, 9, OFF)
+    first["properties"]["description"] = "* WHAT...Alpha seas.\n\n* WHERE...Harbor entrance."
+    second["properties"]["description"] = "* WHAT...Bravo offshore."
+    ctx, page, chip = await load(second, alert(CRAFT, -2, 2, OFF), first)
+    names = await chip.locator("b").all_inner_texts()
+    assert names == ["Gale Warning, Thu 12 PM to Thu 7 PM"], names
+    sub = await chip.locator("small").inner_text()
+    assert "Small Craft Advisory now" in sub and "Times vary by area" in sub, sub
+    label = await chip.get_attribute("aria-label")
+    assert names[0] in label and "Small Craft Advisory now" in label
+    for width in (320, 390):
+        await page.set_viewport_size(dict(width=width, height=760))
+        for look in ("day", "night", "sun", "nv"):
+            await page.evaluate("look => document.documentElement.dataset.sd = look", look)
+            style = await page.add_style_tag(content="#warnChip b {font-size:34px!important} #warnChip small {font-size:30px!important}")
+            assert await chip.evaluate("""el => el.getBoundingClientRect().right <= innerWidth &&
+              [el,...el.querySelectorAll('.ht, b, small')].every(x =>
+                x.scrollWidth <= x.clientWidth+1 && x.scrollHeight <= x.clientHeight+1)"""), (width, look)
+            await style.evaluate("el=>el.remove()")
+    await chip.click()
+    box = page.locator("#alertBox")
+    await box.wait_for(timeout=3000)
+    details = await box.inner_text()
+    assert all(x in details for x in ("Alpha seas", "Bravo offshore", "Harbor entrance", CRAFT)), details
+    assert await box.locator(".al .when").count() == 3
+    assert await box.locator(".al .where").count() == 3
+    await ctx.close()
+
+    ctx, page, chip = await load(alert(GALE, -2, 3, IN, OFF), alert("Tsunami Warning", -1, 4, OFF),
+                                 alert("Unfamiliar Marine Warning", 3, 5, IN))
+    txt = await chip.inner_text()
+    assert txt.startswith("Tsunami Warning") and "Gale Warning now, until Thu 1 PM" in txt, txt
+    assert "Times vary" not in txt and "Unfamiliar Marine Warning" in txt
+    await ctx.set_offline(True)
+    await page.evaluate("window.dispatchEvent(new Event('offline'))")
+    await page.wait_for_function("() => document.querySelector('#warnChip').innerText.includes('Last known')", timeout=4000)
+    txt = await chip.inner_text()
+    assert "Warnings couldn’t be checked" in txt and "Saved" in txt and GALE in txt, txt
+    assert " now" not in txt, txt
+    await ctx.close()
+
+    ctx, page, chip = await load(alert(GALE, -1, 1, IN), alert(GALE, 3, 4, OFF),
+                                 alert("Storm Warning", -2, 1, IN, sure="Possible"))
+    txt = await chip.inner_text()
+    assert "Times vary by area" in txt and "May apply" in txt, txt
+    assert "Storm Warning now" not in txt and "Gale Warning now" in txt, txt
+    assert "now, until Thu 2 PM" not in txt, txt
+    await ctx.close()
+    # A missed refresh may not erase a cached warning. A complete, dated
+    # update after its end must remove it without a tap, including at New Year.
+    t = datetime(2027, 1, 1, 7, 59, 30, tzinfo=timezone.utc)
+    item = alert(GALE, -1, 1, IN)
+    item["properties"].update(sent=(t - timedelta(hours=1)).isoformat(),
+                              onset=(t - timedelta(minutes=5)).isoformat(),
+                              ends=(t + timedelta(seconds=30)).isoformat())
+    ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
+    page = await open_home(ctx, [item], t, running=True)
+    chip = page.locator("#warnChip")
+    assert "now, until Fri 12 AM" in await chip.inner_text()
+    await page.clock.fast_forward(61000)
+    assert "end unconfirmed" in await chip.inner_text(), await chip.inner_text()
+    latest = (t + timedelta(minutes=10)).isoformat()
+    await page.route("https://api.weather.gov/alerts/active**", lambda r: r.fulfill(
+        json=dict(type="FeatureCollection", updated=latest, features=[]),
+        headers={"Access-Control-Allow-Origin": "*"}))
+    await page.clock.fast_forward(600000)
+    await chip.wait_for(state="hidden", timeout=4500)
+    await ctx.close()
+    assert not errors, errors
+
+
+async def main():
+    async with async_playwright() as pw:
+        br = await pw.chromium.launch()
+        await check(br)
+        await br.close()
+    print("PASS Home notices, areas, offline, gaps, uncertainty and phone sizes")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

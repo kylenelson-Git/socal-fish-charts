@@ -1,8 +1,8 @@
-"""Tester fixes 1, dates and warnings (spec: "Tester fixes 1"; Kyle's pick for Home, Dec 22, 2026: one banner per area).
+"""Tester fixes 1, dates and warnings (spec: "Tester fixes 1"; Home update Dec 31, 2026, one wind notice).
 Dates: every screen gives the temperatures the same day and the same age, counted from the newest satellite look and never from the
 download. An old look on the newest chart says NOAA's feed is behind; "Update with a signal" shows only when the phone's copy is older
 than the published one or the phone can't tell. Water color leads with its dates. A tapped spot says its wind and seas are a forecast, and for when.
-Warnings: Home has one banner for offshore waters and one for inshore, the strongest warning in effect first, then what follows and when it ends.
+Warnings: Home names the strongest wind notice, keeps unrelated hazards separate and opens all areas.
     python3 tools/run_gate.py --only test_dates_warnings.py"""
 import asyncio, datetime, json, os, re, sys, time
 from playwright.async_api import async_playwright
@@ -189,77 +189,99 @@ async def main():
             await pg.screenshot(path=f"{OUT}/tap-{mode}-390.png")
         await ctx.close()
 
-        # ---- warnings on Home: { name: (warnings, [(area, warning color, words in order, or the whole "title | detail")]) }
-        SMW = "Offshore: Special Marine Warning (may apply, exact area not checked)"
+        # Warning headline, timing, secondary line and severity at 12:15 PM Pacific.
         GALE, SCA, STORM, SEAS = "Gale Warning", "Small Craft Advisory", "Storm Warning", "Hazardous Seas Warning"
         def maybe(a): a["properties"]["certainty"] = "Possible"; return a
         CASES = {
             "gale_then_advisory": ([alert(GALE, pt(11, 9), pt(12, 18), OFF), alert(SCA, pt(12, 18), pt(13, 3), OFF), alert(SCA, pt(11, 9), pt(13, 3), IN, n=2)],
-                [("Offshore", True, ["Gale Warning", "Until Sat 6:00 PM", "then Small Craft Advisory until Sun 3:00 AM"]), ("Inshore", False, ["Small Craft Advisory", "Until Sun 3:00 AM"])]),
+                [(True, "Gale Warning now, until Sat 6 PM", "Small Craft Advisory now")]),
             "two_with_a_gap": ([alert(SCA, pt(11, 9), pt(11, 18), OFF), alert(GALE, pt(12, 4), pt(12, 20), OFF)],
-                [("Offshore", True, ["Small Craft Advisory, Gale Warning later", "Until Fri 6:00 PM", "then Gale Warning from Sat 4:00 AM until Sat 8:00 PM"])]),
-            "gale_starting_tomorrow": ([alert(GALE, pt(12, 4), pt(13, 2), OFF)], [("Offshore", True, ["Gale Warning", "From Sat 4:00 AM until Sun 2:00 AM"])]),
+                [(True, "Gale Warning, Sat 4 AM to Sat 8 PM", "Small Craft Advisory now")]),
+            "gale_starting_tomorrow": ([alert(GALE, pt(12, 4), pt(13, 2), OFF)],
+                [(True, "Gale Warning, Sat 4 AM to Sun 2 AM", "See all areas")]),
             "stronger_one_starts_first": ([alert(SCA, pt(11, 9), pt(13, 3), OFF), alert(GALE, pt(11, 18), pt(12, 12), OFF)],
-                [("Offshore", True, ["Small Craft Advisory, Gale Warning later", "Until Fri 6:00 PM", "then Gale Warning until Sat 12:00 PM", "then Small Craft Advisory until Sun 3:00 AM"])]),
+                [(True, "Gale Warning, Fri 6 PM to Sat 12 PM", "Small Craft Advisory now")]),
             "two_kinds_at_once": ([alert(SCA, pt(11, 9), pt(12, 3), IN), alert("Dense Fog Advisory", pt(11, 9), pt(11, 15), IN)],
-                [("Inshore", False, ["Small Craft Advisory", "Until Sat 3:00 AM", "Dense Fog Advisory until Fri 3:00 PM"])]),
+                [(False, "Small Craft Advisory now, until Sat 3 AM", "See all areas"),
+                 (False, "Dense Fog Advisory now, until Fri 3 PM", "See all areas")]),
             "three_in_a_row": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SCA, pt(11, 18), pt(12, 6), OFF), alert("Hazardous Seas Warning", pt(13, 6), pt(13, 18), OFF)],
-                [("Offshore", True, ["Gale Warning", "Until Fri 6:00 PM", "then Small Craft Advisory until Sat 6:00 AM", "then Hazardous Seas Warning from Sun 6:00 AM until Sun 6:00 PM"])]),
-            "no_end_time": ([alert(GALE, pt(11, 9), None, OFF)], [("Offshore", True, ["Gale Warning", "End time unknown"])]),
-            "no_start_time": ([alert(GALE, None, pt(12, 18), OFF)], [("Offshore", True, ["Gale Warning", "Start time unknown", "Sat 6:00 PM"])]),
-            "no_area": ([alert(GALE, pt(11, 9), pt(12, 18))], [("Area unknown", True, ["Gale Warning", "Until Sat 6:00 PM"]), ("Some warnings couldn’t be read", False, ["There may be more"])]),
-            # (from the fresh review, Dec 22)
-            "storm_outranks_hazardous_seas": ([alert(STORM, pt(11, 9), pt(11, 18), OFF), alert(SEAS, pt(11, 9), pt(12, 18), OFF)], [("Offshore", True, "Offshore: Storm Warning | Until Fri 6:00 PM. Also Hazardous Seas Warning until Sat 6:00 PM")]),
-            "storm_after_gale_is_in_the_headline": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(STORM, pt(11, 18), pt(12, 6), OFF)], [("Offshore", True, ["Gale Warning, Storm Warning later", "Until Fri 6:00 PM", "then Storm Warning until Sat 6:00 AM"])]),
-            "two_gales_that_overlap_read_as_one": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(GALE, pt(11, 17), pt(12, 6), OFF, n=2), alert(SCA, pt(11, 9), pt(13, 3), OFF)], [("Offshore", True, ["Gale Warning", "Until Sat 6:00 AM", "then Small Craft Advisory until Sun 3:00 AM"])]),
+                [(True, "Gale Warning now, until Fri 6 PM", "Small Craft Advisory from Fri 6 PM"),
+                 (True, "Hazardous Seas Warning, Sun 6 AM to Sun 6 PM", "See all areas")]),
+            "no_end_time": ([alert(GALE, pt(11, 9), None, OFF)],
+                [(True, "May apply · Gale Warning", "Start Fri 9 AM · End time unknown")]),
+            "no_start_time": ([alert(GALE, None, pt(12, 18), OFF)],
+                [(True, "May apply · Gale Warning", "Start time unknown · Ends Sat 6 PM")]),
+            "no_area": ([alert(GALE, pt(11, 9), pt(12, 18))],
+                [(False, "Warnings couldn’t be checked", "Open Plan and check NWS"),
+                 (True, "Last known · May apply · Area unknown · Gale Warning", "Start Fri 9 AM · Ends Sat 6 PM"),
+                 (False, "Some warnings couldn’t be read", "There may be more. Open Plan and check NWS")]),
+            "storm_outranks_hazardous_seas": ([alert(STORM, pt(11, 9), pt(11, 18), OFF), alert(SEAS, pt(11, 9), pt(12, 18), OFF)],
+                [(True, "Storm Warning now, until Fri 6 PM", "See all areas"),
+                 (True, "Hazardous Seas Warning now, until Sat 6 PM", "See all areas")]),
+            "storm_after_gale_is_in_the_headline": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(STORM, pt(11, 18), pt(12, 6), OFF)],
+                [(True, "Storm Warning, Fri 6 PM to Sat 6 AM", "Gale Warning now")]),
+            "two_gales_that_overlap_read_as_one": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(GALE, pt(11, 17), pt(12, 6), OFF, n=2), alert(SCA, pt(11, 9), pt(13, 3), OFF)],
+                [(True, "Gale Warning now, until Sat 6 AM", "Small Craft Advisory now")]),
             "a_gale_that_comes_back": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(GALE, pt(11, 21), pt(12, 6), OFF, n=2), alert(SCA, pt(11, 9), pt(13, 3), OFF)],
-                [("Offshore", True, ["Gale Warning", "Until Fri 6:00 PM", "then Small Craft Advisory until Fri 9:00 PM", "then Gale Warning until Sat 6:00 AM", "then Small Craft Advisory until Sun 3:00 AM"])]),
-            "only_the_doubtful_one_says_may_apply": ([maybe(alert(GALE, pt(11, 9), pt(11, 18), OFF)), alert(GALE, pt(11, 18), pt(12, 6), OFF, n=2)], [("Offshore", True, "Offshore: Gale Warning (may apply) | Until Fri 6:00 PM. Also Gale Warning from Fri 6:00 PM until Sat 6:00 AM")]),
-            "a_watch_keeps_its_own_times": ([alert(SCA, pt(11, 9), pt(13, 3), OFF), alert("Gale Watch", pt(12, 12), pt(13, 0), OFF)], [("Offshore", False, ["Small Craft Advisory", "Until Sun 3:00 AM", "Also Gale Watch from Sat 12:00 PM until Sun 12:00 AM"])]),
-            "no_end_then_a_stronger_one": ([alert(GALE, pt(11, 9), None, OFF), alert(STORM, pt(12, 4), pt(12, 12), OFF)], [("Offshore", True, "Offshore: Gale Warning (may apply), Storm Warning later | End time unknown. Also Storm Warning from Sat 4:00 AM until Sat 12:00 PM")]),
-            # (from the second review, Dec 22: a warning that's certain keeps its own times beside one that isn't, and nothing in effect reads as starting later)
+                [(True, "Gale Warning now, separate periods through Sat 6 AM", "Small Craft Advisory now")]),
+            "only_the_doubtful_one_says_may_apply": ([maybe(alert(GALE, pt(11, 9), pt(11, 18), OFF)), alert(GALE, pt(11, 18), pt(12, 6), OFF, n=2)],
+                [(True, "May apply · Gale Warning", "Start Fri 9 AM · Ends Fri 6 PM"),
+                 (True, "Gale Warning, Fri 6 PM to Sat 6 AM", "See all areas")]),
+            "a_watch_keeps_its_own_times": ([alert(SCA, pt(11, 9), pt(13, 3), OFF), alert("Gale Watch", pt(12, 12), pt(13, 0), OFF)],
+                [(False, "Gale Watch, Sat 12 PM to Sun 12 AM", "Small Craft Advisory now")]),
+            "no_end_then_a_stronger_one": ([alert(GALE, pt(11, 9), None, OFF), alert(STORM, pt(12, 4), pt(12, 12), OFF)],
+                [(True, "Storm Warning, Sat 4 AM to Sat 12 PM", "See all areas"),
+                 (True, "May apply · Gale Warning", "Start Fri 9 AM · End time unknown")]),
             "a_doubtful_gale_doesnt_end_the_sure_advisory": ([alert(SCA, pt(11, 9), pt(12, 10), OFF), maybe(alert(GALE, pt(11, 18), pt(12, 12), OFF))],
-                [("Offshore", True, "Offshore: Small Craft Advisory, Gale Warning (may apply) later | Until Sat 10:00 AM. Also Gale Warning (may apply) from Fri 6:00 PM until Sat 12:00 PM")]),
+                [(True, "May apply · Gale Warning", "Start Fri 6 PM · Ends Sat 12 PM"),
+                 (False, "Small Craft Advisory now, until Sat 10 AM", "See all areas")]),
             "a_squall_warning_beside_an_advisory": ([alert("Special Marine Warning", pt(11, 12), pt(11, 13), OFF), alert(SCA, pt(11, 9), pt(13, 3), OFF)],
-                [("Offshore", True, SMW + " | Until Fri 1:00 PM. Also Small Craft Advisory until Sun 3:00 AM")]),
+                [(True, "May apply · Exact area not checked · Special Marine Warning", "Start Fri 12 PM · Ends Fri 1 PM"),
+                 (False, "Small Craft Advisory now, until Sun 3 AM", "See all areas")]),
             "a_watch_doesnt_end_the_fog": ([alert("Dense Fog Advisory", pt(11, 9), pt(11, 15), OFF), alert("Gale Watch", pt(11, 14), pt(13, 0), OFF)],
-                [("Offshore", False, "Offshore: Dense Fog Advisory | Until Fri 3:00 PM. Also Gale Watch from Fri 2:00 PM until Sun 12:00 AM")]),
+                [(False, "Gale Watch, Fri 2 PM to Sun 12 AM", "See all areas"),
+                 (False, "Dense Fog Advisory now, until Fri 3 PM", "See all areas")]),
             "no_end_then_an_advisory_after_it": ([alert(SCA, pt(11, 9), pt(11, 18), OFF), alert(GALE, pt(11, 18), None, OFF), alert(SCA, pt(12, 9), pt(13, 3), OFF, n=2)],
-                [("Offshore", True, "Offshore: Small Craft Advisory, Gale Warning (may apply) later | Until Fri 6:00 PM. Also Gale Warning (may apply) from Fri 6:00 PM, end time unknown. Also Small Craft Advisory from Sat 9:00 AM until Sun 3:00 AM")]),
+                [(True, "May apply · Gale Warning", "Start Fri 6 PM · End time unknown"),
+                 (False, "Small Craft Advisory now, separate periods through Sun 3 AM", "See all areas")]),
             "a_start_nobody_knows_stays_said": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SCA, None, pt(13, 3), OFF)],
-                [("Offshore", True, "Offshore: Gale Warning | Until Fri 6:00 PM. Also Small Craft Advisory (may apply), start time unknown, until Sun 3:00 AM")]),
-            "in_its_last_minute_its_still_there": ([alert(GALE, pt(11, 9), FIX + datetime.timedelta(seconds=45), OFF)], [("Offshore", True, "Offshore: Gale Warning | Until Fri 12:15 PM")]),
-            "a_tsunami_advisory_leads": ([alert("Tsunami Advisory", pt(11, 9), pt(11, 21), OFF), alert(SCA, pt(12, 4), pt(12, 12), OFF)], [("Offshore", False, "Offshore: Tsunami Advisory | Until Fri 9:00 PM, then Small Craft Advisory from Sat 4:00 AM until Sat 12:00 PM")]),
-            "a_storm_surge_doesnt_hide_the_gale_thats_on": ([alert("Storm Surge Warning", pt(11, 9), pt(11, 15), OFF), alert(GALE, pt(11, 9), pt(11, 21), OFF)], [("Offshore", True, "Offshore: Storm Surge Warning | Until Fri 3:00 PM. Also Gale Warning until Fri 9:00 PM")]),
-            "one_with_no_length_hides_nothing": ([alert(GALE, pt(11, 13), pt(11, 13) + datetime.timedelta(seconds=45), OFF), alert("Dense Fog Advisory", pt(11, 9), pt(11, 17), OFF)], [("Offshore", True, ["Gale Warning", "Dense Fog Advisory until Fri 5:00 PM"])]),
-            "seas_after_the_wind_is_in_order": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SEAS, pt(11, 18), pt(12, 6), OFF)], [("Offshore", True, "Offshore: Gale Warning | Until Fri 6:00 PM, then Hazardous Seas Warning until Sat 6:00 AM")]),
-            "one_warning_both_areas": ([alert(GALE, pt(11, 9), pt(12, 18), IN, OFF)], [("Offshore", True, ["Gale Warning", "Until Sat 6:00 PM"]), ("Inshore", True, ["Gale Warning", "Until Sat 6:00 PM"])]),
+                [(True, "Gale Warning now, until Fri 6 PM", "See all areas"),
+                 (False, "May apply · Small Craft Advisory", "Start time unknown · Ends Sun 3 AM")]),
+            "in_its_last_minute_its_still_there": ([alert(GALE, pt(11, 9), FIX + datetime.timedelta(seconds=45), OFF)],
+                [(True, "Gale Warning now, until Fri 12:15:45 PM", "See all areas")]),
+            "a_tsunami_advisory_leads": ([alert("Tsunami Advisory", pt(11, 9), pt(11, 21), OFF), alert(SCA, pt(12, 4), pt(12, 12), OFF)],
+                [(False, "Tsunami Advisory now, until Fri 9 PM", "See all areas"),
+                 (False, "Small Craft Advisory, Sat 4 AM to Sat 12 PM", "See all areas")]),
+            "a_storm_surge_doesnt_hide_the_gale_thats_on": ([alert("Storm Surge Warning", pt(11, 9), pt(11, 15), OFF), alert(GALE, pt(11, 9), pt(11, 21), OFF)],
+                [(True, "Storm Surge Warning now, until Fri 3 PM", "See all areas"),
+                 (True, "Gale Warning now, until Fri 9 PM", "See all areas")]),
+            "one_with_no_length_hides_nothing": ([alert(GALE, pt(11, 13), pt(11, 13) + datetime.timedelta(seconds=45), OFF), alert("Dense Fog Advisory", pt(11, 9), pt(11, 17), OFF)],
+                [(True, "Gale Warning, Fri 1 PM to Fri 1:00:45 PM", "See all areas"),
+                 (False, "Dense Fog Advisory now, until Fri 5 PM", "See all areas")]),
+            "seas_after_the_wind_is_in_order": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SEAS, pt(11, 18), pt(12, 6), OFF)],
+                [(True, "Gale Warning now, until Fri 6 PM", "See all areas"),
+                 (True, "Hazardous Seas Warning, Fri 6 PM to Sat 6 AM", "See all areas")]),
+            "one_warning_both_areas": ([alert(GALE, pt(11, 9), pt(12, 18), IN, OFF)],
+                [(True, "Gale Warning now, until Sat 6 PM", "See all areas")]),
         }
         for name, (alerts, want) in CASES.items():
             ctx, pg, errs, box = await page(chart("2026-12-10"), alerts=alerts, vp=(320, 640))
             g = await pg.evaluate(BANNERS)
             rows = (g or {}).get("rows") or []
-            def fits(row, w):
-                area, warn, words = w
-                if isinstance(words, str): return f"{row['title']} | {row['detail']}" == words and row["warn"] == warn
-                text = f"{row['title']} {row['detail']}"; at = -1
-                for x in words:
-                    at = text.find(x, at + 1)
-                    if at < 0: return False
-                return row["title"].find(area) >= 0 and row["warn"] == warn
-            check(f"{name}: one_banner_per_area_in_the_right_words", len(rows) == len(want) and all(fits(*x) for x in zip(rows, want)), g)
+            got = [(r["warn"], r["title"], r["detail"]) for r in rows]
+            check(f"{name}: exact_home_notice_and_severity", got == want, [got, want])
             check(f"{name}: no_more_count_nothing_cut_and_read_aloud", g and not re.search(r"\+\s?\d", g["all"]) and g["wide"] and not g["cut"] and all(r["title"] in g["say"] for r in rows), g)
             await pg.screenshot(path=f"{OUT}/home-{name}-320.png")
             if name == "gale_then_advisory":   # the next check fails: the same banners, called last known, and nothing called clear
                 box["alerts"] = None
                 await refresh(pg)
                 g = await pg.evaluate(BANNERS)
-                check("a_failed_check_keeps_the_banners_and_says_last_known", g and len(g["rows"]) == 2 and all("Last known" in f"{r['title']} {r['detail']}" for r in g["rows"]), g)
+                check("a_failed_check_keeps_the_banners_and_says_last_known", g and len(g["rows"]) == 2 and "Warnings couldn’t be checked" in g["all"] and "Last known" in g["all"] and GALE in g["all"] and SCA in g["all"] and "Saved" in g["all"], g)
             await ctx.close()
         # a warning that may not reach this harbor says so; no warnings, no banner; warnings never read say that
         limited = alert(GALE, pt(11, 9), pt(12, 18), OFF); limited["properties"]["certainty"] = "Possible"
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=[limited])
-        g = await pg.evaluate(BANNERS); check("a_possible_match_says_may_apply", g and "May apply" in g["all"] and "Until Sat 6:00 PM" in g["all"], g); await ctx.close()
+        g = await pg.evaluate(BANNERS); check("a_possible_match_says_may_apply", g and "May apply" in g["all"] and "Ends Sat 6 PM" in g["all"], g); await ctx.close()
         ctx, pg, errs, _ = await page(chart("2026-12-10")); g = await pg.evaluate(BANNERS); check("no_warnings_no_banner", g is None, g); await ctx.close()
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=None); g = await pg.evaluate(BANNERS); check("a_first_check_that_fails_says_so", g and "Couldn’t check warnings" in g["all"], g); await ctx.close()
         # the map's header names the day too, when a warning starts on another day
@@ -273,7 +295,7 @@ async def main():
             for w in (320, 390):
                 ctx, pg, errs, box = await page(chart("2026-12-08"), alerts=CASES["gale_then_advisory"][0], state=st, vp=(w, 844))
                 c = await pg.evaluate(CONTRAST); g = await pg.evaluate(BANNERS)
-                check(f"{look}_{w}: every_word_on_the_banners_is_at_least_4_5_to_1", len(c) == 4 and all(x["ratio"] >= 4.5 for x in c), c)
+                check(f"{look}_{w}: every_word_on_the_banners_is_at_least_4_5_to_1", len(c) == 2 and all(x["ratio"] >= 4.5 for x in c), c)
                 check(f"{look}_{w}: nothing_cut_or_off_the_side", g["wide"] and not g["cut"], g)
                 if look == "nv": check(f"{look}_{w}: red_on_black", all(sum(x["bg"][:3]) <= 60 and x["ink"][0] >= 180 and x["ink"][2] <= 20 for x in c), c)
                 await pg.screenshot(path=f"{OUT}/home-{look}-{w}.png")
