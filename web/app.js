@@ -2349,6 +2349,8 @@ const Safety = (() => {
       // Source severity is separate from the event name and the display rank.
       const severity = ['Extreme','Severe','Moderate','Minor','Unknown'].includes(a.severity) ? a.severity : null;
       const row={id,event:a.event,severity,limitedArea,zones,onset,ends,expires,issued,sender:a.sender||'',
+        // Keep the source text with this revision for printing, including saved bulletins.
+        description:String(a.description||'').trim(), instruction:String(a.instruction||'').trim(),
         certainty:String(a.certainty||''),what:String(detail?.[1]||a.headline||'').replace(/\s+/g,' ').trim(),
         rank:/Warning/i.test(a.event)?3:/Advisory|Watch/i.test(a.event)?2:1};
       const malformed=!zones.length||(a.onset!=null&&!finite(onset))||(a.ends!=null&&!finite(ends))||(a.expires!=null&&!finite(expires));
@@ -10460,14 +10462,18 @@ function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's fore
 }
 function planNews(P) {   // what's newer and rougher than the plan, or null. Reads only what's on the phone. Each stop's own is kept with it (sp.news), the harbor's in P.fresh.news
   const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
-  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
+  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, readAt: q.readAt ?? q.at, updated: q.src === "grid" ? null : q.updated, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
   if (now < F.end) {   // (after the plan's last hour, what was known by then stays)
     const p = harborPoint(3, P.port), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
     let n = fAt > F.fcAt && fAt > (F.at || 0) ? look(F.src, f, kept) : null, nAt = fAt;
     if (mapAt > F.mapAt && mapAt > (F.at || 0) && !(n && (n.what || n.all))) {   // no newer whole forecast for the harbor: the wind map's, against what the map itself said there
       const q = wxAsForecast(p), m = look(F.map0 || F.src, q, kept); if (m && (m.what || !n)) { n = m; nAt = mapAt; if (!m.what && m.all && F.map0) m.all = !(look(F.src, q)?.what); }
     }
-    if (n) { const made = nAt === fAt ? fcMade(f) : fcTime(nAt); F.news = n.what ? { wx: n.wx, readAt: n.readAt, at: nAt, made, what: n.what } : null; if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; } }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
+    if (n) {
+      const made = nAt === fAt ? fcMade(f) : fcTime(nAt);
+      F.news = n.what ? { wx: n.wx, readAt: n.readAt, updated: n.updated, at: nAt, made, what: n.what } : null;
+      if (!n.what && n.all && F.wx?.cls !== 'rough') { F.okAt = nAt; F.okMade = made; }
+    }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
       if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
       const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
@@ -11120,6 +11126,14 @@ function planPaper(includeSpots=false) {
   const lines = (selector, node = root) => [...node.querySelectorAll(selector)].map(e => e.textContent.trim()).filter(Boolean);
   const advisories = hidden ? shareAdvisories(P, now) : P.advs;
   const warnings = warningGroups(advisories).flatMap(([heading, group]) => [heading, ...group.map(a => advTxt(a, P.port))]);
+  const notices = [...advisories].sort(strongerFirst).map(a => {
+    const full = a.description || a.what || '';
+    const instruction = a.instruction && !full.includes(a.instruction) ? a.instruction : '';
+    const area = a.zones.map(z=>MZ[z]).filter(Boolean).join(', ') || a.where;
+    const facts = advTxt({...a, where:area, what:''}, P.port);
+    const [[group]] = warningGroups([a]);
+    return { title:a.event, group, facts, full, instruction };
+  });
   // The warnings release supplies the shared check. Older charts still need
   // to protect hidden stops, missing zones and trips beyond the US feed.
   const checked = typeof planWarningsChecked === 'function' ? planWarningsChecked(advisories, now, hidden)
@@ -11146,7 +11160,7 @@ function planPaper(includeSpots=false) {
     const note = withoutHeadline(t).replace(/Marine warnings checked [^.]*? PT\.(?: This time is for the regional bulletin list only\.)?/gi, '');
     return (checked ? note : note.replace(/Checked forecast zones, not an exact route\./gi, '')).trim();
   }).filter(Boolean);
-  const paper = { hidden, warning, warnings, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
+  const paper = { hidden, warning, warnings, notices, headline, bulletin, waters:lead?.where, port:hidden ? null : {n:P.port.n,lat:P.port.lat,lon:P.port.lon},
     weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
     sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
   if (hidden) {
@@ -11157,6 +11171,13 @@ function planPaper(includeSpots=false) {
   }
   const source = P.fresh.news || P.fresh.src;
   const read = fcTime(source?.readAt ?? source?.at);
+  // Print only a source timestamp with an explicit zone. Never infer a different
+  // hour from a timestamp that is later than the read or the print clock.
+  const raw = source?.updated;
+  const issued = source?.src !== 'grid' && typeof raw === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
+    ? Date.parse(raw) : NaN;
+  if (paper.weather && issued>0 && issued<=read && read<=now)
+    paper.forecastIssued = 'Forecast issued '+fmtStamp.format(issued)+' PT';
   if (paper.weather && read && read <= now) paper.forecastRead = 'Forecast read '+fmtStamp.format(read)+' PT';
   const places = [...root.querySelectorAll('.planspots > li')];
   if (places.length !== P.spots.length) return null;
@@ -11497,7 +11518,7 @@ function printCurrentChart(frame,enabled=CFG.printChart,plan=null) {
   return tripSheet(p,f);
 }
 
-function tripSheet(p, chart=null) {
+function tripSheet(p, chart=null, overflow=false) {
   const el=document.createElement('canvas');
   el.width=1632; el.height=2112;
   const c=el.getContext('2d'), copy=[];
@@ -11531,12 +11552,29 @@ function tripSheet(p, chart=null) {
     c.fillStyle='#fff3d7'; c.fillRect(38,110,740,45);
     c.fillStyle='#11283a';
   }
-  text(p.headline,54,y,19,true,706); y+=24;
+  // Try the original one-page layout first. Never compress a warning to make it fit.
+  const notices=p.notices || [];
+  if (overflow) {
+    text(notices.length+' marine warning'+(notices.length===1?'':'s'),54,y,19,true,450);
+    c.textAlign='right'; text('Warnings: page 2',762,y,19,true,235); c.textAlign='left';
+  } else text(p.headline,54,y,19,true,706);
+  y+=24;
   // The plan can repeat a bulletin verbatim in its cautions. Print that text once.
-  const body=new Set([...p.bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,'')));
+  const bulletin=overflow ? [p.warning] : p.bulletin;
+  const body=new Set([...bulletin,...p.cautions].filter(Boolean).map(t=>t.replace(/^⚠️?\s*/,'')));
   const compact=p.warnings.length>=3;
+  // The normal screen summary can omit the rest of a Weather Service bulletin.
+  // Put additional instructions on paper too, without repeating the WHAT line.
+  if (!overflow) for (const a of notices) {
+    const more=a.full.replace(/^\*\s*WHAT\.\.\./i,'').replace(/\s+/g,' ').trim();
+    if (more && !p.bulletin.some(t=>t.includes(more))) body.add(more);
+    if (a.instruction) body.add(a.instruction);
+  }
   for (const note of body) {
-    for (const line of rows(note,706,14)) { text(line,54,y,14,false,706); y+=17; }
+    for (const line of rows(note,706,14)) {
+      if (!overflow && notices.length && (y>971 || c.measureText(line).width>706)) return tripSheet(p,chart,true);
+      text(line,54,y,14,false,706); y+=17;
+    }
   }
   c.lineWidth=chart?1.5:3; c.strokeRect(38,110,740,y-99);
   c.save();
@@ -11553,6 +11591,7 @@ function tripSheet(p, chart=null) {
   const side=p.hidden ? [] : [['DAYLIGHT & TIMES',true],...p.times.map(t=>[t]),['HARBOR WIND & SEAS',true],
     ...weather.flatMap(t=>rows(t,249,15).map(line=>[line])),
     ...windows.map(window => [window.replace(/, [A-Z][a-z]+ \d+, /g,', ').replace(/ to \w+, /,' to ').replace(/ PT\.$/,'')]),
+    ...(p.forecastIssued ? rows(p.forecastIssued,249,15).map(line=>[line]) : []),
     ...rows(p.forecastRead || 'Read time unavailable',249,15).map(line=>[line]),[tide?tide[1].toUpperCase()+' TIDES':'TIDES',true],
     ...(tide?tide[2].split(' · ').map(t=>[t[0].toUpperCase()+t.slice(1)]):[]),[tide?'Predicted tides':'Read time unavailable']];
   const sources=p.sources.map(t=>t.split('Made on your phone')[0]);
@@ -11581,7 +11620,7 @@ function tripSheet(p, chart=null) {
     else if (line) summary.at(-1).push(line);
   }
   const strips=summary.flatMap(group=>rows(group.join('   ·   '),740,13));
-  const areaHeight=p.waters?rows(p.waters,736,13).length*15:0;
+  const areaHeight=!overflow && p.waters?rows(p.waters,736,13).length*15:0;
   const tableHeight=p.stops.length ? 27+(compact?24:27)*(1+p.stops.length) : 0;
   const room=971-y-areaHeight-23-tableHeight-10-detailRows().length*16;
   const minimum=compact ? side.length*19+24 : Math.max(351,side.length*19+37);
@@ -11594,7 +11633,7 @@ function tripSheet(p, chart=null) {
   } else paperMap(c,p,38,y,side.length?465:740,height);
   // Keep the complete area description near the chart without painting over
   // a stop. The bulletin above stays legible at its normal size.
-  if(p.waters) {
+  if(!overflow && p.waters) {
     const area=rows(p.waters,736,13);
     for(const [i,line] of area.entries()) text(line,38,y+height+6+i*15,13,false,736);
   }
@@ -11646,19 +11685,91 @@ function tripSheet(p, chart=null) {
   y+=10;
   while(size>12 && y+detailRows().length*(size+2)>971) size--;
   const lines=detailRows();
-  if(y+lines.length*(size+2)>971) return null;
+  if(y+lines.length*(size+2)>971) return !overflow && notices.length ? tripSheet(p,chart,true) : null;
   for(const line of lines) { text(line,38,y,size); y+=size+2; }
+  const extra=overflow ? warningSheets(p,date) : [];
+  const printed='Printed '+date.format(new Date())+' · '+fmtClock.format(Date.now())+' PT';
   rule(978);
   text('Not for navigation',38,988,15,true);
-  text('Printed '+date.format(new Date())+' · '+fmtClock.format(Date.now())+' PT   /   1 of 1',400,988,14,true,378);
+  text(printed+'   /   Page 1 of '+(1+extra.length),400,988,14,true,378);
   text(chart ? 'Chart from this phone.    NOAA • NWS • NASA • CDFW • Saltwater Dashboard' : 'Coast and depth lines only. Map tiles unavailable.    NOAA • NWS • NASA • CDFW • Saltwater Dashboard',38,1011,13,false);
   el.setAttribute('aria-label',copy.join('\n'));
+  el.warningPages=extra;
   return el;
 }
 
-// Minimal single-page PDF. Offsets are byte counts, including the binary JPEG.
-function tripPDF(canvas) {
-  const jpeg=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.95).split(',')[1]),s=>s.charCodeAt(0));
+// Paginate measured lines before drawing. Keep a bulletin together if it fits
+// on a fresh sheet. Longer bulletins continue at the same size.
+function warningSheets(p,date) {
+  const measure=document.createElement('canvas').getContext('2d');
+  const font=(size,bold)=>(bold?'bold ':'')+size+'px Arial';
+  const sheets=[[]], top=164, bottom=958;
+  let y=top;
+  function wrap(t) {
+    measure.font=font(15,false);
+    const lines=[];
+    for (const paragraph of t.split(/\n+/)) {
+      let line='';
+      for (const word of paragraph.trim().split(/\s+/)) {
+        if (line && measure.measureText(line+' '+word).width>696) { lines.push(line); line=''; }
+        if (line) line+=' ';
+        if (measure.measureText(word).width<=696) { line+=word; continue; }
+        for (const ch of word) {
+          if (measure.measureText(line+ch).width>696) { lines.push(line); line=''; }
+          line+=ch;
+        }
+      }
+      if (line) lines.push(line);
+    }
+    return lines;
+  }
+  function next() { sheets.push([]); y=top; }
+  for (const [i,a] of p.notices.entries()) {
+    const lines=[a.facts,a.full,a.instruction].flatMap(wrap);
+    const need=35+lines.length*20;
+    if (y>top && (y+76>bottom || (need<=bottom-top && y+need>bottom))) next();
+    const heading=continued=>{
+      sheets.at(-1).push({t:(i+1)+'. '+a.title+'   /   '+a.group+(continued?' (continued)':''),y,title:true});
+      y+=35;
+    };
+    heading(false);
+    for (const t of lines) {
+      if (y+20>bottom) { next(); heading(true); }
+      sheets.at(-1).push({t,y});
+      y+=20;
+    }
+    y+=24;
+  }
+  return sheets.map((lines,i)=>{
+    const page=document.createElement('canvas'), c=page.getContext('2d'), copy=[];
+    page.width=1632; page.height=2112; c.scale(2,2);
+    c.fillStyle='white'; c.fillRect(0,0,816,1056);
+    c.fillStyle='#151515'; c.textBaseline='top';
+    const put=(t,x,y,size,bold=false,width=740)=>{
+      c.font=font(size,bold); c.fillText(t,x,y,width); copy.push(t);
+    };
+    put('SALTWATER DASHBOARD    /    TRIP PLAN',38,32,13,true);
+    put(date.format(new Date(p.day+'T12:00Z')).toUpperCase()+'    ·    PACIFIC TIME',494,32,13,true,284);
+    c.fillRect(38,56,740,1.4);
+    put('Marine warnings   /   '+p.harbor,38,67,26,true);
+    c.strokeRect(38,108,740,37); put(p.warning,54,118,15,true,706);
+    for (const line of lines) {
+      if (line.title) c.fillRect(38,line.y,6,22);
+      put(line.t,54,line.y,line.title?19:15,!!line.title,706);
+    }
+    c.fillRect(38,978,740,1.4);
+    put('Not for navigation',38,988,15,true);
+    c.textAlign='right'; put('Page '+(i+2)+' of '+(sheets.length+1),778,988,15,true);
+    page.setAttribute('aria-label',copy.join('\n'));
+    return page;
+  });
+}
+
+const tripPages=first=>[first,...(first.warningPages || [])];
+
+// Offsets are byte counts, including the binary JPEG on each Letter page.
+function tripPDF(first) {
+  const pages=tripPages(first);
   const pieces=[], offsets=[], enc=new TextEncoder();
   let bytes=0;
   function append(part) {
@@ -11670,17 +11781,23 @@ function tripPDF(canvas) {
   }
   append('%PDF-1.4\n');
   obj('<< /Type /Catalog /Pages 2 0 R >>\nendobj');
-  obj('<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj');
-  obj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Chart 4 0 R >> >> /Contents 5 0 R >>\nendobj');
-  obj('<< /Type /XObject /Subtype /Image /Width '+canvas.width+' /Height '+canvas.height+
-    ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream');
-  append(jpeg); append('\nendstream\nendobj\n');
-  const paint='q 612 0 0 792 0 0 cm /Chart Do Q';
-  obj('<< /Length '+paint.length+' >>\nstream\n'+paint+'\nendstream\nendobj');
+  const kids=pages.map((_,i)=>(3+3*i)+' 0 R').join(' ');
+  obj('<< /Type /Pages /Kids ['+kids+'] /Count '+pages.length+' >>\nendobj');
+  for (const [i,canvas] of pages.entries()) {
+    const image=4+i*3;
+    const jpeg=Uint8Array.from(atob(canvas.toDataURL('image/jpeg',.95).split(',')[1]),s=>s.charCodeAt(0));
+    obj('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Chart '+image+' 0 R >> >> /Contents '+(image+1)+' 0 R >>\nendobj');
+    obj('<< /Type /XObject /Subtype /Image /Width '+canvas.width+' /Height '+canvas.height+
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream');
+    append(jpeg); append('\nendstream\nendobj\n');
+    const paint='q 612 0 0 792 0 0 cm /Chart Do Q';
+    obj('<< /Length '+paint.length+' >>\nstream\n'+paint+'\nendstream\nendobj');
+  }
+  const count=offsets.length+1;
   const index=bytes;
-  append('xref\n0 6\n0000000000 65535 f \n');
+  append('xref\n0 '+count+'\n0000000000 65535 f \n');
   offsets.forEach(at=>append(String(at).padStart(10,'0')+' 00000 n \n'));
-  append('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+index+'\n%%EOF');
+  append('trailer\n<< /Size '+count+' /Root 1 0 R >>\nstartxref\n'+index+'\n%%EOF');
   return new File(pieces,'Trip-plan.pdf',{type:'application/pdf'});
 }
 
@@ -11698,6 +11815,13 @@ function watchPaperMap() {
 }
 if (CFG.printChart) watchPaperMap();
 
+function showTripPages(dialog,first,label) {
+  const pages=tripPages(first);
+  dialog.querySelector('main').replaceChildren(...pages);
+  dialog.querySelector('header span').textContent=pages.length===1?'1 / 1':pages.length+' pages';
+  dialog.querySelector('p').textContent=label+' · '+pages.length+(pages.length===1?' page':' pages');
+}
+
 function chartPreview(dialog,original) {
   dialog.classList.add('mapPaper');
   dialog.querySelector('main').insertAdjacentHTML('beforebegin',
@@ -11708,7 +11832,7 @@ function chartPreview(dialog,original) {
   const [status,hint]=dialog.querySelectorAll('p');
   status.setAttribute('role','status');
   hint.insertAdjacentHTML('beforebegin','<label><input type="checkbox" id="paperSpots" autocomplete="off">Show my spots on this page</label>');
-  const spots=$('#paperSpots'), picture=dialog.querySelector('main');
+  const spots=$('#paperSpots');
   spots.checked=false;
   spots.disabled=!!S.hide;
   hint.textContent=S.hide?'Hide my stuff is on.':'Off again next time.';
@@ -11753,7 +11877,6 @@ function chartPreview(dialog,original) {
     for (const [id,on] of [['Map',useMap],['Sketch',!useMap],['Ink',ink],['Color',!ink]]) {
       $('#paper'+id).setAttribute('aria-pressed',String(on));
     }
-    status.textContent=(useMap ? layer : requested ? 'Map unavailable · Trip sketch' : 'Trip sketch')+' · US Letter · 1 page';
     // The preview scales with the screen. The filter uses fractions of the Letter page.
     if (page.chartBox && page.scaleBox && $('#sdPaper')) {
       $$('#sdPaper feFlood').forEach((mask,i) => {
@@ -11763,7 +11886,7 @@ function chartPreview(dialog,original) {
       });
       page.classList.add('paperChart');
     }
-    picture.replaceChildren(page);
+    showTripPages(dialog,page,(useMap ? layer : requested ? 'Map unavailable · Trip sketch' : 'Trip sketch')+' · US Letter');
     shown=JSON.stringify(p);
     preview=page;
     return page;
@@ -11782,8 +11905,8 @@ function chartPreview(dialog,original) {
 function openTripPaper() {
   const p=planPaper();
   if (!p) { updatePlanShare(); return; }
-  const sheet=tripSheet(p);
-  if (!sheet) { toast('This plan won’t fit on one page. Review the full plan.'); return; }
+  const sheet=CFG.printChart ? null : tripSheet(p);
+  if (!CFG.printChart && !sheet) { toast('This plan won’t fit on one page. Review the full plan.'); return; }
   const dialog=document.createElement('dialog');
   dialog.id='tripPaper';
   dialog.setAttribute('aria-label','Print or save PDF');
@@ -11792,7 +11915,7 @@ function openTripPaper() {
     '<button type="button" id="paperShare">Share PDF</button><button type="button" id="paperPrint">Print</button>';
   if(p.hidden) dialog.querySelector('p+p').textContent=p.notes.find(t=>t.startsWith('Saved spots'));
   document.body.append(dialog);
-  dialog.querySelector('main').append(sheet);
+  if (!CFG.printChart) showTripPages(dialog,sheet,'US Letter · Portrait');
   dialog.onclose=()=>dialog.remove();
   $('#paperClose').onclick=()=>dialog.close();
   const reviewed=CFG.printChart ? chartPreview(dialog,p) : null;
@@ -11804,7 +11927,7 @@ function openTripPaper() {
       dialog.close(); toast('Plan updated. Review the latest warnings before sharing.'); return null;
     }
     const page=tripSheet(next);
-    if (page) dialog.querySelector('main').replaceChildren(page);
+    if (page) showTripPages(dialog,page,'US Letter · Portrait');
     return page;
   }
   $('#paperShare').onclick=async()=>{
