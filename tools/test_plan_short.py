@@ -431,7 +431,7 @@ async def warned(b):
     check("the timing note stops after the purpose of the times", "no departure is recommended" not in r["plan"].lower())
     first = r["seen"].strip()[:160]
     check(f"KEEP {tag}: the warning is the first thing in the plan", "Gale Warning" in first, first)
-    shows(tag, r, {"when": r"\d:\d\d [AP]M", "the wind in the bulletin": r"25 to 35 kt", "the area": r"(nm|San Mateo Point|Mexico)", "what the times mean": r"times are for checking conditions only\.",
+    shows(tag, r, {"when": r"\d:\d\d [AP]M", "the wind in the bulletin": r"25 to 35 kt", "the area": r"(nm|San Mateo Point|Mexico)", "what the times mean": r"Trip times are suggestions\. You decide whether and when to leave\.",
                    "that the exact route isn't checked": r"exact route not checked", "Planning details": r"planning details", "the last check": r"(last complete check|warnings (last )?checked)"})
     check(f"KEEP {tag}: no place, start time or best bet shows until Planning details is opened", not any(s["n"] in r["seen"] for s in r["P"]["spots"])
           and not re.search(r"calculated start|calc\. start|best bet", r["seen"], re.I), r["seen"][:900])

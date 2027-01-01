@@ -172,7 +172,7 @@ async def main():
         check("depth_floor_a_mark_4_nm_out_in_about_250_ft_is_not_offered_for_yellowfin", P60 is not None and shallow and 'Test shallow' not in names(P60), (shallow, names(P60)[:12]))
         check("depth_floor_a_mark_4_nm_out_in_320_ft_or_more_is_offered", deep and 'Test deep' in names(P60), (deep, names(P60)[:12]))
         check("sharp_break_within_1_nm_of_a_bank_lifts_2_5_more_than_good_water_alone", nine and near(lf(nine, 'brk'), 2.5) and lf(nine, 'bank') is True, nine)
-        check("and_the_first_reason_says_so_with_the_water_either_side", nine and re.fullmatch(r"Sharp temperature break \(\d\d\.\d–\d\d\.\d°F\) (across|0\.\d nm from) 9 Mile Bank \(north end\)", nine['why'][0] or ''), nine and nine['why'])
+        check("and_the_first_reason_says_so_with_the_water_either_side", nine and re.fullmatch(r"Sharp temperature break \(71–73\.5°F\) (across|0\.\d nm from) 9 Mile Bank \(north end\)", nine['why'][0] or ''), nine and nine['why'])
         check("the_same_break_away_from_a_bank_lifts_half_what_v0_35_did", opn and near(lf(opn, 'brk'), .5 * (3 - .5) / 3, .02) and lf(opn, 'bank') is False, opn)
         check("break_on_the_bank_ranks_above_the_same_break_in_open_water", nine and opn and idx(P, '9 Mile Bank (north end)') < idx(P, 'Open water test') and nine['sc'] > opn['sc'], (names(P)[:8], nine and nine['sc'], opn and opn['sc']))
         check("a_sharp_break_2_nm_from_a_bank_gets_half_credit", t182 and near(lf(t182, 'brk'), 1.25, .03), t182)
