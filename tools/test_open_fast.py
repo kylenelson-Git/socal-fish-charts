@@ -112,10 +112,12 @@ async def main():
         await pg.goto(http_, wait_until='commit'); await asyncio.sleep(2)
         early = {r[0] for r in SEEN}; check('1b every script is asked for before the first slow one has arrived', set(tags) <= early, sorted(set(tags) - early))
         check('1c so is the day’s chart', 'data/app.json' in early, sorted(early))
+        check('1c2 public harbors requested alongside the chart', 'data/spots.json' in early, sorted(early))
         late = await pg.evaluate("(() => { const p = performance.getEntriesByName('first-contentful-paint')[0], r = performance.getEntriesByType('resource').find(e => /app\\.js/.test(e.name)); return p && r ? Math.round(r.startTime - p.startTime) : null; })()")
         check('1d after the first paint, not ahead of it', late is not None and late > -300, late)   # (the styles come 0.8 s in, so asking ahead of the paint is far below this; the paint's own time is noted up to a few frames late on a busy computer)
         await until(pg, ready); await asyncio.sleep(.5)
         check('1e each is asked for once', all(len(asked(f)) == 1 for f in [*tags, 'data/app.json']), {f: len(asked(f)) for f in [*tags, 'data/app.json'] if len(asked(f)) != 1})
+        check('1e2 one public harbor request', len(asked('data/spots.json')) == 1, len(asked('data/spots.json')))
         check('1f and the app opens with no error', not errs and (await pg.evaluate(SAY))['built'] == CHART['built'], errs); await c.close()
         # the first answer lost: asked once more before anything says the data didn't load
         reset(); OFF.add('data/app.json'); c = await ctx_(http_, 'block'); pg = await c.new_page(); HOLD['app.js'] = 2; await pg.goto(http_, wait_until='commit'); await until(pg, '!!window.sfcChart', 5); await asyncio.sleep(1); OFF.clear()

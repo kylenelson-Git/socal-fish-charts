@@ -48,6 +48,11 @@
       var ctl = window.AbortController && new AbortController(), o = { cache: 'no-cache', priority: 'low' }; if (ctl) o.signal = ctl.signal;
       window.sfcChart = fetch('data/app.json', o); window.sfcChart.catch(function () {}); if (ctl) window.sfcChart.stop = function () { ctl.abort(); };   // stop: app.js ends one that has gone quiet (pullWhole)
     } catch (e) { window.sfcChart = undefined; }
+    // The first map also waits for public harbors. Match readHarbors' same-origin
+    // fetch so the browser can reuse it, with the normal fetch as fallback.
+    var ports = document.createElement('link');
+    ports.rel = 'preload'; ports.as = 'fetch'; ports.crossOrigin = 'anonymous';
+    ports.href = 'data/spots.json'; document.head.appendChild(ports);
   }); });
 })();
 /* Requirement O6: a part of the app that didn't arrive. This file is the first script and needs no other, so it watches the rest: a script or a style sheet that fails is
