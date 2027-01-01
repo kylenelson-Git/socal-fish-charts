@@ -7184,8 +7184,12 @@ function fitGrid(z, box, free, take) {
   if (!chartGrid) {
     chartGrid = L.DomUtil.create('div', 'chartGrid', map.getContainer());
     chartGrid.setAttribute('aria-hidden','true');
+    chartGrid.style.fontSize = '12px';   // same size as .chartGrid span
   }
   const bounds = map.getBounds(), center = map.getCenter(), items = [], labels = [];
+  // Reserve the enlarged text's full box before placing coordinates or names.
+  const scale = Math.max(1, parseFloat(getComputedStyle(chartGrid).fontSize) / 12);
+  const height = Math.ceil(20 * scale);
   // Minute multiples aligned to the equator and Greenwich, never the viewport.
   const minPx = z <= 6 ? 150 : z <= 7 ? 120 : 85;
   const step = [.01,.02,.05,.1,.2,.5,1,2,5,7.5,10,15,30,60,120,180,300,600].find(m => m*map.options.crs.scale(z)/21600 >= minPx);
@@ -7205,12 +7209,13 @@ function fitGrid(z, box, free, take) {
       items.push(rule);
       const m = Math.round(Math.abs(i)*step*100), suffix = lon ? (i<0?'W':'E') : (i<0?'S':'N');
       const minutes = (m%6000/100).toFixed(precision).padStart(precision ? 3+precision : 2,'0');
-      const width = (lon ? 70 : 62) + (precision ? 8*(precision+1) : 0);
-      const left = lon ? Math.round(pos-width/2) : 4, y = lon ? top : pos-10;
-      if (!free(left,y,width,20)) continue;
-      take(left,y,width,20);
+      const width = Math.ceil(((lon ? 70 : 62) + (precision ? 8*(precision+1) : 0)) * scale);
+      const left = lon ? Math.round(pos-width/2) : 4, y = lon ? top : pos-Math.round(height/2);
+      if (!free(left,y,width,height)) continue;
+      take(left,y,width,height);
       const tag = document.createElement('span');
       tag.style.cssText = `left:${left}px;top:${y}px;width:${width}px`;
+      tag.style.height = height+'px';
       tag.textContent = Math.floor(m/6000)+'°'+minutes+'′'+suffix;
       labels.push(tag);
     }

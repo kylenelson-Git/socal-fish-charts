@@ -111,6 +111,19 @@ def check(browser, width, height, enabled, screen):
             assert all('°' in x and '′' in x for x in text),text
             shot('map')
     assert counts[0]<counts[1] and counts[0]<counts[2],counts
+    page.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'; testGrid.zoom(9)")
+    page.wait_for_timeout(450)
+    enlarged = page.evaluate("""() => [...document.querySelectorAll('.chartGrid span')].map(e => {
+        const r = document.createRange(), a = e.getBoundingClientRect();
+        r.selectNodeContents(e);
+        const b = r.getBoundingClientRect();
+        return [e.textContent, parseFloat(getComputedStyle(e).fontSize),
+                b.left >= a.left - 1 && b.right <= a.right + 1 && b.top >= a.top - 1 && b.bottom <= a.bottom + 1];
+    })""")
+    assert enlarged and all(size >= 23 and fits for _,size,fits in enlarged), enlarged
+    assert not page.evaluate(COLLISIONS), page.evaluate(COLLISIONS)
+    page.evaluate("document.documentElement.style.webkitTextSizeAdjust='100%'; testGrid.zoom(10)")
+    page.wait_for_timeout(350)
     for dash in (True,False):
         page.evaluate("d=>testGrid.nav(d)",dash)
         page.wait_for_timeout(450)
