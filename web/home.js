@@ -913,7 +913,9 @@ window.sfcHomeStart = A => {
     fingers.add(e.pointerId);
     if (e.target.closest('.hhead, #styleMenu')) return;   // (the top row stays where it is, and a picked style shows at once)
     downAt = performance.now(); const late = downAt - movedAt < 300 && Math.abs($('#home').scrollTop - movedTop) < 4;
-    const s = late ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
+    // A press on a visible warning belongs to Notices, even over the former Map tile.
+    // Keep the original target if a redraw happens during the press.
+    const s = late && tapKey(e.target) !== 'warnChip' ? spotsWere.find(q => e.clientX >= q.l && e.clientX <= q.r && e.clientY >= q.t && e.clientY <= q.b) : null;
     aim = { k: s ? s.k : tapKey(e.target), moves: s ? -1 : moves };
   });
   for (const ev of ['pointerup', 'pointercancel']) listen(window, ev, e => {

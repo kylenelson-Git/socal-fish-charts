@@ -8,6 +8,33 @@ GALE = "Gale Warning"
 CRAFT = "Small Craft Advisory"
 
 
+async def early_warning_tap(br):
+    rows = [alert("Tsunami Warning", -1, 4, OFF), alert(GALE, -2, 1, IN),
+            alert(GALE, 3, 5, OFF), alert("Storm Warning", -1, 2, IN),
+            alert(CRAFT, 1, 2, OFF), alert("Unfamiliar Marine Warning", 1, 4, IN)]
+    for delay in (0, 80):
+        ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles",
+                                   viewport=dict(width=320, height=650), is_mobile=True, has_touch=True)
+        await ctx.add_init_script("""
+            window.hits = [];
+            for (const type of ['pointerdown','click']) addEventListener(type, e => {
+                if (e.isTrusted) hits.push([type, e.target.closest('#warnChip')?.id]);
+            }, true);
+        """)
+        page = await open_home(ctx, rows)
+        if delay:
+            await page.wait_for_timeout(delay)
+        box = await page.locator("#warnChip").bounding_box()
+        await page.touchscreen.tap(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+        hits = await page.evaluate("hits")
+        assert hits == [["pointerdown", "warnChip"], ["click", "warnChip"]], hits
+        await page.wait_for_function("""() => document.body.dataset.sec === 'map' ||
+            document.querySelector('#alertBox')?.offsetHeight""", timeout=3000)
+        assert await page.locator("#alertBox").is_visible(), (delay, hits, await page.get_attribute("body", "data-sec"))
+        assert await page.locator("#alertBox .al .when").count() == 6
+        await ctx.close()
+
+
 async def check(br):
     async def load(*rows):
         ctx = await br.new_context(service_workers="block", timezone_id="America/Los_Angeles")
@@ -89,6 +116,7 @@ async def check(br):
 async def main():
     async with async_playwright() as pw:
         br = await pw.chromium.launch()
+        await early_warning_tap(br)
         await check(br)
         await br.close()
     print("PASS Home notices, areas, offline, gaps, uncertainty and phone sizes")
