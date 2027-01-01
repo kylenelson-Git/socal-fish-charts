@@ -12709,8 +12709,10 @@ function upNow() {
   return u && u.level && Date.now() < Date.parse(u.t1) - 24 * 3600e3 ? u : null;
 }
 function upDays(u) {
-  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const hit = u.days.filter(d => d[1] >= u.mild && Date.parse(d[0] + 'T23:59:00-08:00') > Date.now()).map(d => DOW[new Date(d[0] + 'T12:00:00').getDay()]);
+  // Forecast rows are Pacific calendar dates. Keep today through its final second, even on daylight time.
+  const today = laDay(new Date());
+  const hit = u.days.filter(([day, value]) => value >= u.mild && validReportDay(day) && day >= today)
+    .map(([day]) => dayWord(day));
   return !hit.length ? 'the next 3 days' : hit.length > 2 ? `${hit[0]}–${hit[hit.length - 1]}` : hit.join(' and ');
 }
 function upUI() {
