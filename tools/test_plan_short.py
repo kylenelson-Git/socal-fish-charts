@@ -200,14 +200,116 @@ async def paper_refresh(b):
         paper = await pg.evaluate("""([minute,low])=>{
             const at=Date.UTC(2026,11,11,20,minute), h=3600000;
             const hourly=f=>Array.from({length:72},(_,i)=>[Date.UTC(2026,11,11)+i*h,h,f(i)]);
-            const fc={at,updated:new Date(at).toISOString(),wind:hourly(i=>(i%2?22:low)*1.852),
+            const fc={at,updated:new Date(at-h).toISOString(),wind:hourly(i=>(i%2?22:low)*1.852),
                       gust:hourly(()=>26*1.852),wave:hourly(()=>1),dir:hourly(()=>270),per:hourly(()=>12)};
             localStorage.setItem('sfc.'+sfcT.plan.fcKey(),JSON.stringify(fc));
             const p=sfcT.plan.paper();
-            return [p.weather,p.forecastRead];
+            return [p.weather,p.forecastRead,p.forecastIssued];
         }""", [minute, low])
+        check(f"forecast issue is distinct at 12:{minute}", paper[2] and f"11:{minute} AM PT" in paper[2], paper)
         check(f"second forecast keeps wind and time together at 12:{minute}",
               f"{low}–22 kn" in paper[0] and paper[1] == f"Forecast read Fri, Dec 11, 12:{minute} PM PT", paper)
+    await pg.evaluate("document.querySelector('#planPrint').click()")
+    label = await pg.locator("#tripPaper canvas").first.get_attribute("aria-label")
+    check("printed forecast shows source issue and read time", "Forecast issued Fri, Dec 11, 11:14 AM PT" in " ".join(label.split())
+          and "Forecast read Fri, Dec 11, 12:14 PM PT" in " ".join(label.split()), label[:500])
+    await pg.context.close()
+
+
+async def paper_long(b):
+    """Several waters, a later gale and a statement. Two older bulletins are past their recheck time."""
+    async def ready(js):
+        await patient.until(pg, js, 15000)
+        assert await pg.evaluate(js), js
+
+    def feature(event, start, repeat):
+        f = gale(DEC, ["PZZ740", "PZZ745", "PZZ750"], start, 48)["features"][0]
+        f["properties"].update(event=event, id=event, headline=event,
+            description="* WHAT..." + ("Short steep seas near the entrance. " * repeat) + "Watch the outer bank.",
+            instruction="Return to harbor before the wind rises.")
+        return f
+
+    first = [feature("Small Craft Advisory", 1, 5), feature("Marine Weather Statement", 2, 4)]
+    for old in first:
+        old["properties"]["expires"] = (DEC + dt.timedelta(minutes=30)).isoformat()
+    pg = await open_plan(b, DEC, alerts={"features": first})
+    await pg.evaluate(choose("Halibut"))
+    await ready("sfcT.plan.paper()?.stops?.length")
+    await pg.evaluate("""() => {
+        window.prints=0; window.print=()=>prints++;
+        Object.defineProperty(navigator,'canShare',{value:()=>true});
+        Object.defineProperty(navigator,'share',{value:async ({files})=>{
+            window.pdf=new TextDecoder().decode(await files[0].arrayBuffer());
+        }});
+        sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.home.go('map');
+    }""")
+    await ready("sfcT.map.getSize().x>0 && sfcT.temp(33,-118)!=null")
+    await pg.evaluate("void sfcT.map.setView([33,-118.5],9,{animate:false})")
+    await T.to_plan(pg)
+
+    async def show():
+        await pg.evaluate("document.querySelector('#planPrint').click()")
+        await pg.locator("#tripPaper canvas").first.wait_for(timeout=6000)
+
+    async def update(minutes, features):
+        at = DEC + dt.timedelta(minutes=minutes)
+        url = "https://api.weather.gov/alerts/active*"
+        await pg.unroute(url)
+        await pg.route(url, lambda r: r.fulfill(headers={"Access-Control-Allow-Origin": "*"},
+            json=dict(type="FeatureCollection", updated=at.isoformat(), features=features)))
+        async with pg.expect_response(url):
+            await pg.clock.set_fixed_time(at)
+            await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+    await show()
+    await update(40, [*first, feature("Gale Warning", 10, 6)])
+    await ready("sfcT.plan.paper().warnings.join(' ').includes('Gale Warning')")
+    await pg.locator("#paperPrint").click()
+    await pg.wait_for_selector("#tripPaper", state="detached")
+    check("arrival blocks printing the old preview", await pg.evaluate("prints===0"))
+    await show()
+    sheets = pg.locator("#tripPaper canvas")
+    async def labels():
+        return [" ".join(t.split()) for t in await sheets.evaluate_all("cs=>cs.map(c=>c.getAttribute('aria-label'))")]
+
+    pages = await labels()
+    check("warning summary beside real chart", len(pages) == 2 and "3 marine warnings" in pages[0]
+          and "Warnings: page 2" in pages[0] and await sheets.first.evaluate("c=>!!c.chartBox"), pages[0][:390])
+    async def browser_print(expected):
+        data = await pg.pdf(prefer_css_page_size=True, print_background=True)
+        count = len(re.findall(rb"/Type\s*/Page\b", data))
+        check(f"browser print {expected} Letter sheets without an extra page", count == expected, count)
+
+    await browser_print(2)
+    text = " ".join(pages[1:])
+    check("full warnings ranked, two last known", text.count("Last known") == 2
+          and 0 <= text.find("Gale Warning") < text.find("Small Craft Advisory") < text.find("Marine Weather Statement")
+          and text.count("Watch the outer bank.") == 3 and text.count("Return to harbor") == 3
+          and all(a["where"] in text and a["when"] in text for a in await pg.evaluate("sfcT.plan.last().advs")), text[:370])
+    await update(80, [feature("Gale Warning", 10, 135)])
+    await ready("sfcT.plan.paper().warnings.join(' ').length>4000")
+    await pg.locator("#paperShare").click()
+    await pg.wait_for_selector("#tripPaper", state="detached")
+    check("changed warning blocks stale PDF", await pg.evaluate("!window.pdf"))
+    await show()
+    pages = await labels()
+    check("complete warning over three or more pages", len(pages) >= 3
+          and all(f"Page {i} of {len(pages)}" in t for i,t in enumerate(pages,1))
+          and "Return to harbor" in pages[-1] and " ".join(pages).count("Short steep seas") >= 130, len(pages))
+    await browser_print(len(pages))
+    await pg.locator("#paperShare").click()
+    await ready("!!window.pdf")
+    check("PDF includes every Letter page", await pg.evaluate("""n=>pdf.includes('/Count '+n+' ') &&
+          pdf.split('/MediaBox [0 0 612 792]').length===n+1 && pdf.endsWith('%%EOF')""", len(pages)))
+    await update(120, [])
+    await ready("!sfcT.plan.paper().warnings.length")
+    await pg.locator("#paperPrint").click()
+    await pg.wait_for_selector("#tripPaper", state="detached")
+    await show()
+    pages = await labels()
+    await browser_print(1)
+    check("ended warning gone, only current page printed", len(pages)==1 and "Gale Warning" not in pages[0]
+          and await pg.evaluate("prints===0"), len(pages))
     await pg.context.close()
 
 
@@ -245,7 +347,7 @@ async def paper_age(b):
         text = " ".join((await canvas.get_attribute("aria-label", timeout=10000)).split())
         weather = text.split("WIND & SEAS")[-1].split("TIDES")[0]
         check(f"paper {width} forecast time {expected}", expected in weather and
-              ("Forecast read" in weather) == bool(wind), weather)
+              ("Forecast read" in weather) == bool(wind) and "Forecast issued" not in weather, weather)
         check(f"paper {width} labels tide predictions", "Predicted tides" in text, text[:900])
         check(f"paper {width} three warnings on one Letter page",
               all(text.count(n) == 1 for n in names) and "1 of 1" in text and
@@ -699,7 +801,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (paper_refresh, paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (paper_long, paper_refresh, paper_age, printable, paper_coverage, paper_cancellation, normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:
