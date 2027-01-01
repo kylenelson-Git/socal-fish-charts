@@ -569,21 +569,28 @@ window.sfcPagesStart = (A, H) => {
       + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(peakTime)}.</span>` : ''), '');
     windTimer = setTimeout(drawWind, Math.max(0, next - Date.now()));
   }
+  function reportWait(key) {
+    if (key === 'tides' && A.tideLoading && A.baitLoading && A.countsLoading) return 'Checking tides, bait and fish counts…';
+    if (key === 'tides' && A.tideLoading) return 'Checking tides…';
+    if (key === 'bait' && A.baitLoading) return 'Checking bait…';
+    if (key === 'counts' && A.countsLoading) return 'Checking fish counts…';
+    return '';
+  }
   function drawTides() {
     const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
     const t = H.nextTide();
-    setCard('tides', t ? line('Next', t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : 'Tides didn’t load'), '');
+    setCard('tides', t ? line('Next', t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : reportWait('tides') || 'Tides didn’t load'), '');
   }
   function drawBait() {
     const b = A.baitHead();
-    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
+    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : reportWait('bait') || A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }
   function drawCounts() {
     const c = A.landHead();
-    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : A.noSea('landings') || 'Counts didn’t load'), ''); return; }
+    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : reportWait('counts') || A.noSea('landings') || 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
     if (c.pausedOnly) { setCard('counts', line('', 'Fish counts are paused'), ''); return; }   // the switch is off, and there were no last counts to keep
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }

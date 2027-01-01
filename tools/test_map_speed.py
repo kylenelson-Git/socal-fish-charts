@@ -75,7 +75,24 @@ async def main():
             sea = await pg.evaluate("(() => [...document.querySelectorAll('.leaflet-water-pane canvas')].filter(c => { const d = c.getContext('2d').getImageData(0, 0, 256, 256).data; for (let i = 3; i < d.length; i += 400) if (d[i]) return true; return false; }).length)()"); check("and_it_is_colored_when_it_opens", sea >= 4, sea)
             t = await pg.evaluate("[document.querySelectorAll('.lm').length, document.querySelectorAll('.buoyd').length, document.querySelectorAll('.borderlbl').length]"); check("with_its_labels", t[0] >= 1 and t[1] >= 1, t); check("opening_no_page_errors", not errs, errs); await ctx.close()
 
-        for f in [names, credits, label, opening]:
+        async def backing():
+            ctx, pg, cdp, errs = await page({'mode': 'gray'})
+            # Changing a tile must not cause a search of the map's descendants to choose its backing.
+            selectors = await pg.evaluate("""() => [...document.styleSheets].filter(s => !s.href || s.href.startsWith(location.origin))
+                .flatMap(s => [...s.cssRules]).map(r => r.selectorText || '').filter(s => /#map:has\\(.*leaflet/.test(s))""")
+            check("chart_backing_does_not_watch_tiles", not selectors, selectors)
+            for mode, night, black in [('chart', True, True), ('chart', False, False), ('sat', True, False), ('chart', True, True), ('gray', True, False)]:
+                shade = await pg.evaluate("""([mode,night]) => {
+                    document.querySelector('#modes [data-mode="'+mode+'"]').click();
+                    document.documentElement.dataset.sd = night ? 'nv' : 'day';
+                    return getComputedStyle(document.querySelector('#map')).backgroundColor;
+                }""", [mode, night])
+                check(f"chart_backing_{mode}_{night}", shade == ('rgb(0, 0, 0)' if black else 'rgb(201, 210, 220)'), shade)
+            check("backing_no_page_errors", not errs, errs)
+            await cdp.detach()
+            await ctx.close()
+
+        for f in [names, credits, label, opening, backing]:
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, repr(e))
         await b.close()

@@ -166,8 +166,12 @@ def check(browser, files, width, height, enabled=True):
         name = list(files)[idx]
         page.evaluate("""async p => {const cache=await caches.open('fixture-days');
             await cache.put(p,await fetch(p))}""", 'data/temp-loop/color/'+name)
+    # The row was already open while the worker completed both writes.
+    page.evaluate("connected=false;window.dispatchEvent(new Event('offline'))")
+    shelf.locator('[data-color-day]:disabled').first.wait_for(timeout=4000)
+    shelf.locator('[data-color-day="2026-12-08"]:enabled').wait_for(timeout=4000)
+    assert pick(9).is_enabled()
     page.locator('#tempsDay').click()
-    page.evaluate("connected=false")
     page.locator('#tempsDay').click()
     shelf.get_by_text('2 of 20', exact=False).wait_for()
     before = len(calls)

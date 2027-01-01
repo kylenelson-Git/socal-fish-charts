@@ -186,6 +186,9 @@ async def printable(b):
     info = await pg.locator('#tripPaper canvas').get_attribute('aria-label',timeout=5000)
     check("private canvas keeps NWS advice without a zone claim", "Checked forecast zones" not in info
           and "Check NWS before leaving" in ' '.join(info.split()), info[:450])
+    check("private paper omits the empty route table and missing-time placeholders",
+          all(t not in info for t in ["Read time unavailable", "Distance", "One-way runs", "HARBOR WIND & SEAS"])
+          and "Saved spots and trip details are hidden" in " ".join(info.split()), info[:850])
     await pg.context.close()
 
 

@@ -205,6 +205,12 @@ def check(browser, w, h):
     note.get_by_text('Dec 11',exact=False).first.wait_for()
     assert 'Copernicus' in note.inner_text()
     photo("main")
+    original=page.evaluate("document.documentElement.dataset.sd")
+    page.evaluate("document.documentElement.dataset.sd='nv'")
+    assert '#sdnv' in note.evaluate("n=>getComputedStyle(n).filter"), 'unfiltered sea height note'
+    assert page.locator('.seaTurn').first.evaluate("n=>getComputedStyle(n).filter.includes('sdnv')")
+    assert not page.locator('#map').evaluate("n=>getComputedStyle(n).filter.includes('sdnv')")
+    page.evaluate("v=>{document.documentElement.dataset.sd=v}",original)
     page.locator('.seaTurn').first.wait_for()
     assert page.locator('.seaContour').count()>0
     assert {'High','Low'} <= {e.strip() for e in page.locator('.seaTurn').all_text_contents()}

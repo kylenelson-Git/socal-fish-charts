@@ -98,6 +98,13 @@ async def main():
             # the label at the top names the map on screen: Baja's own day there, the chart's again back north (Dec 26, 2026)
             south_top = await pg.evaluate(TOP); late = "3 days" in age or saved; short = age.split(",")[0]; old_ = re.search(r"\d+ days old", age)
             check(f"the_label_at_the_top_names_bajas_day_{name}", south_top["t"].startswith(f"Baja temps {short}{' · ' + old_[0] if old_ else ' · 1 day old' if saved else ''}") and south_top["yellow"] == late and short in south_top["said"], south_top)
+            if name == "a_day_behind":
+                # Wind hides the water layer but the stamp still reports a
+                # temperature day. That day must follow the area in view.
+                await pg.locator('#modes [data-mode=wind]').click()
+                await pg.wait_for_function("document.querySelector('#modes [data-mode=wind]').classList.contains('on')")
+                wind_top = await pg.evaluate(TOP)
+                check("wind_keeps_bajas_day", wind_top["t"].startswith("Baja temps Dec 10"), wind_top)
             if name == "three_days_under_a_new_chart":   # a newer map arrives while Baja is on screen (a slow refresh): the label changes with it, no move needed
                 newer[pg] = ("2026-12-10", "2026-12-11T20:14Z"); await pg.evaluate("sfcT.loadBaja(true).then(() => 0)"); await pg.wait_for_timeout(500); new_top, new_line = await pg.evaluate(TOP), await pg.evaluate(LINE)
                 check("a_newer_baja_map_changes_the_label_at_once", "Dec 10" in new_line["t"] and new_top["t"].startswith("Baja temps Dec 10") and not new_top["yellow"], [new_top, new_line])
