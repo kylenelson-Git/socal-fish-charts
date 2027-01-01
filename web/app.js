@@ -7146,7 +7146,8 @@ function fitLabels() {
         const c = [o.a, o.b].map(s => { const q = at(s.la, s.lo), d = Math.hypot(q.x - p.x, q.y - p.y) || 1, ux = (q.x - p.x) / d, uy = (q.y - p.y) / d, off = Math.abs(ux) * w / 2 + Math.abs(uy) * h / 2 + 7; return [p.x + ux * off - w / 2, p.y + uy * off - h / 2]; });
         if (!c.every((q, i) => { const m = map.containerPointToLatLng([q[0] + w / 2, q[1] + h / 2]), t = temp(m.lat, m.lng); return t != null && Math.abs(t - [o.a, o.b][i].t) <= .5 && !onLand(m.lat, m.lng) && free(q[0], q[1], w, h); })) continue;   // (zoomed out the box stands miles from the line: only where the water under it reads the same, within half a degree)
         for (const q of c) take(q[0], q[1], w, h); had.push(p); n++;
-        [o.a, o.b].forEach((s, i) => { const warm = s.t > (i ? o.a : o.b).t; add(brkN, o.ll, 'brkt', `<span class="${warm ? 'w' : 'c'}" style="left:${Math.round(c[i][0] - p.x)}px;top:${Math.round(c[i][1] - p.y)}px">${chartDegrees(s.t)}°</span>`, { pane: 'tags', side: { warm, ...s, g: o.g } }); }); break; } } });
+        // Paired labels compare the two sampled sides of a break. Keep tenths here.
+        [o.a, o.b].forEach((s, i) => { const warm = s.t > (i ? o.a : o.b).t; add(brkN, o.ll, 'brkt', `<span class="${warm ? 'w' : 'c'}" style="left:${Math.round(c[i][0] - p.x)}px;top:${Math.round(c[i][1] - p.y)}px">${s.t.toFixed(1)}°</span>`, { pane: 'tags', side: { warm, ...s, g: o.g } }); }); break; } } });
   // Only what changed is touched: a mark keeps its place on the page, so a finger, a keyboard or a drag on it is never cut off
   labBusy = true; part(() => aheadWords(clear, take)); labBusy = false;
   labBoxes = taken.slice(stays).map(o => map.containerPointToLayerPoint([o[0], o[1]])).map((p, i) => { const o = taken[stays + i]; return [p.x, p.y, p.x + o[2] - o[0], p.y + o[3] - o[1]]; }); labBoatAt = boatM ? map.latLngToLayerPoint(boatM.getLatLng()) : null;
