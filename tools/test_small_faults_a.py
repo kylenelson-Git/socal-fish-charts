@@ -59,7 +59,7 @@ class TripPlanNotes(unittest.TestCase):
                 {{name:'Bank', noTake:true, rule:'no fishing', rings:box(2)}}
             ]}};
             const L = {{latLng: (lat, lng) => ({{lat, lng}})}}, inMexico = ll => ll.lat === 1,
-                GEA_TARGETS = new Set(), nmBetween = () => 1, FARNSWORTH = [0,0], ownMarks = () => [],
+                GEA_TARGETS = new Set(), nmBetween = () => 1, FARNSWORTH = [0,0], ownMarks = () => [], offeredSpots = () => visibleSpots(),
                 visibleSpots = () => [{{n:'Amber', lat:1, lon:1}}], MPA_KNOWN = {{}};
             function skipped() {{
                 const h = [], P = {{skipped:skippedPlaces({{range:2, name:'Test'}})}};

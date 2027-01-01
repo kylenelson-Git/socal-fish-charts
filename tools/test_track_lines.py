@@ -84,9 +84,14 @@ async def main():
         async def drive(pg, n, lat=33.40, lon=-117.70):
             for i in range(n): await pg.clock.run_for(1000); await pg.evaluate("a => window.__fix(...a)", [lat + i * .0004, lon])
         async def record(pg, n, **k): await js(pg, "#btnTrack", 100); await drive(pg, n, **k)
-        async def rowbtn(pg, name, row=0, ms=400):
+        async def rowbtn(pg, name, row=0, ms=400, *, native=False):
             r = await pg.evaluate("""([row, name]) => { const li = document.querySelectorAll('#trackList li')[row], b = li && [...li.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') || '').startsWith(name + ' ') && x.getAttribute('aria-label').endsWith(li.querySelector('.t').firstChild.data)); if (b) b.click(); return !!b; }""", [row, name])
             if not r: check(f"a_{name}_button_in_the_tracks_list", False, (await st(pg, 0))["rows"])
+            if r and name == "Delete" and native:
+                # The iPhone app deletes from the row and offers Undo. Only the web app confirms first.
+                assert not await pg.locator("#deleteAsk[open]").count()
+            elif r and name == "Delete":
+                await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(timeout=8000)
             return await st(pg, ms)
         async def close(ctx, pg, name): check(f"{name}_no_page_errors", not pg.errs, pg.errs[:3]); await ctx.close()
 
@@ -231,13 +236,22 @@ async def main():
             # a leftover last part of a recording doesn't hide the whole track in the copy
             ctx, pg = await page(init=CTL + CAP); long = {**track(1, n=400), "id": np36(track(1)["start"])}; await pg.evaluate(BACK, bak([long])); await tick(pg); await wipe(ctx, pg, {}, {f"sfc.tail.{long['start']}.0": json.dumps({"start": long["start"], "from": 0, "dist": 1, "pts": long["pts"][:90]})})
             await pg.goto(BASE); await ready(pg); await tick(pg); s = await st(pg); check("a_leftover_piece_never_shortens_a_track_in_the_copy", max(s["pts"] or [0]) == 400 and s["n"] == 1, s["pts"]); await close(ctx, pg, "iphone_part")
-            ctx, pg = await lost({"readFail": 9}, {"sfc.tracks": json.dumps([track(1), track(2, day=2)])}); await rowbtn(pg, "Delete"); await tick(pg); await after(ctx, pg, "iphone_deleted", 2, "a_track_deleted_before_the_copy_is_read_stays_deleted", 2)
+            ctx, pg = await lost({"readFail": 9}, {"sfc.tracks": json.dumps([track(1), track(2, day=2)])}); await rowbtn(pg, "Delete", native=True); await tick(pg); await after(ctx, pg, "iphone_deleted", 2, "a_track_deleted_before_the_copy_is_read_stays_deleted", 2)
             ctx, pg = await lost({}, {"FILL": "1"}); await after(ctx, pg, "iphone_full", 3, "lost_database_on_a_full_phone: the tracks come back")
             # only the tracks database is lost (iOS can clear one and leave the rest): the tracks come back from the copy; a deleted one doesn't
-            ctx, pg = await page(init=CTL + CAP); await pg.evaluate(BACK, bak([track(1), track(2, day=3, off=True), track(3, day=5)])); await pg.clock.run_for(9000); await pg.wait_for_timeout(900); await rowbtn(pg, "Delete"); await pg.clock.run_for(9000); await pg.wait_for_timeout(900)
+            ctx, pg = await page(init=CTL + CAP); await pg.evaluate(BACK, bak([track(1), track(2, day=3, off=True), track(3, day=5)])); await pg.clock.run_for(9000); await pg.wait_for_timeout(900)
+            before = await pg.evaluate("sfcT.tracksNow.map(t => t.id).sort()")
+            await rowbtn(pg, "Delete", native=True)
+            await pg.locator("#toast:not([hidden]) .undo").click(timeout=8000)
+            await tick(pg)
+            copied = await pg.evaluate(COPY)
+            check("iphone_undo_restores_the_same_tracks_in_both_copies", len(before) == 3 and
+                  await pg.evaluate("sfcT.tracksNow.map(t => t.id).sort()") == before and
+                  copied and sorted(t[0] for t in copied["tracks"]) == before, copied)
+            await rowbtn(pg, "Delete", native=True); await tick(pg)
             ok = await wipe(ctx, pg)
             await pg.goto(BASE); await ready(pg); await pg.clock.run_for(9000); s = await st(pg, 900); c = await pg.evaluate(COPY); check("a_lost_tracks_database_is_filled_again_from_the_copy", ok and s["n"] == 2 and s["lines"] == 1 and len(c["tracks"]) == 2, [ok, s["n"], s["lines"], c]); s = await reopen(pg); check("and_they_stay", s["n"] == 2, s["n"])
-            await rowbtn(pg, "Delete"); s = await reopen(pg); await pg.clock.run_for(9000); s = await st(pg, 900); check("one_deleted_just_before_a_restart_isnt_brought_back_by_the_copy", s["n"] == 1, s["n"]); await close(ctx, pg, "iphone_lost")
+            await rowbtn(pg, "Delete", native=True); s = await reopen(pg); await pg.clock.run_for(9000); s = await st(pg, 900); check("one_deleted_just_before_a_restart_isnt_brought_back_by_the_copy", s["n"] == 1, s["n"]); await close(ctx, pg, "iphone_lost")
 
         async def long():
             n = 60000; ctx, pg = await page(); gpx = "<?xml version='1.0'?><gpx version='1.1'><trk><name>Long</name><trkseg>" + "".join(f"<trkpt lat='{33.0 + i * 9e-6:.6f}' lon='{-117.74 + (i % 40) * 2e-5 + (i // 6000 % 2) * .01:.6f}'/>" for i in range(n)) + "</trkseg></trk></gpx>"

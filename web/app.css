@@ -4,6 +4,7 @@
   --panel: #ffffff; --chip: #eef3f8; --accent: #ff3d9a; --amber: #ffb020; --ok: #0f8a5f;
   --shadow: 0 6px 24px rgba(5, 20, 40, .22);
   --safe-b: max(min(env(safe-area-inset-bottom, 0px), 20px), calc(env(safe-area-inset-bottom, 0px) - 12px)); --safe-t: env(safe-area-inset-top, 0px);   /* bottom: an iPhone asks for 34px to clear its home bar; 22 clears it and gives the map the rest */
+  --safe-content-top: var(--safe-t);
   --low: 17px;   /* how far up the strips along the bottom edge reach (app.js measures them) */
   --peek: 60px;   /* how much of the bottom panel shows when it's down: the handle and the tabs, nothing more (the map gets the rest) */
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);   /* sideways iPhones: keep clear of the camera cut-out */
@@ -27,6 +28,9 @@ html { background: var(--panel); }   /* any strip the phone leaves below the pag
 /* Opened from an iPhone's Home Screen icon (boot.js; tools/test_iphone_icon.py). With the clock drawn over the page, iOS 26 ends the page one
    status bar short of the bottom until the page is as tall as the screen (WebKit bug 301108): ask for that height, and never for more than the screen. */
 html.iosicon { min-height: min(100lvh, calc(100% + var(--safe-t))); }
+/* Home Screen only. Allow up to 20px for blur beyond a translucent status bar
+   (WebKit 324438, 330085). Keep the native inset for painting and viewport sizing. */
+html.iosicon { --safe-content-top: calc(var(--safe-t) + min(20px, 20 * var(--safe-t))); }
 /* iOS also tints the clock area with the page's background, <body>'s before <html>'s: a light one over the dark strip behind the clock showed as a
    gray band. The page covers <body> everywhere else, except the strip iOS leaves at the bottom if it still ends the page short. */
 html.iosicon body { background: var(--hband, #0A0B0C); }
@@ -35,7 +39,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* the top (Kyle, Dec 22: "less things covering the map"): a Home button and one label, with the map showing around them. The strip behind the phone's clock stays dark, so the clock can be read */
 #top { position: fixed; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: flex-start; gap: 8px; pointer-events: none;
-  padding: calc(8px + var(--safe-t)) calc(8px + var(--safe-r)) 0 calc(8px + var(--safe-l)); color: #fff; }
+  padding: calc(8px + var(--safe-content-top)) calc(8px + var(--safe-r)) 0 calc(8px + var(--safe-l)); color: #fff; }
 #top > * { pointer-events: auto; }
 #top::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: var(--safe-t); background: var(--navy); }
 .brand { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
@@ -79,7 +83,7 @@ html[data-sd="nv"] #map:has(.leaflet-chart-pane:not(.blend, .blend-dark, .under)
 .leaflet-control-zoom a.leaflet-disabled { background: var(--panel); color: var(--sub); opacity: .5; }
 
 /* under the label (--tb, app.js): the four views and their color key in one panel, a running recording, one tip */
-#topLeft { position: fixed; z-index: 900; top: var(--nb, calc(57px + var(--safe-t))); left: calc(8px + var(--safe-l)); max-width: calc(100vw - 36px - var(--safe-l) - var(--safe-r)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+#topLeft { position: fixed; z-index: 900; top: var(--nb, calc(57px + var(--safe-content-top))); left: calc(8px + var(--safe-l)); max-width: calc(100vw - 36px - var(--safe-l) - var(--safe-r)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 #topLeft > * { pointer-events: auto; }
 #views { box-sizing: border-box; width: max-content; min-width: 296px; max-width: min(350px, 100%); background: var(--panel); color: var(--ink); border: 1px solid transparent; border-radius: 12px; box-shadow: var(--shadow); }
 #modes { display: flex; padding: 2px 2px 0; }
@@ -154,12 +158,12 @@ body.tray-open #legend:not(.mini) { padding: 1px 9px 4px; overflow: hidden; } bo
 #legend .lg i { flex: none; width: 20px; height: 11px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .25); }
 #legend .lg.brkk { flex-wrap: wrap; gap: 2px 6px; } #legend .lg.brkk span { width: 100%; font-weight: 500; } #legend .lg.brkk i { height: 5px; border: 1.5px solid #111D22; border-radius: 0; background: #FAF6EE; box-sizing: content-box; } #legend .lg.brkk i.b2 { height: 2.5px; } #legend .lg.brkk i.b1 { height: 1px; }
 
-#toast { position: fixed; z-index: 1200; overflow-wrap: anywhere; left: 0; right: 0; margin: 0 auto; width: fit-content; scroll-margin-bottom: var(--safe-b); top: calc(6px + var(--safe-t)); background: var(--navy); color: #fff;
+#toast { position: fixed; z-index: 1200; overflow-wrap: anywhere; left: 0; right: 0; margin: 0 auto; width: fit-content; scroll-margin-bottom: var(--safe-b); top: calc(6px + var(--safe-content-top)); background: var(--navy); color: #fff;
   padding: 10px 14px; border-radius: 12px; box-shadow: var(--shadow); font-size: 14px; max-width: 92vw; border: 1px solid #36597d; }
 
 #readout { position: fixed; z-index: 950; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); bottom: var(--low); max-width: 460px; margin: 0 auto;
   background: var(--panel); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; }
-#readout { max-height: calc(100vh - 202px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 202px - var(--safe-t) - var(--low)); overflow-y: auto; overscroll-behavior: contain; }
+#readout { max-height: calc(100vh - 202px - var(--safe-content-top) - var(--low)); max-height: calc(100dvh - 202px - var(--safe-content-top) - var(--low)); overflow-y: auto; overscroll-behavior: contain; }
 /* Allow the forecast button to scroll clear of both sticky rows. */
 body.navigating #readout:has(#rdAhead) { scroll-padding-top: 58px; }
 @media (min-height: 481px) and (max-height: 600px) {
@@ -232,17 +236,17 @@ body.navigating #readout:has(#rdAhead) { scroll-padding-top: 58px; }
   body.spot-all #views { display: none; }
 }
 @media (max-width: 359px), (max-height: 600px) { body.spot-open #views { display: none; } }
-@media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 132px - var(--safe-t) - var(--low)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
+@media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-content-top) - var(--low)); max-height: calc(100dvh - 132px - var(--safe-content-top) - var(--low)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
 @media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 5px; letter-spacing: -.35px; } #rdNums .nm b { font-size: 18px; } #rdNums .nm small { font-size: 12.5px; } #rdNums .nm b.cloud { width: 62px; font-size: 14.5px; line-height: 15px; white-space: normal; } #rdNums .nm .wtr { display: none; } }   /* three across, also with two-digit seas */
 @media (max-width: 359px), (max-height: 480px) { #readout.brief .rdname .at { font-size: 14.8px; } }   /* the position stays on one line, clear of the depth */
 @media (max-width: 359px) { #readout { padding-top: 2px; padding-bottom: 5px; } #readout .pos { top: -2px; margin-top: -2px; padding-top: 2px; } #readout.brief .btn { padding: 0 14px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
 @media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
-  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); max-height: calc(100dvh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); }
+  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - max(68px + var(--safe-content-top), var(--tb, 0px) + 2px) - var(--low)); max-height: calc(100dvh - max(68px + var(--safe-content-top), var(--tb, 0px) + 2px) - var(--low)); }
 }
-@media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
+@media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-content-top)); max-height: calc(100dvh - 96px - var(--safe-content-top)); } }   /* a large phone on its side */
 /* a tapped place while Go To runs: its name and Close are never behind the steering panel. Upright the card stops under the panel; held sideways there is no room under it, so the card stands over the panel's left end until it is closed, below the row with End */
-@media (min-height: 481px) { body.navigating #readout:not(.dp) { max-height: calc(100vh - max(202px + var(--safe-t), var(--cdt, 0px) + 3px) - var(--low)); } body.navigating.routing.spot-open #readout:not(.dp) { bottom: var(--low); max-height: calc(100vh - max(202px + var(--safe-t), var(--cdt, 0px) + 3px) - var(--low)); } body.navigating.routing.spot-open #routebar { display: none; } }
-@media (min-height: 481px) and (min-width: 900px) { body.navigating.navigating #readout:not(.dp) { max-height: calc(100vh - max(202px + var(--safe-t), var(--cdt, 0px) + 6px) - var(--low) - 8px); } body.navigating.navigating.routing.spot-open #readout:not(.dp) { bottom: calc(var(--low) + 8px); max-height: calc(100vh - max(202px + var(--safe-t), var(--cdt, 0px) + 6px) - var(--low) - 8px); } }   /* (it stands 8 above the strip there) */
+@media (min-height: 481px) { body.navigating #readout:not(.dp) { max-height: calc(100vh - max(202px + var(--safe-content-top), var(--cdt, 0px) + 3px) - var(--low)); } body.navigating.routing.spot-open #readout:not(.dp) { bottom: var(--low); max-height: calc(100vh - max(202px + var(--safe-content-top), var(--cdt, 0px) + 3px) - var(--low)); } body.navigating.routing.spot-open #routebar { display: none; } }
+@media (min-height: 481px) and (min-width: 900px) { body.navigating.navigating #readout:not(.dp) { max-height: calc(100vh - max(202px + var(--safe-content-top), var(--cdt, 0px) + 6px) - var(--low) - 8px); } body.navigating.navigating.routing.spot-open #readout:not(.dp) { bottom: calc(var(--low) + 8px); max-height: calc(100vh - max(202px + var(--safe-content-top), var(--cdt, 0px) + 6px) - var(--low) - 8px); } }   /* (it stands 8 above the strip there) */
 @media (min-height: 481px) and (max-height: 600px) { body.navdash #readout.brief .row { position: sticky; bottom: -5px; margin-bottom: 0; background: var(--panel); } }   /* the smallest phone: the name and the buttons stay, the lines between them scroll */
 @media (max-height: 480px) { body.navigating #readout { z-index: 962; } body.navigating #readout:not(.me, .dp) { max-height: calc(100vh - var(--tb, 57px) - 44px - var(--low)); } }
 @media (max-height: 480px) and (min-width: 900px) { body.navigating:not(.routing) #readout:not(.me, .dp) { left: 0; right: auto; width: calc(330px + var(--safe-l)); } }
@@ -342,8 +346,8 @@ body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; } 
 #tipStrip button { flex: none; min-width: 44px; min-height: 44px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 13.5px; font-weight: 700; } #tipNext { text-decoration: underline; } #tipClose { font-size: 22px !important; } #tipStrip:has(#tipNext[hidden]) { padding: 6px 10px; pointer-events: none; }
 :is(body.spot-open, body.opt-open, body.routing, body.navigating, body:has(#wbShelf:not([hidden]))) #tipStrip, #views:has(#legend:not(.mini):not([hidden])) ~ #tipStrip { display: none; }
 /* on its side or on a computer there is room beside the label: a recording stands there, clear of the panels */
-@media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); max-width: 284px; } body.tracking #stamp { max-width: calc(100vw - 360px - var(--safe-l) - var(--safe-r)); } }
-@media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-t)); } }
+@media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-content-top)); right: calc(8px + var(--safe-r)); max-width: 284px; } body.tracking #stamp { max-width: calc(100vw - 360px - var(--safe-l) - var(--safe-r)); } }
+@media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-content-top)); } }
 @media (max-width: 375px) and (min-height: 481px) { body:not(.spot-open):has(#navBack:not([hidden])) #recPill { max-width: calc(100vw - 72px - var(--safe-l) - var(--safe-r)); min-height: 44px; white-space: normal; line-height: 16px; } }   /* a long recording takes two lines and leaves the way back to Go To its place beside it, clear of the round buttons */
 @media (max-height: 480px) and (max-width: 640px) { body.tracking #stamp .sl ~ .ic { display: none; } }   /* the words need the bell's room there */
 @media (min-width: 480px) and (max-width: 640px) and (max-height: 370px) {
@@ -432,6 +436,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .lf-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; font-size: 18px; border-bottom: 1px solid var(--line); }
 .lf-head .x { margin-left: auto; width: 38px; height: 38px; border: 0; border-radius: 19px; background: var(--chip); font-size: 22px; line-height: 1; }
 .lf-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 14px; }
+#toast:not([hidden]) ~ #logForm:not(.fast) > .lf-body { margin-bottom: var(--notice-space, 0px); }
 .lf-body #lfOther { margin-top: 8px; }
 .lf-row { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: flex-end; }
 .lf-size { display: flex; align-items: center; gap: 8px; font-size: 15px; margin-top: 12px; }
@@ -550,6 +555,7 @@ html[data-sd="night"] .wxm i { color: #7db5ff; }
 #tools button.spotbtn { background: #1d6fe0; color: #fff; }
 .card { position: fixed; z-index: 1160; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); bottom: calc(10px + var(--safe-b)); max-width: 460px; margin: 0 auto; background: var(--panel); color: var(--ink);
   border-radius: 16px; box-shadow: 0 10px 40px rgba(5, 20, 40, .45); padding: 12px 14px 14px; max-height: 80dvh; overflow: auto; }
+html.iosicon #spotForm, html.iosicon #addSpots:not(.has) { max-height: min(80dvh, calc(100dvh - var(--safe-content-top) - 10px - var(--safe-b))); }
 .card .lf-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; } .card .lf-head strong { font-size: 17px; }
 .card .lf-head .x { margin-left: auto; width: 40px; height: 40px; border: 0; border-radius: 20px; background: var(--chip); font-size: 22px; line-height: 1; color: var(--ink); }
 .card input[type=text], .card textarea { width: 100%; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); margin: 6px 0; }
@@ -594,7 +600,7 @@ details.more summary::-webkit-details-marker { display: none; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 
 /* v0.6 navigation and blocks */
-#navbar { position: fixed; z-index: 960; left: 0; right: 0; top: var(--tb, calc(57px + var(--safe-t))); background: #0b2239; color: #fff; padding: 8px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l));
+#navbar { position: fixed; z-index: 960; left: 0; right: 0; top: var(--tb, calc(57px + var(--safe-content-top))); background: #0b2239; color: #fff; padding: 8px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l));
   box-shadow: 0 6px 20px rgba(0, 0, 0, .35); border-bottom: 2px solid #ff00c8; }
 .navtop { display: flex; align-items: center; gap: 8px; font-size: 16px; }
 .navtop .navarrow { color: #ff5cdc; font-size: 18px; } .navtop strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -648,7 +654,7 @@ body.navdash:not(.spot-open, .opt-open, .routing) #ndAct { display: grid; } body
 body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 481px), (max-width: 479px) { body.navask :is(#tools, #tools *, #lowLeft, #lowLeft *) { visibility: hidden !important; } }   /* (hidden, not gone: nothing else moves) */
 #navAsk.tight { bottom: var(--safe-b); padding: 2px 8px; gap: 3px 8px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } #navAsk.tight strong { font-size: 17px; line-height: 20px; } #navAsk.tight button { min-height: 56px; font-size: 18px; }   /* the panel comes down this far on the smallest phones with larger text: over the credits' line for its ten seconds, never over a number (fit, app.js) */
 @media (min-width: 900px) { #navAsk { left: calc(402px + var(--safe-l)); right: auto; width: 440px; margin: 0; } }
-@media (max-height: 480px) and (min-width: 480px) { #navAsk { top: var(--tb, calc(57px + var(--safe-t))); bottom: auto; left: 0; right: 0; width: auto; max-width: none; height: 48px; margin: 0; padding: 2px calc(12px + var(--safe-r)) 2px calc(12px + var(--safe-l)); grid-template-columns: 1fr minmax(146px, 24%) minmax(156px, 28%); border: 0; border-radius: 0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* (one row of the panel: its words keep their size there) */
+@media (max-height: 480px) and (min-width: 480px) { #navAsk { top: var(--tb, calc(57px + var(--safe-content-top))); bottom: auto; left: 0; right: 0; width: auto; max-width: none; height: 48px; margin: 0; padding: 2px calc(12px + var(--safe-r)) 2px calc(12px + var(--safe-l)); grid-template-columns: 1fr minmax(146px, 24%) minmax(156px, 28%); border: 0; border-radius: 0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* (one row of the panel: its words keep their size there) */
   #navAsk strong { grid-column: auto; align-self: center; text-align: left; font-size: 20px; } #navAsk button { min-height: 44px; font-size: 18px; } }
 @media (min-width: 480px) and (max-width: 567px) and (max-height: 480px) {
   #navAsk:not(.undo) { column-gap: 4px; grid-template-columns: 1fr 116px 138px; }
@@ -661,7 +667,7 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 /* Full map: a tab on the panel's lower edge hides all of Go To; #navBack, in its place at the upper right, brings it back */
 #navFull { position: absolute; right: calc(8px + var(--safe-r)); top: calc(100% - 14px); min-width: 112px; height: 46px; padding: 0; border: 0; background: none; color: #fff; display: grid; justify-items: end; align-items: end; }
 #navFull span { padding: 5px 14px 7px; border: 2px solid #ff00c8; border-top: 0; border-radius: 0 0 14px 14px; background: #0b1c2c; font: 800 14px/18px system-ui, sans-serif; white-space: nowrap; } #navFull i { font-style: normal; }
-#navBack { position: fixed; z-index: 900; top: var(--tb, calc(57px + var(--safe-t))); right: calc(8px + var(--safe-r)); box-sizing: border-box; width: 60px; height: 56px; padding: 2px 0; display: grid; justify-items: center; align-content: center; gap: 2px;
+#navBack { position: fixed; z-index: 900; top: var(--tb, calc(57px + var(--safe-content-top))); right: calc(8px + var(--safe-r)); box-sizing: border-box; width: 60px; height: 56px; padding: 2px 0; display: grid; justify-items: center; align-content: center; gap: 2px;
   border: 2.5px solid #ff00c8; border-radius: 14px; background: #0b1c2c; color: #fff; font: 800 13px/15px system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
 #navSaid, #straightSaid { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #navBack[hidden] { display: none; } #navBack b { font: inherit; } #navBack .ic { width: 24px; height: 24px; color: #ff5cdc; }
@@ -670,7 +676,7 @@ body.navask :is(#ndAct, #ndAct *) { visibility: hidden; } @media (min-height: 48
 @media (max-height: 480px) { #navBack { right: calc(122px + var(--safe-r)); } body.opt-open #navBack { right: auto; left: calc(8px + var(--safe-l)); top: calc(var(--tb) + 56px); }   /* clear of the lower-right buttons, which wrap to a second column there. Held sideways the big dash can fill the screen, so the tab is a button in the panel's top row */
   #navFull { position: static; min-width: 0; height: 44px; margin: -3px 0; align-items: center; } #navFull span { padding: 8px 12px; border: 1.5px solid #ff00c8; border-radius: 19px; } }
 @media (min-width: 900px) { #navBack { right: calc(66px + var(--safe-r)); } }
-@media (max-width: 660px) and (min-height: 481px) { #navBack { top: var(--wb, calc(110px + var(--safe-t))); } }   /* the long bar of views takes the whole width: the way back stands under it, beside a recording or under a long one */
+@media (max-width: 660px) and (min-height: 481px) { #navBack { top: var(--wb, calc(110px + var(--safe-content-top))); } }   /* the long bar of views takes the whole width: the way back stands under it, beside a recording or under a long one */
 @media (max-width: 375px) and (min-height: 481px) and (max-height: 600px) { #navBack { height: 48px; gap: 0; } }   /* the smallest phone, a route open: clear of Layers below it */
 /* a low screen held upright: the rows close up, and Full map comes inside, beside the last line, so the tiles, a recording, the two buttons and the wind's hours all have their room */
 @media (min-height: 481px) and (max-height: 680px), (max-height: 680px) and (max-width: 479px) { body.navdash #navbar { padding-top: 4px; padding-bottom: 2px; } #navDash { --ndc: 64px; margin-top: 4px; } .nd-msg { margin-bottom: 2px; line-height: 1.3; }
@@ -1247,8 +1253,8 @@ html[data-sd="nv"] .baitboat { filter: url(#sdnv); }
 @media (max-width: 359px) { html[data-sd][data-sd][data-sd] body #toast { max-width: calc(100vw - 16px); padding-left: 9px; padding-right: 9px; } }   /* the smallest phones: a line less over what is behind it */
 #toast { pointer-events: none; }   /* a note never blocks the buttons under it */
 #toast .undo { pointer-events: auto; margin-left: 10px; padding: 6px 14px; border: 0; border-radius: 8px; background: #fff; color: #0b2239; font: inherit; font-weight: 700; }   /* v0.18.4: the one thing in a note that can be tapped */
-:is(body[data-sec="map"], body:not([data-sec])) #toast { top: var(--vb, calc(132px + var(--safe-t))); }
-#toast.under { top: var(--vb, calc(132px + var(--safe-t))); left: calc(8px + var(--safe-l)); right: auto; margin: 0; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
+:is(body[data-sec="map"], body:not([data-sec])) #toast { top: var(--vb, calc(132px + var(--safe-content-top))); }
+#toast.under { top: var(--vb, calc(132px + var(--safe-content-top))); left: calc(8px + var(--safe-l)); right: auto; margin: 0; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
 @media (prefers-color-scheme: dark) {   /* after the base rules, so the chosen view stands out from the dark bar */
@@ -1528,7 +1534,11 @@ html[data-sd="nv"] .hrat { background: none; box-shadow: inset 0 0 0 1.5px var(-
 :where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small:not(.ashad) { color: #ffb86b; }
 #addSpots.has { max-height: 64dvh; padding-bottom: 0; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .asadd { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 8px 0 12px; background: var(--panel); } #addSpots.kb .aspick { display: none; }
 @media (max-height: 600px) { #addSpots.has { max-height: 54dvh; } }
-@media (max-height: 520px) { #addSpots.has { max-height: calc(100dvh - 20px); } }
+@media (max-height: 520px) {
+  #addSpots.has { max-height: calc(100dvh - 20px); }
+  /* Leave the original compact height when the status bar disappears on rotation. */
+  html.iosicon #addSpots.has { max-height: min(100dvh - 20px, 100dvh - 10px - var(--safe-content-top) - min(var(--safe-b), var(--safe-content-top))); }
+}
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
 :where(html.night) .asstrip { background: #000; } :where(html.night) .asstrip canvas { filter: invert(1) brightness(.88); }
 html[data-sd="nv"] .aslist li.doubt::before { color: #000; }   /* (Night vision turns white and orange into the same red) */
@@ -1681,8 +1691,8 @@ button.beta::after { inset: -13px -8px; }
 #placeCard p { margin: 0 0 8px; line-height: 1.4; } #plAt { min-height: 2.8em; font-variant-numeric: tabular-nums; }
 .plbtns { display: flex; gap: 10px; } .plbtns .btn { flex: 1; min-height: 48px; } .plbtns #plUse { flex: 1.6; }
 #placeBar { display: none; }
-body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
-body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
+body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-content-top)); padding-top: var(--safe-content-top); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
+body.placing #toast { top: calc(60px + var(--safe-content-top)) !important; bottom: auto !important; }
 /* Delete: an outline and red words, never filled like Save (Kyle, Dec 23) */
 html[data-sd="nv"][data-sd] body .btn.ghost:not(#hset *, #hgrp *, #lfDelete) { background: var(--sd-panel); box-shadow: inset 0 0 0 1.5px var(--wc-edge, #B23000); }   /* Night vision's: an outline too (raw: most of the frame goes through the red filter) */
 html[data-sd="nv"] #ndAct .catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
@@ -1758,7 +1768,7 @@ body.spot-open #hud { display: none; }
 @media (max-height: 430px) { body:has(#aheadNote:not([hidden])):has(#wbShelf:not([hidden])) :is(#hud, #aheadNote div.dnote) { display: none; } }   /* a phone on its side: the open shelf needs their room, and its buttons name the same hours */
 @media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wbon { min-width: 52px; } #waterBtns { gap: 5px; } #btnFc { padding: 0 6px; } #btnFc b { font-size: 13px; } #btnFc span { font-size: 12px; } #fcNow { min-width: 44px; padding: 0 3px; } #fcRow button { padding: 0 6px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
-  #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: min-content; min-width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
+  #top { padding-top: calc(2px + var(--safe-content-top)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: min-content; min-width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf { grid-column: 1 / -1; } #waterBtns { width: auto; order: 1; grid-column: 1; } #fcRow { order: 2; grid-column: 2; } #difDays { grid-column: 2; padding: 0 5px; font-size: 12.4px; letter-spacing: -.3px; }
   #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
   #views:has(#aheadNote:not([hidden])) { display: grid; grid-template-columns: 204px auto; } #aheadNote { grid-column: 1 / -1; } #aheadNote .dnote { padding: 2px 8px; }
@@ -1803,8 +1813,8 @@ body.spot-open #hud { display: none; }
     }
   }
   @media (max-height: 360px) and (max-width: 620px) { body.navigating #waterBtns { gap: 4px; } body.navigating :is(.wbon, #btnFc) { letter-spacing: -.4px; } body.navigating .wbon { padding: 0 1px !important; } body.navigating #btnFc { padding: 0 5px; } body.navigating #wbShelf .hr { left: 201px; width: 132px; grid-template-columns: 44px 1fr 44px; gap: 0; font-size: 14px; } }   /* (between the Forecast button and the round buttons, which stand in a row there) */   /* (the dashed edges still say which days are forecasts) */
-  body.opt-open #legend { display: none; } #tools { display: flex; flex-direction: column; flex-wrap: wrap-reverse; max-height: calc(100vh - var(--low) - 62px - var(--safe-t)); }
-  body.routing #tools { max-height: calc(100vh - var(--low) - var(--rbh, 104px) - 66px - var(--safe-t)); }
+  body.opt-open #legend { display: none; } #tools { display: flex; flex-direction: column; flex-wrap: wrap-reverse; max-height: calc(100vh - var(--low) - 62px - var(--safe-content-top)); }
+  body.routing #tools { max-height: calc(100vh - var(--low) - var(--rbh, 104px) - 66px - var(--safe-content-top)); }
   body.spot-open:not(.routing) #anchorBar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); bottom: calc(var(--low) + 8px); } body.opt-open:not(.routing) #anchorBar { right: auto; width: 206px; box-sizing: border-box; bottom: calc(var(--low) + 8px); }
   #hud .hudt > div { display: inline; font-size: 13px; line-height: 19px; } @media (max-width: 640px) { #hud .hudt > div { font-size: 12px; } } #hud .hudt > div:not(:last-child)::after { content: ' · '; }
 }
@@ -1949,10 +1959,10 @@ body:is(.navdash, .routing):not(.spot-open, .opt-open) #mapAt:not([hidden]) { di
   }
 }
 body.routing #tools { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
-body.routing :is(#optPanel, #mqP) { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-t)); border-bottom: 1px solid var(--line); border-radius: 14px; }
+body.routing :is(#optPanel, #mqP) { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-content-top)); border-bottom: 1px solid var(--line); border-radius: 14px; }
 
-body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 12px); border-radius: 14px; max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 76px - var(--safe-t)); }
-@media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.navigating.routing.spot-open #readout:not(.dp) { max-height: calc(100vh - var(--tb, 57px) - 46px - var(--low)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
+body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 12px); border-radius: 14px; max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 76px - var(--safe-content-top)); }
+@media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-content-top)); } body.navigating.routing.spot-open #readout:not(.dp) { max-height: calc(100vh - var(--tb, 57px) - 46px - var(--low)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */
 .leaflet-pane.under img { filter: grayscale(1); }
 @media (max-height: 340px) { #wbShelf h6:has(+ .four), #lowLeft:has(#wbShelf[data-of=temps]:not([hidden]) .four) :is(#difDays, #scaleNm) { display: none; } }   /* the smallest phone on its side: four days clear the key and the views */
@@ -1984,7 +1994,7 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
   #logForm.fast .lfquick { position: absolute; left: 14px; bottom: calc(4px + var(--safe-b)); width: calc(50% - 19px); height: 48px; min-height: 0; margin: 0; padding: 0 10px; font-size: 15px; line-height: 1.15; } #logForm.fast:has(#lfQuick:not([hidden])) .lf-foot { padding-left: calc(50% + 5px); }
   #logForm.fast:has(#lfQuick:not([hidden])) .lfgrp[data-g="recent"]:has(button:only-child) { display: none; }   /* (the only fish so far is on the button below already) */
 }
-@media (max-height: 330px) and (min-width: 480px) { #logForm.fast { top: calc(4px + var(--safe-t)); } }
+@media (max-height: 330px) and (min-width: 480px) { #logForm.fast { top: calc(4px + var(--safe-content-top)); } }
 #legend.asout { display: none !important; }   /* while spots are added on a phone too short for the key and the pins (asShow) */
 
 /* Water that matches (spec: "Water that matches"): the card under the views, its row in Layers, and its panel. Made only when CFG.match is on. */
@@ -2020,18 +2030,18 @@ html[data-sd="night"] #readout.dp .warn { background: #3a2c05; color: #ffe7a6; }
 .dtag { font: 700 13px/1.3 Barlow, Inter, system-ui, sans-serif; color: #0b1a24; background: #fff; border: 2px solid #0b1a24; border-radius: 9px; padding: 2px 7px; white-space: nowrap; width: max-content; transform: translate(-50%, -50%); }
 .dtag.st { background: #ff00c8; color: #fff; border-color: #fff; } .dtag.gh { color: #44515a; border-color: #7b878f; } html[data-sd="nv"] .dtag { background: #000; color: #ff5a4a; border-color: #ff5a4a; }
 .leaflet-drift-pane, .leaflet-driftTag-pane { pointer-events: none; }
-#driftBack { position: fixed; z-index: 900; top: var(--tb, calc(57px + var(--safe-t))); right: calc(8px + var(--safe-r)); box-sizing: border-box; width: 60px; height: 56px; padding: 2px 0; display: grid; justify-items: center; align-content: center; gap: 2px;
+#driftBack { position: fixed; z-index: 900; top: var(--tb, calc(57px + var(--safe-content-top))); right: calc(8px + var(--safe-r)); box-sizing: border-box; width: 60px; height: 56px; padding: 2px 0; display: grid; justify-items: center; align-content: center; gap: 2px;
   border: 2.5px solid #ff7a1a; border-radius: 14px; background: #0b1c2c; color: #fff; font: 800 13px/15px system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
 #driftBack[hidden] { display: none; } #driftBack b { font: inherit; } #driftBack .ic { width: 24px; height: 24px; } #driftBack.bad { background: #ffd23f; color: #0b1c2c; border-color: #0b1c2c; } #driftBack.shut { background: #a8101c; border-color: #fff; }
-@media (max-width: 660px), (min-width: 900px) and (min-height: 481px) { body:not(.navigating) #driftBack { top: var(--wb, calc(117px + var(--safe-t))); } }   /* clear the map views and their key */
+@media (max-width: 660px), (min-width: 900px) and (min-height: 481px) { body:not(.navigating) #driftBack { top: var(--wb, calc(117px + var(--safe-content-top))); } }   /* clear the map views and their key */
 body:has(#navBack:not([hidden])) #driftBack { margin-top: 62px; } body.navdash #driftBack { top: auto; bottom: calc(var(--low) + var(--nda) + 20px); right: auto; left: calc(10px + var(--safe-l)); } body:has(> :is(.card, #logForm, #fbForm, #credCard):not([hidden])) #driftBack { display: none; }
 html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 @media (min-width: 900px) { #driftBack { right: calc(66px + var(--safe-r)); } body.navdash #driftBack { left: calc(402px + var(--safe-l)); } } @media (max-height: 480px) { #driftBack { right: calc(122px + var(--safe-r)); height: 48px; } body.navdash #driftBack { bottom: calc(var(--low) + 4px); } }
-@media (max-height: 370px) and (min-width: 480px) { body.navdash #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }   /* a small phone held sideways: Go To's big panel leaves no room for it below, so it stands at the top right */
+@media (max-height: 370px) and (min-width: 480px) { body.navdash #driftBack { top: calc(3px + var(--safe-content-top)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }   /* a small phone held sideways: Go To's big panel leaves no room for it below, so it stands at the top right */
 @media (min-height: 481px) { body.navdash.routing #driftBack { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); } }   /* above the route's bar */
 @media (min-height: 481px) and (max-height: 600px) and (max-width: 340px) { body.navdash.routing #driftBack { z-index: 965; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-more { margin-left: 68px; padding-right: 104px; line-height: 15px; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-steer .nd-t { font-size: 20px; line-height: 1; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-steer .nd-t small { font-size: 13px; line-height: 1.1; } body.navdash.routing:has(#driftBack:not([hidden])) .nd-msg:not([hidden]) + .nd-steer { min-height: 22px; padding-top: 0; padding-bottom: 0; } }   /* the smallest phone has no map left there: it stands on the panel's empty corner, and the line about a doubtful GPS, or a second line in Go To's top tile, takes no extra height */
 @media (min-height: 481px) and (max-height: 680px) and (max-width: 420px) { body.navdash.routing:has(#driftBack:not([hidden])) .nd-msg:not([hidden]) + .nd-steer.idle:not(.denied) { display: none; } }   /* "GPS lost" takes two lines there: the empty turn line gives its place */
-@media (max-height: 480px) and (min-width: 480px) { body.navdash.routing #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }
+@media (max-height: 480px) and (min-width: 480px) { body.navdash.routing #driftBack { top: calc(3px + var(--safe-content-top)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; } }
 @media (min-height: 481px), (min-height: 371px) and (max-height: 480px) { body.navdash:has(#driftBack:not([hidden])) #mapAt { left: calc(78px + var(--safe-l)); } } @media (min-height: 481px), (min-height: 371px) and (max-height: 480px) and (max-width: 799px) { body.navdash:has(#driftBack:not([hidden])) #mapAt { max-width: min(300px, calc(100vw - 152px - var(--safe-l) - var(--safe-r))); } }   /* the button that names the map's time stands beside it */
 @media (min-height: 481px) and (min-width: 900px) { body.navdash:has(#driftBack:not([hidden])) #mapAt { left: calc(470px + var(--safe-l)); } }
 @media (max-height: 480px) and (min-width: 480px) { body.navdash.routing:has(#driftBack:not([hidden])) #mapAt { left: calc(10px + var(--safe-l)); } }
@@ -2043,7 +2053,7 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
    below it, use the same top corner as a shorter landscape phone. */
 @media (min-width: 661px) and (max-width: 699px) and (min-height: 371px) and (max-height: 389px) {
   body.navdash:not(.routing, .navask):has(#navbar:not(.largeCopy) #straight:not([hidden])):has(#driftBack:not([hidden])) {
-    #driftBack { top: calc(3px + var(--safe-t)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; }
+    #driftBack { top: calc(3px + var(--safe-content-top)); bottom: auto; left: auto; right: calc(8px + var(--safe-r)); height: 46px; }
     #recPill { right: calc(76px + var(--safe-r)); max-width: 220px; gap: 6px; padding: 2px 6px 2px 11px; white-space: normal; line-height: 16px; }
     &:not(.spot-open, .opt-open) #mapAt:not([hidden]) { display: flex; gap: 8px; align-items: center; min-height: 32px; padding-block: 0; bottom: calc(var(--low) + 1px); left: calc(10px + var(--safe-l)); }
   }
@@ -2168,6 +2178,17 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #wbShelf.withDays :is(h6, button, small) { line-height: 1.4; }
 #wbShelf.withDays button { row-gap: .08em; }
 #wbShelf .dayChoices { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+#wbShelf .passDates button { flex: 1 0 auto; min-height: 44px; min-width: 44px; font-size: 13px; }
+#wbShelf .passToday::after { content: " ·"; }
+#wbShelf .passHeading .dayPlay { font-size: 14px; min-width: 110px; }
+#wbShelf .passHeading ~ .dayChoices button { flex: 1 0 auto; padding-inline: 6px; }
+@media (max-width: 375px) {
+  #wbShelf .passHeading h6 { display: none; }
+  #wbShelf .passHeading .dayPlay { flex: auto; }
+  #wbShelf .passHeading ~ .dayChoices { gap: 3px; }
+  #wbShelf .passHeading ~ .dayChoices button { padding-inline: 2px; font-size: 12.5px; }
+  #wbShelf .passHeading ~ .dayChoices small { font-size: 11.5px; }
+}
 #wbShelf .dayChoices p { flex: 1; min-width: 86px; }
 
 /* The optional temperature scale opens below the key, clear of the top warning. */
@@ -2329,3 +2350,63 @@ html[data-sd="nv"] #driftBack { filter: url(#sdnv); }
 #gridToggle span { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 #gridToggle span::after { content: ''; width: 46px; height: 26px; border-radius: 16px; border: 1px solid; background: radial-gradient(circle at 13px center, currentColor 10px, transparent 11px); }
 #gridToggle[aria-checked=true] span::after { background: radial-gradient(circle at 33px center, var(--panel) 10px, transparent 11px) currentColor; }
+#deleteAsk {
+  position: fixed; inset: auto 0 calc(var(--safe-b, 0px) + 10px);
+  margin: auto auto 0; width: min(420px, calc(100% - 20px)); max-width: none;
+  max-height: calc(100dvh - var(--safe-b, 0px) - 24px); overflow: auto;
+  padding: 14px; background: #101c22; color: #fff; border: 2px solid #fff;
+  border-radius: 16px; box-shadow: 0 3px 16px #0004; text-align: center;
+}
+#deleteAsk::backdrop { background: #0002; }
+#deleteAsk h2 { margin: 0; color: inherit; font-family: inherit; font-size: 20px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+#deleteAsk p { margin: 8px 0 13px; font-size: 16px; line-height: 1.3; }
+#deleteAsk div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#deleteAsk button { min-height: 52px; padding: 8px; border-radius: 10px; border: 2px solid #fff;
+  background: transparent; color: #fff; font: inherit; font-size: 17px; font-weight: 700; }
+#deleteAsk button[disabled] { opacity: .75; }
+#deleteAsk button:last-child { background: #fff; color: #101c22; }
+#deleteAsk button:focus-visible { outline: 3px solid #ffc772; outline-offset: 2px; }
+
+/* The controls stay mounted when the list redraws. */
+#spotFind { margin: 0 0 12px; }
+#spotFind input, #spotFind button {
+  min-width: 0; min-height: 48px; border: 1px solid var(--pg-line, var(--line));
+  border-radius: 9px; color: inherit; background: transparent; font: inherit;
+}
+#spotFind input { width: 100%; padding: 10px 13px; font-size: 17px; }
+#spotFind input::placeholder { color: inherit; opacity: .85; }
+#spotFind [role=group] { display: flex; gap: 6px; margin-top: 8px; }
+#spotFind button { flex: 1 1 auto; font-size: 15px; font-weight: 650; padding: 6px; }
+#spotFind button[aria-pressed=true] { background: var(--pg-accent, var(--navy)); color: var(--pg-on-accent, white); }
+#spotList .spotEmpty { padding: 14px 0; }
+
+#placeEditor {
+  width: min(420px, 94vw); max-height: 88dvh; padding: 16px; overflow-y: auto;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 15px; box-shadow: var(--shadow); font-size: 16px;
+}
+#placeEditor::backdrop { background: rgb(0 0 0 / .48); }
+#placeEditor header, #spotListEnd > div { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+#placeEditor h2 { font-size:21px; margin:0; overflow-wrap:anywhere; }
+#placeEditor label { display:block; font-weight:650; margin:10px 0; }
+#placeEditor :is(input,textarea,select) { box-sizing:border-box; display:block; width:100%; font:inherit; font-weight:400; margin-top:4px; min-height:46px; color:inherit; background:var(--panel); border:1px solid currentColor; padding:8px; border-radius:7px; }
+#placeEditor .btn, #spotListEnd button { min-height:46px; min-width:44px; white-space:normal; }
+#placeEditor .placeCoords, #placeEditor .placeActions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+#placeEditor [data-move], #placeEditor [data-save] { width:100%; }
+#placeEditor [role=alert] { font-weight:650; }
+#placeEditor .placeActions { margin-top:10px; }
+#placeEditor [hidden] { display:none; }
+#placeMove { position:fixed; z-index:1960; bottom:calc(64px + var(--safe-b)); left:4%; right:4%; display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; padding:12px; background:var(--panel); color:var(--ink); border-radius:12px; }
+#placeCross { position:absolute; z-index:650; pointer-events:none; top:50%; left:50%; transform:translate(-50%,-50%); font:bold 42px/1 sans-serif; color:#171717; text-shadow:0 0 3px white, 0 0 3px white; }
+#spotListEnd { margin-top:18px; }
+#spotListEnd .fine { font-size:15px; }
+#spotListEnd > div { border-top:1px solid var(--pg-line,var(--line)); padding:10px 0; }
+#spotListEnd strong, .choiceNote { overflow-wrap:anywhere; }
+#spotListEnd button { flex:none; }
+#spotListEnd > button { width:100%; }
+.choiceNote { margin:5px 0; }
+.choiceNote p { margin:3px 0; white-space:pre-wrap; }
+@media(max-width:359px) { #readout.brief #editPlace {display:none;} }
+/* Modal dialogs sit above the map's red overlay. Use the same filter as Log book. */
+html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdnv); }
+#placeEditor .placeActions [data-reset][hidden] + [data-del] { grid-column:1 / -1; }

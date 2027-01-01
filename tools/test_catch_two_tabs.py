@@ -21,6 +21,15 @@ def spot(name, lat): return {"name": name, "lat": lat, "lon": -118.3, "type": "p
 def backup(**k): return json.dumps({"app": "socal-fish-charts", "v": 1, "marks": [], "routes": [], "tracks": [], "log": [], "photos": {"p1": "data:image/png;base64," + PIC}, **k})
 SEED = {'sfc.test': '1', 'sfc.state': json.dumps({"screen": "day", "port": 0}), 'sfc.ver': '"9.9.9"', 'sfc.portSet': '1', 'sfc.tipsSeen': '1', 'sfc.lastBackup': str(int(FIX.timestamp() * 1000)), 'sfc.bkNudge': str(int(FIX.timestamp() * 1000))}
 INIT = """(() => { for (const [t, e] of [[window, 'storage'], [window, 'pageshow'], [document, 'visibilitychange']]) t.addEventListener(e, x => { if (window.__asleep) x.stopImmediatePropagation(); }, true);
+  // The sleeping tab must also miss the new catch-change broadcast.
+  if (window.BroadcastChannel) window.BroadcastChannel = class extends BroadcastChannel {
+    constructor(name) {
+      super(name);
+      if (name === 'sfc-log-change') this.addEventListener('message', e => {
+        if (window.__asleep) e.stopImmediatePropagation();
+      }, true);
+    }
+  };
   try { Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined }); if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries(SEED)) localStorage.setItem(k, v); } catch (e) {} })();""".replace("SEED", json.dumps(SEED))
 LOOK = """new Promise(r => { const o = indexedDB.open('sfc'); o.onupgradeneeded = () => o.transaction.abort(); o.onerror = () => r([[], []]); o.onsuccess = () => { const d = o.result, tx = d.transaction(['log', 'photos']), a = tx.objectStore('log').getAll(), b = tx.objectStore('photos').getAllKeys(); tx.oncomplete = () => { d.close(); r([a.result, b.result]); }; }; })"""
 
@@ -54,10 +63,16 @@ async def main():
         async def opened(pg): return not await shut(pg)
         async def photo(pg): await pg.set_input_files('#lfPhoto', files=[{"name": "a.png", "mimeType": "image/png", "buffer": base64.b64decode(PIC)}]); await pg.wait_for_timeout(300)
         async def save(pg): await tap(pg, '#lfSave'); return await until(lambda: shut(pg), 5)
-        async def erase(pg, i):   # and it's really gone: on a busy machine the 3 seconds for the second tap can pass
-            for _ in range(4):
-                await edit(pg, i); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(100); await tap(pg, '#lfDelete'); await until(lambda: shut(pg))
-                if i not in (await look(pg))[0]: return
+        async def confirm_delete(pg):
+            ask = pg.locator('#deleteAsk[open]')
+            await ask.get_by_role('button', name='Delete', exact=True).click()
+            await pg.wait_for_selector('#toast:not([hidden]) .undo')
+        async def erase(pg, i):
+            await edit(pg, i)
+            await tap(pg, '#lfDelete')
+            await confirm_delete(pg)
+            assert await until(lambda: shut(pg))
+            assert i not in (await look(pg))[0]
         async def calm(pg):   # the app gives the log 1.5 s before it opens a form on what it has: wait for a moment when the phone reads it well inside that
             async def quick(): t0 = time.monotonic(); await look(pg); return time.monotonic() - t0 < .3
             for _ in range(60):
@@ -81,7 +96,21 @@ async def main():
             await edit(two, 'c3'); await edit(one, 'c3'); await tap(one, '#lfMove'); await tap(one, '#lfWays [data-way=type]'); await one.fill('#lfLL', '33.60, -118.60'); await tap(one, '#lfLLUse'); await save(one)
             await two.evaluate("(() => { const t = document.querySelector('#lfTime'); t.value = '2026-12-08T08:00'; t.dispatchEvent(new Event('change', { bubbles: true })); })()"); await save(two); e = (await look(two))[0]['c3']; c = e['cond']
             check("moved_in_one_and_a_new_time_in_the_other", (e['lat'], e['lon'], e['t'], e['src']) == (33.6, -118.6, '2026-12-08T16:00:00.000Z', 'typed') and 'sst' not in c and (c.get('tide') or {}).get('sinceMin') != 5 and (c.get('was') or {}).get('sst') == was['c3']['cond']['sst'], e)
-            await sleep(one); await wake(two); await edit(two, 'c1'); await photo(two); await save(two); await one.evaluate("i => sfcT.v036.edit(i)", 'c1'); await tap(one, '#lfDelete'); await one.wait_for_timeout(100); await tap(one, '#lfDelete'); await until(lambda: shut(one)); log, ph = await look(one)
+            await sleep(one); await wake(two); await edit(two, 'c1'); await photo(two); await save(two)
+            # The old photo has been replaced. Never delete a different snapshot.
+            latest, photos = await look(two)
+            assert latest['c1']['photo'] != new and latest['c1']['photo'] in photos and new not in photos
+            await one.evaluate("i => sfcT.v036.edit(i)", 'c1')
+            await tap(one, '#lfDelete')
+            await one.wait_for_selector('#toast.saveError:not([hidden])')
+            check("stale_photo_delete_refused", await opened(one) and "photo is unavailable" in await toast(one)
+                  and not await one.locator('#deleteAsk[open]').count()
+                  and await look(one) == (latest, photos), await toast(one))
+            await tap(one, '#lfClose')
+            await wake(one)
+            await one.wait_for_selector('#toast.saveError', state='hidden', timeout=15000)
+            await erase(one, 'c1')
+            log, ph = await look(one)
             check("deleted_with_a_photo_added_elsewhere_none_is_left_over", 'c1' not in log and whole(log, ph), [list(log), ph]); await ctx.close()
 
         async def gone():
@@ -107,7 +136,8 @@ async def main():
                 j = json.loads(open(await (await d.value).path()).read()); await pg.wait_for_timeout(200); return [t["name"] for t in j["tracks"]], await toast(pg)
             await one.evaluate("t => sfcT.imp.restore(t)", backup(tracks=[track('t3', 'Night run', 3)])); await one.wait_for_timeout(300); got, say = await saved(two)
             check("a_track_from_the_other_copy_is_in_the_backup", got == ['Morning run', 'Evening run', 'Night run'] and '3 tracks' in say, [got, say])
-            for _ in range(2): await one.evaluate("document.querySelector('#trackList [data-tdel=t1]')?.click()"); await one.wait_for_timeout(200)
+            await tap(one, '#trackList [data-tdel=t1]')
+            await confirm_delete(one)
             got, say = await saved(two); check("a_deleted_track_isnt", got == ['Evening run', 'Night run'] and '2 tracks' in say, [got, say])
             await one.evaluate("document.querySelector('#toast .undo')?.click()"); await one.wait_for_timeout(400); got, say = await saved(two); check("brought_back_by_undo_it_is", got == ['Morning run', 'Evening run', 'Night run'], [got, say])
             s = await ctx.new_cdp_session(one); await s.send('Storage.clearDataForOrigin', {'origin': BASE.rstrip('/'), 'storageTypes': 'indexeddb'}); await one.wait_for_timeout(300); got, say = await saved(two); check("a_database_the_phone_cleared_is_no_delete", len(got) == 3, [got, say]); await ctx.close()
@@ -116,11 +146,11 @@ async def main():
             both = [spot('X', 33.1), spot('Y', 33.2)]; ctx, one, two = await phone(marks=both); names = lambda pg: pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks')).map(m => m.name)"); rows = lambda pg: pg.evaluate("document.querySelectorAll('#markList li').length")
             cut = lambda pg: pg.evaluate("[...document.querySelectorAll('#markList li')].find(l => l.textContent.includes('X')).querySelector('[data-del]').click()"); back = lambda pg: pg.evaluate("document.querySelector('#toast .undo')?.click()")
             for how in ('', '_asleep'):
-                await cut(one); await one.wait_for_timeout(200)
+                await cut(one); await confirm_delete(one); await one.wait_for_timeout(200)
                 if how: await sleep(one)
                 await two.evaluate("t => sfcT.imp.restore(t)", backup(marks=both)); await two.wait_for_timeout(300); mid = await names(two); await back(one); await one.wait_for_timeout(300)
                 check(f"undo_of_a_spot_thats_back_already_doesnt_double_it{how}", sorted(mid) == ['X', 'Y'] and sorted(await names(one)) == ['X', 'Y'] and await rows(one) == 2 and await toast(one) == 'X is back', [mid, await names(one), await rows(one)])
-            await cut(one); await one.wait_for_timeout(200); await back(one); await one.wait_for_timeout(200); check("undo_still_brings_one_back", sorted(await names(one)) == ['X', 'Y'], await names(one)); await ctx.close()
+            await cut(one); await confirm_delete(one); await one.wait_for_timeout(200); await back(one); await one.wait_for_timeout(200); check("undo_still_brings_one_back", sorted(await names(one)) == ['X', 'Y'], await names(one)); await ctx.close()
 
         await asyncio.gather(saves(), gone()); await asyncio.gather(tracks(), undo())
         check("no_page_errors", not errs, errs); await b.close()

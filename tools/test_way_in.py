@@ -138,7 +138,29 @@ async def catches_in(b):
     await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); r = await put(pg, "catch", [dict(l["c1"], species="Halibut")], remove=["c5"]); check("one_open_in_the_form_waits", r["waiting"] == ["c1"] and r["done"] == ["c5"], r)
     await pg.evaluate("document.querySelector('#lfClose').click()"); check("closing_the_form_is_heard", await pg.evaluate("__idle") == [["catch", "c1"]], await pg.evaluate("__idle"))
     await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfSave').click()"); await pg.wait_for_timeout(900); check("saving_it_too", (await pg.evaluate("__idle"))[1:] == [["catch", "c1"]], await pg.evaluate("__idle"))
-    await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click(); document.querySelector('#lfDelete').click()"); await pg.wait_for_timeout(500); check("and_deleting_it", (await pg.evaluate("__idle"))[2:] == [["catch", "c1"]], await pg.evaluate("__idle"))
+    await pg.evaluate("sfcT.v036.edit('c1')"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#lfDelete').click()"); await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click(); await pg.wait_for_timeout(500); check("and_deleting_it", (await pg.evaluate("__idle"))[2:] == [["catch", "c1"]], await pg.evaluate("__idle"))
+    rec = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.recent.catches.c1'))")
+    check("missing_photo_is_not_promised", rec and rec.get("missingPhoto") == "pone1" and
+          rec["item"]["photo"] is None and rec["photo"] is None and not await got(pg, "catch", "c1"))
+    await undo(pg)
+    restored = await got(pg, "catch", "c1")
+    check("undo_without_a_dangling_photo", restored and restored["photo"] is None and restored["species"] == "Yellowtail")
+    await put(pg, "catch", [catch("later", "plate1")])
+    await pg.evaluate("sfcT.v036.edit('later')")
+    await pg.wait_for_timeout(300)
+    await pg.evaluate("document.querySelector('#lfDelete').click()")
+    ask = pg.locator("#deleteAsk[open]")
+    await ask.wait_for()
+    await pg.evaluate("""async () => {
+      const c = document.createElement('canvas');
+      const blob = await new Promise(done => c.toBlob(done,'image/jpeg'));
+      await sfcDoor.putPhoto('plate1',blob);
+    }""")
+    await ask.get_by_role("button", name="Delete", exact=True).click()
+    await pg.wait_for_timeout(500)
+    check("photo_arriving_during_confirmation_keeps_both", bool(await got(pg, "catch", "later")) and
+          await pg.evaluate("sfcDoor.photo('plate1').then(b=>b.size>0)") and
+          await pg.evaluate("!localStorage.getItem('sfc.recent.catches.later')"))
     r = await pg.evaluate("async () => { const c = document.createElement('canvas'); c.width = c.height = 9; const p = await new Promise(r => c.toBlob(r, 'image/jpeg')); await sfcDoor.putPhoto('pnine9', p); const r = await sfcDoor.put('photo', [], { remove: ['pnine9'] }); return [r.done, await sfcDoor.photo('pnine9')]; }"); check("a_photo_can_be_removed", r == [["pnine9"], None], r); await ctx.close()
 
 async def slowly(b):   # the tracks' database takes its time to empty, and another tab looks at it before it's done

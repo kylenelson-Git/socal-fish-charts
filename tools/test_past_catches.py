@@ -232,7 +232,10 @@ async def main():
 
         async def s_race():   # 8
             hold = asyncio.Event(); log = [entry(i, at(2026, 10, 15, 7, 10), BANK) for i in ("gone", "moved", "stays")]; ctx, pg = await page(log, hold=hold); await book(pg, ms=300)
-            await edit(pg, "gone"); await pg.click('#lfDelete'); await pg.wait_for_timeout(100); await pg.click('#lfDelete'); await pg.wait_for_timeout(400); await move(pg, "moved", "32.6123 -117.4256"); hold.set()
+            await edit(pg, "gone"); await pg.click('#lfDelete')
+            await pg.locator("#deleteAsk[open]").get_by_role("button", name="Delete", exact=True).click()
+            await pg.wait_for_selector('#toast:not([hidden]) .undo')
+            await move(pg, "moved", "32.6123 -117.4256"); hold.set()
             for _ in range(40):
                 await pg.wait_for_timeout(100)
                 if await has(pg, "stays", "sst")(): break

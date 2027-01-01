@@ -46,6 +46,10 @@ async def main():
             await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
             return ctx, pg
         T = lambda pg, sel: pg.evaluate("s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }", sel)
+        async def delete_catch(pg):
+            await tap(pg, '#lfDelete')
+            ask = pg.locator('#deleteAsk[open]')
+            await ask.get_by_role('button', name='Delete', exact=True).click()
         async def tap(pg, sel): await pg.evaluate("s => document.querySelector(s).click()", sel)
         async def logs(pg): return {e["id"]: e for e in await pg.evaluate(LOGS)}
         async def until(pg, f, ms=9000):
@@ -86,7 +90,9 @@ async def main():
             check(f"D3_{how}_a_catch_is_saved_after_the_database_was_dropped", t is not None and any(e["notes"] == 'my best' for e in got.values()), [await T(pg, '#toast'), list(got)])
             check(f"D3_{how}_the_catches_before_it_are_still_there", {"one", "two"} <= set(got) and got.get("one") == entry("one"), list(got)); check(f"D3_{how}_it_says_logged", 'Logged Dorado' in await T(pg, '#toast'), await T(pg, '#toast'))
             await pg.evaluate("document.querySelector('#lfClose').click()"); await drop(); await edit(pg, "one")
-            await tap(pg, '#lfDelete'); await pg.wait_for_timeout(200); await tap(pg, '#lfDelete'); await shut(pg); got = await logs(pg); check(f"D3_{how}_and_one_can_be_deleted", "one" not in got and "two" in got and await T(pg, '#toast') == 'Deleted', [list(got), await T(pg, '#toast')])
+            await delete_catch(pg); await shut(pg)
+            await pg.wait_for_selector('#toast:not([hidden]) .undo')
+            got = await logs(pg); check(f"D3_{how}_and_one_can_be_deleted", "one" not in got and "two" in got and await T(pg, '#toast') == 'Deleted Yellowtail Undo' and await pg.locator('#toast .undo').count() == 1, [list(got), await T(pg, '#toast')])
             check(f"D3_{how}_no_errors", not pg.errs, pg.errs); await ctx.close()
         # emptied while open, then a backup restored: the log is still known, but its photos went with the database
         PIC = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -100,10 +106,10 @@ async def main():
         check("D3_and_changes_nothing_else", len(got) == 4 and got["pic"]["notes"] == 'edited since' and got["none"] == was["none"] and {**got["other"], "photo": 0} == {**was["other"], "photo": 0} and not pg.errs, [list(got), pg.errs]); await ctx.close()
         ctx, pg = await page(log=[entry("one")])
         await edit(pg, "one"); await pg.evaluate("(() => { const d0 = IDBObjectStore.prototype.delete; window.__heal = () => { IDBObjectStore.prototype.delete = d0; }; IDBObjectStore.prototype.delete = function () { throw new Error('no'); }; })()")
-        await pg.evaluate("document.querySelector('#toast').textContent = ''"); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(200); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(900)
+        await pg.evaluate("document.querySelector('#toast').textContent = ''"); await delete_catch(pg); await pg.wait_for_timeout(900)
         check("D3_a_delete_that_fails_says_so", 'Couldn’t delete that catch' in await T(pg, '#toast') and "one" in await logs(pg) and await pg.evaluate("!document.querySelector('#logForm').hidden"), await T(pg, '#toast'))
         check("D3_a_failed_delete_is_no_error", not pg.errs, pg.errs)
-        await pg.evaluate("__heal()"); await pg.wait_for_timeout(3000); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(200); await tap(pg, '#lfDelete'); await shut(pg); check("D3_and_it_can_be_tried_again", not await logs(pg), await T(pg, '#toast')); await ctx.close()
+        await pg.evaluate("__heal()"); await pg.wait_for_timeout(3000); await delete_catch(pg); await shut(pg); check("D3_and_it_can_be_tried_again", not await logs(pg), await T(pg, '#toast')); await ctx.close()
 
         # ---------- D5 ----------
         ctx, pg = await page(hold=True); await new(pg, notes='slow'); await pg.wait_for_timeout(300); asked = pg.asked; t = await save(pg); await shut(pg); e = next(iter((await logs(pg)).values()), {}); say = await T(pg, '#toast')
