@@ -67,6 +67,27 @@ async def main():
         async def opened(): await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
         async def restore(marks): await pg.evaluate("async t => { await sfcT.imp.restore(t); }", json.dumps({"app": "socal-fish-charts", "v": 1, "marks": marks})); await pg.wait_for_timeout(200); return await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')")
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await opened()
+        # One waypoint can mark both fishing ground and a hazard. GPX has no permanent app IDs.
+        def waypoint(name, symbol, lat="32.810000"):
+            return f'<wpt lat="{lat}" lon="-117.35"><name>{name}</name><sym>{symbol}</sym></wpt>'
+        reef = waypoint("Shelf", "Reef")
+        gpx = ('<gpx version="1.1" creator="test">' + reef + waypoint("Shelf", "Danger Area")
+               + waypoint("Edge", "Reef", "32.8100002") + reef + waypoint("", "Kelp") + '</gpx>')
+
+        async def read_gpx():
+            await pg.evaluate("text => sfcT.imp.gpx(text)", gpx)
+            return await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"), await pg.text_content("#toast")
+
+        first, said = await read_gpx()
+        check("gpx_keeps_both_icons_and_both_names_at_one_position",
+              [(m["name"], m["type"]) for m in first] == [("Shelf", "reef"), ("Shelf", "hazard"), ("Edge", "reef"), ("Imported 4", "kelp")]
+              and all(m["lat"] == 32.81 and m["lon"] == -117.35 for m in first), first)
+        check("gpx_counts_only_the_exact_repeat", "Added 4 spots" in said and "1 already here" in said, said)
+        check("gpx_ids_are_distinct", len({m.get("id") for m in first if m.get("id")}) == 4, first)
+        await pg.reload(wait_until="domcontentloaded"); await opened()
+        again, said = await read_gpx()
+        check("gpx_repeat_after_reopen_preserves_every_id_and_unnamed_mark",
+              again == first and "already here (5)" in said, [again, said])
         for name, have, file, want in CASES:
             await pg.evaluate("m => { for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.gone.')) localStorage.removeItem(k); localStorage.setItem('sfc.marks', JSON.stringify(m)); }", have); await pg.reload(wait_until="domcontentloaded"); await opened()
             got = await restore(file); said = await pg.evaluate("document.querySelector('#toast').textContent"); check(name, key(got) == key(want), key(got))

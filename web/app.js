@@ -15262,14 +15262,26 @@ async function importGpx(file) {
   const txt2 = (el, tag) => { const n = [...el.children].find(c => c.localName === tag); return n ? n.textContent.trim().slice(0, 400) : ''; };   // the point's own note, not a link's
   const from = /navionics/i.test(doc.documentElement.getAttribute('creator') || '') ? 'Navionics' : file.name.replace(/\.gpx$/i, '').slice(0, 40);
   await tracksReady; keptCheck(); let nm = 0, nr = 0, nt = 0, far = 0, dup = 0, left = 0, leftR = 0; const newT = [], wpts = [...doc.getElementsByTagName('wpt')], of = wpts.length > 5000 ? wpts.length : 0;
+  // Different waypoints can share a position, including a hazard beside a fishing mark.
+  const pointKey = (lat, lon, name, type) => JSON.stringify([lat, lon, name, type]);
+  const seen = new Set();
+  for (const m of marks) {
+    const name = cleanStr(m.name, 80).trim(), type = m.type || 'pin';
+    seen.add(pointKey(m.lat, m.lon, name, type));
+    // Unnamed waypoints receive a display name below. Recognize them on a later import.
+    if (/^Imported [1-9]\d*$/.test(name)) seen.add(pointKey(m.lat, m.lon, '', type));
+  }
   for (const w of wpts.slice(0, 5000)) {
     const lat = num(w.getAttribute('lat')), lon = num(w.getAttribute('lon')); if (!ok(lat, lon)) { left++; continue; }
     if (!inBox(lat, lon)) far++;
-    const la = +lat.toFixed(6), lo = +lon.toFixed(6); if (marks.some(m => m.lat === la && m.lon === lo)) { dup++; continue; }
+    const la = +lat.toFixed(6), lo = +lon.toFixed(6);
     const sym = `${txt(w, 'sym')} ${txt(w, 'type')}`.toLowerCase(), note = (txt2(w, 'desc') || txt2(w, 'cmt')).replace(/\s+/g, ' ');
     const type = /bottom note/.test(sym) ? 'bottom' : /wreck/.test(sym) ? 'wreck' : /danger|hazard|obstruct/.test(sym) ? 'hazard' : /reef|rock/.test(sym) ? 'reef' : /kelp/.test(sym) ? 'kelp' : /bait/.test(sym) ? 'bait' : /fish/.test(sym) ? 'fish' : 'pin';
+    const name = txt(w, 'name'), key = pointKey(la, lo, name, type);
+    if (seen.has(key)) { dup++; continue; }
+    seen.add(key);
     const tm = Date.parse(txt(w, 'time')), sb = splitBot(note);   // "Bottom: Mussels." from this app's own files comes back as tags
-    marks.push({ name: txt(w, 'name') || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(sb.note ? { note: sb.note.slice(0, 300) } : {}), ...(sb.bot.length ? { bot: sb.bot } : {}) }); nm++;
+    marks.push({ name: name || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(sb.note ? { note: sb.note.slice(0, 300) } : {}), ...(sb.bot.length ? { bot: sb.bot } : {}) }); nm++;
   }
   for (const r of [...doc.getElementsByTagName('rte')].slice(0, 200)) {
     const all = [...r.getElementsByTagName('rtept')].map(p => [num(p.getAttribute('lat')), num(p.getAttribute('lon'))]); if (!all.every(p => ok(p[0], p[1]))) { leftR++; continue; }   // (without that point the line would run somewhere else)
