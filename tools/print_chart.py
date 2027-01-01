@@ -147,6 +147,46 @@ async def archived(browser, south):
     print("PASS printed archive and single pass", region)
 
 
+async def hidden_departure(browser):
+    from test_trip_restrictions import to_plan
+    failures = []
+    for port in ("Ensenada", "Point Loma"):
+        page = await open_plan(browser, APR, port=port, only=["coronados"],
+                               marks=[dict(id="m", name="Private cove", type="pin", lat=32.40, lon=-117.24)])
+        await page.evaluate("sfcT.plan.enablePrint(); sfcT.plan.enableChart()")
+        await page.evaluate(choose("Yellowtail", "50"))
+        await page.locator("#planPrint").wait_for()
+        await page.wait_for_function("sfcT.plan.paper()?.hidden")
+        paper = await page.evaluate("sfcT.plan.paper(false)")
+        assert paper["port"] is None and not paper["stops"] and "-117.24" not in json.dumps(paper)
+        await page.evaluate("sfcT.S.mode='temps'; sfcT.S.ov='temp'; sfcT.home.go('map')")
+        await page.wait_for_function("sfcT.map.getSize().x > 0 && sfcT.temp(33,-118) != null")
+        await page.evaluate("void sfcT.map.setView([33,-118.5],9,{animate:false})")
+        await to_plan(page)
+        await page.evaluate("""() => {
+          const fill = CanvasRenderingContext2D.prototype.fillText;
+          CanvasRenderingContext2D.prototype.fillText = function(word,...args) {
+            (this.canvas.words ||= []).push(word);
+            return fill.call(this,word,...args);
+          };
+          document.querySelector('#planPrint').click();
+        }""")
+        assert not await page.get_by_label('Show my spots on this page').is_checked()
+        for mode in ("Map", "Sketch"):
+            if mode == "Sketch":
+                await page.locator("#paperSketch").click()
+            assert await page.locator("#paper"+mode).get_attribute("aria-pressed") == "true"
+            sheet = page.locator("#tripPaper canvas").first
+            copies = await sheet.evaluate("c=>[c.words.join(' '),c.getAttribute('aria-label')]")
+            for kind, words in zip(("visible","accessible"),copies):
+                assert "Private cove" not in words and "-117.24" not in words
+                if port not in words or ((port+" · Mexican waters" in words) != (port=="Ensenada")):
+                    failures.append((port,mode,kind))
+        await page.context.close()
+    assert not failures, failures
+    print("PASS public departure waters on hidden plans, chart and sketch, visible and accessible")
+
+
 async def mexico(browser):
     page = await open_plan(browser, APR, port="Point Loma", only=["coronados"])
     await page.evaluate(choose("Yellowtail", "50"))
@@ -164,6 +204,7 @@ async def mexico(browser):
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
+        await hidden_departure(browser)
         await archived(browser, False)
         await archived(browser, True)
         await mexico(browser)

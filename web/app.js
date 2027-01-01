@@ -10881,6 +10881,8 @@ function planPaper(includeSpots=false) {
     weather:hidden?'':P.harborWx?.sum || '', cautions:[], day: P.dayStr, harbor: P.port.n, fish: P.pick,
     sources: [], titles: [], conditions: [], times: [], tides: [], stops: [], rules: [], notes: [] };
   if (hidden) {
+    // Keep the public harbor’s waters with its name without retaining coordinates.
+    paper.harbor = printPlace(P.port.n, P.port);
     paper.notes = paperNotes(planNotice({ ...P, advs: advisories }, now, true));
     paper.notes.push('Saved spots and trip details are hidden. Check all area rules.');
     if (P.season) paper.rules.push(P.season.txt);
