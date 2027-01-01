@@ -5,6 +5,8 @@ filled in, no break lines, its own time wherever a temperature is read. Latest s
 import asyncio, base64, datetime, json, os, sys
 import numpy as np
 from playwright.async_api import async_playwright
+
+from map_waits import until_async
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PASS_SHOTS', '/tmp/pass-shots'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc
@@ -105,10 +107,10 @@ async def main():
                     # Give the click and the reading the original five seconds together.
                     async def select_main():
                         await pg.click(one, no_wait_after=True)
-                        await pg.wait_for_function("""([lat, lon]) => {
+                        await until_async(pg, """([lat, lon]) => {
                             const t = sfcT.layers.reading(lat, lon).t;
                             return sfcT.chart().day === -1 && t != null && t < 65;
-                        }""", arg=CLEAR)
+                        }""", arg=CLEAR, timeout=5000)
                     await asyncio.wait_for(select_main(), 5)
                 else:
                     await pg.click(one, timeout=5000)
