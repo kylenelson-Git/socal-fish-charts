@@ -1,0 +1,627 @@
+{
+  "reefs": [
+    {
+      "name": "Pitas Point Reef",
+      "point": [
+        34.3023,
+        -119.36917
+      ],
+      "other": [
+        [
+          34.30252,
+          -119.36886
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Malibu Reef",
+      "point": [
+        34.03016,
+        -118.65071
+      ],
+      "other": [],
+      "source": "state"
+    },
+    {
+      "name": "Topanga Reef",
+      "point": [
+        34.02698,
+        -118.53315
+      ],
+      "other": [],
+      "source": "state"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "point": [
+        34.0105,
+        -118.53933
+      ],
+      "other": [],
+      "source": "state",
+      "symbol": [
+        34.0145,
+        -118.5432
+      ]
+    },
+    {
+      "name": "Santa Monica Reef",
+      "point": [
+        34.00921,
+        -118.53083
+      ],
+      "other": [
+        [
+          34.00975,
+          -118.52978
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "point": [
+        33.96803,
+        -118.48666
+      ],
+      "other": [
+        [
+          33.965,
+          -118.48668
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Hermosa Beach Reef",
+      "point": [
+        33.85344,
+        -118.41299
+      ],
+      "other": [
+        [
+          33.85261,
+          -118.41117
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Redondo Beach Reef",
+      "point": [
+        33.83717,
+        -118.40888
+      ],
+      "other": [],
+      "source": "state"
+    },
+    {
+      "name": "Palawan Reef",
+      "point": [
+        33.82373,
+        -118.41576
+      ],
+      "other": [],
+      "source": "state"
+    },
+    {
+      "name": "Bolsa Chica Reef",
+      "point": [
+        33.65092,
+        -118.10077
+      ],
+      "other": [
+        [
+          33.65018,
+          -118.1002
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Huntington Beach Reef",
+      "point": [
+        33.61398,
+        -117.98044
+      ],
+      "other": [
+        [
+          33.61977,
+          -117.99227
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Newport Beach Reef",
+      "point": [
+        33.60455,
+        -117.96198
+      ],
+      "other": [
+        [
+          33.60241,
+          -117.96515
+        ],
+        [
+          33.60348,
+          -117.96427
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "Pacific Beach Reef",
+      "point": [
+        32.79722,
+        -117.27836
+      ],
+      "other": [],
+      "source": "state"
+    },
+    {
+      "name": "Torrey Pines Reef",
+      "point": [
+        32.88666,
+        -117.26492
+      ],
+      "other": [],
+      "source": "state"
+    },
+    {
+      "name": "Mission Bay Park Reef",
+      "point": [
+        32.76941,
+        -117.27506
+      ],
+      "other": [
+        [
+          32.76812,
+          -117.27364
+        ],
+        [
+          32.76647,
+          -117.27564
+        ]
+      ],
+      "source": "state"
+    },
+    {
+      "name": "International Reef",
+      "point": [
+        32.54384,
+        -117.24793
+      ],
+      "other": [
+        [
+          32.54388,
+          -117.24733
+        ]
+      ],
+      "source": "state"
+    }
+  ],
+  "wrecks": [
+    {
+      "name": "Yukon",
+      "point": [
+        32.7725,
+        -117.28533
+      ],
+      "kind": "wreck",
+      "source": "foundation"
+    },
+    {
+      "name": "Loop",
+      "point": [
+        33.6972,
+        -118.26628
+      ],
+      "kind": "wreck!",
+      "source": "survey"
+    },
+    {
+      "name": "Ruby E",
+      "point": [
+        32.76704,
+        -117.27684
+      ],
+      "kind": "wreck",
+      "source": "usgs"
+    },
+    {
+      "name": "Olympic",
+      "point": [
+        33.65725,
+        -118.22984
+      ],
+      "kind": "wreck!",
+      "source": "study"
+    },
+    {
+      "name": "Star of Scotland",
+      "point": [
+        33.99683,
+        -118.52033
+      ],
+      "kind": "wreck!",
+      "source": "study"
+    },
+    {
+      "name": "Georgia Straits",
+      "point": [
+        33.6915,
+        -118.20867
+      ],
+      "kind": "wreck!",
+      "source": "study"
+    }
+  ],
+  "piles": [
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "8",
+      "point": [
+        34.02302,
+        -118.54698
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "7",
+      "point": [
+        34.02194,
+        -118.54473
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "6",
+      "point": [
+        34.02072,
+        -118.54252
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "5",
+      "point": [
+        34.01971,
+        -118.54066
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "4",
+      "point": [
+        34.01815,
+        -118.53829
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "3",
+      "point": [
+        34.0174,
+        -118.53629
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "16",
+      "point": [
+        34.01739,
+        -118.55067
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "2",
+      "point": [
+        34.01656,
+        -118.53389
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "15",
+      "point": [
+        34.01632,
+        -118.54808
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "1",
+      "point": [
+        34.0156,
+        -118.53081
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "14",
+      "point": [
+        34.01526,
+        -118.54615
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "24",
+      "point": [
+        34.01282,
+        -118.55387
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "11",
+      "point": [
+        34.01209,
+        -118.53842
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "23",
+      "point": [
+        34.0119,
+        -118.55133
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "10",
+      "point": [
+        34.01157,
+        -118.53614
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "22",
+      "point": [
+        34.01037,
+        -118.5492
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "9",
+      "point": [
+        34.01004,
+        -118.53412
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "21",
+      "point": [
+        34.0091,
+        -118.54635
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "20",
+      "point": [
+        34.00767,
+        -118.54393
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "19",
+      "point": [
+        34.00667,
+        -118.54044
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "18",
+      "point": [
+        34.00621,
+        -118.53861
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Santa Monica Bay Reef",
+      "id": "17",
+      "point": [
+        34.00488,
+        -118.53699
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "P",
+      "point": [
+        33.96968,
+        -118.48808
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "O",
+      "point": [
+        33.96955,
+        -118.48722
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "N",
+      "point": [
+        33.96935,
+        -118.48642
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "M",
+      "point": [
+        33.96917,
+        -118.48561
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "L",
+      "point": [
+        33.96908,
+        -118.48826
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "K",
+      "point": [
+        33.96886,
+        -118.48755
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "J",
+      "point": [
+        33.96862,
+        -118.48667
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "I",
+      "point": [
+        33.96848,
+        -118.48577
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "H",
+      "point": [
+        33.96765,
+        -118.48738
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "G",
+      "point": [
+        33.96754,
+        -118.48701
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "F",
+      "point": [
+        33.96749,
+        -118.48658
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "D",
+      "point": [
+        33.96745,
+        -118.48741
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "E",
+      "point": [
+        33.96739,
+        -118.48625
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "C",
+      "point": [
+        33.96732,
+        -118.4872
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "B",
+      "point": [
+        33.96721,
+        -118.48675
+      ],
+      "source": "study"
+    },
+    {
+      "name": "Marina del Rey Reef",
+      "id": "A",
+      "point": [
+        33.96712,
+        -118.48644
+      ],
+      "source": "study"
+    }
+  ],
+  "sources": {
+    "state": {
+      "link": "https://nrm.dfg.ca.gov/FileHandler.ashx?DocumentID=30217",
+      "read": "2026-12-31"
+    },
+    "foundation": {
+      "link": "https://www.sdoceans.org/ships_project.html",
+      "read": "2026-12-31"
+    },
+    "survey": {
+      "link": "https://data.ngdc.noaa.gov/platforms/ocean/nos/coast/H10001-H12000/H10998/DR/H10998.pdf",
+      "read": "2026-12-31"
+    },
+    "study": {
+      "link": "https://doi.org/10.1371/journal.pone.0357087",
+      "read": "2026-12-31"
+    },
+    "usgs": {
+      "link": "https://doi.org/10.5066/P9UZIYI8",
+      "read": "2026-12-31"
+    }
+  }
+}
