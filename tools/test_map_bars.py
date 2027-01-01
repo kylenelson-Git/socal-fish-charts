@@ -80,6 +80,7 @@ async def main():
 
         async def s_views():   # 1. longer and thinner
             async def views(pg):
+                await pg.wait_for_timeout(300)
                 await still_boxes(pg, "#views", "#modes", "#legend")
                 return await pg.evaluate(STATE)
 
@@ -352,6 +353,7 @@ async def main():
                                   kept["said"] == t["said"] and not await pg.is_visible("#navAsk"), [bad, kept])
                     await pg.tap("#recPill", timeout=5000)
                     await pg.wait_for_selector("#recPill.confirm")
+                    await pg.wait_for_timeout(300)
                     await still_boxes(pg, "#recPill", "#mapAt", "#navbar")
                     bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                     check("11_gale_stop_confirmation", not bad, bad)
@@ -374,6 +376,9 @@ async def main():
                     bulletin["built"] = FIX.strftime("%Y-%m-%dT%H:%MZ")
                     await pg.route("**/data/storms.json*", lambda r: r.fulfill(json=bulletin))
                     await pg.evaluate("sfcT.loadStorms()")
+                    # End ignores taps for the first 500 ms, even if its box is already still.
+                    await pg.wait_for_timeout(650)
+                    await until(pg, "document.querySelector('#stamp').textContent.includes('Testy')", timeout=5000)
                     await still_boxes(pg, "#stamp", "#navbar", "#mapAt", "#navAsk")
                     header = await pg.inner_text("#stamp")
                     bad = await pg.evaluate(clipped, ["#stamp", "#straight", ".nd-big", "#mapAt",
@@ -381,10 +386,14 @@ async def main():
                     check("11_storm_during_end", not bad and "Testy" in header and "Gale" in header and
                           "Show now" in await pg.inner_text("#mapAt"), [header, bad])
                     await pg.tap("#navAskNo", timeout=3000)
+                    await pg.wait_for_timeout(650)
+                    await pg.wait_for_selector("#navAsk", state="hidden", timeout=5000)
                     await still_boxes(pg, "#stamp", "#navbar", "#mapAt")
                     bad = await pg.evaluate(clipped, controls + ["#mapAt"])
                     check("11_storm_kept_going", not bad, bad)
                 await pg.tap("#mapAt", timeout=5000)
+                await pg.wait_for_timeout(700)
+                await pg.wait_for_selector("#mapAt", state="hidden", timeout=5000)
                 await still_boxes(pg, "#stamp", "#navbar")
                 bad = await pg.evaluate(clipped, controls)
                 check(f"11_gale_track_200_{layers}_back_to_now", not bad and await tag(pg) is None and

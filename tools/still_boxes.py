@@ -22,7 +22,11 @@ _MEASURE = """async selectors => {
 
 
 async def still_boxes(page, *selectors):
-    """Require two consecutive frames with the same nonempty boxes within five seconds."""
+    """Require two consecutive frames with the same nonempty boxes within five seconds.
+
+    Wait for the action to take effect before calling this helper. Two frames
+    can agree while the page is still showing the previous layout.
+    """
     async def watch():
         previous = None
         while True:

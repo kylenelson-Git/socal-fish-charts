@@ -439,6 +439,7 @@ async def part_leave(b):
     check("leave_set_up", len(pat.posts()) == 3 and len(pat.chats()) == 3 and len(al.posts()) == 1 and len(al.chats()) == 1, [len(pat.posts()), len(pat.chats()), len(al.posts()), len(al.chats())])
     await pg.evaluate("(() => { const p = JSON.parse(localStorage.getItem('sfc.crewPosts')); for (const k in p) p[k] = []; localStorage.setItem('sfc.crewPosts', JSON.stringify(p)); })()")   # (more than the phone keeps: the server's own list says what's yours)
     await open_group(pg, g); shown = "(e => !!e && e.getClientRects().length > 0)(document.querySelector('#cwLeaveDel'))"; before = await pg.evaluate(shown); await pg.click("#cwLeave")
+    await pg.wait_for_timeout(200)
     await still_boxes(pg, "#crewCard", "#cwLeave", "#cwLeaveDel")
     offer = await pg.evaluate("[document.querySelector('#cwLeave').innerText, (document.querySelector('#cwLeaveDel') || {}).innerText]"); fit = await pg.evaluate(FITS); await pg.evaluate("document.querySelector('#cwLeaveDel').scrollIntoView({ block: 'center' })"); await pg.screenshot(path="/tmp/gp_leave.png")
     check("leave_the_first_tap_offers_both", not before and offer[0].startswith("Tap again to leave") and offer[1] == "Leave and delete what I shared", offer); check("leave_fits_a_320_px_screen", fit == {"over": 0, "out": []}, fit)

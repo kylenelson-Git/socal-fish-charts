@@ -77,6 +77,7 @@ async def read(pg):
     await T.home(pg)
     r = await pg.evaluate(READ)
     await pg.evaluate("document.querySelector('#mapTile').click()")
+    await pg.wait_for_timeout(300)
     await still_boxes(pg, "body[data-sec=map] #stamp")
     r["stampCut"] = await pg.evaluate(CUT)
     await T.home(pg)
