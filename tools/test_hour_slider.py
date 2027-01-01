@@ -302,8 +302,12 @@ async def main():
                 ctx, pg, errs = await page(vp, state={"mode": "wind", "wxCur": True, "cross": cross}, days=False); await pg.wait_for_function("() => document.querySelector('#modes [data-mode=wind]').classList.contains('on')", timeout=9000)
                 k = f"{vp[0]}x{vp[1]}{'_crosshair' if cross else ''}"; await pg.click("#btnFc"); await pg.click("#curDay"); await pg.wait_for_function("() => document.querySelector('#wbShelf .fu button')", timeout=9000)
                 for key in ("shut", "open", "open_ahead", "shut_ahead"):
-                    if key == "open_ahead": await pg.evaluate("[...document.querySelectorAll('#wbShelf .days button')].find(e => /^Sat/.test(e.textContent)).click()")
-                    if key in ("open", "shut_ahead"): await pg.evaluate("document.querySelector('#legend').click()")
+                    if key == "open_ahead":
+                        await pg.evaluate("[...document.querySelectorAll('#wbShelf .days button')].find(e => /^Sat/.test(e.textContent)).click()")
+                        await pg.wait_for_timeout(500)
+                    if key in ("open", "shut_ahead"):
+                        await pg.evaluate("document.querySelector('#legend').click()")
+                        await pg.wait_for_timeout(400)
                     await still_boxes(pg, "#legend", "#wbShelf")
                     hid = await pg.evaluate("[...document.querySelectorAll('#wbShelf button')].filter(e => { const r = e.getBoundingClientRect(), x = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return !x || x.closest('button') !== e; }).map(e => [e.textContent, (document.elementFromPoint(e.getBoundingClientRect().left + 20, e.getBoundingClientRect().top + 24) || {}).id])")
                     check(f"key_{key}_{k}_every_button_can_be_tapped", not hid, hid)

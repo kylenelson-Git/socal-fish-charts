@@ -256,14 +256,17 @@ def first_crossing(browser, width, height):
         assert row.locator("button").count() == len(numbers) + 1
         assert f"{len(numbers)} of 20 days kept" in card.inner_text()
         assert play.count() == (len(numbers) >= 2)   # (nothing to play: no button)
-        assert "latest map from Dec 24" in card.inner_text(), card.inner_text()
+        assert card.locator(':scope > h6').inner_text() == "Latest map from Dec 24", card.inner_text()
+        assert row.locator('[data-day=""]').inner_text().split() == ["Latest", "Dec", "24"]
         assert card.evaluate("s => s.scrollWidth <= s.clientWidth + 1")
         card.locator('[data-pass]').tap()
         until(page, "() => historyTrial.readingDay().includes('11:00 AM')", timeout=6500)
         assert card.evaluate("""s => s.querySelector('.dayChoices').getBoundingClientRect().bottom
             <= s.getBoundingClientRect().bottom"""), (width, numbers, card.inner_text())
-        title = card.locator(':scope > h6').inner_text()
-        assert title == "Today", title   # (the time stands on its own gold button, and on the label)
+        assert card.locator('.passHeading h6').inner_text() == "Passes"
+        selected = card.locator('.passDates [aria-pressed=true]')
+        assert selected.get_attribute('data-pass-date') == '2026-12-25'
+        assert selected.inner_text().split() == ["Today", "Dec", "25"]
         assert "11:00 AM" in page.locator("#tempsDay").inner_text()
         card.locator('.backToday[data-day=""]').tap()
         assert page.evaluate("historyTrial.sample().day") is None
@@ -701,7 +704,9 @@ def day_row(browser, width, height, night):
     until(page, "() => historyTrial.sample().day === '2026-12-19'", timeout=5000)
     page.clock.set_fixed_time(DAY + timedelta(hours=12))  # midnight Pacific
     play.filter(has_text="Play").wait_for(timeout=4500)
-    assert "Dec 26" in row.inner_text()
+    # Playback stops at midnight. The blend is still yesterday's map.
+    assert row.locator('[data-day=""]').inner_text().split() == ["Latest", "Dec", "25"]
+    assert "Today" not in row.inner_text() and "Dec 26" not in row.inner_text()
     page.locator('#wbShelf .backToday[data-day=""]').click()
     for age in (2, 8):
         page.clock.set_fixed_time(DAY + timedelta(days=age))
@@ -794,7 +799,7 @@ def day_row(browser, width, height, night):
         label = page.locator('#tempsDay').inner_text()
         picker = page.locator('#wbShelf').inner_text()
         assert (after_late[0] == 68 and 'Dec 24' in after_late[1] and 'Dec 24' in label
-                and 'latest map from Dec 24' in picker and 'a day behind' in picker), (after_late, label, picker)
+                and 'Latest map from Dec 24' in picker and 'Today' not in picker and 'a day behind' in picker), (after_late, label, picker)
     print("Day row passed", width, height, "night" if night else "day")
     page.close()
 

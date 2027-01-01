@@ -3,6 +3,7 @@ Every position here is invented.
     python3 tools/run_gate.py --only test_goto_end.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_goto_end.py [s_sizes ...])"""
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 BASE = next((a for a in sys.argv[1:] if a.startswith("http")), "http://127.0.0.1:8796/")
 ONLY = [a for a in sys.argv[1:] if not a.startswith("http")]
 OUT = os.environ.get('GOTO_SHOTS', '/tmp/goto-end-shots'); os.makedirs(OUT, exist_ok=True)
@@ -64,7 +65,9 @@ async def main():
         async def s_ask():   # what each answer does
             ctx, pg = await page(); s = await st(pg); check("1_no_card_without_a_tap", not s["up"] and near(s["course"], T), s["course"])
             s = await press(pg, "#navEnd"); check("1_end_asks", s["up"] and s["q"] == "End navigation?" and s["words"] == END and near(s["course"], T) and s["nav"], [s["q"], s["words"], s["course"]]); check("1_the_safe_answer_has_the_focus", s["focus"] == "navAskNo", s["focus"])
-            check("1_it_takes_the_two_buttons_place", s["up"] and not s["act"] and not s["tools"], [s["act"], s["tools"]]); d = s["dist"]; await fix(pg, 33.43, -117.696); s = await st(pg); check("1_the_numbers_keep_updating_behind_it", s["up"] and s["dist"] != d, [d, s["dist"]])
+            check("1_it_takes_the_two_buttons_place", s["up"] and not s["act"] and not s["tools"], [s["act"], s["tools"]]); d = s["dist"]
+            await pg.clock.fast_forward(4000)  # a 20 m move before the question times out
+            await fix(pg, 33.44432, -117.699); s = await st(pg); check("1_the_numbers_keep_updating_behind_it", s["up"] and s["dist"] != d, [d, s["dist"]])
             s = await press(pg, "#navAskNo"); check("1_keep_going_keeps_the_course", not s["up"] and near(s["course"], T) and s["nav"] and s["act"] and s["tools"], [s["up"], s["course"], s["act"]])
             await press(pg, "#navEnd"); await pg.keyboard.press("Escape"); s = await st(pg); check("1_escape_keeps_the_course", not s["up"] and near(s["course"], T) and s["focus"] == "navEnd", [s["up"], s["focus"]])
             await press(pg, "#navEnd"); s = await press(pg, "#navAskDo"); check("1_yes_ends_it", not s["up"] and s["course"] is None and not s["nav"] and s["tools"], [s["up"], s["course"], s["nav"]]); check("1_no_errors", not pg.errs, pg.errs); await ctx.close()
@@ -87,7 +90,9 @@ async def main():
                 if vp[1] > 480:   # Go to stands low on the screen too: its second tap neither undoes the change nor takes the way back away
                     for gap in (300, 700):
                         for turn in range(5):   # (the app ignores the card's buttons for one second after Go to. Taps that a slow machine set further apart than that are no wet finger: once more)
-                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await pg.wait_for_timeout(700); g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
+                            await fix(pg, *A); at2 = T2 if near((await st(pg))["course"], T) else T; await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", list(at2)); await pg.wait_for_timeout(700)
+                            await still_boxes(pg, "#goIt")
+                            g = await pg.evaluate("(() => { const b = document.querySelector('#goIt').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()")
                             await pg.evaluate("window.__taps || addEventListener('touchstart', () => __taps.push(performance.now()), true); window.__taps = []")
                             await pg.touchscreen.tap(*g); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*g); s = await st(pg, 300); apart = await pg.evaluate("__taps[1] - __taps[0]")
                             if apart < 950 or turn == 4: break

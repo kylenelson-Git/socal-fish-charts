@@ -2,7 +2,7 @@
 "Same-day temperature passes: the requirement", approved by Kyle Dec 22, 2026). No network: made-up files as NASA's catalog describes
 them and a fake NASA.   python3 tools/test_day_pass.py"""
 import base64, contextlib, datetime as dt, io, json, os, pathlib, re, shutil, sys, tempfile, urllib.error, urllib.parse
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import h5py, numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"; sys.path.insert(0, str(PIPE))
 work = pathlib.Path(tempfile.mkdtemp()); os.environ.update(SFC_REQ_LOG=str(work / "req.log")); os.makedirs(work / "in"); os.makedirs(work / "data")
@@ -70,13 +70,23 @@ def cells(p): return np.frombuffer(base64.b64decode(p["t16"][4:]), "u1").reshape
 
 def publish_baja(data):
     # Exercise the publish loop with only invented files, including its fallback.
+    live = Mock(return_value=None)
+
+    def live_copy(name):
+        # The two absent current grids have their own recovery path. Neither
+        # should consume our pass fixture or count as a request for a pass.
+        if name in ("currents.json", "curfc.json"):
+            return None
+        assert name == "daypass-baja.json", name
+        return live(name)
+
     class Clock(dt.datetime):
         @classmethod
         def now(cls, tz=None):
             return NOW
     with tempfile.TemporaryDirectory() as folder, patch.object(check, "DATA", folder), \
             patch.object(sys, "argv", ["check.py"]), patch.object(check, "restore_wind", return_value=None), \
-            patch.object(check, "live_copy", return_value=None) as live, patch.object(dt, "datetime", Clock), \
+            patch.object(check, "live_copy", live_copy), patch.object(dt, "datetime", Clock), \
             contextlib.redirect_stdout(io.StringIO()):
         main = pathlib.Path(folder) / "daypass.json"
         main.write_text('{"v":1,"pass":null}')

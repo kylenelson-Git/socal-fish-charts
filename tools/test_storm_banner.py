@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from playwright.async_api import async_playwright
+from still_boxes import still_boxes
 import patient   # waits count the page's own time
 
 import test_trip_restrictions as T
@@ -82,6 +83,7 @@ async def read(pg):
     r["home"] = kinds(r["home"])
     await pg.evaluate("document.querySelector('#mapTile').click()")
     await pg.wait_for_timeout(300)
+    await still_boxes(pg, "body[data-sec=map] #stamp")
     r["stampCut"] = await pg.evaluate(CUT)
     await T.home(pg)
     await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()")

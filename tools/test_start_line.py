@@ -37,7 +37,12 @@ async def main():
 
         async def ready(pg): await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)
         async def again(pg): await pg.reload(wait_until="domcontentloaded"); await ready(pg); await stamp(pg)
-        async def sail(ctx, pg, at): pg.gps = at; await ctx.set_geolocation({"latitude": at[0], "longitude": at[1], "accuracy": 5}); await pg.wait_for_timeout(2500)
+        async def sail(ctx, pg, at):
+            # Up to 1.85 nm between fixes. The course must survive real travel time.
+            await pg.clock.set_system_time((await pg.evaluate("Date.now()")) / 1000 + 240)
+            pg.gps = at
+            await ctx.set_geolocation({"latitude": at[0], "longitude": at[1], "accuracy": 5})
+            await pg.wait_for_timeout(2500)
         saved = "JSON.parse(localStorage.getItem('sfc.navTo'))"; near = lambda a, b: a is not None and abs(a[0] - b[0]) < 1e-4 and abs(a[1] - b[1]) < 1e-4
         course = {"lat": SPOT[0], "lon": SPOT[1], "name": "Gull Rock"}
 
@@ -73,7 +78,10 @@ async def main():
 
         # a phone that first hands over a position it kept, then one from now; and one whose clock is 30 seconds fast, so every position looks that old
         for tag, first, late, want in (("a_kept_position_comes_first", 100, 0, START), ("a_kept_position_of_20_seconds_ago", 20, 0, START), ("a_fast_clock", 30, 30, START), ("only_one_position_comes_20_seconds_late", 20, None, OLD)):
-            ctx, pg = await opened(START); await pg.evaluate("([ll, old, first, late]) => { let k = 0; const at = (p, ago) => ({ timestamp: Date.now() - ago * 1000, coords: { latitude: p[0], longitude: p[1], accuracy: 5, speed: null, heading: null } }); navigator.geolocation.watchPosition = ok => { setTimeout(() => ok(at(old, first)), 200); return late === null ? 1 : setInterval(() => ok(at(ll, late)), 1000); }; }", [list(START), list(OLD), first, late])
+            # Keep the 20 s and fast-clock controls distinct from the 2.9 km jump below.
+            # With equal clock offsets the first two samples are only 0.8 s apart.
+            prior = (32.79985, START[1]) if late == 30 else (32.799, START[1]) if late == 0 and first == 20 else OLD
+            ctx, pg = await opened(START); await pg.evaluate("([ll, old, first, late]) => { let k = 0; const at = (p, ago) => ({ timestamp: Date.now() - ago * 1000, coords: { latitude: p[0], longitude: p[1], accuracy: 5, speed: null, heading: null } }); navigator.geolocation.watchPosition = ok => { setTimeout(() => ok(at(old, first)), 200); return late === null ? 1 : setInterval(() => ok(at(ll, late)), 1000); }; }", [list(START), list(prior), first, late])
             await go(pg); n0 = await pg.evaluate(saved); await pg.wait_for_timeout(200); n1 = await pg.evaluate(saved); await pg.wait_for_timeout(5000); n = await pg.evaluate(saved); check(f"6_{tag}_the_line_starts_at_the_{'boat' if late is not None else 'only_place_known'}", near(n.get("from"), want), [n0, n1, n]); check(f"6_{tag}_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         # in the first moment after opening, before the saved course is back: another course is picked, or none is wanted any more

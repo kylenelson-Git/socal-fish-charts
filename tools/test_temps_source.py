@@ -277,8 +277,8 @@ class TemperatureDayPicker(unittest.TestCase):
                 shelf = self.open_picker(page)
                 dates = shelf.locator(".dayRow")
                 expect(dates.get_by_role("button")).to_have_text(
-                    ["Tue Dec 22", "Wed Dec 23", "Sat Dec 26", "Today Dec 27"], use_inner_text=True)
-                expect(shelf).to_contain_text("Today · latest map from Dec 24")
+                    ["Tue Dec 22", "Wed Dec 23", "Sat Dec 26", "Latest Dec 24"], use_inner_text=True)
+                expect(shelf).to_contain_text("Latest map from Dec 24")
                 dates.locator('[data-day="2026-12-26"]').tap()
                 expect(dates.locator(".on")).to_have_attribute("data-day", SATELLITE_DAY)
                 expect(shelf).to_contain_text("72% clear")
