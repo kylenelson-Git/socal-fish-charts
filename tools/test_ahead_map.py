@@ -111,8 +111,14 @@ async def main():
         async def start(pg, on=True, map_on=True, fold=True):
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.layers.ready()", timeout=20000)
             if on: await pg.evaluate("m => sfcT.ahead.on({ url: 'data/ahead.json', map: m, line: !m })", map_on)
-            await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
-            if fold: await pg.evaluate("document.querySelector('#btnFc').click()"); await pg.wait_for_timeout(200)   # the day buttons are folded behind Forecast at every start (map bars, 0.36.81)
+            # layers.ready() and ahead.on() above already wait for their data.
+            # Observe the actual transition on every phone, including reloads.
+            await pg.evaluate("document.querySelector('#mapTile').click()")
+            await until(pg, "document.body.dataset.sec === 'map'")
+            if fold:
+                await pg.evaluate("document.querySelector('#btnFc').click()")
+                await until(pg, "document.querySelector('#btnFc').getAttribute('aria-expanded') === 'true'")
+            await pg.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))")
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
         async def press(pg, sel, ms=350): await pg.click(sel); return await st(pg, ms)
         async def open_shelf(pg, ms=300):

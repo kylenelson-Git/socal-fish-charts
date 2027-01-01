@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 
 from playwright.sync_api import sync_playwright
 
+from map_waits import until
+
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 FIX = datetime(2026, 12, 11, 20, 15, tzinfo=timezone.utc)
 
@@ -26,10 +28,10 @@ def exercise(browser):
     page.add_init_script(f"for(const [k,v] of Object.entries({json.dumps(seed)})) localStorage.setItem('sfc.'+k,JSON.stringify(v))")
     page.goto(BASE + "index.html#map", wait_until="domcontentloaded")
     page.wait_for_selector("body[data-ready='1'] #btnLayers")
-    page.wait_for_function("() => sfcT.layers.ready()")
+    until(page, "() => sfcT.layers.ready()", timeout=10000)
     page.locator("#btnLayers").tap()
     page.locator("#ovPick [data-ov=chl]").tap()
-    page.wait_for_function("() => sfcT.S.ov === 'chl'")
+    until(page, "() => sfcT.S.ov === 'chl'", timeout=10000)
     stamp = page.locator("#stamp")
     lines = page.locator("#tempOpts [data-opt=lBreaks], #tempOpts [data-opt=lIso]")
     page.wait_for_timeout(400)
@@ -58,10 +60,10 @@ def exercise(browser):
     page.add_init_script("Object.defineProperty(navigator,'onLine',{get:()=>false})")
     page.reload(wait_until="domcontentloaded")
     page.wait_for_selector("body[data-ready='1'] #btnLayers")
-    page.wait_for_function("() => sfcT.layers.ready()")
+    until(page, "() => sfcT.layers.ready()", timeout=10000)
     page.locator("#btnLayers").tap()
     page.locator("#ovPick [data-ov=chl]").tap()
-    page.wait_for_function("() => sfcT.S.ov === 'chl'")
+    until(page, "() => sfcT.S.ov === 'chl'", timeout=10000)
     page.wait_for_timeout(400)
     visible, spoken = stamp.inner_text(), stamp.get_attribute("aria-label")
     print("Offline with old chart", visible, spoken)

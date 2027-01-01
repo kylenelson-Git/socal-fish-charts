@@ -6,6 +6,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
 
+from map_waits import until
+
 BASE = sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8796/'
 CLOCK = datetime(2026,12,11,20,15,tzinfo=timezone.utc)
 
@@ -321,7 +323,7 @@ def combined(browser, w, h):
     page.route('**/data/temp-loop/main/' + file, lambda r: r.fulfill(body=body, content_type='application/json'))
     page.route('**/data/temp-loop/main/index.json*', lambda r: r.fulfill(json=index))
     page.route('**/data/temp-loop/main/' + name, lambda r: r.fulfill(body=raw, content_type='application/json'))
-    page.wait_for_function("() => layersTrial.sources().slice(0,2).every(Boolean)")
+    until(page, "() => layersTrial.sources().slice(0,2).every(Boolean)", timeout=9000)
     elapsed = page.evaluate("""async () => {
         const start = performance.now();
         document.querySelector('#seaOpt button').click();
@@ -386,8 +388,8 @@ def combined(browser, w, h):
             .map(el => el.innerText)];
     }""")
     assert early[0] and not early[1], ('unplaced eddies', early)
-    page.wait_for_function("""() => [...document.querySelectorAll('.seaTurn')].some(el =>
-        el.offsetWidth && getComputedStyle(el).visibility === 'visible')""")
+    until(page, """() => [...document.querySelectorAll('.seaTurn')].some(el =>
+        el.offsetWidth && getComputedStyle(el).visibility === 'visible')""", timeout=9000)
     inspect('currents')
     assert page.evaluate("layersTrial.sources()[2]") == day
     page.evaluate("document.querySelector('[data-mode=wind]').click()")

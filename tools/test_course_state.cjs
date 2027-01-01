@@ -43,7 +43,7 @@ function phone(saved = null) {
       map: { distance: (a, b) => Math.abs(ll(a).lat - ll(b).lat) * 100000, removeLayer: noop, setView: noop, getZoom: () => 12 },
       $: k => k === '#navAsk.undo:not([hidden])' ? null : (nodes[k] ||= { hidden: true, nextSibling: {}, classList: { toggle: noop }, getAttribute: noop, setAttribute: noop }),
       aheadBack: noop, shelfUI: noop, rdAside: noop, sheet: noop, optShow: noop, navShow: noop, navWatchOn: noop, wakeOn: noop, wakeOff: noop,
-      boatUsers: new Set(), boatPaint: noop, boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop };
+      boatUsers: new Set(), boatPaint: noop, boatDone: noop, homeHook: noop, navSay: noop, boatTrouble: noop, clockCheck: noop, boatAt: null };
     return Function(...Object.keys(env), [
       'let tapMarker, lastFix, undo, resume; const navAsk = (q,y,fn) => undo=fn, setTimeout = fn => resume=fn;',
       'const navHid = () => !!navTo?.hid, navHud = () => { if (navTo) lineNote(); }, navAge = navHud;', code,
@@ -484,3 +484,22 @@ for (const dash of [false,true]) {
     });
   }
 }
+
+for (const [label, step, speed] of [
+  ['moving', 2000, 3], ['stopped', 2000, 0], ['just past a minute', 60500, 3]
+]) test('a position jump cannot issue a turn with a plausible speed - ' + label, () => {
+  const p = phone(), tab = p.tab();
+  tab.start();
+  const read = (elapsed, north) => tab.measure({
+    timestamp: p.advance(elapsed) - 100,
+    coords: {latitude:33 + north / 100000, longitude:-118, accuracy:5, speed, heading:180}
+  });
+  const start = read(1500, 0);
+  const jump = read(step, 5000);
+  assert.equal(jump.doubt, 'lost');
+  assert.equal(jump.stamp, start.stamp);
+  assert.equal(read(0, 0).doubt, 'lost', 'replaying the jump time cannot restore guidance');
+  const recovery = read(2000, -10);
+  assert.equal(recovery.doubt, undefined);
+  assert.ok(recovery.stamp > start.stamp);
+});
