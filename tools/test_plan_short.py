@@ -309,6 +309,14 @@ async def paper_long(b):
     pages = await labels()
     check("warning summary beside real chart", len(pages) == 2 and "3 marine warnings" in pages[0]
           and "Warnings: page 2" in pages[0] and await sheets.first.evaluate("c=>!!c.chartBox"), pages[0][:390])
+    # A portrait chart can be too narrow beside all the warning text, yet
+    # still fit when the full bulletins move to the following sheet.
+    portrait = await pg.evaluate("""() => {
+        const page=sfcT.plan.chart({bounds:[-118,32.5,-117.52,33.5], day:'2026-12-08',
+          field:()=>65, land:[], range:[60,70], kind:'temp', region:'Main', source:'NOAA satellite'},true);
+        return !!page?.chartBox && page.warningPages?.length===1;
+    }""")
+    check("portrait chart kept when warnings need a second page", portrait)
     async def browser_print(expected):
         data = await pg.pdf(prefer_css_page_size=True, print_background=True)
         count = len(re.findall(rb"/Type\s*/Page\b", data))

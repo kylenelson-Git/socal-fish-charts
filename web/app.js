@@ -11629,7 +11629,11 @@ function tripSheet(p, chart=null, overflow=false) {
   const bottom=across ? strips.length*16+6 : 0;
   const height=chart ? Math.max(minimum,Math.min(578,room-bottom)) : minimum;
   if (chart) {
-    if (!drawPrintChart(c,p,chart,38,y,across?740:465,height,copy)) return null;
+    // A tall chart may be too narrow under the full bulletins. Give it
+    // the space on page one before falling back to a sketch.
+    if (!drawPrintChart(c,p,chart,38,y,across?740:465,height,copy)) {
+      return !overflow && notices.length ? tripSheet(p,chart,true) : null;
+    }
   } else paperMap(c,p,38,y,side.length?465:740,height);
   // Keep the complete area description near the chart without painting over
   // a stop. The bulletin above stays legible at its normal size.
