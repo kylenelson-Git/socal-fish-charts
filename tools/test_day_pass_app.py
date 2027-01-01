@@ -96,10 +96,11 @@ async def main():
             await until(pg, "!document.querySelector('#wbShelf').hidden && !/Loading/.test(document.querySelector('#wbShelf').innerText)"); return await st(pg, 100)
         async def day(pg, which, name, *, wait_main=False):   # 'Latest' is the row's Today with its Best guess. A pass stands beside Best guess, under its own day or, when that day has no map of its own, under Today
             await shelf(pg, which); one = f"#wbShelf .dayChoices [data-pass]:has-text('{name}')"
+            latest_button = "#wbShelf :is(.dayRow, .passHeading) [data-day='']"
             if which == 'cur': await pg.click(f"#wbShelf .days button:has-text('{name}')")
-            elif not name.endswith(('AM', 'PM')): await pg.click("#wbShelf .dayRow [data-day='']" if name == 'Latest' else f"#wbShelf .dayRow button:has-text('{name}')")
+            elif not name.endswith(('AM', 'PM')): await pg.click(latest_button if name == 'Latest' else f"#wbShelf .dayRow button:has-text('{name}')")
             else:
-                if not await pg.locator(one).count(): await pg.click("#wbShelf .dayRow [data-day='']"); await pg.wait_for_timeout(300)
+                if not await pg.locator(one).count(): await pg.click(latest_button); await pg.wait_for_timeout(300)
                 if wait_main:
                     # The Baja response stays held until the main pass is on the map.
                     # Give the click and the reading the original five seconds together.
@@ -210,7 +211,10 @@ async def main():
                                          ("at_midnight", midnight, "Fri"),
                                          ("just_under_24h", expires - step, "Fri")):
                     s, r, selected = await at(when)
-                    tag = word + " 1:40 PM"; chosen = ["Today Dec 11", "1:40 PM 47% seen"] if word == "Today" else ["Fri 1:40 PM 47% seen"]   # (after midnight its day has no map of its own: it stands under Today with its day before the time)
+                    tag = word + " 1:40 PM"
+                    # The selected pass keeps its date even after Today moves on.
+                    chosen = (["Today Dec 11", "1:40 PM 47% seen"] if word == "Today"
+                              else ["Dec 11", "Fri 1:40 PM 47% seen"])
                     labels = [s[k] for k in ("day", "stamp", "key", "hud", "shelfText")]
                     check("midnightpass_" + name, r["day"] == "2026-12-11" and r["t"] is None
                           and selected == chosen and s["day"].startswith(tag) and tag in s["key"]

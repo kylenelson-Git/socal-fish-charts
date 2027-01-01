@@ -17,7 +17,7 @@ const CFG = {
   dayChange: true,               // two observed daily temperatures on the main chart
   bajaPass: true,
   fineGrid: true,                // optional high-resolution copy of today’s temperatures
-  playPasses: false,             // Play individual temperature passes in time order
+  playPasses: true,             // Play individual temperature passes in time order
   bajaPassDays: true,           // archived crossings in the Baja day picker
   bearingChoice: true,         // display only, true by default
   latLonGrid: true,  // Optional Layers switch, grid starts off.

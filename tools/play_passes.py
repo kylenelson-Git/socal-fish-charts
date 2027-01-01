@@ -167,6 +167,24 @@ def check(browser, width, enabled, indexed=None):
         });
     }"""), ("controls do not fit",width)
 
+    # Each date with passes opens its latest observation in one tap.
+    def tap_date(day):
+        shelf.locator(f'.dayRow [data-pass-date="2026-12-{day}"]').tap()
+        page.wait_for_function("day => crossings.sample()[1] === day && crossings.sample()[4]",
+                               arg=f"2026-12-{day}")
+
+    best = shelf.locator('.dayChoices [data-day]')
+    tap_date(24)
+    assert "11:00 AM" in shelf.locator("[data-pass].on").inner_text()
+    tap_date(23)
+    assert "1:00 PM" in shelf.locator("[data-pass].on").inner_text()
+    best.tap()
+    page.wait_for_function("()=>crossings.sample()[1]==='2026-12-23' && !crossings.sample()[4]")
+    choose()
+    tap_date(25)
+    best.tap()
+    page.wait_for_function("()=>!crossings.sample()[1] && !crossings.sample()[4]")
+    choose()
     # A day without passes must still be reachable directly from a single pass.
     daily = shelf.locator('.dayRow [data-day="2026-12-21"]')
     assert daily.count() == 1, shelf.inner_text()

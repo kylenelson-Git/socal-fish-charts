@@ -260,8 +260,10 @@ def first_crossing(browser, width, height):
         page.wait_for_function("() => historyTrial.readingDay().includes('11:00 AM')")
         assert card.evaluate("""s => s.querySelector('.dayChoices').getBoundingClientRect().bottom
             <= s.getBoundingClientRect().bottom"""), (width, numbers, card.inner_text())
-        title = card.locator(':scope > h6').inner_text()
-        assert title == "Today", title   # (the time stands on its own gold button, and on the label)
+        assert card.locator('.passHeading h6').inner_text() == "Passes"
+        selected = card.locator('.passDates [aria-pressed=true]')
+        assert selected.get_attribute('data-pass-date') == '2026-12-25'
+        assert selected.inner_text().split() == ["Today", "Dec", "25"]
         assert "11:00 AM" in page.locator("#tempsDay").inner_text()
         card.locator('.backToday[data-day=""]').tap()
         assert page.evaluate("historyTrial.sample().day") is None
