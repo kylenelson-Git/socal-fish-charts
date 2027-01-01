@@ -380,6 +380,8 @@ function paired(dash) {
       distance:(a,b)=>Math.abs(ll(a).lat-ll(b).lat)*111200},
     document:{body:node()}, CFG:{bearingChoice:false}, S:{navDash:dash,speed:20}, C:null, placing:false, meC:null,
     setInterval:noop, wakeOn:noop, soon:()=>({then:noop}), trackUI:noop,
+    // No completed removal in this in-memory recording. Both watches see the same storage state.
+    keptRaw:key=>{ assert.equal(key,'tracksEmptied'); return null; },
     recSave:r=>{ recorded = {points:r.pts.map(p=>p[0]), metres:r.dist*1852}; },
     labBoat:noop, meFresh:noop, boatKeep:noop, boatTaps:noop, meOpen:()=>false,
     lineProgress:noop, lineNote:noop, wxUI:noop, navDashMore:noop, todayTemp:noop, curThere:()=>false,
