@@ -332,7 +332,7 @@ for (const gap of ['lost', 'rough', 'stop', 'expired']) {
 const watches = [
   // Single-boat phone with no saved profile. Load the same recording helpers as the app.
   'const pageSelection = {ticket:null}, pageBoat = {};',
-  part('const serviceText =', 'function serviceDate('),
+  part('const serviceText =', '// Pinned for this page.'),
   part('function savedBoatRef(', 'function recoverBoatRef('),
   part('function boatTicket()', 'function boatCurrent('),
   part('let trackPending =', 'function startTrack()'),

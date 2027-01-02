@@ -7,8 +7,9 @@ function block(start, end) {
   assert.ok(i >= 0 && j > i, start);
   return src.slice(i, j);
 }
-const code = block('const fuelFields =', 'function fuelBackup(') +
-  block('// Local boat profiles', 'function readService(');
+const code = block('const fuelTrip =', 'function fuelBackup(') +
+  block('// Local boat profiles', 'function readService(') +
+  block('// Boat profile inputs', 'const store = {');
 const oldId = '12000000-0000-4000-8000-000000000001';
 const fresh = '12000000-0000-4000-8000-000000000002';
 const service = {v:1, boatId:oldId, name:'Demo', engine:'Outboard', service:'', flare:'',
@@ -267,4 +268,72 @@ test('another tab recording without a position blocks the switch immediately', a
   const a=session(p), before=[...p.rows];
   await assert.rejects(a.changeBoat(a.boatTicket(),{kind:'select',id:fresh}),/recording/);
   assert.deepEqual([...p.rows],before);
+});
+
+function settings(p) {
+  return Function('localStorage', 'navigator', 'crypto', code +
+    block('const store = {', '// Has a home port been picked?') +
+    '\nlet portPicked = false; return { store, pick(){portPicked=true;} };')(
+    p.storage,{locks:p.locks},{randomUUID:()=>fresh});
+}
+async function select(p,id) {
+  const a = session(p);
+  return a.changeBoat(a.boatTicket(),{kind:'select',id});
+}
+test('new boat never inherits speed, depth, drift or port, common appearance follows the phone', async()=>{
+  const {p}=await twoBoats(), first=settings(p), s=first.store.get('state');
+  assert.equal(s.port,0);
+  assert.equal(first.store.get('portSet',0),1);
+  assert.ok(first.store.set('state',{...s,screen:'red',speed:29}));
+  await select(p,fresh);
+  const b=settings(p);
+  assert.deepEqual(b.store.get('state'),{screen:'red',hide:true});
+  assert.equal(b.store.get('portSet',0),0);
+  assert.ok(b.store.set('state',{screen:'red',hide:true,port:0,speed:12,driftMin:60}));
+  assert.equal(settings(p).store.get('portSet',0),0);
+  b.pick();
+  assert.ok(b.store.set('state',{screen:'light',hide:true,port:0,speed:12,driftMin:60}));
+  assert.equal(settings(p).store.get('portSet',0),1);
+  await select(p,oldId);
+  assert.deepEqual(settings(p).store.get('state'),{...s,screen:'light',speed:29});
+  await select(p,fresh);
+  assert.deepEqual(settings(p).store.get('state'),{screen:'light',hide:true,port:0,speed:12,driftMin:60});
+  for(const [k,v] of p.original) assert.equal(p.rows.get(k),v,k);
+});
+test('late page cannot change either boat even after switching back',async()=>{
+  const {p}=await twoBoats(), a=settings(p);
+  const old=a.store.get('state');
+  await select(p,fresh);
+  const snapshot=[...p.rows];
+  assert.equal(a.store.set('state',{...old,speed:5}),false);
+  assert.deepEqual([...p.rows],snapshot);
+  await select(p,oldId);
+  assert.equal(a.store.set('state',{...old,speed:6}),false);
+  assert.deepEqual(settings(p).store.get('state'),old);
+});
+test('a failed settings write leaves the chosen port and preferences together',async()=>{
+  const {p}=await twoBoats(); await select(p,fresh);
+  const a=settings(p), before=[...p.rows];
+  a.pick();
+  p.storage.setItem=()=>{throw Error('full');};
+  assert.equal(a.store.set('state',{port:1,speed:19}),false);
+  assert.equal(settings(p).store.get('portSet',0),0);
+  assert.deepEqual([...p.rows],before);
+});
+test('malformed preferences cannot be silently overwritten with defaults or another boat',async()=>{
+  const {p}=await twoBoats();
+  p.rows.set('sfc.boatSettings','{');
+  const before=[...p.rows], a=settings(p);
+  assert.deepEqual(a.store.get('state',{}),{});
+  assert.equal(a.store.get('portSet',0),0);
+  assert.equal(a.store.set('state',{port:2,speed:18}),false);
+  assert.deepEqual([...p.rows],before);
+});
+test('ordinary phone still reads and writes the original state without creating a fleet',()=>{
+  const p=phone(), a=settings(p), state=a.store.get('state');
+  assert.equal(state.speed,23);
+  assert.equal(a.store.set('state',{...state,speed:31}),true);
+  assert.equal(JSON.parse(p.rows.get('sfc.state')).speed,31);
+  assert.equal(p.rows.has(fleetKey),false);
+  assert.equal(p.rows.has('sfc.boatSettings'),false);
 });

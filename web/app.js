@@ -152,9 +152,27 @@ const emo = h => String(h).split(/(<[^>]*>)/).map((t, i) => i % 2 ? t : t   // w
   .replace(IC_RE, m => icon(IC_EMO[m.replace('\uFE0F', '')])).replace(/🟪|🟧|🔴/gu, m => `<i class="swk ${IC_SW[m]}" aria-hidden="true"></i>`)).join('');
 const setIc = (el, t) => { if (el) el.innerHTML = emo(esc(t)); };
 window.sfcIc = Object.freeze({ icon, emo });   // for home.js, pages.js and friends.js
+// Boat profile inputs precede the first Settings read.
+const fuelFields = ['Type','Kn','Burn','Tank','Price','Reserve','Troll','Idle'];
+const boatStateFields = ['port','speed','magnetic','navDash','planSmall','planRange','planTrip','driftMin',
+  'fm','dBand','dMin','dMax','dShallow','dShallowFt','dCont','anFt'];
+const serviceText = (s, max) => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f]/.test(s);
+const serviceId = id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
+// Pinned for this page. Another tab's selection cannot retag a pending save.
+const pageSelection = readBoatSession(), pageBoat = Object.freeze(pageSelection.ref || {});
 const store = {
-  get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+  get(k, d) { try {
+    if ((k === 'state' || k === 'portSet') && (boatTicket() || pageSelection.invalid)) {
+      const state = readBoatSettings().state;
+      return k === 'state' ? state : Number(state.port !== undefined);
+    }
+    const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v, confirmPort = false) { try {
+    if (k === 'state' || k === 'portSet') {
+      if (boatTicket()) return k === 'state' ? saveBoatSettings(v, portPicked || confirmPort) : !!v && !!store.get('portSet', 0);
+      if (pageSelection.invalid || localStorage.getItem('sfc.boats') !== null) return false;
+    }
+    if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
 // Has a home port been picked? A pick that couldn't be stored holds until the app closes, or Home would ask again every time it opens (Dec 28)
 let portPicked = false;
@@ -170,7 +188,7 @@ const portKeep = index => {
   if (index === S.port) { save(); if (first) renderAlerts(); }
   // then, once the new port is in the settings: are both stored? (A save that failed over another setting doesn't count: the port can be there from before)
   setTimeout(() => { save(); if ((store.get('state', null) || {}).port === S.port && store.get('portSet', 0)) return;
-    try { localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
+    try { if (localStorage.getItem('sfc.boats') === null) localStorage.removeItem('sfc.portSet'); } catch (e) { /* private mode */ }   // "picked" without the port itself would open on another harbor and not ask
     toast('⚠️ This phone couldn’t save your port: its storage for the app may be full. The app will ask again the next time you open it.', 9000, 'saveError'); }, 60); };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
@@ -5059,7 +5077,7 @@ $('#recPill').onclick = () => {
 
 // ---------- my marks, routes and tracks ----------
 let marks = keptOpen('marks', { get: () => marks, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
-window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key === 'sfc.state') boatJoin(); else if (e.key === 'sfc.unheard') sayLater(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
+window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)] || e.key === 'sfc.tracksAt' || e.key === 'sfc.emptied') keptCheck(); else if (e.key === 'sfc.state' || e.key === 'sfc.boatSettings') boatJoin(); else if (e.key === 'sfc.unheard') sayLater(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
 const rowOf = new WeakMap();   // a row in the lists below -> its spot or route: a tap acts on that one, wherever it is in the list by now
 function keptRows(draw) {   // draws the list again after another copy changed it, but keeps each row where a name is being typed
   const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; rowsHeld = true; try { draw(); } finally { rowsHeld = false; } if (S.hide) { rowsIdle(); return; }
@@ -16022,7 +16040,6 @@ function serviceTrackSeconds(saved, boatId, since, now) {
 }
 // End service track estimate
 
-const fuelFields = ['Type','Kn','Burn','Tank','Price','Reserve','Troll','Idle'];
 const fuelTrip = ['Miles','Aboard','Trolling','Idling','Split'];
 const fuelEl = k => document.getElementById('fuel'+k);
 function fuelValue(v, allowZero = false) {
@@ -16119,8 +16136,6 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
 }
 
 // Local boat profiles. Copy only saved preferences, never a live watch, chart or trip estimate.
-const boatStateFields = ['port','speed','magnetic','navDash','planSmall','planRange','planTrip','driftMin',
-  'fm','dBand','dMin','dMax','dShallow','dShallowFt','dCont','anFt'];
 function boatPreferences(s, picked) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Cannot read boat settings.');
   const state = {};
@@ -16276,14 +16291,41 @@ function readBoatSession() {
     const raw = localStorage.getItem('sfc.boats');
     if (raw === null) return {};
     const d = readBoats(raw), b = d.boats.find(x => x.id === d.active);
-    return {ref:savedBoatRef({boatId:b.id,boatName:b.name}), ticket:Object.freeze({active:d.active,rev:d.rev})};
-  } catch { return {}; }
+    return {initial:boatPreferences(b.state,true), ref:savedBoatRef({boatId:b.id,boatName:b.name}), ticket:Object.freeze({active:d.active,rev:d.rev})};
+  } catch { return {invalid:true}; }
+}
+// Keep settings separate from the roster. An old tab must never reselect an earlier boat.
+// The port itself is the confirmation, so writing a default index cannot confirm a harbor.
+function commonSettings(state) {
+  const common = {...state};
+  for (const k of boatStateFields) delete common[k];
+  return common;
+}
+function readBoatSettings() {
+  const ticket = boatTicket();
+  if (!boatCurrent(ticket)) throw Error('Your boats changed. Reopen before saving.');
+  const raw = localStorage.getItem('sfc.boatSettings');
+  const data = raw === null ?
+    {v:1, common:commonSettings(JSON.parse(localStorage.getItem('sfc.state'))), profiles:{}} :
+    JSON.parse(raw);
+  const object = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (data?.v !== 1 || !object(data.common) || !object(data.profiles)) throw Error('Cannot read boat settings.');
+  const id = ticket.active;
+  const prefs = Object.hasOwn(data.profiles,id) ? boatPreferences(data.profiles[id],true) : pageSelection.initial;
+  return {raw, data, state:{...commonSettings(data.common), ...prefs}};
+}
+function saveBoatSettings(value, picked) {
+  const {raw,data,state} = readBoatSettings(), ticket = boatTicket();
+  data.profiles[ticket.active] = boatPreferences(value, picked || state.port !== undefined);
+  data.common = commonSettings(value);
+  const key = 'sfc.boatSettings', text = JSON.stringify(data);
+  if (!boatCurrent(ticket) || localStorage.getItem(key) !== raw) return false;
+  if (text !== raw) localStorage.setItem(key,text);
+  return localStorage.getItem(key) === text;
 }
 // End local boat profiles
 
 // Service records belong to one local boat. Never infer an owner for older tracks.
-const serviceText = (s, max) => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f]/.test(s);
-const serviceId = id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
 function serviceDate(s) {
   if (typeof s !== 'string' || !/^[12]\d{3}-\d\d-\d\d$/.test(s)) return false;
   const d = new Date(s+'T12:00:00Z');
@@ -16309,8 +16351,6 @@ function serviceData(d) {
   }
   return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
 }
-// Pinned for this page. Another tab's selection cannot retag a pending save.
-const pageSelection = readBoatSession(), pageBoat = Object.freeze(pageSelection.ref || {});
 function readService() {
   const raw = localStorage.getItem('sfc.service');
   if (raw === null) return null;
@@ -17229,7 +17269,7 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   } else if (kind === 'photo') { for (const id of gone) { await DB.delPhoto(id); out.done.push(id); } }
   else if (kind === 'setting') for (const [id, x] of add) {
     if (!may(id, boatNow().find(q => q.id === id))) continue; const v = id === 'port' ? x.i : x.v;
-    if (!store.set('state', { ...S, [id]: v })) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
+    if (!store.set('state', { ...S, [id]: v }, id === 'port')) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
     boatWas[id] = v; if (id === 'port') { store.set('portSet', 1); if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } boatWas[id] = S[id];
   }
   return out;
