@@ -86,6 +86,7 @@ window.sfcHomeStart = A => {
   const show = guard(function show(s) {
     const from = cur; cur = s; routing = true;
     try {
+      if (from === 'map' && s !== 'map') A.pauseMapPlay?.();
       document.body.dataset.sec = s;
       $('#home').hidden = s !== 'home';
       if (s !== 'home') under(false);   // leaving Home: lift its hiding before a page puts its own

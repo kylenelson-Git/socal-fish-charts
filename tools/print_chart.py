@@ -10,6 +10,80 @@ from playwright.async_api import async_playwright
 from map_waits import until_async
 from test_plan_short import open_plan, DEC, choose, errors
 
+async def leave_play(browser):
+    """An angler leaves Play running, makes a plan and opens Print twice."""
+    from test_trip_restrictions import to_plan
+    page = await open_plan(browser, DEC)
+    await page.set_viewport_size(dict(width=320, height=568))
+    await page.evaluate("""() => {
+      sfcT.plan.enablePrint(); sfcT.plan.enableChart?.();
+      sfcT.S.mode='temps'; sfcT.S.ov='temp';
+      sfcT.home.go('map'); sfcT.map.setView([33,-118],9,{animate:false});
+    }""")
+    grid = await page.evaluate("fetch('data/app.json').then(r=>r.json()).then(d=>d.grid)")
+    index = dict(v=1, region='main', days=[], passes=[], missing=[])
+    files = {}
+    for i in (6, 7, 8, 9):
+        day = f'2026-12-{i:02}'
+        packed = base64.b64encode(bytes([110+i]) * (grid['nx']*grid['ny'])).decode()
+        raw = json.dumps(dict(v=1, region='main', day=day, grid=grid, brk=[], clear=80, temp='t16:'+packed)).encode()
+        name = day+'.'+hashlib.sha256(raw).hexdigest()[:16]+'.json'
+        index['days'].append(dict(day=day, file=name, bytes=len(raw)))
+        files[name] = raw
+
+    async def history(route):
+        name = route.request.url.split('?')[0].split('/')[-1]
+        if name == 'index.json':
+            await route.fulfill(json=index)
+        else:
+            await route.fulfill(body=files[name], content_type='application/json')
+    await page.route('**/data/temp-loop/main/**', history)
+    await page.evaluate("document.querySelector('#tempsDay').click()")
+    await page.locator('#wbShelf .dayPlay').tap()
+    await until_async(page, "sfcT.layers.reading(33,-118).day==='2026-12-06'", timeout=10000)
+    await to_plan(page)
+    await page.evaluate(choose('Halibut'))
+    await page.locator('#planPrint').wait_for()
+    days = []
+    for _ in range(2):
+        await page.evaluate("document.querySelector('#planPrint').click()")
+        label = await page.locator('#tripPaper canvas').get_attribute('aria-label')
+        days.append(next(line for line in label.splitlines() if 'Chart day' in line))
+        await page.locator('#paperClose').click()
+        await page.wait_for_timeout(1700)  # longer than Play's 1.4-second frame
+    await page.evaluate("sfcT.home.go('map')")
+    await page.wait_for_timeout(1600)
+    returned = await page.evaluate("sfcT.layers.reading(33,-118).day")
+    assert all('Sun, Dec 6' in label for label in days) and returned == '2026-12-06', (days, returned)
+    assert 'Stop' not in await page.locator('#wbShelf .dayPlay').inner_text()
+
+    # The tab bar and browser history both change sections without a Home tap.
+    for via in ('tab', 'back', 'background', 'pagehide'):
+        await page.locator('#wbShelf .dayPlay').tap()
+        await until_async(page, "document.querySelector('#wbShelf .dayPlay')?.innerText.includes('Stop')")
+        selected = await page.evaluate("""how => {
+          const day = sfcT.layers.reading(33,-118).day;
+          if (how === 'tab') document.querySelector('#hbar [data-bar=plan]').click();
+          if (how === 'back') history.back();
+          if (how === 'background') {
+            Object.defineProperty(document,'hidden',{value:true,configurable:true});
+            document.dispatchEvent(new Event('visibilitychange'));
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+          if (how === 'pagehide') window.dispatchEvent(new Event('pagehide'));
+          return day;
+        }""", via)
+        if via in ('tab','back'):
+            await until_async(page, "document.body.dataset.sec !== 'map'")
+            await page.evaluate("sfcT.home.go('map')")
+        await until_async(page, "document.querySelector('#wbShelf .dayPlay')?.innerText.includes('Play')")
+        await page.wait_for_timeout(1550)
+        assert await page.evaluate("sfcT.layers.reading(33,-118).day") == selected, via
+    await page.context.close()
+    print('PASS leaving Play keeps the mapped day on two prints and on return')
+
+
 async def preview(browser):
     from test_trip_restrictions import to_plan
     page = await open_plan(browser, DEC, marks=[dict(id='p', name='Example Shoal', type='pin', lat=33.03, lon=-118.82)])
@@ -90,6 +164,7 @@ async def preview(browser):
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
+        await leave_play(browser)
         await preview(browser)
         page = await open_plan(browser, DEC)
         await page.evaluate("sfcT.plan.enablePrint()")

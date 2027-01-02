@@ -1434,9 +1434,6 @@ function colorClick(b) {
   const row = colorIndex?.find(row=>row.day===b.dataset.colorDay);
   if (row) pickColor(row);
 }
-document.addEventListener('visibilitychange',()=>{
-  if (document.hidden && colorPlaying) { stopColor(); colorMessage=''; colorShelf(); }
-});
 
 function colorLook() {
   // The archives carry ISO dates. Latest Main has only month and day.
@@ -7510,7 +7507,16 @@ function loopConnection() {
 }
 addEventListener('online', loopConnection);
 addEventListener('offline', loopConnection);
-document.addEventListener('visibilitychange', () => { if (document.hidden && dayLoop) loopConnection(); });
+// Preserve the displayed frame for Plan and Print. Cancel pending reads too,
+// so a late day or pass cannot replace it after leaving the map.
+function pauseMapPlay() {
+  if (dayLoop) { stopDayLoop(); shelfUI(); }
+  if (colorPlaying) { stopColor(); colorMessage = ''; colorShelf(); }
+  if (playT) { clearInterval(playT); playT = null; dayUI(); }
+  if (wxPlayT) { wxStop(); wxUI(); }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) pauseMapPlay(); });
+window.addEventListener('pagehide', pauseMapPlay);
 
 // The newest pass is still the freshest look the morning after, when its day has no map of its own yet and so no place in the row: then it stands under Today, with its day before the time.
 const passAlone = (index, p) => !!p && !p.archived && p.day < laDay(new Date()) && !keptDays(index).some(d => d.day === p.day);
@@ -20602,7 +20608,7 @@ const refreshHeight = CFG.seaHeight ? initSeaHeight() : null;
 apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
-  window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
+  window.sfcHomeStart({ $, $$, pauseMapPlay, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, homeNotices, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, chartDegrees, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
