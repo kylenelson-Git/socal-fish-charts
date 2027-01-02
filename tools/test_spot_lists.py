@@ -93,11 +93,18 @@ def enter(page):
     return panel
 
 
+def load_spots_app(page):
+    # Opening the full app can outlast the 4.5 s tap budget on a slow phone.
+    # Wait for the chart and saved marks before the first tap in each profile.
+    page.clock.set_fixed_time(NOW)
+    page.goto(ORIGIN + "/index.html", wait_until="domcontentloaded", timeout=60000)
+    page.locator("body[data-ready='1']").wait_for(state="attached", timeout=60000)
+
+
 def opening(ctx, errors, first=REEF):
     page = ctx.new_page()
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.clock.set_fixed_time(NOW)
-    page.goto(ORIGIN + "/index.html", wait_until="domcontentloaded", timeout=9000)
+    load_spots_app(page)
     panel = enter(page)
     # Confirm the joined renderer and synthetic catalog loaded before checking new features.
     for name in (first, BANK):
@@ -214,19 +221,24 @@ def filters(ctx, page, panel, errors):
     names(panel, *ALL)
 
 
-def run(browser, web, check, enabled=True):
+def profile(browser, web, enabled, *, downloads=False):
     seed = [{"name": key, "value": json.dumps(value)} for key, value in SEED.items()]
     ctx = browser.new_context(
-        offline=True, service_workers="block", accept_downloads=False,
+        offline=True, service_workers="block", accept_downloads=downloads,
         storage_state={"cookies": [], "origins": [{"origin": ORIGIN, "localStorage": seed}]},
         is_mobile=True, has_touch=True, viewport={"width": 390, "height": 844},
         device_scale_factor=2, timezone_id="America/Los_Angeles", locale="en-US",
     )
+    ctx.set_default_timeout(4500)
+    ctx.route("**/*", lambda route: intercept(web, route, enabled))
+    ctx.route_web_socket("**/*", lambda ws: ws.close())
+    return ctx
+
+
+def run(browser, web, check, enabled=True):
+    ctx = profile(browser, web, enabled)
     errors = []
     try:
-        ctx.set_default_timeout(4500)
-        ctx.route("**/*", lambda route: intercept(web, route, enabled))
-        ctx.route_web_socket("**/*", lambda ws: ws.close())
         page, panel = opening(ctx, errors)
         check(ctx, page, panel, errors)
     except Exception as exc:
@@ -378,7 +390,8 @@ def original(ctx, page, panel, errors):
 
 
 def volume(ctx, page, panel, errors):
-    choice(panel, "My spots", 1000).tap()
+    # A single tap rebuilds all 1,000 rows. Wait for it to finish, never tap twice.
+    choice(panel, "My spots", 1000).tap(timeout=30000)
     expect(panel.locator(ROWS)).to_have_count(1000)
     query(page, panel, "0999", "Test shoal 0999")
 
@@ -461,8 +474,7 @@ def reopen(ctx, page, errors):
     page.close()
     page = ctx.new_page()
     page.on('pageerror', lambda ex: errors.append(str(ex)))
-    page.clock.set_fixed_time(NOW)
-    page.goto(ORIGIN + '/index.html', wait_until='domcontentloaded')
+    load_spots_app(page)
     return (page, enter(page))
 
 
@@ -857,11 +869,71 @@ def run_saved_navigation(browser, web):
                 print("PASS saved navigation", "missing" if missing else "reserve", source, flush=True)
 
 
+def safari_copy(browser, web):
+    """Transfer invented marks through the two Settings controls in isolated profiles."""
+    errors = []
+    hint = "Saved some in Safari?"
+
+    def start(ctx):
+        page = ctx.new_page()
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        load_spots_app(page)
+        return page
+
+    def mine(page):
+        page.locator("#tiles [data-go=log]").tap()
+        page.locator("#hlogTabs [data-lt=spots]").tap()
+        return page.locator("#hlogSpots")
+
+    with patch.dict(SEED, {"sfc.marks": []}), profile(browser, web, True) as dest:
+        tab = start(dest)
+        expect(mine(tab)).to_contain_text("No spots saved yet")
+        expect(tab.locator("#hlogSpots")).not_to_contain_text(hint)
+        tab.close()
+        dest.add_init_script("Object.defineProperty(navigator, 'standalone', {value:true})")
+        home = start(dest)
+        panel = mine(home)
+        expect(panel.locator("h2")).to_have_text("No spots saved here yet")
+        expect(panel).to_contain_text(hint)
+        expect(panel).to_contain_text("1. In Safari, open Settings, Back up everything.")
+        expect(panel).to_contain_text("2. Here, open Settings, Restore a backup, and choose that file.")
+        for action in ("save", "add", "more", "recent"):
+            expect(panel.locator(f"[data-sa={action}]")).to_be_visible()
+
+        wanted = MARKS[:2]
+        with patch.dict(SEED, {"sfc.marks": wanted}), profile(browser, web, True, downloads=True) as source:
+            safari = start(source)
+            safari.locator("#tiles [data-go=settings]").tap()
+            with safari.expect_download() as download:
+                safari.locator("#setBackup").tap()
+            data = download.value.path().read_bytes()
+            assert json.loads(data)["marks"] == wanted
+            assert safari.evaluate("JSON.parse(localStorage['sfc.marks'])") == wanted
+
+        assert home.evaluate("JSON.parse(localStorage['sfc.marks'])") == []
+        home.locator("#hbar [data-bar=home]").tap()
+        home.locator("#tiles [data-go=settings]").tap()
+        for count in (2, 0):
+            with home.expect_file_chooser() as picked:
+                home.locator("#setRestore").tap()
+            picked.value.set_files({"name": "example.json", "mimeType": "application/json", "buffer": data})
+            expect(home.locator("#toast")).to_contain_text(f"Restored {count} marks")
+            assert home.evaluate("JSON.parse(localStorage['sfc.marks'])") == wanted
+        home.locator("#setClose").tap()
+        panel = mine(home)
+        for mark in wanted:
+            expect(panel).to_contain_text(mark["name"])
+        expect(panel).not_to_contain_text(hint)
+        assert not errors, errors
+
+
 def main():
     web = Path(__file__).resolve().parents[1] / "web"
     with sync_playwright() as pw, patch.dict(DATA, {"data/currents.json": CURRENTS}):
         browser = pw.chromium.launch(headless=True)
         try:
+            safari_copy(browser, web)
+            print("PASS Home Screen empty state and two-profile spot transfer", flush=True)
             with patch.dict(DATA["data/spots.json"], {"boundary": [[32.5, -117], [32.5, -119]]}), \
                     patch.dict(SEED, {"sfc.marks": [dict(MARKS[0], lat=32.36)]}):
                 run(browser, web, mexico_note)

@@ -660,9 +660,9 @@ window.sfcHomeStart = A => {
     }
     const wt = A.NOW && young('waterF', 'waterT'), sat = !(wt && wt.o) && A.temp ? A.temp(hp.lat, hp.lng) : null;
     if (wt && wt.o) {
-      const old = wt.h > OLD_H;
-      cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: old ? ageWords(wt.h) : 'Surface', old });
-      words.push(`water ${wt.o.waterF.toFixed(1)} degrees${old ? `, ${ageSaid(wt.h)}` : ''}`);
+      const old = wt.h > OLD_H, age = obsAge(wt.h, old, saved);
+      cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: age || 'Surface', old });
+      words.push(`water ${wt.o.waterF.toFixed(1)} degrees` + obsAgeSaid(age));
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
       const blend = !!(A.tempsBlend && A.tempsBlend());

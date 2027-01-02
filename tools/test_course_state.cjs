@@ -11,6 +11,8 @@ function part(begin, end) {
 const code = [
   part('const bearing =', 'const brg3 ='),
   part('let gpsLag =', 'let clockOff ='),
+  'const pinsStarted = false;', // These synthetic phones never mount the map pin layer.
+  part('function pinProtection()', 'function changePin('),
   part('let navTo = store.get(', 'function navWatchOn('),
   part('const navFromOk =', '// End asks first'),
   part('function stopNav()', '// Full map (Kyle'),
@@ -333,6 +335,8 @@ const watches = [
   part('function startTrack()', '// Every point is put away'),
   part('const boatUsers =', '// the map goes along'),
   part('function boatDone(', '// ---------- copy the boat'),
+  'const pinsStarted = false;', // These synthetic phones never mount the map pin layer.
+  part('function pinProtection()', 'function changePin('),
   part('let navTo = store.get(', 'const navFromOk ='),
   part('const navHid =', 'function navShow('),
   part('function navDoubt()', "window.addEventListener('pagehide', rememberStep)"),

@@ -49,7 +49,7 @@ CONTRAST = """(sel => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g)
 # every target: a button, link, select or box at least 44 px both ways; a checkbox's target is its whole label
 TARGETS = """(sel => [...document.querySelectorAll(sel)].filter(e => e.offsetParent !== null).map(e => e.type === 'checkbox' ? (e.closest('label') || e) : e)
   .map(e => { const r = e.getBoundingClientRect(); return [e.id || e.dataset.screen || e.className || e.tagName, Math.round(r.width), Math.round(r.height)]; }).filter(([, w, h]) => w > 0 && (w < 44 || h < 44)))"""
-NAMED = """[...document.querySelectorAll('#hset :is(button, a, select, input)')].filter(e => e.offsetParent !== null).filter(e => {
+NAMED = """[...document.querySelectorAll('#hset :is(button, a, select, input)')].filter(e => e.offsetParent !== null && e.checkVisibility()).filter(e => {
   const n = (e.getAttribute('aria-label') || '').trim() || (e.innerText || '').trim() || (e.labels && [...e.labels].map(l => l.innerText).join('').trim()) || ''; return !n; }).map(e => e.id || e.outerHTML.slice(0, 60))"""
 # nothing runs off the page's right edge or past its card, and no two controls in a card overlap
 FIT = """(() => { const p = document.querySelector('#hset'); if (!p) return ['no page']; const W = p.clientWidth, out = [];
@@ -277,6 +277,16 @@ async def main():
             check(f"{sd}: text_contrast_is_at_least_4_5_to_1", up and c == [], c)
             t = await pg.evaluate(TARGETS + f"('{CTL}')")
             check(f"{sd}: every_target_is_at_least_44_px", up and t == [], t)
+            # Closed details can keep layout boxes even when their labels have no rendered text.
+            if sd in ("day", "nv"):
+                await tap(pg, '#fuelSettings > summary', 150)
+                visible = await pg.locator('#fuelKn').is_visible()
+                missing = await pg.evaluate(NAMED)
+                check(f"{sd}: expanded_fuel_controls_have_names", visible and not missing, missing)
+                if sd == "nv":
+                    colors = await pg.evaluate(NV)
+                    check("nv: expanded_fuel_uses_night_vision_colors", visible and not colors, colors)
+                await tap(pg, '#fuelSettings > summary', 150)
             if sd == "nv":
                 v = await pg.evaluate(NV)
                 check("nv: no_blue_green_or_white_in_the_page", up and v == [], v)

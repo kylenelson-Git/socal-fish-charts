@@ -122,3 +122,8 @@ html[data-sd="nv"] #hlog .hlpast { color: var(--pg-ink); }   /* small print: Red
 /* Night vision: what the user typed can hold emoji, which phones draw in full color; through the red filter, as slice 1's rows (home.css) */
 html[data-sd="nv"] #hlog :is(.hldtitle, .hldsub, .hlogcond dd, .hldmore dd, .hlsmv, .hlsmrow li, .hlphead, .hlpr .hlprl) { filter: url(#sdnv); }
 @media (max-width: 360px) { #hlog .hlogtabs button { font-size: 14px; letter-spacing: .03em; } #hlog h1 { font-size: 30px; } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } #hlog .hldhero { width: 100%; height: 150px; } #hlog .hlpr { grid-template-columns: minmax(80px, 7em) 1fr auto; } }
+
+/* Preserve the full labels as text grows on narrow phones. */
+#hlog .hloghead, #hlog .hlogtabs { flex-wrap: wrap; }
+#hlog .hlogtabs button, #hlog #hlogBackup { min-width: max-content; }
+#hlog .hlogbtn.wide { padding-block: 4px; }

@@ -53,6 +53,41 @@ async def run():
         again = await pg.evaluate(probe)
         check("good_copy_not_replaced", again["status"] == 200 and again["saved"] is None, again)
 
+        # Use separate data URLs outside the installed files and the map's own requests.
+        # A valid empty list means "checked, none". A bare object carries no answer.
+        read = """async url => {
+            let r;
+            try { r = await fetch(url, {cache: 'no-cache'}); }
+            catch (e) { if (e instanceof TypeError) return null; throw e; }
+            return [r.status, r.headers.get('X-SFC-Saved'), await r.json()];
+        }"""
+        stored = """async ([url, expected]) => {
+            const r = await (await caches.open('sfc-data')).match(url);
+            return !!r && JSON.stringify(await r.json()) === JSON.stringify(expected);
+        }"""
+        async def empty(route): await route.fulfill(status=200, content_type="application/json", body=" { } ")
+        cases = {"no_copy": None, "populated": {"items": [1]}, "empty_list": [], "empty_items": {"items": []}}
+        for i, (name, value) in enumerate(cases.items()):
+            url = BASE + f"data/fine/baja-900-{i}.json"
+            if value is not None:
+                async def good(route): await route.fulfill(status=200, json=value)
+                await ctx.route(url, good)
+                fresh = await pg.evaluate(read, url)
+                check(f"{name}_is_fresh", fresh == [200, None, value], fresh)
+                await ctx.unroute(url, good)
+                if fresh == [200, None, value]:
+                    await pg.wait_for_function(stored, arg=[url, value], timeout=10000)
+
+            await ctx.route(url, empty)
+            result = await pg.evaluate(read, url)
+            await ctx.unroute(url, empty)
+            expected = None if value is None else [200, "1", value]
+            check(f"empty_object_{name}_uses_only_saved_data", result == expected, result)
+            await ctx.route(url, down)
+            offline = await pg.evaluate(read, url)
+            await ctx.unroute(url, down)
+            check(f"empty_object_{name}_never_replaces_cache", offline == expected, offline)
+
         # ↻ Refresh while the data host is unreachable (the phone still thinks it's online)
         await ctx.route("**/data/app.json*", down)
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)

@@ -237,7 +237,13 @@ window.sfcLogPage = (A, H, K) => {
   }
   $('#hlogBkNow').onclick = guard(() => { Promise.resolve(LG.backup()).then(guard(drawDue), guard(drawDue)); });
   const bkCard = $('#bkCard');
-  if (bkCard) { const mo = new MutationObserver(guard(drawDue)); mo.observe(bkCard, { attributes: true, attributeFilter: ['hidden'] }); K.undo.push(() => mo.disconnect()); }   // the share menu's backup finishes when its card closes
+  if (bkCard) {
+    const mo = new MutationObserver(guard(() => {
+      drawDue();
+      if (bkCard.hidden && view === 'io') drawIO();   // Share or a confirmed download can finish after the file was built
+    }));
+    mo.observe(bkCard, { attributes: true, attributeFilter: ['hidden'] }); K.undo.push(() => mo.disconnect());
+  }
   let drawMs = -1;
   function drawFill() {   // app.js filled in past catches: said once, until OK
     const f = $('#hlogFill'), t = LG.pastDone && !LG.hidden ? LG.pastDone() : null; f.hidden = !t; if (t) f.querySelector('span').innerHTML = `<b>${esc(t.head)}</b>${esc(t.rest)}`;
@@ -621,7 +627,10 @@ window.sfcLogPage = (A, H, K) => {
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
     const acts = `<div class="hlspacts"><button type="button" class="hlogcta" data-sa="save">${svg(IC.pin, 22)}<span>Save a spot</span></button><button type="button" class="hlogbtn" data-sa="add">${svg(IC.download, 20)}<span>Add spots</span></button></div>`;
     if (!ms.length) {
-      box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot.${OTHER ? '' : ' They stay on this phone.'}</p>${acts}</div></div>
+      const intro = !OTHER && LG.safariHint
+        ? '<h2>No spots saved here yet</h2><p>Saved some in Safari? They’re still there. To copy them:</p><p>1. In Safari, open Settings, Back up everything.</p><p>2. Here, open Settings, Restore a backup, and choose that file.</p>'
+        : `<h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot.${OTHER ? '' : ' They stay on this phone.'}</p>`;
+      box.innerHTML = `<div class="hlogcard"><div>${intro}${acts}</div></div>
         <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>${recentButton}`;
       return;
     }

@@ -33,7 +33,7 @@
   padding: calc(12px + var(--safe-content-top, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   display: flex; flex-direction: column; gap: 14px; }
 #home > * { flex-shrink: 0; max-width: 640px; width: 100%; margin: 0 auto; }
-.hhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.hhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
 .hname { margin: 0; display: flex; align-items: center; gap: 9px; flex: none; outline: none; }
 .hname .hbar { display: block; width: 5px; height: 40px; background: var(--horange); }
 .hname .hfull { display: flex; flex-direction: column; gap: 3px; font-family: var(--hhead); line-height: 1; }
@@ -705,7 +705,7 @@ body.hbarup #hset { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 /* a label and its box on one row; on a narrow screen or with large text the box goes under its label */
 #hset #hsetCards .setrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 52px; padding: 4px 0; font-size: 16px; }
 #hset #hsetCards .setrow > span:first-child { flex: 0 1 auto; min-width: 0; }
-#hset #hsetCards :is(select, .txt, .setnum input) { min-height: 48px; margin: 0; padding: 0 12px; border: 1px solid var(--pg-line); border-radius: 8px; background-color: var(--pg-panel); color: var(--pg-ink);
+#hset #hsetCards :is(select, .txt, .setnum input, .fuel input) { min-height: 48px; margin: 0; padding: 0 12px; border: 1px solid var(--pg-line); border-radius: 8px; background-color: var(--pg-panel); color: var(--pg-ink);
   font: 500 17px/1.2 'Barlow', sans-serif; box-shadow: none; }
 #hset #hsetCards .setrow :is(select, .txt) { flex: 1 1 170px; width: auto; min-width: 0; max-width: 100%; }
 #hset #hsetCards select { -webkit-appearance: none; appearance: none; padding-right: 36px; cursor: pointer;
@@ -999,3 +999,24 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 /* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
 html[data-sd="nv"] :is(#legend, #aheadNote) .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
 html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+
+/* Let enlarged labels use the available width without covering the next control. */
+#hbar button { min-width: min-content; }
+#hbar .hbt { white-space: normal; }
+@media (max-width: 340px) { #hbar button { padding-inline: 1px; } }
+#hpage .todayhead { flex-wrap: wrap; }
+#hpage .todayhead select { min-width: min(100%, 108px); }
+#hpage .todayhead .refresh { min-height: 1.2em; }
+#hpage .hcard.half .hclab { overflow-wrap: anywhere; }
+body.hbarup :is(#hpage, #hset, #hgrp, #hlog) {
+  padding-bottom: calc(max(92px, 44px + 2.4em) + var(--safe-b, 0px));
+}
+/* At large text sizes the three readings need the full width, especially offline. */
+#hch-now .hcin { container-type: inline-size; }
+#hch-now .hcc { overflow-wrap: anywhere; }
+@container (width < 14em) {
+  #hch-now .hccells { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  #hch-now .hcrule { height: 1px; }
+  #hch-now .hclab { flex: none; }
+  #hch-now .hcaside { white-space: normal; overflow-wrap: anywhere; }
+}
