@@ -62,12 +62,25 @@ class Watch {
   }
   static from(k) {   // null unless every part of it is what copy() wrote
     const good = a => Array.isArray(a) && a.every(p => p && [p.lat, p.lon, p.t].every(ok)); if (!k || !ok(k.seen) || !good(k.now) || !Array.isArray(k.passes) || !k.passes.every(p => good(p) && p.length > 1) || (k.seen && !k.now.length)) return null;
-    const w = new Watch(); w.now = k.now; w.passes = k.passes; w.seen = k.seen; w.run = !!k.run; w.more = !!k.more; if (k.ahead === 1) w.ahead = w.seen; return w;
+    const w = new Watch(); w.now = k.now; w.passes = k.passes; w.seen = k.seen; w.run = !!k.run; w.more = !!k.more; w.restoreAge(k); return w;
+  }
+  // Reuse the reserved digit even at full quota. 1 is a known clock change,
+  // 2 is ordinary expiry. Both apply only to this particular measurement.
+  ageFlag() { return this.ahead === this.seen ? 1 : this.expired === this.seen ? 2 : 0; }
+  restoreAge(k) {
+    if (k.seen !== this.seen) return;
+    if (k.ahead === 1) this.ahead = this.seen;
+    if (k.ahead === 2) this.expired = this.seen;
   }
   state(t) {
     if (!this.seen) return { st: this.roughAt ? 'rough' : 'wait', min: 0, passes: this.passes };
     if (t < this.seen || this.ahead === this.seen) return { st: 'lost', min: 0, future: true };
-    if (t - this.seen > OLD * 1000) return { st: this.roughAt > this.seen && t - this.roughAt <= OLD * 1000 ? 'rough' : 'lost', min: 0 };
+    if (t - this.seen > OLD * 1000) {
+      this.expired = this.seen;
+      return { st: this.roughAt > this.seen && t - this.roughAt <= OLD * 1000 ? 'rough' : 'lost', min: 0 };
+    }
+    // A clock correction cannot make a fix that already expired live again.
+    if (this.expired === this.seen) return { st: 'lost', min: 0, future: true };
     return this.upTo();
   }
   upTo() {   // what the positions so far say, however old the last one is
@@ -382,7 +395,8 @@ function attach(A) {
   function show() {
     soon = 0; if (!D) return;
     if (D.watch && !D.claim && ended(A.owner(), D.owner)) { close(); return; } if (D.mode === 'plan' && D.going && up() && !ours()) D.going = false;   // the trip to the start is over: its card closes like any other
-    if (D.watch?.seen > now() && D.watch.ahead !== D.watch.seen) {
+    const expired = D.watch?.seen && D.watch.expired === D.watch.seen;
+    if ((D.watch?.seen > now() || (expired && now() - D.watch.seen <= OLD * 1000)) && D.watch.ahead !== D.watch.seen) {
       D.watch.ahead = D.watch.seen; D.kept = 0;
     }
     G.clearLayers(); const s = D.watch ? D.watch.state(now()) : null;
@@ -394,6 +408,10 @@ function attach(A) {
         if (ours() && far(s.at, D.nav).ft < 1500) { A.stopNav(); if (card.hidden && document.body.dataset.sec === 'map' && !document.querySelector('body > :is(.card, #logForm, #fbForm):not([hidden])')) { raise(); return; } } }
       if (s.st === 'drift' && D.was !== 'drift' && !A.held()) frameSoon(); D.was = s.st;
       if (D.mode === 'next' && last && last[0].t === D.used) { D.pass = last; if (D.nextHand && s.st === 'engine') D.nextHand = false; } }
+    // Save the first visible expiry before a close and clock change can erase it.
+    if (D.watch?.expired && D.watch.expired === D.watch.seen && D.lastExpired !== D.watch.seen) {
+      D.lastExpired = D.watch.seen; D.kept = 0;
+    }
     if (D.watch && now() - (D.kept || 0) > 9000) checkpoint();
     const M = D.mode === 'plan' ? plan() : D.mode === 'live' ? live(s) : nextPass(); map.getPane('drift').style.opacity = map.getPane('driftTag').style.opacity = M.dim ? .45 : ''; D.said = M; M.st = s?.st;
     if (D.unsaved) M.warn = 'Drift not saved on this device. Reloading may lose progress.' + (M.warn ? ' ' + M.warn : '');
@@ -494,9 +512,11 @@ function attach(A) {
     if ((A.owner() !== D.owner && D.claim !== D.owner) || (D.claim && !claim(D))) { D.unsaved = true; return; }
     const k = A.kept(), sameRun = belongs(k, D.owner);
     const changed = sameRun && JSON.stringify(k) !== D.saved;
-    if (sameRun && k.seen === w.seen && w.ahead === w.seen && k.ahead !== 1) {
-      // Change only the clock flag. Current checkpoints reserve its byte even at full quota.
-      const marked = { ...k, ahead: 1 };
+    if (sameRun) w.restoreAge(k);
+    const ahead = w.ageFlag();
+    if (sameRun && k.seen === w.seen && ahead && k.ahead !== ahead) {
+      // Change just the age flag, preserving the other tab's position history.
+      const marked = { ...k, ahead };
       D.unsaved = !A.keep(marked);
       if (D.unsaved && k.ahead === undefined && (k.run === false || k.more === false)) {
         // Old checkpoints wrote both booleans. Missing fields already read as false.
@@ -510,12 +530,12 @@ function attach(A) {
     }
     if (changed) {
       if (newer(k, w)) return;
-      if (k.seen === w.seen) { if (k.ahead === 1) w.ahead = w.seen; return; }
+      if (k.seen === w.seen) return;
       if (!knowsLastFix(w, k)) { const other = Watch.from(k); if (other) w.join(other, apart(k, w)); }   // this watch goes on from there, with what it missed
     }
     if (!sameRun && Math.abs(now() - w.seen) >= KEEP * 1000) return;
     const copy = { ...w.copy(), first: D.first, nav: D.nav, min: D.min,
-      owner: D.owner ?? undefined, ahead: w.ahead === w.seen ? 1 : 0 };
+      owner: D.owner ?? undefined, ahead };
     D.unsaved = !A.keep(copy);
     if (!D.unsaved) D.saved = JSON.stringify(copy);
   }
@@ -546,9 +566,9 @@ function attach(A) {
         const savedWatch = Watch.from(k);
         if (savedWatch && !newer(k, was.watch) && k.seen !== was.watch.seen) was.watch.join(savedWatch, apart(k, was.watch));
         else if (savedWatch) was = { ...restoredCard(k, savedWatch), watch: savedWatch };
-      } else if (own && k.ahead === 1 && k.seen === was.watch.seen && k.now?.[k.now.length - 1]?.t === k.seen) {
+      } else if (own && k.seen === was.watch.seen && k.now?.[k.now.length - 1]?.t === k.seen) {
         // The same position stays historical even when this tab never saw the rollback.
-        was.watch.ahead = k.seen;
+        was.watch.restoreAge(k);
       }
       // A legacy record has no marker slot. Ending it can free that slot in a full store.
       // Nothing can be written at all: the drift and its GPS still end here.

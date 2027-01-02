@@ -165,8 +165,18 @@ with sync_playwright() as pw:
     refresh()
     check(drawn() and '0.6 kn N' in source(), 'boat replaces east guess with north measurement')
     check('Based on' not in source() and 'Current forecast for' not in source(), 'measured drift has no forecast label')
+    last_fix = page.evaluate('trial.api.place().t')
     page.clock.run_for(66000)
     check(not drawn(), 'stale GPS removes measured line')
+    # Wall time goes backwards but still reads later than the last fix.
+    # Expired motion must stay unavailable until a new measurement arrives.
+    page.clock.set_system_time(last_fix / 1000 + 15)
+    refresh()
+    check(not drawn() and 'GPS signal too old' in panel.inner_text(), 'expired drift stays expired after clock rollback')
+    check(page.evaluate('trial.api.place().stale'), 'Map agrees with Trip Plan after rollback')
+    page.evaluate('p=>trial.fix(p)', [.6*.514444*203/111195,0])
+    refresh()
+    check(not page.evaluate('trial.api.place().stale'), 'a new fix after rollback restores the position')
     # One shared drift controller. Leaving Trip Plan must not strand a GPS
     # watcher or put the Map into measured mode when the user plans a drift.
     page.evaluate("""() => {
