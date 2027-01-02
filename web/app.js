@@ -6395,27 +6395,49 @@ async function tilesKept(urls, wholeOnly = false) {
     return urls.filter(u => have.has(new URL(u, location.href).href)).length;
   } catch (e) { return null; }
 }
+// The dated itinerary is a local reference only. Never hydrate a live plan from
+// a save, or persist the weather, private marks, coordinates or navigation state.
+function boatItinerary(port) {
+  if (!lastPlan || lastPlan.port !== port || S.hide) return null;
+  const paper = planPaper(false);
+  if (!paper || paper.hidden || !paper.times.length) return null;
+  return { at: Date.now(), day: paper.day, times: paper.times,
+    stops: paper.stops.map(s => s.name).filter(Boolean), warnings: paper.warnings };
+}
+async function harborTiles() {
+  if (!await caches.has(KEEP)) return new Set();
+  return new Set((await (await caches.open(KEEP)).keys()).map(r => r.url));
+}
+const tileKey = url => new URL(url, location.href).href;
 // Protect the earlier trip through an interrupted download, failed verification or
 // full storage. Only retire its tiles after both the new map and receipt are safe.
 async function finishBoat(P, mb, done) {
   const urls = P.jobs.map(j => j[0]);
   const finish = async exclusive => {
     await keepTiles(urls).catch(() => {});
-    const kept = await tilesKept(urls);
+    const have = NATIVE ? null : await harborTiles().catch(() => null);
+    const gaps = have && P.jobs.filter(([u]) => !have.has(tileKey(u)));
+    const kept = NATIVE ? await tilesKept(urls) : gaps ? urls.length - gaps.length : null;
     const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon },
       nm: P.nm, mb, z: P.zTop, near: P.near, n: urls.length };
     if (!urls.length || done !== urls.length || !Number.isInteger(kept) || kept < 0 || kept > done) rec.unverified = true;
     else rec.failed = done - kept;
 
+    if (gaps?.length) {
+      rec.gaps = {};
+      for (const [, kind] of gaps) rec.gaps[kind] = (rec.gaps[kind] || 0) + 1;
+    }
     const prior = store.get('boat', null);
-    const complete = rec.failed === 0;
+    if (P.plan) rec.plan = P.plan;
+    // A chart-only save cannot displace the last complete itinerary.
+    const complete = rec.failed === 0 && (!prior?.plan || !!rec.plan);
     // A single atomic phone write. Never nest an earlier failed attempt inside the next.
     const stored = store.set('boat', !complete && prior ? { ...prior, attempt: rec } : rec);
     if (stored && complete && !NATIVE && exclusive) {
       // Another tab cannot be promoting its own save while this lock is held.
       // A full everyday cache leaves extra protection in place.
       try {
-        const want = new Set(urls.map(u => new URL(u, location.href).href));
+        const want = new Set(urls.map(tileKey));
         const keep = await caches.open(KEEP), tiles = await caches.open(TILE_CACHE);
         for (const req of await keep.keys()) if (!want.has(req.url)) {
           const r = await keep.match(req);
@@ -6564,6 +6586,43 @@ function refreshBoatCoverage() {
   renderBoat();
   homeHook('draw');
 }
+function showBoatTrip(port) {
+  const box = $('#boatTrip'), saved = store.get('boat', null);
+  const stamp = at => Number.isFinite(at) && at > 0 && at <= 8640000000000000 ? fmtStampY.format(at) + ' PT' : 'Time unknown';
+  const rows = [saved?.attempt, saved].filter(Boolean);
+  const here = rows.find(r => r.port === port?.n);
+  const html = [`<b>${esc(port?.n || 'Choose a harbor')} · Run up to ${boatRange()} nm</b>`];
+  if (!here && port) html.push(`<p>No trip saved for ${esc(port.n)}.</p>`);
+  if (!lastPlan && !here?.plan) html.push('<p>Make a Trip plan first, or save just the chart.</p>');
+  else if (lastPlan && (lastPlan.port !== port || S.hide || lastPlan.hasMark || lastPlan.spots.some(s => s.mine)))
+    html.push('<p>Chart only. Choose a matching departure harbor and a plan without private places to save an itinerary.</p>');
+  for (const r of rows) {
+    const prior = r !== here;
+    const missing = Number.isInteger(r.failed) && r.failed > 0;
+    const name = esc(r.port), plan = r.plan;
+    html.push(`<section><b>${prior ? 'Previous save · ' : ''}${name}</b>`);
+    html.push(`<p>${missing || r.unverified ? 'Attempted' : 'Chart saved'} ${stamp(r.at)}</p>`);
+    if (r.unverified) html.push('<p class="boatgap">Couldn’t verify this chart.</p>');
+    else if (missing) {
+      html.push(`<p class="boatgap">${name} · ${fmtN(r.failed)} chart ${r.failed === 1 ? 'tile' : 'tiles'} missing. Parts of the map may not open offline.</p>`);
+      const kinds = { chart: 'Chart', depth: 'Depth', relief: 'Bottom', rock: 'Rock' };
+      const layers = Object.entries(r.gaps || {}).map(([k,v]) => esc(kinds[k] || k) + ' · ' + esc(v));
+      html.push(`<details><summary>View gaps for ${name}</summary><p>${fmtN(r.n-r.failed)} of ${fmtN(r.n)} tiles saved</p><p>${layers.join(' / ')}</p></details>`);
+    }
+    if (plan && !S.hide) {
+      html.push(`<details data-saved-plan><summary>Saved plan · ${stamp(plan.at)}</summary>
+        <p class="boatgap">Saved copy only. Check current warnings and conditions before leaving.</p>
+        <p>Trip date · ${esc(plan.day)} · Pacific time</p>`);
+      for (const items of [plan.warnings, plan.times, plan.stops]) {
+        if (Array.isArray(items)) for (const line of items) html.push(`<p>${esc(line)}</p>`);
+      }
+      html.push('</details>');
+    } else html.push(plan ? `<p>Saved plan hidden · ${stamp(plan.at)}</p>` : '<p>No trip plan saved with this chart.</p>');
+    html.push('</section>');
+  }
+  const next = html.join('');
+  if (box._receipt !== next) { box.innerHTML = next; box._receipt = next; }
+}
 function renderBoat() {
   const box = $('#boatList'); if (!box) return;
   const port = SP.ports[S.port], st = tideStation(), look = tempsLook();
@@ -6583,7 +6642,7 @@ function renderBoat() {
   $('#boatRange').hidden = !changed;
   $('#boatRange').textContent = changed ? `The next save will cover ${boatRange()} nm around ${port.n}.` : '';
   const items = [
-    [part || unknown ? 'old' : mapOk, unknown ? 'Couldn’t verify the map on this phone. Try Save for offline again.' : part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}${partSaved(rec) ? '' : `; ${fmtN(rec.failed)} missing`}). Tap Save for offline to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm (saved ${esc(whenTxt(rec.at))})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
+    [part || unknown ? 'old' : mapOk, unknown ? 'Couldn’t verify the map on this phone. Try Save trip again.' : part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}${partSaved(rec) ? '' : `; ${fmtN(rec.failed)} missing`}). Retry the missing tiles to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm (saved ${esc(whenTxt(rec.at))})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
     [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : `Water chart: ${sayNo('app')}`],
     [!!W, W ? `Wind and seas forecast through ${esc(wkd(W.T[W.T.length - 1]).replace(/,$/, ''))}` : `Wind and seas forecast: ${sayNo('wind')}`],
     [!!C, C ? 'Currents (the latest radar and the model)' : `Currents: ${sayNo('currents')}`],
@@ -6595,7 +6654,9 @@ function renderBoat() {
     : `Whole map: ${fmtN(wm.n)} of ${fmtN(wm.of)} tiles saved (tap Save the whole map to finish)`]);
   $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
-  if (!$('#boatGo').disabled) $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
+  showBoatTrip(port);
+  if (!$('#boatGo').disabled) $('#boatGo').textContent = part && !changed
+    ? `Retry ${fmtN(rec.failed)} ${rec.failed === 1 ? 'tile' : 'tiles'}` : mapOk && !part ? 'Update' : 'Save trip';
 }
 // ---------- anchor watch ----------
 // Drop anchor here marks the boat's spot; the GPS then watches the boat, and two fixes in a row outside the circle sound an alarm
@@ -6693,19 +6754,26 @@ else if (anchor) { anTrail = []; setTimeout(() => { anWatchOn(); toast('Anchor w
 $('#boatGo').onclick = async () => {
   const btn = $('#boatGo'); if (btn.disabled) return;
   if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
-  if (navigator.onLine === false) { toast('No connection right now. Save for offline while you still have signal.', 4000); return; }
+  if (navigator.onLine === false) { toast('No connection right now. Save trip while you still have signal.', 4000); return; }
   const P = boatPlan(); if (!P) return;
   const mb = jobsMB(P.jobs);
   if (mb > 120 && btn.dataset.armed !== '1') {
     btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 8000);
     toast(`That’s about ${mb} MB of map. Wi-Fi is best. Tap again to start.`, 7000); return;
   }
+  const { rec: earlier, part } = boatStatus(P.port);
+  const retry = part && earlier.nm === P.nm;
+  // A retry after reopening may reuse only the dated plan for that partial save.
+  P.plan = !lastPlan && retry ? earlier.plan : boatItinerary(P.port);
   btn.dataset.armed = ''; btn.disabled = true; const label = btn.textContent;
   try {
     btn.textContent = 'Getting the latest data…';
     await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
-    const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
+    const have = retry && !NATIVE ? await harborTiles().catch(() => null) : null;
+    const jobs = have ? P.jobs.filter(([u]) => !have.has(tileKey(u))) : P.jobs;
+    const resultTiles = await saveTiles(jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
+    const done = resultTiles.done + P.jobs.length - jobs.length, failed = resultTiles.failed;
     btn.textContent = 'Finishing…';
     const { rec, stored } = await finishBoat(P, mb, done).catch(() => ({ stored: false }));
     if (!stored) {
@@ -6713,12 +6781,12 @@ $('#boatGo').onclick = async () => {
       return;
     }
     if (rec.unverified) {
-      toast('Couldn’t verify the map on this phone. Try Save for offline again.', 6000);
+      toast('Couldn’t verify the map on this phone. Try Save trip again.', 6000);
       return;
     }
     const miss = rec.failed, lost = miss - failed;
     const { count } = boatStatus(P.port, rec);
-    const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : 'saved';
+    const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : rec.plan ? 'and trip plan saved' : 'saved · chart only';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
       : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.`
       : `Offline: ${P.nm} nm around ${P.port.n} ${result}.${count ? ' ' + count : ''}`, partSaved(rec) ? 9000 : 5000);

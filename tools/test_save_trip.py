@@ -43,6 +43,7 @@ def check_previous(browser, width, failure):
         p.wait_for_timeout(280)
 
     open_card()
+    assert p.locator("#boatGo").text_content() == "Save trip", "expected Save trip"
     save()
     first = p.evaluate("JSON.parse(localStorage['sfc.boat'])")
     assert first['port'] == 'Example Bay' and first['n'] and first['failed'] == 0, first
@@ -75,11 +76,21 @@ def check_previous(browser, width, failure):
     assert rec == first, "the last good trip must not be replaced on failure"
     assert attempt['port'] == 'Sample Cove' and attempt['failed'] > 0
     assert "Map partly saved" in p.locator("#hch-offline").inner_text()
+    assert "Sample Cove" in p.locator("#boatTrip").inner_text()
+    assert "Previous save · Example Bay" in p.locator("#boatTrip").inner_text()
+    assert p.locator("#boatGo").text_content() == f"Retry {attempt['failed']} tiles"
+    if width == 320:
+        p.add_style_tag(content="#boatTrip *, #boatGo {font-size:24px!important}")
+    p.locator("#boatTrip summary").first.tap()
+    assert p.locator("#boatTrip").evaluate("""b => b.scrollWidth <= b.clientWidth + 1 &&
+        [...b.querySelectorAll('summary'), document.querySelector('#boatGo')].every(e =>
+          e.offsetHeight>=44 && e.clientWidth+1>=e.scrollWidth && e.getBoundingClientRect().right<=innerWidth+1)""")
     p.evaluate("window.limit = ''; window.pins = 0")
     open_card()
     assert "Map partly saved" in p.locator("#hch-offline").inner_text()
     save()
     complete = p.evaluate("JSON.parse(localStorage['sfc.boat'])")
+    assert p.evaluate("window.pins") == attempt["failed"]
     assert complete["port"] == "Sample Cove" and complete["failed"] == 0 and "attempt" not in complete
     assert not errors, errors
     print("PASS", width, failure, "previous map, failed retry and replacement")
