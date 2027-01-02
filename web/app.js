@@ -7963,7 +7963,7 @@ function passPicker(index, selected, button) {
     note = (run.offline ? 'Playing saved passes' : 'Playing passes') +
       (count ? ' · ' + count + ' of ' + run.passes.length : '…') + '<br>Stripes show clouds.';
     if (run.offline && run.passes.length < rows.length) note += ' Other passes need signal.';
-    if (run.skipped) note += ' Skipped unavailable passes.';
+    if (run.skipped.length) note += ' Skipped unavailable passes (' + esc(run.skipped.join(', ')) + ').';
   } else if (rows.length < 2) note = 'Only one pass available. Stripes show clouds.';
   if (selected.noLocalBuoys) {
     if (run) note = note.replace('Stripes show clouds.', BAJA_PASS_NOTE);
@@ -7976,7 +7976,7 @@ function passPicker(index, selected, button) {
 
 async function startPassLoop() {
   const index = HIST, today = laDay(new Date()), offline = navigator.onLine === false;
-  const run = dayLoop = { range: [...range], passes: passSequence(index), offline };
+  const run = dayLoop = { range: [...range], passes: passSequence(index), skipped: [], offline };
   shelfSays = '';
   shelfUI();
   if (offline) {
@@ -8014,7 +8014,7 @@ async function startPassLoop() {
     if (dayLoop !== run) return;
     if (shown) next++;
     else {
-      run.skipped = true;
+      run.skipped.push(lab(row.day) + ' ' + fmtClock.format(row.t));
       run.passes.splice(next, 1);
     }
     if (next >= run.passes.length) next = 0;

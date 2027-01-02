@@ -247,6 +247,8 @@ def check(browser, width, enabled, indexed=None):
 
     play.tap()
     verify("main", 23, "9:00 AM", 57, 41)
+    skipped = shelf.locator('p').inner_text()
+    assert 'Skipped unavailable passes' in skipped and 'Dec 22 11:00 AM' in skipped, skipped
     verify("main", 23, "1:00 PM", 61, 53)
     verify("main", 24, "11:00 AM", 65, 65)
     until(page, "()=>document.querySelector('#stamp').textContent.includes('10:00 AM')", timeout=9000)
