@@ -16353,6 +16353,89 @@ function saveBoatRecord(k,value) {
   localStorage.setItem(key,text);
   return localStorage.getItem(key) === text;
 }
+// A single-boat file may have fuel with no ID. Only import it into the boat
+// named in the confirmation. An identified log cannot be assigned by name.
+function previewBoatFile(file) {
+  const ticket = boatTicket();
+  if (!boatCurrent(ticket)) throw Error('Your boats changed. Reopen before restoring.');
+  const section = k => ({ before:readBoatRecord(k), next:null, note:'' });
+  const fuel = section('fuel'), service = section('service');
+  const plan = { ticket, name:pageBoat.boatName || 'Your selected boat', fuel, service };
+  const incoming = serviceData(file.service);
+  if (file.service != null && (!incoming || incoming.boatId !== ticket.active)) {
+    service.note = incoming ? 'The service log belongs to a different boat.' : 'Cannot verify the service log.';
+    if (file.fuel != null) fuel.note = 'Fuel skipped because the boat could not be matched.';
+    return plan;
+  }
+  const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+  if (file.fuel != null) {
+    const data = fuelBoatData(file.fuel);
+    if (!data) fuel.note = 'Invalid fuel settings skipped.';
+    else if (!fuel.before) {
+      fuel.next = data;
+      fuel.note = (incoming ? '' : 'No boat ID in this file. Check the selected boat. ') +
+        data.Type+' · '+data.Tank+' gal tank · '+data.Burn+' gal/h at '+data.Kn+' kn. Check the price before use.';
+    } else fuel.note = same(fuel.before,data) ? 'Fuel settings already saved.' :
+      'Fuel settings differ. Keeping the settings on this phone.';
+  }
+  if (!incoming) return plan;
+  incoming.name = pageBoat.boatName || '';
+  const here = service.before;
+  if (!here) {
+    service.next = incoming;
+    service.note = 'Service log with '+incoming.events.length+' entries including any reminders.';
+    return plan;
+  }
+  // Add missing entries only. Preserve reminders and engine details already on the phone.
+  const saved = new Map(here.events.map(e => [e.id,e]));
+  const readings = new Set(here.events.filter(e => e.kind === 'meter').map(e => e.at));
+  const add = [];
+  let conflicts = 0;
+  for (const e of incoming.events) {
+    if (saved.has(e.id)) {
+      if (!same(saved.get(e.id),e)) conflicts++;
+    } else if (e.kind === 'meter' && readings.has(e.at)) conflicts++;
+    else {
+      if (e.kind === 'meter') readings.add(e.at);
+      add.push(e);
+    }
+  }
+  const next = {...here};
+  let fields = 0;
+  for (const k of ['engine','service','flare']) {
+    if (!incoming[k] || incoming[k] === here[k]) continue;
+    if (here[k]) conflicts++;
+    else { next[k] = incoming[k]; fields++; }
+  }
+  if (fields || add.length) {
+    next.events = [...here.events,...add].sort((a,b) => a.at-b.at);
+    service.next = next;
+    service.note = 'New entries · '+add.length+'. Missing details · '+fields+'.';
+  }
+  if (conflicts) service.note += ' Conflicts kept on phone · '+conflicts+'.';
+  if (!service.note) service.note = 'Service log already saved.';
+  return plan;
+}
+async function applyBoatFile(plan, selected) {
+  if (!selected.length) return [];
+  if (!navigator.locks?.request) throw Error('Cannot coordinate restore across tabs.');
+  return navigator.locks.request('sfc-boats', () => navigator.locks.request('sfc-service', () => {
+    const changed = 'Boat data changed. Review the file again.';
+    if (!boatCurrent(plan.ticket)) throw Error(changed);
+    const keys = [...new Set(selected)];
+    for (const k of keys) {
+      if (!['fuel','service'].includes(k) || !plan[k].next) throw Error('Boat record unavailable.');
+      if (JSON.stringify(readBoatRecord(k)) !== JSON.stringify(plan[k].before)) throw Error(changed);
+    }
+    // Each section has one durable write. Reopening the same file after interruption
+    // offers only what is still missing.
+    for (const k of keys) {
+      if (!saveBoatRecord(k,plan[k].next)) throw Error('Cannot verify saved boat data.');
+    }
+    return keys;
+  }));
+}
+
 // End local boat profiles
 
 // Service records belong to one local boat. Never infer an owner for older tracks.
@@ -17118,6 +17201,33 @@ if (CFG.interruptedRestore) {
   window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.' + restoreKey) restoreNotice(); });
   window.addEventListener('pageshow', restoreNotice);
 }
+function reviewBoatFile(plan) {
+  return new Promise(resolve => {
+    const box = document.createElement('dialog');
+    box.id = 'boatRestore';
+    box.setAttribute('aria-labelledby','boatRestoreTitle');
+    const row = (k,label) => {
+      const {note,next} = plan[k];
+      if (!note) return '';
+      const title = next ? '<label><input type="checkbox" value="'+k+'"> '+label+'</label>' : '<strong>'+label+'</strong>';
+      return '<section>'+title+'<p>'+esc(note)+'</p></section>';
+    };
+    box.innerHTML = '<h2 id="boatRestoreTitle">Restore to '+esc(plan.name)+'?</h2>'+
+      '<p>Choose the boat details to add. Continue also restores other saved items in the file. Cancel to choose another boat first.</p>'+
+      row('fuel','Fuel settings')+row('service','Service log')+
+      '<button type="button" id="boatContinue" class="btn">Continue</button>'+
+      '<button type="button" id="boatCancel" class="btn ghost">Cancel</button>';
+    box.querySelector('#boatContinue').onclick = () => box.close('continue');
+    box.querySelector('#boatCancel').onclick = () => box.close();
+    box.onclose = () => {
+      const keys = Array.from(box.querySelectorAll('input:checked'),el => el.value);
+      box.remove();
+      resolve(box.returnValue === 'continue' ? keys : null);
+    };
+    document.body.append(box);
+    box.showModal();
+  });
+}
 // What came in is counted: added, same (already here), failed (unreadable, or this phone couldn't save it). quiet: no notes of its own, and a file that isn't a backup is an error
 async function restoreFile(file, { groups = true, quiet = false, own = false } = {}) {   // own: the iPhone app's own copy
   const no = (t, ms) => { if (quiet) throw new Error(t); toast(t, ms); };
@@ -17126,10 +17236,40 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (!d || d.app !== 'socal-fish-charts') return no('That isn’t a Saltwater Dashboard backup file.');   // the id inside stays the old one, so old backups still restore
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
-  const apply = () => restoreItems(d, groups, quiet, okL);
-  return CFG.interruptedRestore && !own && !quiet ? watchRestore(apply) : apply();
+  let review, selected, boatIssue;
+  if (!own && !quiet && boatTicket() && (d.fuel != null || d.service != null)) {
+    if (S.hide) return no('Turn off Hide to review boat details before restoring.');
+    if ($('#boatRestore')) return no('Finish reviewing the other file first.');
+    try {
+      review = previewBoatFile(d);
+      selected = await reviewBoatFile(review);
+    } catch { return no('Could not review boat details. Reopen the app and check the selected boat.'); }
+    if (!selected) return;
+  }
+  const apply = async () => {
+    let restored = [];
+    if (review) {
+      try {
+        if (S.hide || !boatCurrent(review.ticket)) throw Error();
+        restored = await applyBoatFile(review, selected);
+        if (restored.includes('fuel') && fuelEl('Settings') && fuelEl('Plan')) fuelLoad();
+        if (restored.includes('service')) drawService();
+      } catch (error) {
+        // Let watchRestore keep its interruption marker if only one section fit.
+        boatIssue = error;
+        throw error;
+      }
+    }
+    return restoreItems(d, groups, quiet, okL, restored);
+  };
+  try {
+    return await (CFG.interruptedRestore && !own && !quiet ? watchRestore(apply) : apply());
+  } catch (error) {
+    if (!boatIssue || error !== boatIssue) throw error;
+    return no('Restore stopped. Check the selected boat, saved entries and phone storage before using the same file again.', 10000);
+  }
 }
-async function restoreItems(d, groups, quiet, okL) {
+async function restoreItems(d, groups, quiet, okL, restored = []) {
   const zero = () => ({ mark: 0, route: 0, track: 0, catch: 0, photo: 0 }), sum = { added: zero(), same: zero(), failed: zero(), groups: 0, full: false }, { added, same, failed } = sum;
   await tracksFresh(); keptCheck(); const offT = [], fresh = new Set(), staged = new Map(), of = k => Array.isArray(d[k]) ? d[k] : [];
   const good = of('marks').filter(cleanOf.mark), miss = spotsMissing(good); failed.mark = of('marks').length - good.length; same.mark = good.length - miss.length;
@@ -17210,7 +17350,7 @@ async function restoreItems(d, groups, quiet, okL) {
     spotMessage += ' Could not restore hidden spots. Check phone storage.';
   }
   const boat = fuelBoatData(d.fuel);
-  if (boat && boatTicket()) spotMessage += ' Boat fuel settings kept. Review the file before choosing a boat.';
+  if (boat && boatTicket()) spotMessage += restored.includes('fuel') ? ' Restored fuel settings.' : ' Fuel settings unchanged.';
   else if (boat && store.get('fuel', null) == null && !sum.full) {
     if (store.set('fuel',boat)) {
       if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad();
@@ -17220,7 +17360,7 @@ async function restoreItems(d, groups, quiet, okL) {
       spotMessage += ' Could not save boat fuel settings.';
     }
   }
-  if (d.service && boatTicket()) spotMessage += ' Service log kept. Review the file before choosing a boat.';
+  if (d.service && boatTicket()) spotMessage += restored.includes('service') ? ' Restored service entries.' : ' Service log unchanged.';
   else if (d.service && !sum.full) {
     try { spotMessage += serviceRestore(d.service); }
     catch {
@@ -17484,7 +17624,7 @@ $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPE
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) {
-  if (v) { $('#pinList').close(); $('#pinList').replaceChildren(); }
+  if (v) { $('#boatRestore')?.close(); $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
   drawService(true);
   if (CFG.interruptedRestore) restoreNotice();

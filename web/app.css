@@ -2643,3 +2643,13 @@ html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-
 .drp .drpNote { padding:12px; border:1px solid #e2a345; border-radius:10px; background:#fff3d9; color:#603000; }
 .drpNums strong { display:block; font-size:1.16em; }
 .drpNums > div + div { border-left:1px solid currentColor; padding-left:6px; }
+
+#boatRestore { box-sizing:border-box; width:min(92vw,440px); max-height:80dvh; overflow:auto; padding:16px; color:var(--ink); background:var(--panel); border:1px solid; border-radius:14px; overflow-wrap:anywhere }
+#boatRestore::backdrop { background:#0008 }
+#boatRestore h2 { margin:0; font-size:1.18em }
+#boatRestore section { padding-top:10px; border-top:1px solid }
+#boatRestore label { display:flex; gap:10px; align-items:center; min-height:44px; font-weight:700 }
+#boatRestore input { flex:none; width:24px; height:24px }
+#boatRestore p { margin:6px 0 16px; line-height:1.35 }
+#boatRestore button { display:block; width:100%; min-height:44px; height:auto; white-space:normal; margin:8px 0 0 }
+html[data-sd="nv"] #boatRestore { filter:url(#sdnv) }

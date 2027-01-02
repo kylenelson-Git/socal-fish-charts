@@ -383,3 +383,89 @@ test('a page open before migration cannot edit the retained fuel or service',asy
   assert.equal(a.set('service',{...service,name:'Late'}),false);
   assert.deepEqual([...p.rows],before);
 });
+
+function restorePhone(p) {
+  const locks = {request:(_name, work)=>work()};
+  return Function('localStorage','navigator','crypto',code +
+    '\nreturn {previewBoatFile, applyBoatFile, readBoatRecord};')(p.storage,{locks},{randomUUID:()=>fresh});
+}
+test('legacy preview is read only and the user can skip both sections',async()=>{
+  const {p}=await twoBoats(); await select(p,fresh);
+  const a=restorePhone(p), before=[...p.rows];
+  const plan=a.previewBoatFile({fuel:{...fuel,Aboard:'31'},speed:39});
+  assert.equal(plan.name,'Second');
+  assert.deepEqual(plan.fuel.next,fuel);
+  assert.equal(plan.service.next,null);
+  assert.deepEqual([...p.rows],before);
+  assert.deepEqual(await a.applyBoatFile(plan,[]),[]);
+  assert.deepEqual([...p.rows],before);
+});
+test('an identified service log cannot relabel another boat or bring its fuel with it',async()=>{
+  const {p}=await twoBoats(); await select(p,fresh);
+  const a=restorePhone(p), before=[...p.rows];
+  for(const bad of [service,{...service,name:'Second'}, {...service,boatId:'bad'}]){
+    const plan=a.previewBoatFile({fuel,service:bad});
+    assert.equal(plan.service.next,null);
+    assert.equal(plan.fuel.next,null);
+    await assert.rejects(a.applyBoatFile(plan,['service']),/unavailable/i);
+  }
+  assert.deepEqual([...p.rows],before);
+});
+test('only selected records restore and a repeated file adds nothing',async()=>{
+  const {p}=await twoBoats(); await select(p,fresh);
+  const a=restorePhone(p), file={fuel,service:{...service,boatId:fresh, name:'Old name'}};
+  const first=a.previewBoatFile(file);
+  assert.deepEqual(await a.applyBoatFile(first,['service']),['service']);
+  assert.equal(a.readBoatRecord('service').name,'Second');
+  assert.equal(a.readBoatRecord('service').events[0].hours,0);
+  assert.equal(a.readBoatRecord('fuel'),null);
+  const again=a.previewBoatFile(file);
+  assert.equal(again.service.next,null);
+  assert.deepEqual(await a.applyBoatFile(again,['fuel']),['fuel']);
+  assert.deepEqual(a.readBoatRecord('fuel'),fuel);
+  const done=a.previewBoatFile(file);
+  assert.equal(done.fuel.next,null);
+  assert.equal(done.service.next,null);
+  for(const [k,v] of p.original) assert.equal(p.rows.get(k),v);
+});
+test('conflicting readings and tank values stay on the phone, a missing earlier event can be added',async()=>{
+  const {p}=await twoBoats(), a=restorePhone(p);
+  const earlier={id:oldId,kind:'meter',at:123,hours:4};
+  const file={fuel:{...fuel,Tank:'200'},service:{...service,engine:'Other',
+    events:[earlier,{...service.events[0],hours:123}]}};
+  const plan=a.previewBoatFile(file);
+  assert.equal(plan.fuel.next,null);
+  assert.match(plan.fuel.note,/differ/i);
+  assert.match(plan.service.note,/conflict/i);
+  assert.deepEqual(await a.applyBoatFile(plan,['service']),['service']);
+  assert.deepEqual(a.readBoatRecord('service'),{...service,events:[earlier,...service.events]});
+  assert.deepEqual(a.readBoatRecord('fuel'),fuel);
+  assert.equal(a.previewBoatFile(file).service.next,null);
+});
+test('an intervening save or a changed selection invalidates the preview without writing',async()=>{
+  const {p}=await twoBoats(); await select(p,fresh);
+  const a=restorePhone(p), preview=a.previewBoatFile({fuel});
+  assert.ok(settings(p).store.set('fuel',{...fuel,Tank:'88'}));
+  const before=[...p.rows];
+  await assert.rejects(a.applyBoatFile(preview,['fuel']),/changed/i);
+  assert.deepEqual([...p.rows],before);
+  const next=a.previewBoatFile({service:{...service,boatId:fresh}});
+  await select(p,oldId);
+  const after=[...p.rows];
+  await assert.rejects(a.applyBoatFile(next,['service']),/changed/i);
+  assert.deepEqual([...p.rows],after);
+});
+test('interruption between two sections keeps the first and offers only the missing one',async()=>{
+  const {p}=await twoBoats(); await select(p,fresh);
+  const a=restorePhone(p), file={fuel,service:{...service,boatId:fresh}};
+  const write=p.storage.setItem;
+  p.storage.setItem=(k,v)=>{if(k.endsWith('.service'))throw Error('full');write(k,v);};
+  await assert.rejects(a.applyBoatFile(a.previewBoatFile(file),['fuel','service']),/full/);
+  p.storage.setItem=write;
+  const reopened=restorePhone(p), retry=reopened.previewBoatFile(file);
+  assert.equal(retry.fuel.next,null);
+  assert.ok(retry.service.next);
+  await reopened.applyBoatFile(retry,['service']);
+  assert.deepEqual(reopened.readBoatRecord('fuel'),fuel);
+  assert.equal(reopened.readBoatRecord('service').events.length,1);
+});
