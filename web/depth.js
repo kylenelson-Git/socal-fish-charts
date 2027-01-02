@@ -338,6 +338,25 @@ function ask(url, old = 25000) {   // one request at a time, unless the last has
   const p = own(url).finally(() => { if ((asked.get(url) || [])[0] === p) asked.delete(url); }); asked.set(url, [p, Date.now()]); return p;
 }
 const kept = url => typeof caches === 'undefined' ? Promise.reject(new Error('no saved tiles')) : caches.match(url).then(r => { if (!r) throw new Error('not saved'); return r.arrayBuffer(); }).then(readSfd);   // only what the phone has
+// A private Trip Plan preview must not trigger any download, even on a cache miss.
+async function savedGrid(z, x, y) {
+  const known = peek(z,x,y);
+  if (known && !isOld(z,x,y)) return known;
+  if (typeof caches === 'undefined') return null;
+  const u = usgsOf(z,x,y);
+  if (u && u[0] === z) {
+    try { return await kept(usgsUrl(...u)); } catch { /* try the saved NOAA chart */ }
+  }
+  for (const tiff of [false,true]) {
+    try {
+      const r = await caches.match(noaaUrl(z,x,y,tiff));
+      if (!r?.ok) continue;
+      const tile = (tiff ? readTiff : readLerc)(await r.arrayBuffer());
+      if (tile.w === M && tile.h === M) return lowWater(tile.data,z,x,y);
+    } catch { /* missing or damaged */ }
+  }
+  return null;
+}
 function ownTile(z, x, y) {
   const url = usgsUrl(z, x, y), rev = revOf(z, x, y); if (!rev) return own(url).then(g => ({ g }));
   const fresh = ask(url), last = v => kept(usgsUrl(z, x, y, v)).then(g => ({ g: fromBefore(g, z, x, y, !v), fresh }), e => { if (v) return last(v - 1); throw e; }), older = () => last(rev - 1);   // the newest one it has
@@ -570,5 +589,5 @@ function shade(g, pxM, zf = 10) {
   return out;
 }
 doubtNow();
-window.SFCDepth = { readSfd, get, ownOnly, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isSonar, sonarTile, usgsHere, isOld, noaaOnly, sonarAt, surveyAt, banks: () => BANKS, doubt, DOUBT, noaaDoubt, NOAA_DOUBT, NOAA_WRONG, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, ownOnly, peek, savedGrid, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, isSonar, sonarTile, usgsHere, isOld, noaaOnly, sonarAt, surveyAt, banks: () => BANKS, doubt, DOUBT, noaaDoubt, NOAA_DOUBT, NOAA_WRONG, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
 })();

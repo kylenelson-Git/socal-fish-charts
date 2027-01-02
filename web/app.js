@@ -12738,7 +12738,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     windAge: FC_SAY_H * 36e5, currentAge: CUR_OLD_H * 36e5,
     fish: P.pick, day: WEEKDAY[P.day.getUTCDay()],
     spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n, lat:s.ll.lat, lon:s.ll.lng })),
-    hours: ['08','12','16'].map((hh,i) => ({ label:['8 AM','Noon','4 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
+    hours: ['08','12','16','18'].map((hh,i) => ({ label:['8 AM','Noon','4 PM','6 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
     stamp: t => fmtStamp.format(t),
     at: (p,t) => {
       const current = fcAt(p.lat,p.lon,t);
@@ -12748,6 +12748,15 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       return { wind, current, issued:source?.held || source?.reused ? NaN : Date.parse(source?.built), origin:current?.origin };
     },
     changeFish: () => { $('#planFish').focus(); $('#planFish').scrollIntoView({block:'center'}); },
+    showStart: start => {
+      if (!preview.isConnected || !preview.open || lastPlan !== P) return;
+      if (planClosedToday(P)) { refreshPlanWarnings(); return; }
+      const ll = L.latLng(start.lat, start.lon);
+      preview.open = false;
+      setSheet('closed');
+      map.setView(ll, Math.max(map.getZoom(), 15));
+      showReadout(ll);
+    },
     leave: () => { preview.open = false; setSheet('closed'); }
   });
   for (const d of $$('#planOut details[data-row]')) {

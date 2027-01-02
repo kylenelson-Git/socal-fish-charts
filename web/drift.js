@@ -617,6 +617,108 @@ function attach(A) {
   // Where the planner itself last saw the boat. stale: it no longer takes the GPS's word for it (lost, or rough), or the app was opened again and has none yet.
   const place = () => { const W = D?.watch, p = W && W.now[W.now.length - 1], st = p && W.state(now()).st; return p ? { lat: p.lat, lng: p.lon, t: W.seen, stale: st === 'lost' || st === 'rough' } : null; };
   // Trip Plan uses the same vector, limits, protected waters and boat watch as the map.
+  // Use the same projection and depth grids as Map. Read device storage only.
+  // Never request a tile for a private stop or substitute invented depth lines.
+  async function planDepth(layer, status, left, top, scale) {
+    const dl = window.SFCDepth;
+    if (!dl) return;
+    const { M, N, PAD, SCALE, NODATA } = dl;
+    const grid = new Float32Array(M*M).fill(NODATA);
+    let missing = N*N, low = Infinity, high = -Infinity;
+    for (let z = 15; z >= 9 && missing && layer.isConnected; z--) {
+      const ratio = 2 ** (15-z), x0 = left/ratio, y0 = top/ratio;
+      const dx = 340/(scale*ratio*N), dy = 222/(scale*ratio*N);
+      if (dx > 2 || dy > 2) continue;
+      const tiles = [];
+      for (let y = Math.floor(y0/N); y <= Math.floor(y0/N+dy); y++)
+        for (let x = Math.floor(x0/N); x <= Math.floor(x0/N+dx); x++)
+          tiles.push([z,x,y]);
+      await Promise.all(tiles.map(async key => {
+        const g = await dl.savedGrid(...key);
+        if (!g || !layer.isConnected) return;
+        const ox = x0 - key[1]*N, oy = y0 - key[2]*N;
+        for (let j = 0; j < N; j++) {
+          const y = oy + (j+.5)*dy;
+          if (y < 0 || y >= N) continue;
+          for (let i = 0; i < N; i++) {
+            const x = ox + (i+.5)*dx, k = (j+PAD)*M+i+PAD;
+            if (x < 0 || x >= N || grid[k] !== NODATA) continue;
+            const ft = dl.sample(g,x,y);
+            if (!ok(ft)) continue;
+            grid[k] = -ft*SCALE/dl.FT;
+            low = Math.min(low,ft); high = Math.max(high,ft); missing--;
+          }
+        }
+      }));
+    }
+    if (!layer.isConnected || high <= low) return;
+    const unit = 10 ** Math.floor(Math.log10(Math.max(1,(high-low)/9)));
+    const step = unit * [1,2,5,10].find(k => k*unit*10 >= high-low);
+    const levels = Array.from({length:10}, (_,i) => (Math.floor(low/step)+1+i)*step).filter(f => f>0 && f<high);
+    const paths = [], labels = [];
+    for (const {ft,lines} of dl.contours(grid, levels)) {
+      let marked = false;
+      for (const line of lines) {
+        const pts = line.map(([x,y]) => [+(x*340/N).toFixed(1),+(y*222/N).toFixed(1)]);
+        paths.push(`<polyline points="${pts.join(' ')}"/>`);
+        if (marked || pts.length < 30) continue;
+        const pos = pts.find(([x,y]) => x>25 && x<299 && y>13 && y<194 &&
+          !labels.some(l => Math.abs(x-l.x)<55 && Math.abs(y-l.y)<24));
+        if (pos) { labels.push({x:pos[0],y:pos[1],ft}); marked = true; }
+      }
+    }
+    if (!paths.length) return;
+    layer.innerHTML = `<g fill="none" stroke="currentColor" opacity=".5" stroke-width=".8">${paths.join('')}</g>` +
+      labels.map(({x,y,ft}) => `<text x="${x}" y="${y}" class="drpFt">${ft} ft</text>`).join('');
+    status.textContent = missing ? 'Some depth lines aren’t on this phone.' : '';
+    status.hidden = !missing;
+  }
+
+  function planChart(p, path) {
+    const { from, end, outline, v } = path || {};
+    const project = q => map.project(ll(q),15);
+    const at = project(from || p);
+    const bounds = L.bounds(path ? outline.map(project) : [at]);
+    const size = bounds.getSize();
+    const scale = Math.min(228/Math.max(1,size.x),137/Math.max(1,size.y), 3);
+    const left = bounds.getCenter().x-170/scale, top = bounds.getCenter().y-111/scale;
+    const point = q => { const a = project(q); return [Math.round((a.x-left)*scale), Math.round((a.y-top)*scale)]; };
+    const marks = path ? [[from,p ? 'Start here' : 'Boat now','start'],[end,'In 15 min','end']] : [];
+    if (p) marks.push([p,'Your spot','spot']);
+    const pins = marks.map(([q]) => point(q)), boxes = [];
+    const tags = marks.map(([,name,kind],i) => {
+      const [x,y] = pins[i];
+      // Prefer the spot below and the endpoints above, then fit steep drifts.
+      const choices = [];
+      for (const [u,w] of [[0,-34],[0,34],[-59,0],[59,0],[-53,-32],[53,-32],[-53,32],[53,32]]) {
+        const a = Math.max(46,Math.min(294,x+u)), b = Math.max(18,Math.min(184,y+(kind==='spot'?-w:w)));
+        if (boxes.some(([px,py]) => Math.abs(a-px)<92 && Math.abs(b-py)<31)) continue;
+        if (pins.some(([px,py]) => Math.abs(a-px)<54 && Math.abs(b-py)<22)) continue;
+        choices.push([a,b]);
+      }
+      const [a,b] = choices[0] || [50+i*110,17];
+      boxes.push([a,b]);
+      return `<g class="drpPin ${kind}"><path d="M${x} ${y}L${a} ${b}" stroke="currentColor" stroke-width="1.5"/>
+        <rect x="${a-43}" y="${b-13}" width="86" height="26" rx="6" fill="currentColor" stroke="var(--paper)"/>
+        <text x="${a}" y="${b+5}" fill="var(--paper)">${name}</text>
+        <circle cx="${x}" cy="${y}" r="8" stroke-width="2.5" stroke="var(--paper)" fill="currentColor"/>
+        <circle cx="${x}" cy="${y}" r="${kind==='end'?5:2.5}" fill="var(--paper)"/></g>`;
+    });
+    const route = path ? `<polygon points="${outline.map(point).join(' ')}" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-dasharray="4 3"/>
+      <path d="M${pins[0]}L${pins[1]}" stroke="var(--paper)" stroke-width="6"/>
+      <path d="M${pins[0]}L${pins[1]}" stroke="currentColor" stroke-width="3"/>
+      <path transform="translate(${point(move(from,v,610))}) rotate(${v.to})" d="M0 -7L6 6L0 4L-6 6Z" fill="currentColor"/>` : '';
+    const feetPerPixel = 40075017*Math.cos((from || p).lat*R)*FT/(256*32768*scale);
+    const bar = [10,20,50,100,200,300,500,1000,2000,5000].filter(f => f/feetPerPixel<65).pop();
+    const html = `<svg viewBox="0 0 340 222" role="img" aria-label="${path?esc(marks.map(m=>m[1]).join(', '))+'. Drift toward '+comp(v.to)+'. Shading shows uncertainty.' : 'Your spot only.'} North up.">
+      <g data-depth></g>${route}${tags.join('')}
+      <text x="324" y="16" fill="currentColor">N</text><path d="M324 20l-6 13 6-3 6 3z" fill="currentColor"/>
+      ${bar?`<path d="M12 196v4h${bar/feetPerPixel}v-4" fill="none" stroke="currentColor" stroke-width="2"/><text x="37" y="215" class="drpFt">${bar} ft</text>`:''}
+      <text x="273" y="215" class="drpFt">Planning only</text></svg>
+      <p data-depth-note>Depth lines aren’t on this phone.</p>`;
+    return { html, draw: root => planDepth(root.querySelector('[data-depth]'),root.querySelector('[data-depth-note]'),left,top,scale) };
+  }
+
   // Only the preview is local. Never replace a running watch, write a spot, or start navigation.
   function planner(host, opt) {
     const { spots, hours, stamp } = opt, $p = s => host.querySelector(s);
@@ -636,14 +738,22 @@ function attach(A) {
     }
     host.driftChoice = () => ({ measured, spot: spots[index], time: hours[slot]?.time });
     host.insertAdjacentHTML('beforeend', `<div class="drp">
-      <div class="drpTabs"><button type="button" data-measured>Measured drift</button><button type="button" data-forecast>Forecast drift</button></div>
-      <div class="drpFields"><label>Spot<select data-spot>${choices(spots.map(p => p.name))}</select></label>
-        <label>Time<select data-time>${choices(hours.map(h => h.label))}</select></label>
-        <button type="button" data-fish>Fish<br>${esc(opt.fish)}</button></div>
+      <div class="drpHead"><b>Drift plan</b><span>${esc(opt.day)} · Pacific</span></div>
       <div data-answer aria-live="polite"></div>
-      <div data-day><h4>Drift through the day</h4><p>${esc(opt.day)} · Pacific</p><div class="drpTabs">${hours.map((h,i) =>
-        `<button type="button" data-hour="${i}">${esc(h.label)}<br><span></span></button>`).join('')}</div></div>
-      <button type="button" data-trial>Start a 3-minute trial drift</button></div>`);
+      <div data-day class="drpTabs" role="group" aria-label="Forecast time">${hours.map((h,i) =>
+        `<button type="button" data-hour="${i}">${esc(h.label)}</button>`).join('')}</div>
+      <div data-chart></div>
+      <div data-range></div>
+      <button type="button" data-show hidden>Show start on map <span aria-hidden="true">→</span></button>
+      <button type="button" data-choose hidden>Choose another time</button>
+      <button type="button" data-trial><small></small>Try a 3-minute drift <span aria-hidden="true">›</span></button>
+      <details class="drpHow"><summary>How this was worked out</summary>
+        <div data-source></div>
+        <div class="drpTabs"><button type="button" data-measured>Measured drift</button><button type="button" data-forecast>Forecast drift</button></div>
+        <div class="drpFields"><label>Spot<select data-spot>${choices(spots.map(p => p.name))}</select></label>
+          <button type="button" data-fish>Fish · ${esc(opt.fish)}</button></div>
+        <p>Depth lines use the saved chart on this phone. For planning only. Check your chart and surroundings.</p>
+      </details></div>`);
 
     function prediction(p, h) {
       if (!ok(h.time) || h.time < now()) return { reason: 'That time has passed. Choose a later time.' };
@@ -676,66 +786,98 @@ function attach(A) {
       return { v: s.v, from: s.at, source: 'Measured by this boat’s GPS at ' + stamp(s.at.t) + ' Pacific.' };
     }
 
+    const bearing = d => ['north','north-northeast','northeast','east-northeast','east','east-southeast','southeast','south-southeast',
+      'south','south-southwest','southwest','west-southwest','west','west-northwest','northwest','north-northwest'][Math.round((d+360)/22.5)%16];
     function result({ reason, from, v, source }, p) {
       const warn = text => `<p class="drpNote">${text}</p>`;
-      if (reason) return warn(reason);
+      const unavailable = alerts => ({
+        lead: `<p class="drpLead">No drift estimate${!measured && hours[slot] ? ' for '+esc(hours[slot].label) : ''}.</p>${alerts}`
+      });
+      if (reason) return unavailable(warn(reason));
       const kind = measured ? 'boat' : 'guess', mins = 15;
       const run = line(from, v, mins, true, true);
-      if (run.stop) return warn('The line would reach land or a harbor. No estimate shown.');
-      const edges = edgesOf(from, v, mins, kind), x = crosses(run.a, 'plan', edges);
+      if (!run.a.length) return unavailable(warn('The line would reach land or a harbor. No estimate shown.'));
+      const edges = run.stop ? null : edgesOf(from, v, mins, kind), x = crosses(run.a, 'plan', edges);
       const alerts = [...x.red.map(r => r.txt), ...x.note].map(warn).join('');
-      if (x.red.length) return alerts;
-      const end = run.a[run.a.length-1], offset = far(p, from), dist = far(from, end);
+      if (run.stop) return unavailable(alerts+warn('The line would reach land or a harbor. No estimate shown.'));
+      if (x.red.length) return unavailable(alerts);
+      const end = run.a[run.a.length-1], dist = far(from, end);
       const feet = n => `${Math.round(n).toLocaleString('en-US')} ft`;
-      const point = q => { const [e,n] = xy(from,q); return [e,-n]; };
       const outline = [...edges.left, ...edges.right.slice().reverse()];
-      const scale = Math.min(...outline.map(q => { const [x,y] = point(q); return Math.min(126/Math.abs(x),68/Math.abs(y)); }));
-      const project = q => point(q).map((v,i) => (i ? 88 : 150) + v*scale).join(',');
-      const mark = measured ? '' : `<circle transform="translate(${project(p)})" r="5" stroke="white" fill="#cf226b"/>`;
-      const pair = (label,value) => `<div>${label}<strong>${value}</strong></div>`;
-      return `${alerts}<svg viewBox="0 0 300 176" role="img" aria-label="Drift toward ${comp(v.to)}, north up. Shading shows uncertainty.">
-        <path d="M0 53 Q75 20 150 53 T300 53 M0 70 Q75 37 150 70 T300 70 M0 128 Q75 95 150 128 T300 128" fill="none" stroke="#9bced6"/>
-        <polygon points="${outline.map(project).join(' ')}" fill="#15738a33" stroke="#197489" stroke-dasharray="4 3"/>
-        <path d="M150 88 L${project(end)}" stroke="#102c44" stroke-width="3"/>
-        <circle cx="150" cy="88" r="5" fill="white" stroke="#102c44" stroke-width="2"/>${mark}
-        <path transform="translate(${project(end)}) rotate(${v.to})" d="M0 -6L6 7L0 4L-6 7Z" fill="#102c44"/>
-        <text x="278" y="18" fill="#102c44">N</text></svg>
-        <div class="drpNums">${measured ? pair('Start','Boat now') : pair('Start, from spot',feet(offset.ft)+' '+comp(offset.to))}
-        ${pair(measured ? 'Measured drift' : 'Likely drift',v.kn.toFixed(1)+' kn '+comp(v.to))}${pair('In 15 min',feet(dist.ft))}</div>
-        ${warn(`<b>${measured ? 'Measured drift' : 'First guess'}</b><br>In 15 min it can be ${feet(side(kind,mins))} or more off.
-        ${measured ? '' : 'Drift in neutral for 3 minutes and the line corrects itself.'}`)}
-        <p>${esc(source)} The shaded area shows how far the drift may shift. Diagram only.</p>`;
+      let sentence = `Your boat is drifting ${bearing(v.to)} at ${v.kn.toFixed(1)} kn.`;
+      if (!measured) {
+        const offset = far(p, from);
+        sentence = `<strong>Start ${feet(Math.round(offset.ft/10)*10)} ${bearing(offset.to)} of ${esc(p.name)}.</strong> You’ll likely drift ${bearing(v.to)} over your spot in about 5 minutes.`;
+      }
+      return {
+        lead: `<p class="drpLead">${sentence}</p>${alerts}`,
+        path: { from, end, outline, v },
+        range: `<p>The shaded area shows where you could drift. <b>You could be ${feet(side(kind,mins))} or more off in 15 minutes.</b></p>`,
+        source: `<p>${measured ? 'Measured drift' : 'First guess'} · ${v.kn.toFixed(1)} kn ${comp(v.to)} · ${feet(dist.ft)} in 15 minutes.</p><p>${esc(source)}</p>`
+      };
     }
 
+    const putHtml = (selector, html) => {
+      const el = $p(selector);
+      if (el.last === html) return;
+      el.innerHTML = html;
+      el.last = html;
+    };
     function render() {
       if (!host.open || !host.isConnected) { clearInterval(timer); return; }
+      putHtml('.drpHead span', measured ? 'Boat GPS' : esc(opt.day)+' · Pacific');
       $p('[data-measured]').setAttribute('aria-pressed', measured);
       $p('[data-forecast]').setAttribute('aria-pressed', !measured);
       $p('.drpFields').hidden = $p('[data-day]').hidden = measured;
       $p('[data-spot]').selectedIndex = index;
-      $p('[data-time]').selectedIndex = slot;
-      const p = spots[index], values = measured ? [] : hours.map(h => p ? prediction(p,h) : { reason: 'Stop unavailable. Choose a spot.' });
-      values.forEach(({ v }, i) => {
-        const b = $p(`[data-hour="${i}"]`);
-        b.setAttribute('aria-pressed', i === slot);
-        const label = v ? `${v.kn.toFixed(1)} kn ${comp(v.to)}` : '—';
-        if (b.lastChild.textContent !== label) b.lastChild.textContent = label;
-      });
-      const answer = $p('[data-answer]');
-      let html;
-      try { html = result(measured ? measurement() : values[slot] || { reason: 'Time unavailable. Choose a time.' },p); }
-      catch { html = 'Drift unavailable.'; }
-      if (html !== answer.last) { answer.innerHTML = html; answer.last = html; }
+      const p = measured ? null : spots[index], h = hours[slot];
+      host.querySelectorAll('[data-hour]').forEach((b,i) => b.setAttribute('aria-pressed', i === slot));
+      let r;
+      try {
+        const input = measured ? measurement() : !p ? { reason: 'Stop unavailable. Choose a spot.' }
+          : !h ? { reason: 'Time unavailable. Choose a time.' } : prediction(p,h);
+        r = result(input,p);
+      } catch { r = {lead:'Drift unavailable.'}; }
+      putHtml('[data-answer]',r.lead);
+      putHtml('[data-range]',r.range || '');
+      putHtml('[data-source]',r.source || '');
+      const chart = $p('[data-chart]'), key = JSON.stringify([p,r.path?.from,r.path?.end]);
+      if (chart.last !== key) {
+        chart.last = key;
+        chart.innerHTML = '';
+        if (p || r.path) {
+          try {
+            const view = planChart(p, r.path);
+            chart.innerHTML = view.html;
+            view.draw(chart).catch(() => {}); // Leave the visible missing-depth notice.
+          } catch { chart.textContent = 'Chart unavailable.'; }
+        }
+      }
+      const startPoint = !measured && r.path?.from;
+      $p('[data-show]').hidden = !startPoint;
+      $p('[data-choose]').hidden = measured || !!r.path || !p;
       $p('[data-trial]').hidden = !!D?.watch;
+      putHtml('[data-trial] small',startPoint ? 'Once you’re at the start' : 'At your spot, with a steady GPS signal');
+      return startPoint;
     }
     $p('[data-spot]').onchange = e => { index = +e.target.value; render(); };
-    $p('[data-time]').onchange = e => { slot = +e.target.value; render(); };
+    $p('[data-show]').onclick = () => {
+      // Recheck the exact start and all warnings if the tap beats the next refresh.
+      const last = $p('[data-answer]').last, chart = $p('[data-chart]').last;
+      const from = render();
+      if (from && last === $p('[data-answer]').last && chart === $p('[data-chart]').last) opt.showStart(from);
+    };
+    $p('[data-choose]').onclick = () => {
+      const button = $p('[data-hour][aria-pressed="true"]') || $p('[data-hour]');
+      button.focus();
+      button.scrollIntoView({block:'center'});
+    };
     $p('[data-fish]').onclick = opt.changeFish;
     $p('[data-measured]').onclick = () => { measured = true; render(); };
     $p('[data-forecast]').onclick = () => { measured = false; render(); };
     host.querySelectorAll('[data-hour]').forEach(b => b.onclick = () => { slot = +b.dataset.hour; render(); });
     $p('[data-trial]').onclick = () => {
-      if (D?.watch) return;
+      if (D?.watch || !host.open || !host.isConnected) return;
       opt.leave();
       const trial = { mode:'live', min:15, over:0 };
       newOwner(trial);
