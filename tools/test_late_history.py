@@ -400,6 +400,62 @@ def compare_maps(browser, width, height, night):
     page.close()
 
 
+def saved_changes(browser):
+    """A worker may finish saving after the list opens, or the phone can discard a file."""
+    page = browser.new_page(viewport={"width":390, "height":844}, service_workers="block",
+                            timezone_id="America/Los_Angeles", is_mobile=True)
+    page.clock.set_fixed_time(DAY)
+    page.route("**/*", serve)
+    days = [loop_day(f"2026-12-{n}", n) for n in (21,22,23)]
+    calls, held = [], []
+    def answer(route):
+        name = urlsplit(route.request.url).path.split("/")[-1]
+        if name == "index.json":
+            return route.fulfill(json=dict(v=1, region="main", days=days, missing=[]))
+        calls.append(name)
+        if name == days[0]["file"]:
+            held.append(route)
+            return
+        route.fulfill(body=LOOP[name])
+    page.route("**/data/temp-loop/**", answer)
+    page.add_init_script("""Object.defineProperty(navigator,"onLine",{value:true,configurable:true}); for (const [k,v] of Object.entries({test:1, portSet:1, tipsSeen:1, ver:'9.9.9',
+        state:{mode:'temps',ov:'temp',cur:'off',port:0}})) localStorage.setItem('sfc.'+k,JSON.stringify(v))""")
+    page.goto(BASE+'index.html')
+    page.locator("body[data-ready='1']").wait_for()
+    page.evaluate("document.querySelector('#mapTile').click()")
+    page.evaluate("historyTrial.shelf('temps')")
+    with page.expect_request('**/'+days[0]["file"], timeout=5000):
+        page.evaluate("window.slowMap=historyTrial.pickDay('temps','2026-12-21');void 0")
+    page.evaluate("historyTrial.pickDay('temps','2026-12-23')")
+    chosen = page.evaluate("historyTrial.sample()")
+    held[0].fulfill(body=LOOP[days[0]["file"]])
+    page.evaluate("window.slowMap")
+    assert chosen["day"]=="2026-12-23" and page.evaluate("historyTrial.sample()")==chosen
+    # Only two dates finished saving, after the index was read.
+    page.evaluate("""async rows => {
+        const c=await caches.open('trial-days');
+        for (const [file,body] of rows) await c.put('data/temp-loop/main/'+file,new Response(body));
+        Object.defineProperty(navigator,'onLine',{value:false,configurable:true});
+        window.dispatchEvent(new Event('offline'));
+    }""", [[r["file"],LOOP[r["file"]]] for r in days[1:]])
+    play = page.locator("#wbShelf .dayPlay")
+    play.filter(has_text="Play saved").wait_for()
+    page.locator("#wbShelf .dayPlay:enabled").wait_for(timeout=4000)
+    before = len(calls)
+    play.click()
+    for n in (22,23):
+        page.wait_for_function("day=>historyTrial.sample().day===day", arg=f'2026-12-{n}',timeout=6000)
+        assert f'Dec {n}' in page.locator('#stamp').get_attribute('aria-label')
+    play.click()
+    page.evaluate("historyTrial.shelf(null)")
+    page.evaluate("async name=>(await caches.open('trial-days')).delete('data/temp-loop/main/'+name)",days[1]["file"])
+    page.evaluate("historyTrial.shelf('temps')")
+    page.locator("#wbShelf .dayPlay:disabled").wait_for(timeout=4000)
+    assert len(calls)==before
+    page.close()
+    print("PASS delayed map, late saves and offline eviction",flush=True)
+
+
 def day_row(browser, width, height, night):
     """Open the optional row with an invented directory, then pick a map and come back."""
     page = browser.new_page(viewport={"width": width, "height": height}, service_workers="block",
@@ -1096,9 +1152,13 @@ def region_days(browser, width, height):
 
     with page.expect_request(lambda r: '/main/2026-12-19.' in r.url):
         page.evaluate("() => { window.latePick = historyTrial.pickDay('temps', '2026-12-19'); }")
-    page.evaluate('b=>historyTrial.south(b)', dict(v=1, t=south))
+    # On a first visit the south chart arrives after the gesture. Its pass
+    # switch must not leave the loading line above a completed row.
     move(31.92)
+    page.route(BASE + "data/baja.json*", lambda r: r.fulfill(json=dict(v=1, built=DAY.isoformat(), t=south)), times=1)
+    page.evaluate("historyTrial.loadBaja(true).then(() => 0)")
     row.locator('[data-day="2026-12-18"]').wait_for()
+    assert "Loading the days before" not in card.inner_text(), card.inner_text()
     route, data = held.pop()
     route.fulfill(body=data, content_type='application/json')
     page.evaluate("window.latePick")
@@ -1281,6 +1341,7 @@ def main():
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
     with sync_playwright() as p:
         browser = p.chromium.launch(args=['--disable-background-networking'])
+        saved_changes(browser)
         baja_replace(browser)
         temperature_colors(browser, 390, 844)
         temperature_colors(browser, 320, 568)

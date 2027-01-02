@@ -11,7 +11,7 @@ MARKS = [{"name": f"Made up {i}" + (" with a long name" if i % 7 == 0 else ""), 
 COUNT = """(() => { const n = window.__n = { cr: 0, stamp: 0, labels: 0, tiles: 0 }, who = e => e.id === 'crSrc' ? 'cr' : e.closest && e.closest('#stamp') ? 'stamp' : '';
   for (const [p, k] of [[Element.prototype, 'scrollWidth'], [Element.prototype, 'clientWidth']]) { const d = Object.getOwnPropertyDescriptor(p, k); Object.defineProperty(p, k, { configurable: true, get() { const w = who(this); if (w) n[w]++; return d.get.call(this); } }); }
   // each pass of the labels asks where the controls are once; each colored tile is put on its canvas once. Kept as they were the moment the day's data was in
-  const q = Document.prototype.querySelectorAll; Document.prototype.querySelectorAll = function (s) { if (String(s).startsWith('#brandHome, #stamp')) n.labels++; return q.call(this, s); };
+  const q = Document.prototype.querySelectorAll; Document.prototype.querySelectorAll = function (s) { if (String(s).startsWith('#brandHome, #stamp') && String(s).endsWith('.leaflet-control-zoom')) n.labels++; return q.call(this, s); };
   const put = CanvasRenderingContext2D.prototype.putImageData; CanvasRenderingContext2D.prototype.putImageData = function (i, ...a) { if (this.canvas.classList.contains('leaflet-tile') || i.width === 256) n.tiles++; return put.call(this, i, ...a); };
   new MutationObserver((r, o) => { if (document.body && document.body.dataset.ready === '1') { o.disconnect(); window.__at = { ...n }; } }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-ready'] }); })();"""
 fails, passes = [], 0
@@ -75,7 +75,24 @@ async def main():
             sea = await pg.evaluate("(() => [...document.querySelectorAll('.leaflet-water-pane canvas')].filter(c => { const d = c.getContext('2d').getImageData(0, 0, 256, 256).data; for (let i = 3; i < d.length; i += 400) if (d[i]) return true; return false; }).length)()"); check("and_it_is_colored_when_it_opens", sea >= 4, sea)
             t = await pg.evaluate("[document.querySelectorAll('.lm').length, document.querySelectorAll('.buoyd').length, document.querySelectorAll('.borderlbl').length]"); check("with_its_labels", t[0] >= 1 and t[1] >= 1, t); check("opening_no_page_errors", not errs, errs); await ctx.close()
 
-        for f in [names, credits, label, opening]:
+        async def backing():
+            ctx, pg, cdp, errs = await page({'mode': 'gray'})
+            # Changing a tile must not cause a search of the map's descendants to choose its backing.
+            selectors = await pg.evaluate("""() => [...document.styleSheets].filter(s => !s.href || s.href.startsWith(location.origin))
+                .flatMap(s => [...s.cssRules]).map(r => r.selectorText || '').filter(s => /#map:has\\(.*leaflet/.test(s))""")
+            check("chart_backing_does_not_watch_tiles", not selectors, selectors)
+            for mode, night, black in [('chart', True, True), ('chart', False, False), ('sat', True, False), ('chart', True, True), ('gray', True, False)]:
+                shade = await pg.evaluate("""([mode,night]) => {
+                    document.querySelector('#modes [data-mode="'+mode+'"]').click();
+                    document.documentElement.dataset.sd = night ? 'nv' : 'day';
+                    return getComputedStyle(document.querySelector('#map')).backgroundColor;
+                }""", [mode, night])
+                check(f"chart_backing_{mode}_{night}", shade == ('rgb(0, 0, 0)' if black else 'rgb(201, 210, 220)'), shade)
+            check("backing_no_page_errors", not errs, errs)
+            await cdp.detach()
+            await ctx.close()
+
+        for f in [names, credits, label, opening, backing]:
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, repr(e))
         await b.close()
