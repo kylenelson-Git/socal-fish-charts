@@ -586,6 +586,8 @@ details.more summary::-webkit-details-marker { display: none; }
 .lf-body #lfOther[hidden] { display: none; }
 .stk { width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; font-size: 14px; font-weight: 800; color: #fff; background: #0b2239; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
 .stk.dw { background: #d61f45; } .stk.reef { background: #7b2ff7; font-size: 13px; }
+html[data-sd="nv"] .stk, html[data-sd="nv"] .reefWord { filter: url(#sdnv); }
+html[data-sd="nv"] .stk, html[data-sd="nv"] .reefWord { color: #fff; background: #000; }
 .mparow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #f3e8ff; color: #3b0a75; font-size: 14px; border: 1px solid #c9a7f5; }
 .mparow.nt { background: #fde8ea; color: #7a0f22; border-color: #f3b4bd; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .mparow { background: #2a1842; color: #e9d8ff; border-color: #4b2b7a; } :where(html:not(.day):not(.sun)) .mparow.nt { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } } :where(html.night) .mparow { background: #2a1842; color: #e9d8ff; border-color: #4b2b7a; } :where(html.night) .mparow.nt { background: #3a1420; color: #ffd6dc; border-color: #6b2333; }
@@ -1617,6 +1619,8 @@ button.beta::after { inset: -13px -8px; }
 .plangaps li { display:flex; gap:7px; margin:0 0 5px; } .plangaps li:last-child { margin:0; } .plangaps .ic { flex:none; margin-top:1px; }
 .planseason { font-weight:500; } .planverdict.planseason b { display:block; margin-top:4px; }
 #planOut .planverdict { overflow-wrap:anywhere; padding:6px 8px; }
+#planOut .planentrance { margin: 12px 0; padding: 8px 12px; border-left: 3px solid currentColor; line-height: 1.4; overflow-wrap: anywhere; }
+#planOut .planentrance p { margin: 6px 0 2px; }
 #planOut .planjoin { margin-bottom:0; border-bottom:0; border-radius:10px 10px 0 0; padding-bottom:2px; }
 #planOut .planlead { margin-bottom:0; border-bottom:0; border-radius:10px 10px 0 0; padding-bottom:0; font-weight:600; }
 .planlead > b { display:block; font-size:22px; line-height:1.2; margin-bottom:2px; } .planlead > .dot { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
