@@ -132,8 +132,73 @@ def check(browser):
     ctx.close()
 
 
+def check_native_time(browser):
+    """Feed the shipped adapter invented watch and one-shot results without device access."""
+    ctx = browser.new_context(viewport=dict(width=390, height=844), service_workers='block',
+                              reduced_motion='reduce', offline=True)
+    ctx.route('**/*', serve)
+    ctx.route_web_socket('**/*', lambda ws: ws.close())
+    ctx.add_init_script("""
+      for (const k of ['test','portSet','tipsSeen']) localStorage.setItem('sfc.'+k,'1');
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        nativePromise: async (plugin,method) => {
+          if (method === 'getCurrentPosition') return window.sample;
+          if (method === 'readdir') return {files:[]};
+          if (method === 'readFile') throw Error('No saved file');
+          return {};
+        },
+        nativeCallback: (plugin,method,opts,cb) => {
+          if (method === 'watchPosition') window.sendFix=cb;
+          return 'test-watch';
+        }
+      };
+    """)
+    p = ctx.new_page()
+    errors = []
+    p.on('pageerror', lambda e: errors.append(str(e)))
+    p.set_default_timeout(6000)
+    p.clock.set_fixed_time(datetime(2026, 12, 11, 20, 15, tzinfo=timezone.utc))
+    p.goto(BASE, wait_until='domcontentloaded')
+    p.wait_for_function("()=>window.sfcT?.home && document.body.dataset.ready==='1'")
+    assert p.evaluate("window.SFCN.on")
+    failures = []
+    for case in ('missing', 'zero', 'fresh', 'old', 'future', 'null', 'string'):
+        p.evaluate("sfcT.home.go('map')")
+        locate = p.locator('#btnLocate')
+        if locate.evaluate("el=>el.classList.contains('on')"):
+            locate.click()
+        p.evaluate("window.sendFix=null")
+        locate.click()
+        once = p.evaluate("""async kind => {
+          const now = Date.now();
+          const time = {zero:0, fresh:now-100, old:now-90000, future:now+5000, null:null, string:String(now)}[kind];
+          window.sample = {coords:{latitude:33.25,longitude:-117.75,accuracy:6}};
+          if(kind!=='missing') sample.timestamp=time;
+          const result = await new Promise(resolve => navigator.geolocation.getCurrentPosition(
+            p=>resolve(p.timestamp === time ? 'original' : 'changed'), e=>resolve(e.code)));
+          window.sendFix(sample);
+          return result;
+        }""", case)
+        p.evaluate("sfcT.home.go('settings')")
+        p.locator('#setDistress').click()
+        current = case == 'fresh'
+        expected = 'original' if case in ('fresh', 'old', 'future') else 2
+        status = p.locator('#distressStatus').inner_text()
+        if (once != expected or status != ('Current GPS' if current else 'No current GPS')
+                or bool(p.locator('#distressCoords').text_content().strip()) != current
+                or p.locator('#distressLandmark').is_visible() == current):
+            failures.append((case, once, status))
+        p.locator('#distressClose').click()
+    ctx.close()
+    assert not errors, errors[:2]
+    assert not failures, failures
+    print('PASS native one-shot and watch time, Locate to distress card, seven cases')
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         br = pw.chromium.launch()
+        check_native_time(br)
         check(br)
         br.close()
