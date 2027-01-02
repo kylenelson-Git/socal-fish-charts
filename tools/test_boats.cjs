@@ -187,11 +187,11 @@ test('single-boat mode and unreadable profiles never tag a new catch', () => {
   assert.deepEqual(history(p).pageBoat,{});
 });
 
-function session(p, runtime={}) {
+function session(p, runtime={}, id=fresh) {
   const sandbox = 'let rec, anchor, navTo, DRIFT; const $=()=>null;\n' +
     '({rec,anchor,navTo,DRIFT}=runtime);\n';
   return Function('localStorage','navigator','crypto','runtime',sandbox+code+
-    '\nreturn {changeBoat,boatTicket,boatCurrent};')(p.storage,{locks:p.locks},{randomUUID:()=>fresh},runtime);
+    '\nreturn {changeBoat,boatTicket,boatCurrent};')(p.storage,{locks:p.locks},{randomUUID:()=>id},runtime);
 }
 async function twoBoats() {
   const p = phone(), one = await p.tab()();
@@ -468,4 +468,51 @@ test('interruption between two sections keeps the first and offers only the miss
   await reopened.applyBoatFile(retry,['service']);
   assert.deepEqual(reopened.readBoatRecord('fuel'),fuel);
   assert.equal(reopened.readBoatRecord('service').events.length,1);
+});
+
+const thirdId='12000000-0000-4000-8000-000000000003';
+const thirdLog={...service,name:'Third',boatId:thirdId};
+test('a new boat from an older file has only the selected sections and keeps its ID',async()=>{
+  const {p,next}=await twoBoats(), a=session(p,{},'12000000-0000-4000-8000-000000000004'), ticket=a.boatTicket();
+  const added=await a.changeBoat(ticket,{kind:'add',name:'New boat',
+    imported:{file:{fuel,service:thirdLog,speed:41},selected:['service']}});
+  assert.deepEqual(added.boats.slice(0,2),next.boats);
+  assert.equal(added.active,oldId);
+  assert.deepEqual(added.boats[2],{id:thirdId,name:'New boat',engine:thirdLog.engine,state:{},fuel:null,
+    service:{...thirdLog,name:'New boat'}});
+  assert.equal(a.boatCurrent(ticket),false);
+  assert.equal(a.boatCurrent(a.boatTicket()),true);
+  const written=[...p.rows];
+  await assert.rejects(a.changeBoat(a.boatTicket(),{kind:'add',name:'Copy',
+    imported:{file:{service:thirdLog},selected:['service']}}),/already/i);
+  assert.deepEqual([...p.rows],written);
+});
+test('an old file cannot revive an archived ID or select empty or malformed sections',async()=>{
+  const {p}=await twoBoats(), a=session(p,{},'12000000-0000-4000-8000-000000000004');
+  await a.changeBoat(a.boatTicket(),{kind:'archive',id:fresh});
+  const before=[...p.rows];
+  for (const [file,selected] of [
+    [{service:{...service,boatId:fresh}},['service']],
+    [{service:thirdLog},[]],
+    [{fuel},['service']],
+    [{service:{...thirdLog,events:[{}]},fuel},['fuel']],
+    [{fuel:{...fuel,Tank:'0'}},['fuel']]
+  ]) {
+    const b=session(p,{},'12000000-0000-4000-8000-000000000004');
+    await assert.rejects(b.changeBoat(b.boatTicket(),{kind:'add',name:'Third',imported:{file,selected}}));
+    assert.deepEqual([...p.rows],before);
+  }
+});
+test('new-boat import cannot absorb an existing record or survive a full-disk failure as an empty boat',async()=>{
+  const {p}=await twoBoats(), a=session(p,{},'12000000-0000-4000-8000-000000000004'), ticket=a.boatTicket();
+  const op={kind:'add',name:'Third',imported:{file:{service:thirdLog,fuel},selected:['fuel','service']}};
+  const k='sfc.boat.'+thirdId+'.fuel';
+  p.rows.set(k,JSON.stringify(fuel));
+  await assert.rejects(a.changeBoat(ticket,op));
+  p.rows.delete(k);
+  const before=[...p.rows];
+  p.storage.setItem=()=>{throw Error('full');};
+  await assert.rejects(a.changeBoat(ticket,op),/full/);
+  assert.deepEqual([...p.rows],before);
+  assert.ok(a.boatCurrent(ticket));
 });

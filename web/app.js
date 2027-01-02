@@ -16254,6 +16254,26 @@ async function changeBoat(ticket, action) {
       return commitBoatChange(ticket, action);
     }));
 }
+function newBoatOptions(file, boats) {
+  const service = serviceData(file.service);
+  if (file.service != null && !service) throw Error('Cannot verify the service log.');
+  if (service && boats.some(b => b.id === service.boatId)) throw Error('That boat is already on this phone.');
+  const fuel = fuelBoatData(file.fuel);
+  if (!service && !fuel) throw Error('No boat details to restore.');
+  return {service,fuel};
+}
+function importedBoat(name, imported, boats) {
+  const {file,selected} = imported;
+  const options = newBoatOptions(file,boats);
+  if (!selected.length || !selected.every(k => ['fuel','service'].includes(k) && options[k]))
+    throw Error('Choose available boat details first.');
+  const id = options.service?.boatId || crypto.randomUUID();
+  if (Object.hasOwn(readBoatSettings().data.profiles,id) ||
+      ['service','fuel'].some(k => localStorage.getItem('sfc.boat.'+id+'.'+k) !== null))
+    throw Error('This phone already has data for that boat.');
+  const service = selected.includes('service') ? {...options.service,name} : null;
+  return {id,name,engine:service?.engine || '',state:{},service,fuel:selected.includes('fuel') ? options.fuel : null};
+}
 function commitBoatChange(ticket, action) {
   const key = 'sfc.boats', before = localStorage.getItem(key);
   const stale = 'Your boats changed. Reopen before saving.';
@@ -16271,7 +16291,8 @@ function commitBoatChange(ticket, action) {
     if (d.boats.some(row => (kind === 'add' || row !== b) && !row.archived && row.name.trim().toLowerCase() === name.toLowerCase()))
       throw Error('Choose a different boat name.');
     if (kind === 'add') {
-      d.boats.push({id:crypto.randomUUID(),name,engine:'',state:{},service:null,fuel:null});
+      d.boats.push(action.imported ? importedBoat(name,action.imported,d.boats) :
+        {id:crypto.randomUUID(),name,engine:'',state:{},service:null,fuel:null});
     } else {
       b.name = name;
       if (b.service) b.service.name = name;
@@ -16289,6 +16310,9 @@ function commitBoatChange(ticket, action) {
   if (localStorage.getItem(key) !== before) throw Error(stale);
   localStorage.setItem(key,text);
   if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
+  // Import adds a different boat without switching this page. Invalidate outstanding
+  // previews, including those made in another tab, only after a verified write.
+  if (kind === 'add' && action.imported) pageSelection.ticket = Object.freeze({active:next.active,rev:next.rev});
   return next;
 }
 function readBoatSession() {
@@ -17201,11 +17225,15 @@ if (CFG.interruptedRestore) {
   window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.' + restoreKey) restoreNotice(); });
   window.addEventListener('pageshow', restoreNotice);
 }
-function reviewBoatFile(plan) {
+function reviewBoatFile(plan,file) {
+  const boats = readBoats(localStorage.getItem('sfc.boats')).boats;
+  let options;
+  try { options = newBoatOptions(file,boats); } catch { /* only offer a verified, unused ID */ }
   return new Promise(resolve => {
     const box = document.createElement('dialog');
     box.id = 'boatRestore';
     box.setAttribute('aria-labelledby','boatRestoreTitle');
+    let newName;
     const row = (k,label) => {
       const {note,next} = plan[k];
       if (!note) return '';
@@ -17214,15 +17242,38 @@ function reviewBoatFile(plan) {
     };
     box.innerHTML = '<h2 id="boatRestoreTitle">Restore to '+esc(plan.name)+'?</h2>'+
       '<p>Choose the boat details to add. Continue also restores other saved items in the file. Cancel to choose another boat first.</p>'+
-      row('fuel','Fuel settings')+row('service','Service log')+
-      '<button type="button" id="boatContinue" class="btn">Continue</button>'+
+      '<div id="boatFileRows">'+row('fuel','Fuel settings')+row('service','Service log')+'</div>'+
+      (options ? '<button type="button" id="boatNew" class="btn ghost">Add as a new boat</button>' : '')+
+      '<p role="alert"></p><button type="button" id="boatContinue" class="btn">Continue</button>'+
       '<button type="button" id="boatCancel" class="btn ghost">Cancel</button>';
-    box.querySelector('#boatContinue').onclick = () => box.close('continue');
+    if (options) box.querySelector('#boatNew').onclick = e => {
+      const {fuel,service} = options;
+      box.querySelector('h2').textContent = 'Add a new boat';
+      box.querySelector('p').textContent = 'Select what to add. Your current boat stays selected. Continue also restores other saved items.';
+      box.querySelector('#boatFileRows').innerHTML =
+        '<label for="boatNewName">Boat name</label><input id="boatNewName" type="text" maxlength="48" autocomplete="off">'+
+        (fuel ? '<label><input type="checkbox" value="fuel"> Fuel settings · '+esc(fuel.Tank)+' gal tank</label>' : '')+
+        (service ? '<label><input type="checkbox" value="service"> Service log · '+service.events.length+' entries</label>' : '');
+      e.currentTarget.remove();
+      newName = box.querySelector('#boatNewName');
+      newName.value = service?.name || '';
+      newName.focus();
+    };
+    box.querySelector('#boatContinue').onclick = () => {
+      if (newName) {
+        const name = newName.value.trim();
+        const problem = !name || !serviceText(name,48) ? 'Enter a boat name.' :
+          boats.some(b => !b.archived && b.name.trim().toLowerCase() === name.toLowerCase()) ? 'Choose a different boat name.' :
+          !box.querySelector('input:checked') ? 'Choose which details to add.' : '';
+        if (problem) { box.querySelector('[role=alert]').textContent = problem; return; }
+      }
+      box.close('continue');
+    };
     box.querySelector('#boatCancel').onclick = () => box.close();
     box.onclose = () => {
       const keys = Array.from(box.querySelectorAll('input:checked'),el => el.value);
       box.remove();
-      resolve(box.returnValue === 'continue' ? keys : null);
+      resolve(box.returnValue === 'continue' ? {keys, name:newName?.value.trim()} : null);
     };
     document.body.append(box);
     box.showModal();
@@ -17242,7 +17293,7 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
     if ($('#boatRestore')) return no('Finish reviewing the other file first.');
     try {
       review = previewBoatFile(d);
-      selected = await reviewBoatFile(review);
+      selected = await reviewBoatFile(review,d);
     } catch { return no('Could not review boat details. Reopen the app and check the selected boat.'); }
     if (!selected) return;
   }
@@ -17251,9 +17302,14 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
     if (review) {
       try {
         if (S.hide || !boatCurrent(review.ticket)) throw Error();
-        restored = await applyBoatFile(review, selected);
-        if (restored.includes('fuel') && fuelEl('Settings') && fuelEl('Plan')) fuelLoad();
-        if (restored.includes('service')) drawService();
+        if (selected.name) {
+          await changeBoat(review.ticket, {kind:'add',name:selected.name,imported:{file:d,selected:selected.keys}});
+          restored = ['newBoat', ...selected.keys];
+        } else {
+          restored = await applyBoatFile(review, selected.keys);
+          if (restored.includes('fuel') && fuelEl('Settings') && fuelEl('Plan')) fuelLoad();
+          if (restored.includes('service')) drawService();
+        }
       } catch (error) {
         // Let watchRestore keep its interruption marker if only one section fit.
         boatIssue = error;
@@ -17343,7 +17399,7 @@ async function restoreItems(d, groups, quiet, okL, restored = []) {
     try { await DB.put(entry); added.catch++; if (entry.photo) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
   failed.catch += bad; failed.photo += noPhoto;
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
-  let spotMessage = '';
+  let spotMessage = restored.includes('newBoat') ? ' Added a boat. Your current boat is unchanged.' : '';
   try { restorePins(d.hiddenPins); }
   catch {
     if (quiet) throw Error('Could not restore hidden spots.');

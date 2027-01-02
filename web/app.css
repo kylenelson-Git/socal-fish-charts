@@ -2649,7 +2649,8 @@ html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-
 #boatRestore h2 { margin:0; font-size:1.18em }
 #boatRestore section { padding-top:10px; border-top:1px solid }
 #boatRestore label { display:flex; gap:10px; align-items:center; min-height:44px; font-weight:700 }
-#boatRestore input { flex:none; width:24px; height:24px }
+#boatRestore input[type=checkbox] { flex:none; width:24px; height:24px }
+#boatNewName { box-sizing:border-box; width:100%; min-height:44px; font-size:max(16px,1em); padding:6px }
 #boatRestore p { margin:6px 0 16px; line-height:1.35 }
 #boatRestore button { display:block; width:100%; min-height:44px; height:auto; white-space:normal; margin:8px 0 0 }
 html[data-sd="nv"] #boatRestore { filter:url(#sdnv) }
