@@ -142,6 +142,30 @@ async def ages(a):
             assert s["stage"] == ("drift" if current else "lost")
 
 
+async def expired_reload(a):
+    # The old-fix warning appeared, then the phone clock changed with the
+    # app closed. Reopening must not turn that same fix into live motion.
+    await a.series()
+    original = (await a.checkpoint())["saved"]
+    await a.page.clock.run_for(54000)
+    assert "Under you now" not in await a.words("#dpN")
+    assert (await a.read())["stage"] == "lost"
+    # A script-free same-origin page keeps the test's storage available with no active watch.
+    await a.page.goto(a.base + "privacy.html")
+    await a.page.clock.set_system_time(clock_at(original["seen"] + 15000))
+    await a.page.goto(a.base + "index.html#map", wait_until="domcontentloaded")
+    await a.page.locator("body[data-ready='1']").wait_for(state="attached", timeout=30000)
+    await a.press("#driftBack")
+    restored = await a.read()
+    assert restored["points"] == original["now"]
+    assert 14000 < restored["now"] - original["seen"] < 20000
+    assert "Under you now" not in await a.words("#dpN"), "reopening made an expired fix current"
+    assert (await a.read())["stage"] == "lost"
+    await a.fix(advance_position(O, .6, 90, 211), .6, 90)
+    await a.tick()
+    assert "Under you now" in await a.words("#dpN")
+
+
 async def clock_recovery(a):
     await a.series()
     saved = (await a.checkpoint())["saved"]
@@ -908,7 +932,7 @@ async def clock_back_between(a):
     assert s["stage"] == "lost"
 
 
-CASES = (first_guess, ages, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
+CASES = (first_guess, ages, expired_reload, clock_recovery, manual, engine, first_fix, tabs, quota, undo, delayed, sparse, dense, folded, folded_toolbar,
          expiry_other_tab, expiry_renewed, stale_undo, stale_undo_before_fix, stale_checkpoint, stale_end_undo, clock_second_reload, quota_undo, quota_clock,
          stale_clock_undo, reloaded_clock_undo, equal_clock_checkpoint, legacy_quota_clock,
          second_tab_closed, clock_back, clock_back_little, end_refused, cleared, remove_from_phone, folded_ahead,
