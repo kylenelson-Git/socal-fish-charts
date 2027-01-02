@@ -1188,6 +1188,7 @@ const stateDefaults = { screen: 'auto', nightRed: false, cvd: false, mode: 'temp
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 };
 const S = { ...stateDefaults, ...store.get('state', {}) };
+if (boatTicket()) pageSelection.lastSettings = JSON.parse(JSON.stringify(S));
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
 let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
 function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
@@ -4586,6 +4587,15 @@ function driftHarbor(p) {
 function driftOn() {   // what drift.js needs from here
   const day = () => new Date(), groundfish = () => GEA_TARGETS.has(areaFish()), ownBad = new Set(); let mpaAsk = 0;
   DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
+    guardDrift: start => {
+      if (!allowBoatStart()) return;
+      if (!navigator.locks?.request) { if (!boatTicket()) start(); else toast('Cannot coordinate recording across tabs.'); return; }
+      const ticket = boatTicket();
+      navigator.locks.request('sfc-boat-recording',{mode:'shared',ifAvailable:true}, lock => {
+        if (!lock || !boatPageCurrent(ticket)) { toast('Check the selected boat before recording.'); return; }
+        return new Promise(release => { if (!start(release)) release(); });
+      }).catch(() => toast('Could not start recording.'));
+    },
     keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, border: () => SP.boundary,
     MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: () => { rdAside(); queueMicrotask(boatMapContext); }, has3d: () => !!CFG.bottom3d && !no3d, bottom3d: () => openBottom3D(map.getCenter(), '', 'drift'), held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
@@ -4946,14 +4956,14 @@ function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
   if (rec || trackPending) return;
   const ticket = boatTicket();
-  if (!ticket) return beginRecording();
+  if (!ticket && !navigator.locks?.request) { if (allowBoatStart()) beginRecording(); return; }
   // Before the first GPS fix there is no track tail for another tab to see.
   // Hold a shared lock until Stop (or the browser closes this tab).
   if (!navigator.locks?.request) { toast('Cannot coordinate recording across tabs.'); return; }
   trackPending = true;
   navigator.locks.request('sfc-boat-recording',{mode:'shared',ifAvailable:true}, lock => {
     trackPending = false;
-    if (!lock || !boatCurrent(ticket)) { toast('Check the selected boat before recording.'); return; }
+    if (!lock || !boatPageCurrent(ticket)) { toast('Check the selected boat before recording.'); return; }
     return new Promise(resolve => beginRecording(resolve));
   }).catch(() => { trackPending = false; toast('Could not start recording.'); });
 }
@@ -6815,9 +6825,11 @@ function anWatchOn() {
   wakeOn(); anDraw(); anBar();
 }
 function anStart() {
+  if (!allowBoatStart()) return;
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
   anUnlock(); const btn = $('#anGo'); btn.disabled = true; btn.textContent = 'Finding the boat…';
   navigator.geolocation.getCurrentPosition(p => {
+    if (!allowBoatStart()) { anchorCard(); return; }
     if ((p.coords.accuracy || 0) > AN_BAD * 2) toast(`GPS is rough right now (±${anFt(p.coords.accuracy)}). Drag the ⚓ on the map if it’s off.`, 5000);
     anchor = { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), r: (S.anFt || 200) * FT, t: Date.now() }; store.set('anchor', anchor);
     anTrail = []; anMax = 0; anOut = 0; anLast = null; anWatchOn(); setSheet('closed'); map.setView([anchor.lat, anchor.lon], Math.max(map.getZoom(), 16));
@@ -13150,7 +13162,23 @@ async function checkAlerts(retry) {
   const slow=setTimeout(()=>{ if(!alertsTried) { alertsLate=true; renderAlerts(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
-    const now=Date.now(), {asOf,older,complete,current,seen}=Safety.listState(j,alertSeen,now);
+    const now=Date.now(), shared=store.get('alerts');
+      // Another tab may have checked since we opened. Reconcile against its
+      // newer list so an old or partial response cannot clear that warning.
+      if (shared?.schema===2 && Array.isArray(shared.list) && Number.isFinite(shared.at) &&
+          shared.at>=0 && shared.at<=now && boatPageCurrent()) {
+        const list=shared.list.filter(a=>a&&typeof a.event==='string'&&Array.isArray(a.zones));
+        const newest=Safety.seenFrom(shared.seen,list,now);
+        if (newest>alertSeen || (newest===alertSeen && shared.at>alertsAt)) {
+          ALERTS=list;
+          alertSeen=newest;
+          alertsAt=shared.at;
+          alertHistory=Array.isArray(shared.history)?shared.history:[];
+          alertDamage=!!shared.damaged;
+          partialAlerts=!!shared.partial;
+        }
+      }
+      const {asOf,older,complete,current,seen}=Safety.listState(j,alertSeen,now);
     // A later request may have returned only an undated or partial list. A delayed
     // dated reply can still add warnings beyond the last verified snapshot.
     const late = request < alertApplied;
@@ -13198,7 +13226,7 @@ async function checkAlerts(retry) {
     alertSeen = Safety.seenFrom(seen, ALERTS, now);
     // A tab pinned to the previous boat can still display its own reply, but
     // it must not replace the selected boat's cached warning list.
-    if (boatTicket() ? boatCurrent(boatTicket()) : !pageSelection.invalid && !store.get('boats'))
+    if (boatPageCurrent())
       store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
     if (!late) alertsFailed=false;
   } catch(e) {
@@ -16222,15 +16250,17 @@ function initialBoats() {
 async function firstBoat() {
   // Explicit opt-in only. One replacement is the commit point. A restart needs no cleanup.
   if (!navigator.locks?.request) throw Error('Cannot coordinate boat changes across tabs.');
-  return navigator.locks.request('sfc-boats', () => {
-    const key = 'sfc.boats', saved = localStorage.getItem(key);
-    if (saved !== null) return readBoats(saved);
-    const text = JSON.stringify(initialBoats());
-    const result = readBoats(text);
-    localStorage.setItem(key,text);
-    if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
-    return result;
-  });
+  return navigator.locks.request('sfc-boats', () =>
+      navigator.locks.request('sfc-boat-recording',{ifAvailable:true}, lock => {
+      if (!lock) throw Error('Stop recording before changing boats.');
+      const key = 'sfc.boats', saved = localStorage.getItem(key);
+      if (saved !== null) return readBoats(saved);
+      const text = JSON.stringify(initialBoats());
+      const result = readBoats(text);
+      localStorage.setItem(key,text);
+      if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
+      return result;
+  }));
 }
 // Local history keeps the identity at creation. Never infer ownership of an imported record.
 function savedBoatRef(row) {
@@ -16255,6 +16285,16 @@ function boatCurrent(ticket) {
     const d = JSON.parse(localStorage.getItem('sfc.boats'));
     return d?.v === 1 && d.active === ticket.active && d.rev === ticket.rev;
   } catch { return false; }
+}
+function boatPageCurrent(ticket = boatTicket()) {
+  if (ticket) return boatCurrent(ticket);
+  try { return !pageSelection.invalid && localStorage.getItem('sfc.boats') === null; }
+  catch { return false; }
+}
+function allowBoatStart() {
+  if (boatPageCurrent()) return true;
+  toast('Reopen your boats before making changes.');
+  return false;
 }
 function busyBoat() {
   if (anchor) return 'anchor watch';
@@ -16367,12 +16407,20 @@ function readBoatSettings() {
 }
 function saveBoatSettings(value, picked) {
   const {raw,data,state} = readBoatSettings(), ticket = boatTicket();
-  data.profiles[ticket.active] = boatPreferences(value, picked || state.port !== undefined);
-  data.common = commonSettings(value);
+  // Diff against this tab's last successful save, not another tab's changes.
+  const next = JSON.parse(JSON.stringify(value)), last = pageSelection.lastSettings;
+  const merged = {...next};
+  if (last) for (const k of Object.keys(state)) {
+    if (JSON.stringify(next[k]) === JSON.stringify(last[k])) merged[k] = state[k];
+  }
+  data.profiles[ticket.active] = boatPreferences(merged, picked || state.port !== undefined);
+  data.common = commonSettings(merged);
   const key = 'sfc.boatSettings', text = JSON.stringify(data);
   if (!boatCurrent(ticket) || localStorage.getItem(key) !== raw) return false;
   if (text !== raw) localStorage.setItem(key,text);
-  return localStorage.getItem(key) === text;
+  if (localStorage.getItem(key) !== text) return false;
+  pageSelection.lastSettings = next;
+  return true;
 }
 // A record has its own boat-specific key. The migrated copy stays intact for recovery.
 // An explicit null clears the current record without resurrecting that copy on reload.
@@ -19075,6 +19123,7 @@ $('#straightMark').onclick = () => {
   if (lineOpen) $('#straight').scrollIntoView({ block: 'nearest' });
 };
 function startNav(ll, name, hid = false, back = false, open = null) {   // hid: this trip's panel was hidden for a full map when the app closed; back: Undo brings the course before this one back; open: the course as saved, when the app opens again: it keeps its start, or says that a new one is used (again)
+  if (!allowBoatStart()) return;
   pinProtection();
   const was = navTo; ll = L.latLng(ll);
   if (was) navQuiet();

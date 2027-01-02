@@ -521,7 +521,7 @@ function attach(A) {
   }
   function close() {
     if (!D) return;
-    unwatch(); D = null; clearInterval(tick); clearTimeout(soon); soon = 0; G.clearLayers(); tab.hidden = true;
+    unwatch(); D.releaseBoat?.(); D = null; clearInterval(tick); clearTimeout(soon); soon = 0; G.clearLayers(); tab.hidden = true;
     if (card.classList.contains('dp')) { card.classList.remove('dp'); card.hidden = true; }
     A.wakeOff();
   }
@@ -530,6 +530,8 @@ function attach(A) {
     if (e.newValue === JSON.stringify(endMarker(D.owner))) close();
   });
   function raise() { if (!D) return; A.clear(); card.classList.remove('brief', 'me'); card.classList.add('dp'); card.hidden = false; card.scrollTop = 0; put = {}; card.innerHTML = ''; A.aside(); show(); }
+  // Do not rely on the persisted owner alone. It can outlive a closed tab.
+  const guardDrift = A.guardDrift || (run => run());
   function begin(o, w) { close(); D = o; if (w) watch(w); tick = setInterval(show, 3000); frameSoon(); raise(); }
   let turned = 0;   // when the buttons last changed under the finger: a double tap must not end the drift
   const go = (g, name) => { D.going = true; card.hidden = true; tab.hidden = false; A.startNav(ll(g.from), name); D.nav = g.from; if (D.mode === 'next') { D.routeOver = D.over; D.kept = 0; } D.navMin = D.mode === 'plan' ? D.min : 0; show(); };
@@ -560,14 +562,29 @@ function attach(A) {
     close();
     A.toastUndo(said, () => {
       if (A.owner() !== marker || D?.watch) { A.say('A newer drift is already on this device.'); return; }
-      newOwner(was);
-      begin(was, was.watch);
+      guardDrift(release => {
+        if (A.owner() !== marker || D?.watch) return false;
+        was.releaseBoat = release;
+        newOwner(was);
+        begin(was, was.watch);
+        return true;
+      });
     });
   }
   const DO = {
     x: () => { card.hidden = true; }, end: () => end('Drift ended.'),
     'go-start': () => go(D.plan, 'Drift start'), 'go-pass': () => go(D.goal, `Start pass ${D.goal.n}`),
-    'go-live': () => { if (ours()) A.stopNav(); D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now(); frameSoon(); newOwner(D); watch(); show(); },
+    'go-live': () => {
+      const plan = D;
+      guardDrift(release => {
+        if (D !== plan || D.mode !== 'plan') return false;
+        D.releaseBoat = release;
+        if (ours()) A.stopNav();
+        D.first = D.plan; D.mode = 'live'; D.going = false; turned = performance.now();
+        frameSoon(); newOwner(D); watch(); show();
+        return true;
+      });
+    },
     'see-3d': () => A.bottom3d?.(),
     'go-next': () => { const W = D.watch, at = W.state(now()).st, cur = at === 'drift' || ((at === 'lost' || at === 'rough') && ripe(W.now)) ? W.now : W.passes[W.passes.length - 1]; if (!cur) return; turned = performance.now(); D.pass = cur; D.used = cur[0].t; D.nextHand = cur === W.now; D.over = 0; D.mode = 'next'; frameSoon(); show(); },
     left: () => { D.over = D.over < 0 ? D.over - STEP : -STEP; frameSoon(); show(); }, right: () => { D.over = D.over > 0 ? D.over + STEP : STEP; frameSoon(); show(); }, same: () => { D.over = 0; frameSoon(); show(); },

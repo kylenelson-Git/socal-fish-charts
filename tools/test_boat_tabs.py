@@ -17,6 +17,10 @@ fleet = dict(v=1, rev=2, active=A, boats=[boat(A, 'First', 0, 18, 15), boat(B, '
 hook = """
 window.twin = {
   select: id => changeBoat(boatTicket(), {kind:'select',id}).then(d=>d.active,e=>e.message),
+  alarm: () => { Object.assign(S,{dShallow:true,dShallowFt:25}); return save(); },
+  settings: () => [S.dShallow,S.dShallowFt,S.navDash],
+  startTrack, recording: () => !!rec,
+  migrate: () => firstBoat().then(()=>true,()=>false),
   anStart, anStop, fix: lat => fixes.get(anWatch)(position(lat)),
   watch: () => [!!anchor, fixes.has(anWatch), anLast?.d],
   write: (speed,driftMin,Tank) => {
@@ -72,6 +76,76 @@ def route(r):
 def open_tab(p):
     p.goto(BASE, wait_until='domcontentloaded')
     p.wait_for_function("()=>window.twin && window.reply && document.body.dataset.ready==='1'")
+
+
+def races(browser):
+    failures, errors = [], []
+
+    def check(label, ok):
+        print('PASS' if ok else 'FAIL', label, flush=True)
+        if not ok:
+            failures.append(label)
+
+    def close_activity(active, other):
+        active.close()
+        other.wait_for_function("async()=>!(await navigator.locks.query()).held.some(l=>l.name==='sfc-boat-recording')")
+
+    def pair(old=False):
+        ctx = browser.new_context(viewport=dict(width=390, height=844), service_workers='block')
+        ctx.set_default_timeout(6000)
+        ctx.route('**/*', route)
+        ctx.add_init_script(init.replace("if (!localStorage.getItem('sfc.boats'))", "if (false)") if old else init)
+        pages = ctx.new_page(), ctx.new_page()
+        for p in pages:
+            p.on('pageerror', lambda e: errors.append(str(e)))
+            open_tab(p)
+        return pages
+
+    a, b = pair()
+    b.evaluate('twin.deliver(true)')
+    ids = "JSON.parse(localStorage['sfc.alerts']).list.map(x=>x.id)"
+    assert b.evaluate(ids) == ['B1']
+    a.wait_for_function("()=>JSON.parse(localStorage.getItem('sfc.alerts'))?.list[0]?.id==='B1'")
+    a.evaluate('twin.deliver(false)')
+    open_tab(b)
+    check('same boat retains newer gale', b.evaluate(ids) == ['B1'])
+    assert a.evaluate('twin.alarm()')
+    # Wait for cross-process delivery, leaving the second tab's controls untouched.
+    b.wait_for_function("id=>JSON.parse(localStorage.getItem('sfc.boatSettings'))?.profiles[id]?.dShallowFt===25", arg=A)
+    assert b.evaluate('twin.settings().slice(0,2)') == [False, 10]
+    dash = b.evaluate("document.querySelector('#setDash').click(); twin.settings()[2]")
+    open_tab(b)
+    saved = b.evaluate('twin.settings()')
+    check(f'dashboard and alarm saved together {saved} vs {dash}', saved == [True, 25, dash])
+    a.context.close()
+
+    a, b = pair()
+    a.evaluate("sfcT.drift.api().plan(L.latLng(32.65,-117.28),30)")
+    a.locator('[data-dp=go-live]').evaluate('el=>el.click()')
+    a.wait_for_function("()=>JSON.parse(localStorage.getItem('sfc.driftOwner'))?.startsWith('+')")
+    assert not a.evaluate("localStorage.getItem('sfc.drift')")
+    check('drift before GPS blocks switch', b.evaluate('twin.select', B) != B)
+    close_activity(a, b)
+    check('closed pre-fix drift releases switch', b.evaluate("JSON.parse(localStorage['sfc.boats']).active") == B
+          or b.evaluate('twin.select', B) == B)
+    b.context.close()
+
+    a, b = pair()
+    assert b.evaluate('twin.select', B) == B
+    a.wait_for_function("id=>JSON.parse(localStorage['sfc.boats']).active===id", arg=B)
+    a.evaluate("sfcT.ahead.nav(32.2,-117.2)")
+    open_tab(b)
+    check('stale course cannot follow new boat', not b.evaluate("JSON.parse(localStorage.getItem('sfc.navTo'))"))
+    a.context.close()
+
+    a, b = pair(True)
+    a.evaluate('twin.startTrack()')
+    a.wait_for_function('()=>twin.recording()')
+    check('legacy recording before GPS blocks enrollment', not b.evaluate('twin.migrate()'))
+    close_activity(a, b)
+    check('closed legacy tab releases enrollment', b.evaluate('twin.migrate()'))
+    b.context.close()
+    assert not errors and not failures, (errors, failures)
 
 
 def test(browser):
@@ -142,6 +216,7 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         br = pw.chromium.launch()
         try:
+            races(br)
             test(br)
         finally:
             br.close()
