@@ -16186,29 +16186,32 @@ function boatActivity() {
   }
   return '';
 }
+function initialBoats() {
+  function legacy(k, fallback, parse) {
+    const raw = localStorage.getItem('sfc.'+k);
+    if (raw === null) return fallback;
+    const value = parse(JSON.parse(raw));
+    if (value == null) throw Error('Cannot read existing '+k+'.');
+    return value;
+  }
+  const active = boatActivity();
+  if (active) throw Error('Check '+active+' before changing boats.');
+  const picked = legacy('portSet', false, v => [1,0,true,false].includes(v) ? !!v : null);
+  const state = legacy('state', {}, s => boatPreferences(s,picked));
+  if (picked && state.port === undefined) throw Error('Cannot find saved home port.');
+  const fuel = legacy('fuel', null, fuelBoatData);
+  const service = legacy('service', null, serviceData);
+  const id = service?.boatId ?? crypto.randomUUID();
+  const boat = {id, name:service?.name ?? '', engine:service?.engine ?? '', state, fuel, service};
+  return {v:1, rev:1, active:id, boats:[boat]};
+}
 async function firstBoat() {
   // Explicit opt-in only. One replacement is the commit point. A restart needs no cleanup.
   if (!navigator.locks?.request) throw Error('Cannot coordinate boat changes across tabs.');
   return navigator.locks.request('sfc-boats', () => {
     const key = 'sfc.boats', saved = localStorage.getItem(key);
     if (saved !== null) return readBoats(saved);
-    function legacy(k, fallback, parse) {
-      const raw = localStorage.getItem('sfc.'+k);
-      if (raw === null) return fallback;
-      const value = parse(JSON.parse(raw));
-      if (value == null) throw Error('Cannot read existing '+k+'.');
-      return value;
-    }
-    const active = boatActivity();
-    if (active) throw Error('Check '+active+' before changing boats.');
-    const picked = legacy('portSet', false, v => [1,0,true,false].includes(v) ? !!v : null);
-    const state = legacy('state', {}, s => boatPreferences(s,picked));
-    if (picked && state.port === undefined) throw Error('Cannot find saved home port.');
-    const fuel = legacy('fuel', null, fuelBoatData);
-    const service = legacy('service', null, serviceData);
-    const id = service?.boatId ?? crypto.randomUUID();
-    const boat = {id, name:service?.name ?? '', engine:service?.engine ?? '', state, fuel, service};
-    const text = JSON.stringify({v:1, rev:1, active:id, boats:[boat]});
+    const text = JSON.stringify(initialBoats());
     const result = readBoats(text);
     localStorage.setItem(key,text);
     if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
@@ -16377,6 +16380,88 @@ function saveBoatRecord(k,value) {
   localStorage.setItem(key,text);
   return localStorage.getItem(key) === text;
 }
+// Back up the current local values from every boat, including archived boats.
+// The migration seed is deliberately immutable. A saved null overrides it.
+function fileBoat(b) {
+  const service = b.service === null ? null : serviceData(b.service);
+  const fuel = b.fuel === null ? null : fuelBoatData(b.fuel);
+  if (!serviceId(b.id) || !serviceText(b.name,48) || !serviceText(b.engine,48) ||
+      (b.archived !== undefined && typeof b.archived !== 'boolean') ||
+      (b.service !== null && service?.boatId !== b.id) || (b.fuel !== null && !fuel))
+    throw Error('Cannot verify all boat details.');
+  if (service) service.name = b.name;
+  return {id:b.id,name:b.name,engine:b.engine,state:boatPreferences(b.state,true),fuel,service,
+    ...(b.archived ? {archived:true} : {})};
+}
+function fleetFile() {
+  const raw = localStorage.getItem('sfc.boats');
+  if (raw === null && !pageSelection.invalid && !boatTicket()) return {...fuelBackup(),...serviceFile()};
+  const d = readBoats(raw), {data} = readBoatSettings();
+  const boats = d.boats.map(b => {
+    const record = k => {
+      const v = localStorage.getItem('sfc.boat.'+b.id+'.'+k);
+      return v === null ? b[k] : JSON.parse(v);
+    };
+    const state = Object.hasOwn(data.profiles,b.id) ? data.profiles[b.id] : b.state;
+    return fileBoat({...b,state,fuel:record('fuel'),service:record('service')});
+  });
+  if (raw !== localStorage.getItem('sfc.boats')) throw Error('Boats changed during backup.');
+  return {fleet:{v:1,boats}};
+}
+function reviewFleet(file) {
+  const fleet = file.fleet, ticket = boatTicket();
+  const before = localStorage.getItem('sfc.boats');
+  if (fleet?.v !== 1 || !Array.isArray(fleet.boats) || !fleet.boats.length ||
+      file.fuel != null || file.service != null || pageSelection.invalid ||
+      (ticket ? !boatCurrent(ticket) : before !== null)) throw Error('Cannot verify boat file.');
+  const local = ticket ? readBoats(before) : initialBoats();
+  const known = new Set(local.boats.map(b => b.id));
+  const names = new Set(local.boats.filter(b => !b.archived).map(b => b.name.trim().toLowerCase()));
+  const seen = new Set(), add = [], skipped = [];
+  for (const row of fleet.boats) {
+    const b = fileBoat(row), name = b.name.trim().toLowerCase();
+    if (seen.has(b.id)) throw Error('Duplicate boat ID in file.');
+    seen.add(b.id);
+    if (known.has(b.id)) skipped.push({name:b.name,reason:'Already on this phone. Keeping local details.'});
+    else if (!b.archived && name && names.has(name)) skipped.push({name:b.name,reason:'Same name, different boat ID. Rename the local boat first.'});
+    else {
+      if (!b.archived) names.add(name);
+      add.push(b);
+    }
+  }
+  return {ticket,before,add,skipped};
+}
+async function addFleet(plan, ids) {
+  if (!ids.length) return 0;
+  return navigator.locks.request('sfc-boats', () =>
+    navigator.locks.request('sfc-boat-recording',{ifAvailable:true}, lock => {
+      const busy = busyBoat();
+      if (!lock || busy) throw Error('Check '+(busy || 'recording')+' before restoring boats.');
+      const key = 'sfc.boats', before = localStorage.getItem(key);
+      if (before !== plan.before || (plan.ticket && !boatCurrent(plan.ticket))) throw Error('Boats changed.');
+      const d = plan.ticket ? readBoats(before) : initialBoats();
+      const profiles = plan.ticket ? readBoatSettings().data.profiles : {};
+      if (!plan.ticket && localStorage.getItem('sfc.boatSettings') !== null) throw Error('Check existing boat settings.');
+      const chosen = new Set(ids), add = plan.add.filter(b => chosen.has(b.id));
+      if (add.length !== ids.length) throw Error('Check boat selection.');
+      for (const b of add) {
+        if (Object.hasOwn(profiles,b.id) ||
+            ['service','fuel'].some(k => localStorage.getItem('sfc.boat.'+b.id+'.'+k) !== null) ||
+            d.boats.some(x => x.id === b.id || (!x.archived && !b.archived && b.name.trim() &&
+              x.name.trim().toLowerCase() === b.name.trim().toLowerCase()))) throw Error('Boat already saved.');
+        d.boats.push(b);
+      }
+      d.rev++;
+      const text = JSON.stringify(d);
+      readBoats(text);
+      if (before !== localStorage.getItem(key)) throw Error('Boats changed.');
+      localStorage.setItem(key,text);
+      if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
+      Object.assign(pageSelection,readBoatSession());
+      return add.length;
+    }));
+}
+
 // A single-boat file may have fuel with no ID. Only import it into the boat
 // named in the confirmation. An identified log cannot be assigned by name.
 function previewBoatFile(file) {

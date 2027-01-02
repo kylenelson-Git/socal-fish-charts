@@ -516,3 +516,84 @@ test('new-boat import cannot absorb an existing record or survive a full-disk fa
   assert.deepEqual([...p.rows],before);
   assert.ok(a.boatCurrent(ticket));
 });
+
+function fleetSession(p, runtime={}) {
+  return Function('localStorage','navigator','crypto','runtime',
+    'let {rec,anchor,navTo,DRIFT}=runtime;\n'+code+
+    '\nreturn {fleetFile,reviewFleet,addFleet};')(p.storage,{locks:p.locks},{randomUUID:()=>fresh},runtime);
+}
+test('fleet file includes inactive and archived profiles, overriding stale seed values and omitting common data', async()=>{
+  const {p,next}=await twoBoats();
+  next.boats[1].archived=true;
+  p.put('boats',next);
+  p.put('boatSettings',{v:1,common:{hide:true},profiles:{[oldId]:{speed:31,port:0},[fresh]:{speed:16}}});
+  p.put('boat.'+oldId+'.fuel',null);
+  p.put('boat.'+fresh+'.fuel',{...fuel,Aboard:'30'});
+  p.put('boat.'+fresh+'.service',{...service,boatId:fresh,name:'Old name'});
+  const {fleet}=fleetSession(p).fleetFile();
+  assert.equal(fleet.v,1);
+  assert.equal(fleet.boats.length,2);
+  const [a,b]=fleet.boats;
+  assert.deepEqual(a.state,{speed:31,port:0});
+  assert.equal(a.fuel,null);
+  assert.equal(b.archived,true);
+  assert.equal(b.service.name,'Second');
+  assert.equal(b.service.events[0].hours,0);
+  assert.deepEqual(b.fuel,fuel);
+  assert.equal(b.state.speed,16);
+  assert.equal('common' in fleet,false);
+});
+test('fleet file fails closed on unreadable inactive records and stale pages',async()=>{
+  const {p,next}=await twoBoats(), page=fleetSession(p);
+  p.put('boat.'+fresh+'.service',service);
+  assert.throws(()=>page.fleetFile());
+  p.rows.delete('sfc.boat.'+fresh+'.service');
+  p.put('boats',{...next,rev:3});
+  assert.throws(()=>page.fleetFile());
+  p.rows.set(fleetKey,'{');
+  assert.throws(()=>fleetSession(p).fleetFile());
+});
+test('restore selected IDs only, keeping local settings, active boat and history on repeat',async()=>{
+  const {p}=await twoBoats(), file=fleetSession(p).fleetFile();
+  const dest=phone(); await dest.tab()();
+  const a=fleetSession(dest), history=dest.rows.get('sfc.tracks');
+  file.fleet.boats[0].name='Changed name';
+  file.fleet.boats[1].state={speed:24,hide:true};
+  const plan=a.reviewFleet(file);
+  assert.deepEqual(plan.add.map(b=>b.id),[fresh]);
+  assert.equal(plan.skipped.length,1);
+  await assert.rejects(a.addFleet(plan,[oldId]));
+  assert.equal(await a.addFleet(plan,[fresh]),1);
+  const d=JSON.parse(dest.rows.get(fleetKey));
+  assert.equal(d.active,oldId);
+  assert.equal(d.boats[0].name,'Demo');
+  assert.deepEqual(d.boats[1].state,{speed:24});
+  assert.deepEqual(a.reviewFleet(file).add,[]);
+  assert.equal(dest.rows.get('sfc.tracks'),history);
+});
+test('ambiguous names, corrupt IDs and foreign service IDs never overwrite local boats',async()=>{
+  const {p}=await twoBoats(), file=fleetSession(p).fleetFile();
+  const dest=phone(); await dest.tab()();
+  const a=fleetSession(dest), before=[...dest.rows];
+  file.fleet.boats[1].name='  dEMo ';
+  assert.equal(a.reviewFleet(file).add.length,0);
+  file.fleet.boats[1].service=service;
+  assert.throws(()=>a.reviewFleet(file));
+  file.fleet.boats[1].id=oldId;
+  assert.throws(()=>a.reviewFleet(file));
+  assert.deepEqual([...dest.rows],before);
+});
+test('fleet restore never switches during a watch, loses an update or partly writes on quota',async()=>{
+  const {p}=await twoBoats(), file=fleetSession(p).fleetFile();
+  const dest=phone(); await dest.tab()();
+  const a=fleetSession(dest), plan=a.reviewFleet(file), before=[...dest.rows];
+  dest.put('anchor',{on:true});
+  await assert.rejects(a.addFleet(plan,[fresh]),/anchor/);
+  dest.rows.delete('sfc.anchor');
+  dest.storage.setItem=()=>{throw Error('quota');};
+  await assert.rejects(a.addFleet(plan,[fresh]),/quota/);
+  assert.deepEqual([...dest.rows],before);
+  dest.put('boat.'+fresh+'.fuel',fuel);
+  await assert.rejects(a.addFleet(plan,[fresh]));
+  assert.equal(dest.rows.get(fleetKey),before.find(([k])=>k===fleetKey)[1]);
+});
