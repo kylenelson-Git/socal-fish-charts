@@ -11,7 +11,7 @@ MARKS = [{"name": f"Made up {i}" + (" with a long name" if i % 7 == 0 else ""), 
 COUNT = """(() => { const n = window.__n = { cr: 0, stamp: 0, labels: 0, tiles: 0 }, who = e => e.id === 'crSrc' ? 'cr' : e.closest && e.closest('#stamp') ? 'stamp' : '';
   for (const [p, k] of [[Element.prototype, 'scrollWidth'], [Element.prototype, 'clientWidth']]) { const d = Object.getOwnPropertyDescriptor(p, k); Object.defineProperty(p, k, { configurable: true, get() { const w = who(this); if (w) n[w]++; return d.get.call(this); } }); }
   // each pass of the labels asks where the controls are once; each colored tile is put on its canvas once. Kept as they were the moment the day's data was in
-  const q = Document.prototype.querySelectorAll; Document.prototype.querySelectorAll = function (s) { if (String(s).startsWith('#brandHome, #stamp')) n.labels++; return q.call(this, s); };
+  const q = Document.prototype.querySelectorAll; Document.prototype.querySelectorAll = function (s) { if (String(s).startsWith('#brandHome, #stamp') && String(s).endsWith('.leaflet-control-zoom')) n.labels++; return q.call(this, s); };
   const put = CanvasRenderingContext2D.prototype.putImageData; CanvasRenderingContext2D.prototype.putImageData = function (i, ...a) { if (this.canvas.classList.contains('leaflet-tile') || i.width === 256) n.tiles++; return put.call(this, i, ...a); };
   new MutationObserver((r, o) => { if (document.body && document.body.dataset.ready === '1') { o.disconnect(); window.__at = { ...n }; } }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-ready'] }); })();"""
 fails, passes = [], 0
