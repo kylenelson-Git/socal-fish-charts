@@ -162,12 +162,17 @@ const serviceId = id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
 const pageSelection = readBoatSession(), pageBoat = Object.freeze(pageSelection.ref || {});
 const store = {
   get(k, d) { try {
+    if ((k === 'fuel' || k === 'service') && (boatTicket() || pageSelection.invalid)) return readBoatRecord(k) ?? d;
     if ((k === 'state' || k === 'portSet') && (boatTicket() || pageSelection.invalid)) {
       const state = readBoatSettings().state;
       return k === 'state' ? state : Number(state.port !== undefined);
     }
     const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v, confirmPort = false) { try {
+    if (k === 'fuel' || k === 'service') {
+      if (boatTicket()) return saveBoatRecord(k,v);
+      if (pageSelection.invalid || localStorage.getItem('sfc.boats') !== null) return false;
+    }
     if (k === 'state' || k === 'portSet') {
       if (boatTicket()) return k === 'state' ? saveBoatSettings(v, portPicked || confirmPort) : !!v && !!store.get('portSet', 0);
       if (pageSelection.invalid || localStorage.getItem('sfc.boats') !== null) return false;
@@ -16131,7 +16136,7 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
     requestAnimationFrame(() => { el.querySelector('summary').focus(); el.scrollIntoView({block:'center'}); });
   };
   window.addEventListener('storage', e => {
-    if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
+    if (!e.key || e.key === boatRecordKey('fuel')) fuelLoad(!e.newValue || e.newValue === 'null');
   });
 }
 
@@ -16291,7 +16296,7 @@ function readBoatSession() {
     const raw = localStorage.getItem('sfc.boats');
     if (raw === null) return {};
     const d = readBoats(raw), b = d.boats.find(x => x.id === d.active);
-    return {initial:boatPreferences(b.state,true), ref:savedBoatRef({boatId:b.id,boatName:b.name}), ticket:Object.freeze({active:d.active,rev:d.rev})};
+    return {initial:boatPreferences(b.state,true), fuel:b.fuel, service:b.service, ref:savedBoatRef({boatId:b.id,boatName:b.name}), ticket:Object.freeze({active:d.active,rev:d.rev})};
   } catch { return {invalid:true}; }
 }
 // Keep settings separate from the roster. An old tab must never reselect an earlier boat.
@@ -16323,6 +16328,31 @@ function saveBoatSettings(value, picked) {
   if (text !== raw) localStorage.setItem(key,text);
   return localStorage.getItem(key) === text;
 }
+// A record has its own boat-specific key. The migrated copy stays intact for recovery.
+// An explicit null clears the current record without resurrecting that copy on reload.
+function boatRecordKey(k) {
+  return boatTicket() ? 'sfc.boat.'+boatTicket().active+'.'+k : 'sfc.'+k;
+}
+function checkedBoatRecord(k,value) {
+  if (value === null) return null;
+  const data = k === 'fuel' ? fuelBoatData(value) : serviceData(value);
+  if (!data || (k === 'service' && data.boatId !== boatTicket().active))
+    throw Error('Check the selected boat and its saved records.');
+  if (k === 'service') data.name = pageBoat.boatName || '';
+  return data;
+}
+function readBoatRecord(k) {
+  if (!boatCurrent(boatTicket())) throw Error('Reopen the selected boat.');
+  const raw = localStorage.getItem(boatRecordKey(k));
+  return checkedBoatRecord(k,raw === null ? pageSelection[k] : JSON.parse(raw));
+}
+function saveBoatRecord(k,value) {
+  readBoatRecord(k); // A damaged record needs recovery, never overwrite it with a default.
+  const key = boatRecordKey(k), text = JSON.stringify(checkedBoatRecord(k,value));
+  if (!boatCurrent(boatTicket())) return false;
+  localStorage.setItem(key,text);
+  return localStorage.getItem(key) === text;
+}
 // End local boat profiles
 
 // Service records belong to one local boat. Never infer an owner for older tracks.
@@ -16352,6 +16382,7 @@ function serviceData(d) {
   return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
 }
 function readService() {
+  if (boatTicket() || pageSelection.invalid) return readBoatRecord('service');
   const raw = localStorage.getItem('sfc.service');
   if (raw === null) return null;
   const log = serviceData(JSON.parse(raw));
@@ -16392,7 +16423,7 @@ function drawService(reset = false) {
     body.textContent = 'Could not read the service log. No entries changed.';
     return;
   }
-  const log = svcView || { events:[] }, today = laDay(new Date());
+  const log = svcView || { name:pageBoat.boatName, events:[] }, today = laDay(new Date());
   svcDay = today;
   const reminders = [['service','Engine service'],['flare','Check flare expiry']];
   const late = reminders.filter(([k]) => log[k] && log[k] <= today).map(([,label]) => label);
@@ -16405,7 +16436,7 @@ function drawService(reset = false) {
   const estimate = seconds ? (seconds < 180 ? 'Under 0.1 h' : '+'+(seconds/3600).toFixed(1)+' h') : 'Unavailable';
   const button = (id,label) => '<button type="button" id="svc'+id+'">'+label+'</button>';
   body.innerHTML = '<div class="svcHeading"><div><h3>'+esc(log.name || 'Your boat')+'</h3>'+esc(log.engine)+'</div>'+
-    button('Edit','Edit boat')+'</div><div class="svcGroup"><div class="svcHeading"><div>Engine meter<p id="svcMeter">'+(meter ? meter.hours+' h' : 'No reading')+'</p>'+
+    button('Edit',boatTicket() ? 'Edit engine' : 'Edit boat')+'</div><div class="svcGroup"><div class="svcHeading"><div>Engine meter<p id="svcMeter">'+(meter ? meter.hours+' h' : 'No reading')+'</p>'+
     (meter ? 'Entered '+serviceDay(meter.at) : 'Enter the actual hours on your meter.')+'</div>'+button('Read','Enter hours')+'</div>'+
     '<p id="svcEstimate"><strong>Track estimate · '+estimate+'</strong></p>'+
     '<p>Saved tracks for this boat since the last reading. May include drifting and miss unrecorded time. Meter unchanged.</p></div>'+
@@ -16424,8 +16455,8 @@ function serviceEditor(action) {
   const text = (label, id, value='', max=48) => '<label>'+label+'<input type="text" maxlength="'+max+'" id="svc'+id+'" value="'+esc(value)+'"></label>';
   let title, fields;
   if (action === 'Edit') {
-    title = 'Edit boat';
-    fields = text('Boat name','Name',log.name)+text('Engine description','Engine',log.engine);
+    title = boatTicket() ? 'Edit engine' : 'Edit boat';
+    fields = (boatTicket() ? '' : text('Boat name','Name',log.name))+text('Engine description','Engine',log.engine);
   } else if (action === 'Read') {
     title = 'Enter hours';
     fields = '<label>Engine meter (hours)<input id="svcHours" inputmode="decimal" maxlength="8" autocomplete="off"></label>'+
@@ -16459,7 +16490,7 @@ async function serviceCommit(repair) {
       return;
     }
     const log = before ? { ...before, events:before.events.slice() } :
-      { v:1, boatId:crypto.randomUUID(), name:'', engine:'', service:'', flare:'', events:[] };
+      { v:1, boatId:pageBoat.boatId || crypto.randomUUID(), name:pageBoat.boatName || '', engine:'', service:'', flare:'', events:[] };
     const at = Date.now();
     if (repair) {
       const i = log.events.findIndex(e => e.id === repair && e.kind === 'repair' && !e.done);
@@ -16474,7 +16505,7 @@ async function serviceCommit(repair) {
       if (!work) return serviceStatus('Describe the work first.');
       log.events.push({ id:crypto.randomUUID(), kind, at, work, done:kind === 'work' ? at : null });
     } else if (edit === 'Edit') {
-      log.name = values.svcName.trim();
+      if (!boatTicket()) log.name = values.svcName.trim();
       log.engine = values.svcEngine.trim();
     } else if (edit === 'service' || edit === 'flare') log[edit] = values.svcDate;
     else return;
@@ -16509,7 +16540,7 @@ if (serviceRoot) {
     else serviceEditor(action);
   });
   window.addEventListener('storage', e => {
-    if (e.key && e.key !== 'sfc.service') return;
+    if (e.key && e.key !== boatRecordKey('service')) return;
     if (svcEdit) serviceStatus('The service log changed. Cancel and reopen before saving.');
     else drawService(true);
   });
@@ -17179,7 +17210,8 @@ async function restoreItems(d, groups, quiet, okL) {
     spotMessage += ' Could not restore hidden spots. Check phone storage.';
   }
   const boat = fuelBoatData(d.fuel);
-  if (boat && store.get('fuel', null) == null && !sum.full) {
+  if (boat && boatTicket()) spotMessage += ' Boat fuel settings kept. Review the file before choosing a boat.';
+  else if (boat && store.get('fuel', null) == null && !sum.full) {
     if (store.set('fuel',boat)) {
       if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad();
       spotMessage += ' Restored boat fuel settings.';
@@ -17188,7 +17220,8 @@ async function restoreItems(d, groups, quiet, okL) {
       spotMessage += ' Could not save boat fuel settings.';
     }
   }
-  if (d.service && !sum.full) {
+  if (d.service && boatTicket()) spotMessage += ' Service log kept. Review the file before choosing a boat.';
+  else if (d.service && !sum.full) {
     try { spotMessage += serviceRestore(d.service); }
     catch {
       if (quiet) throw Error('Could not restore the service log.');

@@ -337,3 +337,49 @@ test('ordinary phone still reads and writes the original state without creating 
   assert.equal(p.rows.has(fleetKey),false);
   assert.equal(p.rows.has('sfc.boatSettings'),false);
 });
+
+test('fuel and service follow the boat ID with zero preserved and no trip details',async()=>{
+  const {p}=await twoBoats();
+  const a=settings(p).store;
+  assert.deepEqual(a.get('service',null),service);
+  assert.deepEqual(a.get('fuel',null),fuel);
+  await select(p,fresh);
+  const b=settings(p).store;
+  assert.equal(b.get('fuel',null),null);
+  assert.equal(b.get('service',null),null);
+  assert.equal(b.set('service',service),false);
+  const log={...service,boatId:fresh,name:'Second',events:[{...service.events[0],hours:15}]};
+  assert.ok(b.set('service',log));
+  assert.ok(b.set('fuel',{...fuel,Tank:'44',Aboard:'13',Miles:'50'}));
+  assert.deepEqual(b.get('fuel',null),{...fuel,Tank:'44'});
+  assert.deepEqual(b.get('service',null),log);
+  await select(p,oldId);
+  assert.equal(b.set('service',log),false);
+  assert.equal(b.set('fuel',fuel),false);
+  assert.deepEqual(settings(p).store.get('service',null),service);
+  assert.deepEqual(settings(p).store.get('fuel',null),fuel);
+  for (const [k,v] of p.original) assert.equal(p.rows.get(k),v,k);
+});
+test('rename keeps updated meter history, failed or invalid writes keep both records',async()=>{
+  const {p}=await twoBoats(), a=settings(p).store;
+  const log={...service,events:[...service.events,{...service.events[0],id:oldId,hours:15}]};
+  assert.ok(a.set('service',log));
+  const t=session(p);
+  await t.changeBoat(t.boatTicket(),{kind:'rename',id:oldId,name:'Original'});
+  const s=settings(p).store;
+  const before=[...p.rows];
+  assert.equal(s.set('fuel',{...fuel,Tank:''}),false);
+  p.storage.setItem=()=>{throw Error('full');};
+  assert.equal(s.set('service',service),false);
+  assert.equal(s.set('fuel',{...fuel,Tank:'70'}),false);
+  assert.deepEqual(s.get('service',null),{...log,name:'Original'});
+  assert.deepEqual([...p.rows],before);
+});
+test('a page open before migration cannot edit the retained fuel or service',async()=>{
+  const p=phone(), a=settings(p).store;
+  await p.tab()();
+  const before=[...p.rows];
+  assert.equal(a.set('fuel',{...fuel,Tank:'100'}),false);
+  assert.equal(a.set('service',{...service,name:'Late'}),false);
+  assert.deepEqual([...p.rows],before);
+});
