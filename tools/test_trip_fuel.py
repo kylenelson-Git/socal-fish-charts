@@ -132,8 +132,68 @@ def test(browser):
     other.context.close()
     p.context.close()
 
+
+def test_two_settings(browser):
+    """Sleeping tabs miss storage events. Their next save must still merge with the phone."""
+    a = open_page(browser)
+    show(a, True)
+    a.select_option('#fuelType','Gasoline')
+    for k,v in dict(Kn='20', Burn='10', Tank='100', Price='4.5', Troll='3').items():
+        a.fill('#fuel'+k,v)
+    a.click('#fuelSave')
+    b = a.context.new_page()
+    b.add_init_script("addEventListener('storage',e=>{if(window.asleep)e.stopImmediatePropagation()},true)")
+    b.goto(BASE,wait_until='domcontentloaded')
+    b.wait_for_function("()=>window.sfcT?.home && document.body.dataset.ready==='1'")
+    show(b, True)
+    def stored(k='state'):
+        return b.evaluate("k=>JSON.parse(localStorage['sfc.'+k])",k)
+    def depth(v):
+        a.evaluate("""v=>{
+            const el=document.querySelector('#dShallowFt');
+            el.value=v; el.dispatchEvent(new Event('change',{bubbles:true}));
+        }""",v)
+    b.fill('#fuelPrice','6')
+    a.fill('#fuelTank','125')
+    a.click('#fuelSave')
+    b.wait_for_function("()=>document.querySelector('#fuelTank').value==='125'")
+    draft = b.input_value('#fuelPrice')
+    b.evaluate("window.asleep=true")
+    b.fill('#fuelPrice','7')
+    a.fill('#fuelTank','150')
+    a.click('#fuelSave')
+    depth(25)
+    # Exercise only the stored radius, without starting an anchor watch.
+    a.evaluate("document.querySelector('#anFt [data-ft=\"150\"]').click()")
+    before = stored()
+    assert (before['dShallowFt'],before['dShallow'],before['anFt']) == (25,True,150)
+    b.evaluate("document.querySelector('#setDash').click()")
+    b.click('#fuelSave')
+    after = stored()
+    depth(35)
+    got = b.evaluate("sfcDoor.put('setting',[{id:'speed',v:27}])")
+    assert got['done']==['speed'], got
+    applied = stored()
+    # The two pages may run in separate browser processes. Confirm the prior save is visible.
+    a.wait_for_function("()=>JSON.parse(localStorage['sfc.state']).speed===27", timeout=3000)
+    depth(40)
+    final = stored()
+    actual = (after['dShallowFt'],after['dShallow'],after.get('anFt'),after['navDash'],
+              applied['dShallowFt'],final['dShallowFt'],final['speed'],final.get('navDash'),
+              draft,stored('fuel')['Tank'],stored('fuel')['Price'])
+    assert actual == (25,True,150,False,35,40,27,False,'6','150','7'), actual
+    # A missed removal must not bring a cleared boat back.
+    a.evaluate("localStorage.removeItem('sfc.fuel')")
+    b.wait_for_function("()=>!localStorage.getItem('sfc.fuel')")
+    b.click('#fuelSave')
+    assert not b.evaluate("localStorage.getItem('sfc.fuel')")
+    print('PASS two tabs: depth, shading, anchor radius, dashboard, speed, tank, price and unsaved draft')
+    a.context.close()
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         br = pw.chromium.launch()
+        test_two_settings(br)
         test(br)
         br.close()
