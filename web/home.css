@@ -673,8 +673,8 @@ body.hseton > #setCard { display: none !important; }   /* (its parts are on the 
 #hset[hidden], #hset [hidden] { display: none !important; }
 body.hbarup #hset { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hset > * { max-width: 640px; margin-left: auto; margin-right: auto; }
-#hset .hsethead { display: flex; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 12px; }
-#hset h1 { margin: 0 auto 0 0; min-width: 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; overflow-wrap: anywhere; }
+#hset .hsethead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 12px; }
+#hset h1 { margin: 0 auto 0 0; min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; overflow-wrap: anywhere; }
 #hset .hsetmark { display: block; flex: none; width: 5px; height: 34px; background: var(--pg-accent); }
 #hset .hsetbtn { flex: none; min-height: 48px; min-width: 48px; padding: 0 14px 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--pg-line); border-radius: 0;
   background: var(--pg-panel); color: var(--pg-ink); font: 700 15px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase; cursor: pointer;
