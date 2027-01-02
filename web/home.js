@@ -274,7 +274,7 @@ window.sfcHomeStart = A => {
   function openToday() { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); }
   onClick($('#stamp'), e => {
     // Only the warning, storm or unchecked stamp has a headline. A chart date still opens Today.
-    if (e.currentTarget.querySelector('.sl > b')) openNotices(e);
+    if (A.stormTrackNotice?.() || e.currentTarget.querySelector('.sl > b')) openNotices(e);
     else openToday();
   });
   onClick($('#btnSet'), () => { if (cur === 'settings') back(); else go('settings'); });
@@ -744,6 +744,8 @@ window.sfcHomeStart = A => {
       rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
       if (never && !unchecked) rows.push({ warn: false, title: 'Checking marine warnings', detail: 'Open Plan and check NWS' });
     }
+    const track = A.stormTrackNotice?.();
+    if (track) rows.push({ warn: false, title: track, detail: 'Open warnings for the last update' });
     if (unchecked) {
       const saved = A.alertsAt && !A.watersLost && !failed;
       if (!rows.length) {
@@ -752,7 +754,8 @@ window.sfcHomeStart = A => {
         chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
         chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
       }
-      rows.unshift({ warn: false, title: 'Warnings couldn’t be checked',
+      const first = track && rows[0]?.warn ? 1 : 0;
+      rows.splice(first, 0, { warn: false, title: 'Warnings couldn’t be checked',
         detail: saved ? `Saved ${when(A.alertsAt)} PT · Check NWS` : 'Open Plan and check NWS' });
     }
     chip.hidden = !rows.length;

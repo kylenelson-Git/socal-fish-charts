@@ -128,7 +128,10 @@ async def main():
         check("map moved away: Home, the card and the header still name the storm near the harbor", at["lat"] > 34.5 and r["home"] == [NAME] and r["lab"] == NAME and NAME in r["stamp"], (at, r))
         for tag, kw in (("storm far away", {"storms": storm(near=False)}), ("storm file 13 hours old", {"storms": storm(hours=13)})):
             r = await case((GALE,), **kw)
-            check(f"{tag}: it isn't on Home, the card or the header", "Hurricane" not in "".join(r["home"]) + r["lab"] + r["sum"] + r["stamp"] and r["home"] == ["Gale Warning (timed)"], r)
+            expected = ["Gale Warning (timed)"]
+            if "old" in tag:
+                expected.append("Storm tracks hidden · Data 12+ hours old")
+            check(f"{tag}: the storm name is gone and the gale stays first", "Hurricane" not in "".join(r["home"]) + r["lab"] + r["sum"] + r["stamp"] and r["home"] == expected, r)
             check(f"{tag}: the Notices list still tells it", ("Storm tracks not updated since" in r["list"]) if "old" in tag else NAME in r["list"], r["list"][:400])
         # The gale in the harbor's waters now, the storm, then a warning that's days off
         r = await case((alert("Gale Warning", -3, 30, "PZZ740"), alert("Storm Warning", 60, 80, OFF)))

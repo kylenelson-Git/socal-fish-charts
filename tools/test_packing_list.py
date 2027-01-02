@@ -9,7 +9,7 @@ def show(p):
       document.querySelector('#hpage [data-pt=trip]').click();
     }""")
     assert p.locator('#packing').is_visible(), "Missing packing list"
-    p.locator('#packing summary').click()
+    p.locator('#packing > summary').click()
 
 
 def run(browser):

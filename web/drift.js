@@ -452,7 +452,7 @@ function attach(A) {
       // The clock was set back, and this position is from before that, handed over again: not where the boat is now. New ones follow each other, even when their stamps run ahead of the phone's clock.
       const old = D.watch.seen > now() + 5000 && p.timestamp > now() + 1000 && p.timestamp <= D.watch.seen + 5000 && !(p.timestamp > D.stamp && p.timestamp - D.stamp < now() - D.heard + 2000); D.stamp = p.timestamp; D.heard = now(); if (old) { again(); return; }
       if (c.accuracy < 100) A.seen(l, t);
-      if (c.accuracy <= 300) A.boatFix('drift', l, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed / KN : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, false, t);
+      if (c.accuracy <= 300) A.boatFix('drift', l, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed / KN : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, false, t, true, p.timestamp);
       const f = { lat: c.latitude, lon: c.longitude, t, acc: c.accuracy };
       if (c.accuracy <= ROUGH && D.watch.behind(f, now())) { D.watch.again(); D.kept = 0; }
       D.watch.fix(f); if (up()) again(900);   // (put away, it looks every 3 seconds)

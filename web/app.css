@@ -258,6 +258,36 @@ body.navigating #readout:has(#rdAhead) { scroll-padding-top: 58px; }
 #readout.me .mepos { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: clamp(20px, 6.2vw, 26px); font-weight: 750; line-height: 1.25; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; } #readout.me .mepos span { white-space: nowrap; }
 #readout.me .mesub { font-size: 13px; color: var(--sub); margin: 1px 0 9px; font-variant-numeric: tabular-nums; }
 #readout.me .row { display: flex; gap: 8px; } #readout.me .row .btn { flex: 1 1 0; width: auto; min-height: 50px; padding: 0 6px; font-size: 16px; } #readout.me #meHere { background: var(--chip); color: var(--ink); }
+#readout.me .row:has(#meDistress) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-inline: -4px; }
+#readout.me .row:has(#meDistress) .btn { min-width: 0; padding: 2px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+#readout.me #meDistress { border: 2px solid var(--sd-text-accent, currentColor); }
+@media (min-height: 481px) {
+  body:not(.navigating) #readout.me .row:has(#meDistress) { grid-template-columns: 1fr 1fr; gap: 6px; margin-inline: 0; }
+  body:not(.navigating) #readout.me #meHere { grid-column: 1 / -1; }
+}
+#distress {
+  width: min(30rem, calc(100vw - 16px - var(--safe-l) - var(--safe-r)));
+  max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - var(--safe-content-top) - var(--safe-b));
+  margin: auto; padding: 0; overflow: hidden; overflow-wrap: anywhere;
+  color: var(--sd-ink, var(--ink)); background: var(--sd-panel, var(--panel));
+  border: 1px solid var(--sd-rule, var(--line)); border-radius: 14px;
+  font: 500 18px/1.34 Barlow, system-ui, sans-serif;
+}
+#distress[open] { display: flex; flex-direction: column; }
+#distress::backdrop { background: rgb(0 0 0 / .58); }
+#distress header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 4px 14px; }
+#distress header, #distress .distressFix { background: var(--sd-raised, var(--chip)); }
+#distress header span, #distressAge, #distressEnd { color: var(--sd-ink2, var(--sub)); font-size: .9em; }
+#distressClose { flex: none; width: 48px; min-height: 48px; font-size: 26px; border: 0; background: none; }
+#distressBody { overflow-y: auto; overscroll-behavior: contain; }
+#distressBody > div { padding: 14px; border-top: 1px solid var(--sd-rule, var(--line)); }
+#distress h2, #distress h3 { margin: 0; color: var(--sd-text-accent, var(--ink)); }
+#distress h2 { font: 700 1.45em/1.2 var(--pg-head, system-ui); }
+#distress h3 { font-size: 1em; }
+#distress p { margin: 0; }
+#distress p + p, #distress :is(h2,h3,span) + p, #distressEnd { margin-top: .4em; }
+#distressCoords { display: block; white-space: pre-line; font-variant-numeric: tabular-nums; font-size: 1.22em; }
+#distressEnd { display: block; }
 html[data-sd="nv"] #readout.me :is(.mest, .mewhy) { color: var(--ink); } html[data-sd="nv"] #readout.me .mewhy.mxrow { background: none; } html[data-sd="nv"] #readout.me #meGo { background: #000; border: 1px solid var(--ink); color: var(--ink); }   /* the red filter leaves too little of a green, a yellow or a blue */
 @media (max-height: 480px) and (max-width: 899px) { #readout.me .mepos { font-size: 19px; gap: 0 10px; } #readout.me:has(.mewhy:not([hidden])) .mesub { display: none; } #readout.me .mewhy { margin-bottom: 4px; } #readout.me .mepos:has(+ .mesub) { margin-bottom: 3px; } }   /* on its side: one line, and the warning says what matters */
 @media (max-height: 480px) and (max-width: 899px) {   /* on its side under the Go To panel there's only a strip of map: the card lies flat along the bottom, two rows */
@@ -2643,3 +2673,24 @@ html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-
 .drp .drpNote { padding:12px; border:1px solid #e2a345; border-radius:10px; background:#fff3d9; color:#603000; }
 .drpNums strong { display:block; font-size:1.16em; }
 .drpNums > div + div { border-left:1px solid currentColor; padding-left:6px; }
+
+/* In-flow questions follow the panel's own status and never cover a warning. */
+.boatTip, #fishCheck {
+  margin: 12px 0; padding: 0 12px; min-width: 0; max-width: 100%;
+  border-left: 3px solid currentColor; line-height: 1.45; overflow-wrap: anywhere;
+  white-space: normal; text-align: start;
+}
+#fishCheck { padding-block: 6px; font-size: .94em }
+.boatTip { background: var(--chip); color: var(--ink); border-radius: 8px }
+.boatTip[open] { padding-bottom: 10px }
+.boatTip summary, .boatTip [data-fold-tip] {
+  cursor: pointer; font: inherit; font-weight: 700; white-space: normal;
+  min-height: 44px; padding: 10px 0; color: inherit; text-align: start;
+}
+.boatTip [data-fold-tip] { display: block; margin-top: 6px; border: none; background: transparent; text-decoration: underline }
+.boatTip ol { padding-left: 1.4em }
+.boatTip li, .boatTip p, #fishCheck p { margin: .5em 0 }
+.boatTip a, #fishCheck a { color: inherit; text-decoration: underline }
+@media print { .boatTip { display: none !important } }
+#stamp .sl .trackNotice { display:block; white-space:normal; overflow-wrap:anywhere; font-size:.92em; line-height:1.2; }
+#stamp:has(.trackNotice) .sl > * { white-space:normal; overflow-wrap:anywhere; line-height:1.2; }

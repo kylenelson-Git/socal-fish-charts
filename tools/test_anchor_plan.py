@@ -34,7 +34,7 @@ def check(browser):
     p = open_page(browser)
     trip(p)
     assert p.locator('#anchorPlan').is_visible(), 'Anchoring missing in Trip plan'
-    p.locator('#anchorPlan summary').click()
+    p.locator('#anchorPlan > summary').click()
     off = disabled(browser)
     trip(off)
     assert off.locator('#anchorPlan').evaluate('el => el.hidden')

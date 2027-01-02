@@ -334,6 +334,7 @@ const watches = [
   part('const fmtHM =', '\n'),
   part('function startTrack()', '// Every point is put away'),
   part('function rememberSpotPoint(', 'function spotPreview('),
+  part('function drawDistress()', 'function openDistress()'),
   part('const boatUsers =', '// the map goes along'),
   part('function boatDone(', '// ---------- copy the boat'),
   'const pinsStarted = false;', // These synthetic phones never mount the map pin layer.

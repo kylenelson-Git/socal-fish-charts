@@ -1021,3 +1021,40 @@ body.hbarup :is(#hpage, #hset, #hgrp, #hlog) {
   #hch-now .hclab { flex: none; }
   #hch-now .hcaside { white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* Let a long home port wrap onto its own header row before shrinking its text column. */
+@media (max-width: 380px) {
+  #home .hhead #portBtn { flex: 0 0 auto; max-width: 100%; }
+  #home #portBtn .hpn { min-width: 0; overflow-wrap: anywhere; }
+}
+/* The service log stays in the boat card. Wrap dates and actions at large text sizes. */
+#serviceLog { min-width: 0; color: var(--pg-ink, var(--ink)); overflow-wrap: anywhere }
+#serviceLog summary { white-space: normal }
+#svcDue { display: block; font-size: .84em; color: var(--pg-warn, currentColor) }
+#serviceLog .svcGroup { border: 1px solid var(--pg-line, currentColor); border-radius: 10px; padding: 10px; margin: 10px 0; min-width: 0 }
+#serviceLog h3, #serviceLog h4 { font: inherit; font-weight: 700; margin: 14px 0 6px }
+#serviceLog #svcMeter { font-size: 1.4em; font-weight: 700; margin: 0 }
+#serviceLog button, #serviceLog input, #serviceLog select {
+  display: block; width: 100%; max-width: 100%; min-width: 0; min-height: 48px; box-sizing: border-box;
+  white-space: normal; overflow-wrap: anywhere; margin-top: 8px; font: inherit; font-size: max(16px,1em);
+  background: var(--pg-panel, var(--panel)); border: 1px solid currentColor; color: var(--pg-ink, var(--ink));
+  border-radius: 8px; padding: 10px; line-height: 1.3;
+}
+#serviceLog button { font-weight: 700; cursor: pointer }
+#serviceLog :is(#svcAdd, #svcSubmit) { background: var(--pg-ink, var(--ink)); color: var(--pg-panel, var(--panel)) }
+#serviceLog .svcEntry { padding: 10px 0; border-top: 1px solid var(--pg-line, currentColor) }
+#serviceLog input[type=date] { appearance: none; min-height: 52px }
+#serviceLog :focus-visible { outline: 2px solid currentColor; outline-offset: 2px }
+#svcStatus:empty, #svcDue:empty { display: none }
+#serviceLog .svcHeading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+#serviceLog .svcHeading > div { flex: 1 1 7em; min-width: 0 }
+#serviceLog .svcHeading button { width: auto; flex: 1 0 auto; margin: 0 }
+#serviceLog .svcHeading h3, #serviceLog h3 { font: 700 1.35em/1.16 var(--pg-head, sans-serif); margin: 12px 0 6px }
+#serviceLog .svcHeading h3 { margin: 0 0 4px }
+#serviceLog #svcMeter { font: 700 2em/1.12 var(--pg-head, sans-serif) }
+#serviceLog #svcEstimate { border-top: 1px solid var(--pg-line, currentColor); padding-top: 12px; margin-top: 12px }
+#serviceLog #svcOpen .svcGroup { border-inline-start: 4px solid var(--pg-ink, currentColor) }
+#serviceLog #svcEstimate strong { color: var(--pg-link, currentColor) }
+#serviceLog .svcGroup p:last-child { margin-bottom: 0 }
+#serviceLog .svcHeading button, #serviceLog .svcGroup button { border-radius: 10px }
+#serviceLog summary { font-family: var(--pg-head, sans-serif); font-size: 1.35em }

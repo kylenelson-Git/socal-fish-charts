@@ -4911,7 +4911,7 @@ const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' :
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { era: keptRaw('tracksEmptied'), start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
+  rec = { era: keptRaw('tracksEmptied'), boatId: store.get('service',null)?.boatId, start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
@@ -4953,7 +4953,7 @@ function onFix(p) {
     navSignalLost(false, true, t);
     return;
   }
-  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
+  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t, true, p.timestamp);   // the boat shows even while the fix is too rough to add to the line
   else if (!navTo && c.accuracy > 300) wayPaint(false);   // too rough to move the marker or keep projecting its course
   if (navTo && c.accuracy > 100) {
     // Track can retire steering, but cannot restart a lost or refused Go To watch.
@@ -5026,7 +5026,9 @@ async function stopTrack(quiet) {
   } catch { if (!removedRecording(r)) keepSay(); }
 }
 async function saveStoppedRecording(r) {
-  const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
+  const tr = trackOf(r);
+  if (serviceId(r.boatId)) tr.boatId = r.boatId;
+  trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
   if (await tracksPut([tr], { act: 'add' })) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
 }
@@ -6154,12 +6156,12 @@ function boatReject(t, acc) {
   if (navLost && t <= navLostAt && !boatAhead({ t: navLostAt })) return true;
   return b?.sure && !boatAhead(b) && (t < b.t || t === b.t && (b.bad || b.acc > 100 && acc <= 100));
 }
-function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true) {   // sog in knots, cog in degrees true; either may be unknown
+function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true, stamp = null) {   // sog in knots, cog in degrees true; either may be unknown
   clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll) && !(acc > 100 && b.acc <= 100);
   if ((navTo || rec) && boatReject(t, acc)) return;
-  if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
+  if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, stamp, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
-  if (!same) { boatAt.course = boatCourse(boatAt, sog, cog); wayLearn(boatAt, sog); }
+  if (!same) { boatAt.course = boatCourse(boatAt, sog, cog); wayLearn(boatAt, sog); drawDistress(); }
   if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
   if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
@@ -6186,10 +6188,10 @@ function boatKeep(ll) {
 }
 function boatDone(who) {
   boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null; wayPaint(false);
-  for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null;
+  for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null; drawDistress();
 }
 function boatTrouble(bad) {   // the GPS answered with an error: the position on the map and on the card is no longer where the boat is now, until a new one comes
-  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; boatRef = null; boatPaint(); if (meOpen()) meDraw();
+  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; boatRef = null; boatPaint(); drawDistress(); if (meOpen()) meDraw();
 }
 // ---------- copy the boat's position (Kyle, Dec 23: "I want to be able to easily copy my current coordinates") ----------
 // A tap on the boat copies where it is and opens a short card in the spot panel's place. The numbers on the card are the ones copied, so they hold
@@ -6220,7 +6222,7 @@ function boatUnder(x, y) {   // what a tap there would reach without the boat on
   return near && { mark: () => 0, tap: () => near.fire('click', { latlng: near.getLatLng() }) };
 }
 function boatTaps() {   // (while a place or a route is being chosen, app.css lets every touch through the boat: to the map, or to a point that's being dragged)
-  const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
+  const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position and open the menu for the distress call card'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
   let down = null; el.addEventListener('pointerdown', e => { down = e; });
   boatM.on('click', e => {
@@ -6250,7 +6252,7 @@ function meAsk() {   // a phone lying still can stop reporting: ask it once for 
     const q = p.coords, f = { ll: L.latLng(q.latitude, q.longitude), acc: q.accuracy, t: fixTime(p), sure: true, bad: '' }; clockCheck(); c.ask = '';
     if (f.acc > 100 && c.f.sure && (!c.f.bad || c.f.bad === 'lost') && c.f.acc + (Date.now() - c.f.t) / 200 < f.acc) { if (navTo && navDenied) navRetry(); c.ask = `The phone’s new one is only good to ±${Math.round(f.acc)} m.`; if (c === meC && meOpen()) meDraw(); return; }   // a guess from a cell tower can be miles off: the better one stays, for as long as a boat drifting off at 10 knots (5 m a second) would still be nearer to it
     if (navTo) { if (navDenied) navRetry(); if (!navFix || meNewer(f, { ...navFix, sure: !navFix.seen })) onNavFix(p); }   // (Go To's own watch ended when the phone refused it: it starts again)
-    else if (boatM) boatFix([...boatUsers][0], f.ll, f.acc, q.speed != null && q.speed >= 0 ? q.speed * 1.94384 : null, null, false, f.t);
+    else if (boatM) boatFix([...boatUsers][0], f.ll, f.acc, q.speed != null && q.speed >= 0 ? q.speed * 1.94384 : null, null, false, f.t, true, p.timestamp);
     if (c !== meC || !meOpen()) return; if (c.st === 'held') { if (meNewer(f, c.f)) { c.f = f; c.fresh = true; } else if (!c.fresh) c.ask = 'none'; } meDraw();
   }, e => { if (e.code === 1) { boatTrouble('off'); c.f.bad = 'off'; } if (c !== meC || !meOpen()) return; c.ask = 'none'; meDraw(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
 }
@@ -6262,8 +6264,8 @@ function meDraw() {   // the card is put up once and only its words change, so a
   const [cls, ic, head] = c.st === 'copied' ? ['ok', 'ok', c.d ? 'Copied, with its warning' : 'Copied'] : c.st === 'failed' ? ['bad', 'alert', 'Couldn’t copy'] : c.st === 'busy' ? ['', '', 'Copying…'] : d || !c.fresh ? ['bad', 'alert', 'Not copied'] : ['', '', 'New position'];
   const why = c.st === 'held' && d ? `${d.say} ${d.off ? locBtn(navTo ? 'nav' : 'locate') : c.ask === 'asking' ? 'Asking the phone for a new one…' : c.ask === 'none' ? 'The phone has no new one yet.' : c.ask}` : c.st === 'held' ? (c.fresh ? 'The GPS is back. Not copied yet.' : '') : c.st === 'failed' ? `${d ? d.say : 'The phone didn’t allow it.'} Press and hold the numbers to copy them.` : c.st === 'copied' && c.d ? `The copy says “${esc(c.d.tag)}”.` : '';
   if (!r.querySelector('#meGo')) {
-    r.innerHTML = '<div class="pos"><b class="mest"></b><button class="x" type="button" id="meX" aria-label="Close">×</button></div><div class="mewhy" hidden></div><div class="mepos"></div><div class="mesub"></div><div class="row"><button class="btn big" type="button" id="meGo"></button><button class="btn ghost big" type="button" id="meHere">What’s here</button></div>';
-    r.querySelector('#meX').onclick = () => { r.hidden = true; }; r.querySelector('#meGo').onclick = () => { if (meC.st === 'held') meCopy(boatDoubt(meC.f)); else meTake(); }; r.querySelector('#meHere').onclick = meHere; c.put = {};
+    r.innerHTML = '<div class="pos"><b class="mest"></b><button class="x" type="button" id="meX" aria-label="Close">×</button></div><div class="mewhy" hidden></div><div class="mepos"></div><div class="mesub"></div><div class="row"><button class="btn big" type="button" id="meGo"></button><button type="button" class="btn ghost big" id="meDistress" aria-haspopup="dialog">Distress card</button><button class="btn ghost big" type="button" id="meHere">What’s here</button></div>';
+    r.querySelector('#meX').onclick = () => { r.hidden = true; }; r.querySelector('#meGo').onclick = () => { if (meC.st === 'held') meCopy(boatDoubt(meC.f)); else meTake(); }; r.querySelector('#meHere').onclick = meHere; r.querySelector('#meDistress').onclick = openDistress; c.put = {};
   }
   const put = (q, html) => {   // (an age counts in its own place, so the words around it aren't drawn or said again)
     const el = r.querySelector(q), ages = [], key = html.replace(/(<span data-age[^>]*>)([^<]*)/g, (m, a, t) => { ages.push(t); return a; });
@@ -6283,8 +6285,41 @@ function meHere() {   // what a tap there opens without the boat on top: the spo
   if (boatM && map.distance(boatM.getLatLng(), ll) < 30) { const b = boatM.getElement().getBoundingClientRect(), u = boatUnder(b.left + b.width / 2, b.top + b.height / 2); if (u) { u.tap(); return; } }
   showReadout(ll);
 }
-setInterval(() => { clockCheck(); if (rec || navTo || boatUsers.has('drift')) boatPaint(); if (meOpen()) meDraw(); }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); boatPaint(); if (meOpen()) meDraw(); });
+// The radio card borrows the marker's latest measurement. Never use the frozen
+// copy, a home port, or a timestamp repaired by fixTime for a faulty phone clock.
+function drawDistress() {
+  if (!$('#distress').open) return;
+  const f = boatAt, age = f && Date.now() - f.stamp;
+  const current = !!(document.visibilityState === 'visible' && f?.sure && !f.bad &&
+    Number.isFinite(f.stamp) && f.stamp > 0 && age >= 0 && age <= GPS_LATE && f.stamp <= f.t &&
+    Number.isFinite(f.acc) && f.acc > 0 && f.acc <= 100 && !boatAhead(f) && !(navTo && navDoubt()) &&
+    Math.abs(f.ll.lat) <= 90 && Math.abs(f.ll.lng) <= 180);
+  const coords = $('#distressCoords'), status = $('#distressStatus');
+  const text = current ? dmStr(f.ll.lat, 'North', 'South') + '\n' + dmStr(f.ll.lng, 'East', 'West') : '';
+  if (coords.textContent !== text) coords.textContent = text;
+  $('#distressAge').textContent = current ? meAgo(f.stamp) + ' · ±' + Math.ceil(f.acc) + ' m' : '';
+  $('#distressPosition').hidden = !current;
+  $('#distressLandmark').hidden = current;
+  const label = current ? 'Current GPS' : 'No current GPS';
+  if (status.textContent !== label) status.textContent = label;
+}
+function openDistress() {
+  clockCheck();
+  $('#distress').showModal();
+  $('#distressBody').scrollTop = 0;
+  drawDistress();
+}
+$('#setDistress').onclick = openDistress;
+$('#distressClose').onclick = () => $('#distress').close();
+$('#distress').onclose = () => {
+  if ($('#distress').open) return;
+  $('#distressCoords').textContent = $('#distressAge').textContent = '';
+  $('#distressPosition').hidden = true;
+  $('#distressLandmark').hidden = false;
+  $('#distressStatus').textContent = 'No current GPS';
+};
+setInterval(() => { clockCheck(); if (rec || navTo || boatUsers.has('drift')) boatPaint(); if (meOpen()) meDraw(); drawDistress(); }, 1000);
+document.addEventListener('visibilitychange', () => { clockCheck(); drawDistress(); if (document.visibilityState !== 'visible') return; boatPaint(); if (meOpen()) meDraw(); });
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
 const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
@@ -6323,13 +6358,19 @@ function locHelp(what) {
   locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
   const uses = CFG.anchorWatch ? 'navigate to a spot, record a track and watch your anchor' : 'navigate to a spot and record a track';
   el.innerHTML = `<div class="lf-head"><strong><i class="ic ic-mark" aria-hidden="true"></i> Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
+    <button type="button" class="btn ghost setbtnrow" id="locDistress" aria-haspopup="dialog">Distress call card · VHF 16</button>
     <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : `Saltwater Dashboard needs your location to show the boat, ${uses}.`} ${P.lead || ''} Here’s how to turn it on:</p>
     <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
     <p class="locstill" id="locStill" hidden></p>
     <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
     ${P.more ? `<details><summary>${P.more[0]}</summary><p>${P.more[1]}</p>${P.more[2] ? '<div class="row"><button type="button" class="btn ghost" id="locBk"><i class="ic ic-save" aria-hidden="true"></i> Back up everything</button></div>' : ''}</details>` : ''}`;
+  if (el.querySelector('#locDistress') && $('#newBoater')) {
+    el.insertAdjacentHTML('beforeend', boatTip('radioTip', 'Where is the radio script?', '<p>Open Distress call above to read it offline. The card sends nothing.</p>'));
+    showBoaterHelp();
+  }
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; };
+  el.querySelector('#locDistress').onclick = openDistress;
   const bk = el.querySelector('#locBk'); if (bk) bk.onclick = () => { el.hidden = true; backupAll(); };
   el.querySelector('#locTry').onclick = () => {
     const b = el.querySelector('#locTry'); if (locBusy || !('geolocation' in navigator)) return; locBusy = true; b.disabled = true; b.textContent = 'Checking…';
@@ -6365,7 +6406,7 @@ $('#btnLocate').onclick = () => {
   watch = navigator.geolocation.watchPosition(p => {
     if (run !== locateRun) return;
     const ll = L.latLng(p.coords.latitude, p.coords.longitude), c = p.coords;
-    boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix, fixTime(p));
+    boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix, fixTime(p), true, p.timestamp);
     if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) };
     if (firstFix) { locateNote(); rdHeld = true; if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}. Tap the boat to copy your position.`, 4500); }
   }, err => { if (run !== locateRun) return; locateRun++; boatTrouble(err.code === 1 ? 'off' : 'lost'); if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); locateNote(); boatDone('locate');
@@ -9817,6 +9858,104 @@ function departurePort() {
   const index = $('#planPort').value;
   return SP.ports[index === '' ? S.port : Number(index)];
 }
+// Optional, local instructions. Keep restrictions, warnings and emergency controls outside tips.
+function boatTip(id, question, answer) {
+  return `<details class="boatTip" id="${id}" hidden>
+    <summary>${question}</summary>${answer}<button type="button" id="${id}Close" data-fold-tip>Close tip</button>
+  </details>`;
+}
+function showBoaterHelp() {
+  const enabled = $('#newBoater')?.checked;
+  for (const tip of $$('.boatTip')) {
+    tip.hidden = !enabled;
+    if (!enabled) tip.open = false;
+  }
+}
+function setupBoaterHelp() {
+  const box = $('#newBoater');
+  if (!box) return;
+  box.checked = store.get('newBoater', false) === true;
+  box.onchange = () => {
+    if (!store.set('newBoater', box.checked)) toast('Help changed for now. Could not save it on this phone.');
+    showBoaterHelp();
+    fishingHelp();
+  };
+  $('#anchorPlan')?.insertAdjacentHTML('beforeend', boatTip('anchorTip', 'How do I set an anchor?', `
+    <ol>
+      <li>Check the chart, bottom and restrictions. Allow a full circle clear of boats and hazards.</li>
+      <li>Wear life jackets. In <b>Line aboard</b>, compare the length you have with the length to let out. Measure depth from the bow cleat to the bottom at high water.</li>
+      <li>Secure the end that stays aboard to a bow cleat. Stand clear of loops. Face into wind or current, lower the anchor from the bow and ease back. <strong>Never anchor from the stern. The boat can swamp.</strong></li>
+      <li>Let out the planned length, tie off at the bow and check the set. Recheck bearings to two fixed landmarks for dragging.</li>
+    </ol>
+    <a href="https://boatus.org/study-guide/navigation-maneuvering/anchoring-mooring/" target="_blank" rel="noopener noreferrer">BoatUS</a> ·
+    <a href="https://www.uscgboating.org/assets/1/AssetManager/Boaters-Guide-to-Federal-Requirements-for-Receational-Boats-20231108.pdf#page=40" target="_blank" rel="noopener noreferrer">Coast Guard p. 40</a> · Internet required`));
+  $('#fcBox')?.insertAdjacentHTML('beforeend', boatTip('weatherTip', 'Which time matters?', `
+    <p>Compare the day, hour and time zone. A forecast describes the selected hour. A buoy reading describes conditions when it was measured. A refresh can leave either one unchanged. Check for fog and warnings before leaving.</p>
+    <a href="https://www.weather.gov/safety/safeboating-before" target="_blank" rel="noopener noreferrer">Weather Service</a> · Internet required`));
+  $('#packing')?.insertAdjacentHTML('beforeend', boatTip('packTip', 'What do I check before leaving?', `
+    <p>Wear a fitted life jacket. Check the radio and how to call for help. Tell someone ashore your plan and return time. Keep looking and listening for traffic underway.</p>`));
+  $('#wholeInfo')?.insertAdjacentHTML('afterend', boatTip('offlineTip', 'What will work without signal?', `
+    <p>Check the saved harbor, date, coverage and any gaps. Open the trip offline before leaving. Saved charts don’t update forecasts or warnings.</p>`));
+  $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('fishTip', 'What can I fish for?', `
+    <p><b>From the boat · Kelp bass (calico)</b><br>Look for rocky reef beside kelp in 20–80 ft of coastal water. Cast an anchovy along the kelp edge.</p>
+    <p><b>From shore · Barred surfperch</b><br>Look for shallow surf over sand. Where bait collection is allowed, fish a sand crab near the bottom.</p>`));
+  $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('areaTip', 'How do I check a reserve?', `
+    <p>Compare the spot with the official boundary and check the rules for your species, gear and bait. A missing line on the chart doesn’t mean fishing is allowed.</p>`));
+  showBoaterHelp();
+  document.addEventListener('click', e => {
+    const tip = e.target.closest('[data-fold-tip]')?.closest('.boatTip');
+    if (!tip) return;
+    tip.open = false;
+    tip.querySelector('summary').focus();
+  });
+  // Watch for a page change only while a tip is open. The contents of a folded
+  // details element can still have layout boxes in Chromium.
+  new MutationObserver(() => {
+    for (const tip of $$('.boatTip[open]')) tip.open = false;
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
+  const leaving = new MutationObserver(() => {
+    const open = $$('.boatTip[open]');
+    for (const tip of open) {
+      if (tip.parentElement.closest('[hidden], details:not([open])') || !tip.getClientRects().length) tip.open = false;
+    }
+    if (!open.length) leaving.disconnect();
+  });
+  document.addEventListener('toggle', e => {
+    if (!e.target.matches('.boatTip')) return;
+    if (e.target.open) leaving.observe(document.body, {
+      subtree:true, attributes:true, attributeFilter:['hidden', 'open']
+    });
+    else if (!$('.boatTip[open]')) leaving.disconnect();
+  }, true);
+}
+
+function fishingHelp() {
+  const group = $('#fishGuide');
+  if (!group) return;
+  const port = departurePort();
+  // Southern California examples only. A departure never establishes the legality of a spot.
+  const here = port && Number.isFinite(port.lat) && Number.isFinite(port.lon) &&
+    port.lat >= 32.54 && port.lat < 34.45 && port.lon >= -120.5 && port.lon <= -117 &&
+    !inMexico(L.latLng(port.lat, port.lon));
+  group.hidden = !$('#newBoater')?.checked || !here || !planDay || (!portSet() && $('#planPort').value === '');
+  if (group.hidden) return;
+  const day = dayNoon(planDay);
+  const month = day.toLocaleDateString('en-US', {month:'long', year:'numeric', timeZone:'America/Los_Angeles'});
+  if (group.dataset.month === month) return;
+  group.dataset.month = month;
+  const reviewed = planDay.startsWith('2027-');
+  const closed = reviewed && gfClosed(day) ? 'Rockfish and lingcod are closed to boats Jan 1–Mar 31. ' : '';
+  const season = reviewed ? closed + (sheepClosed(day) ? 'Sheephead are closed to boats in January and February. ' : '') +
+    'CDFW lists kelp bass and surfperch as open year-round.' : 'Check this year’s season before picking a species.';
+  $('#fishCheck').innerHTML = `<b>Southern California · ${esc(month)}</b>
+    <p>${season} Check your exact spot, protected areas, depth, size and bag limits and bait collection. Applies from Point Conception to the Mexican border in California only.</p>
+    <p>Regional summary dated Nov 2, 2026. Saved rules may be out of date.</p>
+    <a href="${CDFW_REGS}" target="_blank" rel="noopener noreferrer">CDFW seasons</a> ·
+    <a href="${CDFW_GF}" target="_blank" rel="noopener noreferrer">Groundfish</a> ·
+    <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">Area map</a> · Internet required`;
+}
+setupBoaterHelp();
+
 function planFcEnd() {   // how far the NWS wind forecast on this phone reaches (ms): the harbor's point forecast or the wind map, whichever is longer
   let end = W && W.T.length ? W.T[W.T.length - 1] + 3 * 36e5 : 0;
   const p = harborPoint(3, departurePort()), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null;
@@ -9834,6 +9973,7 @@ function planDaysUI() {   // "Plan for": today, each day the forecast reaches, a
     if (rolled && planRevision) invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.');
   }
   packingSync();
+  fishingHelp();
   syncAnchorPlan?.();
   const end = planFcEnd(); let n = end ? 1 : 5;   // no forecast on the phone yet: offer the usual 5 days
   if (end) for (let k = 2; k <= 7; k++) { if (+dayNoon(dayAdd(today, k)) - 2 * 36e5 <= end) n = k; else break; }   // a day counts when the forecast covers its morning
@@ -9866,7 +10006,7 @@ function planBoatUI() {   // the closed row says its settings
   const t = $('#backTime').value, [h, m] = t.split(':');
   planPart('#planBoatNow', el => { el.innerHTML = [`${$('#planSpeed').value || S.speed || 20} kn`, t ? `back by ${+h % 12 || 12}:${m} ${+h < 12 ? 'AM' : 'PM'}` : 'return estimated', $('#planBay').checked ? 'in the bay' : '', `small boat ${$('#planSmall').checked ? 'on' : 'off'}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · '); });
 }
-const planPortUI = () => planPart('#tripPortNote', el => { el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
+const planPortUI = () => planPart('#tripPortNote', el => { fishingHelp(); el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
 function planTripUI() {
   const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -12738,6 +12878,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
+  // A new warning can fold rows above a reader. Keep the focused tip in view
+  // while the live plan region announces the warning.
+  const reading = sameplan && document.activeElement.closest('#planBox .boatTip[open]');
+  const tipTop = reading && document.activeElement.getBoundingClientRect().top;
   const driftChoice = sameplan ? $('#driftPlanPage')?.driftChoice?.() : null;
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
   const preview = $('#driftPlanPage');
@@ -12758,8 +12902,14 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     changeFish: () => { $('#planFish').focus(); $('#planFish').scrollIntoView({block:'center'}); },
     leave: () => { preview.open = false; setSheet('closed'); }
   });
+  if (preview && $('#newBoater')) {
+    preview.querySelector('[data-trial]')?.insertAdjacentHTML('beforebegin', boatTip('driftTip', 'Can I rely on this drift?', '<p>This is an estimate. Check hazards and compare it with your measured drift before using it.</p>'));
+    const tip = preview.querySelector('#driftTip');
+    if (tip) tip.dataset.row = 'drift-tip';
+    showBoaterHelp();
+  }
   for (const d of $$('#planOut details[data-row]')) {
-    if (openRows.includes(d.dataset.row)) d.open = true;
+    if (openRows.includes(d.dataset.row) && !d.hidden) d.open = true;
     if (d.dataset.row === 'skipped') {
       const hint = d.querySelector('summary > span');
       d.ontoggle = () => { hint.hidden = d.open; };
@@ -12767,6 +12917,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
   }
   if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
+  if (reading && document.activeElement.closest('.boatTip')?.id === reading.id) {
+    const page = document.activeElement.closest('#hpage, #p-today');
+    if (page) page.scrollTop += document.activeElement.getBoundingClientRect().top - tipTop;
+  }
   $$('[data-plan-bk], [data-plan-spot], [data-plan-skip]').forEach(b => b.onclick = () => {
     if (!b.isConnected || lastPlan !== P) return;
     if (planClosedToday(P)) { refreshPlanWarnings(); return; }   // a tap can beat the midnight timer
@@ -13072,6 +13226,18 @@ const watersLost = () => !SP.ports.length && !(homeWaters && homeWaters.port ===
 const homeMx = () => (SP.ports.length ? !!(SP.ports[S.port] && SP.ports[S.port].mx) : !watersLost() && !homeWaters.z.length);   // a Mexican harbor: the Weather Service has no zones there
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
+// Remember that a track was drawable, never its name, position or path. A newer
+// empty file also has a time so an older cache cannot revive a cleared storm.
+const lastTracks = store.get('stormSummary');
+let lastTrackTime = Number.isFinite(lastTracks?.at) && lastTracks.at > 0 &&
+  lastTracks.at <= Date.now() + 36e5 && typeof lastTracks.present === 'boolean' ? lastTracks.at : 0;
+let hadTrack = !!lastTrackTime && lastTracks.present, missingStormTime = false;
+function stormTrackNotice() {
+  if (!hadTrack) return '';
+  if (stormsState === 'old') return 'Storm tracks hidden · Data 12+ hours old';
+  if (stormsState === 'none' && (missingStormTime || !STORMS.length)) return 'Storm tracks couldn’t be checked';
+  return '';
+}
 let alertDamage=false, ALERTS=[], stampTxt='', alertsAt=0, alertsTried=false, alertsFailed=false;
 let alertNotices=[], alertRequest=0, alertApplied=0, alertsAsked=0, alertsBusy=false, alertsLate=false, alertSeen=0, alertHistory=[], partialAlerts=false;
 try {
@@ -13431,6 +13597,13 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
   el.innerHTML = `${ic(icon)}<span class="sl">${first.length ? '<b></b>' : ''}${storm.length ? `<b class="st">${ic('storm')}<span></span></b>` : ''}${age.length ? '<small></small>' : ''}</span>${ic(bell ? 'alerts' : '')}`; el.classList.toggle('two', !!first.length && !!age.length);
   for (const [line, words] of [[el.querySelector('.sl b'), first], [el.querySelector('.sl .st'), storm], [el.querySelector('.sl small'), age]]) { if (!line) continue; line.classList.remove('wrap');
     const at = line.querySelector('span') || line; if (!words.some(w => { at.textContent = w; return line.scrollWidth <= line.clientWidth + .5; })) { at.textContent = words[line.tagName === 'SMALL' ? words.length - 1 : 0]; line.classList.add('wrap'); } }
+  const notice = stormTrackNotice();
+  if (notice) {
+    const line = document.createElement('span');
+    line.className = 'trackNotice';
+    line.textContent = notice;
+    el.querySelector('.sl').append(line);
+  }
   stampBox = stampSize();
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
@@ -13458,7 +13631,8 @@ function paintStamp() {
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
   else if (speedOn() || past || one || shownColor || southColor) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
-  else { if (map && (stampTxt || layer)) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
+  else { if ((map && (stampTxt || layer)) || stormTrackNotice() || el.querySelector('.trackNotice')) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
+  if (stormTrackNotice()) el.setAttribute('aria-label', el.getAttribute('aria-label') + ' ' + stormTrackNotice() + '. Open warnings.');
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
@@ -13468,10 +13642,11 @@ function renderAlerts() {
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = warnUnchecked(), lost = watersLost();
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
-  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
-  $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
+  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : `couldn’t be checked${stormTrackNotice() && stormsBuilt ? ` · Last update ${esc(fmtStamp.format(stormsBuilt))} PT` : ''}`}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
+  $('#alertBox').innerHTML = stormsHtml() + (stormTrackNotice() ? '' : stormNote) + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.bulletin || a.what ? `<br><span style="white-space:pre-line">${esc(a.bulletin || a.what)}</span>` : ''}</div>`).join(''):""}).join("")
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
+  if (stormTrackNotice()) $('#alertBox').insertAdjacentHTML('beforeend', stormNote);
   const mx = homeMx();
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>Each person needs a Mexican fishing permit. ' + MX_PAPERS + '</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
@@ -15990,9 +16165,45 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 // A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
-const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
+const recPart = () => rec && rec.pts.length > 1 ? [{ ...trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist }), ...(serviceId(rec.boatId) ? { boatId:rec.boatId } : {}) }] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
 // Measured fuel rates stay separate from the speed used for navigation.
 // Only explicit boat settings go into a file. Trip inputs belong to this screen.
+// Recorded time since an owner reading is a separate estimate, never a replacement meter.
+// Point times are seconds from track start. Ignore unknown ownership and discontinuities.
+function serviceTrackSeconds(saved, boatId, since, now) {
+  if (!Array.isArray(saved) || typeof boatId !== 'string' || !boatId ||
+      !Number.isSafeInteger(since) || since <= 0 || !Number.isSafeInteger(now) || now <= since) return null;
+  const ranges = [];
+  for (const tr of saved) {
+    if (!tr || tr.boatId !== boatId || !Number.isSafeInteger(tr.start) || tr.start <= 0 ||
+        tr.start >= now || !Array.isArray(tr.pts)) continue;
+    const first = ranges.length;
+    let last = null;
+    for (const p of tr.pts) {
+      const seconds = Array.isArray(p) ? p[2] : null;
+      const at = Number.isSafeInteger(seconds) && seconds >= 0 ? tr.start + seconds * 1000 : NaN;
+      if (!Number.isSafeInteger(at) ||
+          (last !== null && at < last)) {
+        ranges.length = first; // This track's clock cannot be trusted.
+        break;
+      }
+      if (last !== null && !p[4] && at - last <= 120000) {
+        const start = Math.max(last, since), end = Math.min(at, now);
+        if (end > start) ranges.push([start, end]);
+      }
+      last = at;
+    }
+  }
+  ranges.sort((a,b) => a[0] - b[0]);
+  let end = since, ms = 0;
+  for (const [a,b] of ranges) {
+    ms += Math.max(0, b - Math.max(end, a));
+    end = Math.max(end,b);
+  }
+  return ms ? ms / 1000 : null;
+}
+// End service track estimate
+
 const fuelFields = ['Type','Kn','Burn','Tank','Price','Reserve','Troll','Idle'];
 const fuelTrip = ['Miles','Aboard','Trolling','Idling','Split'];
 const fuelEl = k => document.getElementById('fuel'+k);
@@ -16088,6 +16299,204 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
     if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
   });
 }
+
+// Service records belong to one local boat. Never infer an owner for older tracks.
+const serviceText = (s, max) => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f]/.test(s);
+const serviceId = id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
+function serviceDate(s) {
+  if (typeof s !== 'string' || !/^[12]\d{3}-\d\d-\d\d$/.test(s)) return false;
+  const d = new Date(s+'T12:00:00Z');
+  return Number.isFinite(+d) && d.toISOString().slice(0,10) === s;
+}
+function serviceData(d) {
+  if (d?.v !== 1 || !serviceId(d.boatId) || !serviceText(d.name,48) || !serviceText(d.engine,48) ||
+      ![d.service,d.flare].every(x => x === '' || serviceDate(x)) || !Array.isArray(d.events)) return null;
+  const events = [], ids = new Set();
+  const time = n => Number.isSafeInteger(n) && n > 0 && n < 1e14;
+  for (const e of d.events) {
+    if (!serviceId(e?.id) || ids.has(e.id) || !time(e.at)) return null;
+    ids.add(e.id);
+    const { id, kind, at } = e;
+    if (kind === 'meter') {
+      if (!Number.isFinite(e.hours) || e.hours < 0 || e.hours >= 1000000) return null;
+      events.push({ id, kind, at, hours:e.hours });
+    } else {
+      if (!['repair','work'].includes(kind) || !serviceText(e.work,160) || !e.work.trim() ||
+          !(e.done === null || time(e.done)) || (kind === 'work' && !e.done)) return null;
+      events.push({ id, kind, at, work:e.work, done:e.done });
+    }
+  }
+  return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
+}
+function readService() {
+  const raw = localStorage.getItem('sfc.service');
+  if (raw === null) return null;
+  const log = serviceData(JSON.parse(raw));
+  if (!log) throw Error('Could not read the service log.');
+  return log;
+}
+function serviceFile() {
+  const service = readService();
+  return service ? { service } : {};
+}
+function serviceRestore(source) {
+  const next = serviceData(source);
+  if (!next) return ' Invalid service log skipped.';
+  const here = readService();
+  if (here) return JSON.stringify(here) === JSON.stringify(next) ? '' : ' Existing service log kept. The file’s log was not merged.';
+  if (!store.set('service', next)) throw Error('Could not save the service log.');
+  drawService();
+  bkLast();
+  return ' Restored service log.';
+}
+const serviceRoot = $('#serviceLog');
+let svcView = null, svcEdit = '', svcBusy = false, svcDay = '';
+function serviceDay(when) {
+  return new Date(when).toLocaleDateString('en-US',{ timeZone:'America/Los_Angeles', month:'short', day:'numeric', year:'numeric' });
+}
+function serviceStatus(text) { $('#svcStatus').textContent = text; }
+function drawService(reset = false) {
+  if (!serviceRoot) return;
+  const body = $('#svcBody'), due = $('#svcDue');
+  if (reset || S.hide) { svcEdit = ''; svcView = null; serviceStatus(''); }
+  if (S.hide) {
+    due.textContent = '';
+    body.textContent = 'Service log hidden. Turn off Hide to see it.';
+    return;
+  }
+  if (svcEdit) return;
+  due.textContent = '';
+  try { svcView = readService(); } catch {
+    body.textContent = 'Could not read the service log. No entries changed.';
+    return;
+  }
+  const log = svcView || { events:[] }, today = laDay(new Date());
+  svcDay = today;
+  const reminders = [['service','Engine service'],['flare','Check flare expiry']];
+  const late = reminders.filter(([k]) => log[k] && log[k] <= today).map(([,label]) => label);
+  if (late.length) due.textContent = 'Due · '+late.join(' · ');
+  if (!serviceRoot.open) { body.replaceChildren(); return; }
+  const rows = log.events.slice().reverse(), meter = rows.find(e => e.kind === 'meter');
+  const pending = rows.filter(e => e.kind === 'repair' && !e.done);
+  const history = rows.filter(e => e.kind === 'meter' || e.done).sort((a,b) => (b.done || b.at) - (a.done || a.at));
+  const seconds = meter && tracksOpen && !tracksFail && serviceTrackSeconds(tracks, log.boatId, meter.at, Date.now());
+  const estimate = seconds ? (seconds < 180 ? 'Under 0.1 h' : '+'+(seconds/3600).toFixed(1)+' h') : 'Unavailable';
+  const button = (id,label) => '<button type="button" id="svc'+id+'">'+label+'</button>';
+  body.innerHTML = '<div class="svcHeading"><div><h3>'+esc(log.name || 'Your boat')+'</h3>'+esc(log.engine)+'</div>'+
+    button('Edit','Edit boat')+'</div><div class="svcGroup"><div class="svcHeading"><div>Engine meter<p id="svcMeter">'+(meter ? meter.hours+' h' : 'No reading')+'</p>'+
+    (meter ? 'Entered '+serviceDay(meter.at) : 'Enter the actual hours on your meter.')+'</div>'+button('Read','Enter hours')+'</div>'+
+    '<p id="svcEstimate"><strong>Track estimate · '+estimate+'</strong></p>'+
+    '<p>Saved tracks for this boat since the last reading. May include drifting and miss unrecorded time. Meter unchanged.</p></div>'+
+    '<h3>Reminders</h3><p>Check here for due dates. No notifications.</p>'+
+    reminders.map(([key,label]) => button(key,label+'<br>'+(log[key] ?
+      (log[key] <= today ? 'Due · ' : 'Remind me ')+serviceDay(log[key]+'T12:00:00Z') : 'Set date'))).join('')+
+    button('Add','+ Add service or repair')+'<h3>Open repairs</h3><div id="svcOpen">'+
+    (pending.map(e => '<div class="svcGroup">Opened '+serviceDay(e.at)+'<p>'+esc(e.work)+'</p>'+
+      '<button type="button" data-repair="'+e.id+'">Mark complete</button></div>').join('') || 'No open repairs')+
+    '</div><h3>Service history</h3><div id="svcHistory">'+
+    (history.map(e => '<div class="svcEntry">'+(e.kind === 'meter' ? 'Meter · '+e.hours+' h' :
+      (e.kind === 'repair' ? 'Repaired · ' : '')+esc(e.work))+'<br>'+serviceDay(e.done || e.at)+'</div>').join('') || 'No entries yet')+'</div>';
+}
+function serviceEditor(action) {
+  const log = svcView || {};
+  const text = (label, id, value='', max=48) => '<label>'+label+'<input type="text" maxlength="'+max+'" id="svc'+id+'" value="'+esc(value)+'"></label>';
+  let title, fields;
+  if (action === 'Edit') {
+    title = 'Edit boat';
+    fields = text('Boat name','Name',log.name)+text('Engine description','Engine',log.engine);
+  } else if (action === 'Read') {
+    title = 'Enter hours';
+    fields = '<label>Engine meter (hours)<input id="svcHours" inputmode="decimal" maxlength="8" autocomplete="off"></label>'+
+      '<p>Enter the reading now. Earlier readings stay in history.</p>';
+  } else if (action === 'Add') {
+    title = 'Service or repair';
+    fields = '<label>Entry type<select id="svcKind"><option value="work">Completed service</option><option value="repair">Open repair</option></select></label>'+
+      text('What work?', 'Work','',160);
+  } else if (['service','flare'].includes(action)) {
+    title = action === 'service' ? 'Engine service' : 'Check flare expiry';
+    fields = '<label>Remind me on (Pacific date)<input type="date" id="svcDate" value="'+(log[action] || '')+'"></label><p>Leave blank to remove this reminder.</p>';
+  } else return;
+  svcEdit = action;
+  serviceStatus('');
+  const body = $('#svcBody');
+  body.innerHTML = '<h3>'+title+'</h3>'+fields+
+    '<button type="button" id="svcSubmit">Save entry</button><button type="button" id="svcCancel">Cancel</button>';
+  body.querySelector('input, select').focus();
+}
+async function serviceCommit(repair) {
+  if (svcBusy || S.hide) return;
+  const before = svcView, edit = svcEdit;
+  // Capture this tap before waiting for another tab to release the write lock.
+  const inputs = [...serviceRoot.querySelectorAll('input, select')];
+  const values = Object.fromEntries(inputs.map(el => [el.id, el.value]));
+  const apply = () => {
+    if (S.hide || svcView !== before || svcEdit !== edit) return;
+    if (JSON.stringify(readService()) !== JSON.stringify(before)) {
+      serviceStatus('The service log changed. Cancel and reopen before saving.');
+      if (!edit) drawService();
+      return;
+    }
+    const log = before ? { ...before, events:before.events.slice() } :
+      { v:1, boatId:crypto.randomUUID(), name:'', engine:'', service:'', flare:'', events:[] };
+    const at = Date.now();
+    if (repair) {
+      const i = log.events.findIndex(e => e.id === repair && e.kind === 'repair' && !e.done);
+      if (i < 0) return;
+      log.events[i] = { ...log.events[i], done:at };
+    } else if (edit === 'Read') {
+      const v = values.svcHours.trim();
+      if (!/^\d{1,6}(\.\d)?$/.test(v)) return serviceStatus('Enter 0 to 999999.9 hours with at most one decimal place.');
+      log.events.push({ id:crypto.randomUUID(), kind:'meter', at, hours:Number(v) });
+    } else if (edit === 'Add') {
+      const work = values.svcWork.trim(), kind = values.svcKind;
+      if (!work) return serviceStatus('Describe the work first.');
+      log.events.push({ id:crypto.randomUUID(), kind, at, work, done:kind === 'work' ? at : null });
+    } else if (edit === 'Edit') {
+      log.name = values.svcName.trim();
+      log.engine = values.svcEngine.trim();
+    } else if (edit === 'service' || edit === 'flare') log[edit] = values.svcDate;
+    else return;
+    const next = serviceData(log);
+    if (!next || !store.set('service',next)) throw Error();
+    svcEdit = '';
+    drawService();
+    bkLast();
+    serviceStatus('Saved on this phone.');
+    serviceRoot.querySelector('summary').focus();
+  };
+  svcBusy = true;
+  serviceStatus('Saving…');
+  for (const el of inputs) el.disabled = true;
+  try {
+    if (navigator.locks?.request) await navigator.locks.request('sfc-service', apply);
+    else apply();
+  } catch { serviceStatus('Could not save. Check phone storage and try again.'); }
+  finally { svcBusy = false; for (const el of inputs) el.disabled = false; }
+}
+if (serviceRoot) {
+  serviceRoot.ontoggle = () => {
+    if (!serviceRoot.open) { drawService(true); return; }
+    drawService();
+    tracksReady.then(() => { if (serviceRoot.open) drawService(); });
+  };
+  serviceRoot.addEventListener('click', e => {
+    const button = e.target.closest('button');
+    if (!button || svcBusy || S.hide) return;
+    const action = button.id.slice(3);
+    if (action === 'Cancel') { drawService(true); serviceRoot.querySelector('summary').focus(); }
+    else if (action === 'Submit' || button.dataset.repair) serviceCommit(button.dataset.repair);
+    else serviceEditor(action);
+  });
+  window.addEventListener('storage', e => {
+    if (e.key && e.key !== 'sfc.service') return;
+    bkLast();
+    if (svcEdit) serviceStatus('The service log changed. Cancel and reopen before saving.');
+    else drawService(true);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !svcEdit) drawService(); });
+  drawService();
+}
+
 
 // Anchoring is a manual what-if calculation. No position, live readings, storage or alarm.
 // Use hundredths of a foot through the shortage check. Rounding a binary float
@@ -16412,7 +16821,7 @@ if ($('#packing')) {
   });
 }
 
-const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile(), ...fuelBackup(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile(), ...fuelBackup(), ...serviceFile(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -16450,11 +16859,17 @@ const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved c
 let bkState = null;
 const agoTxt = t => { if (!t) return 'never'; const d = Math.floor((Date.now() - t) / 864e5);
   return d < 1 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30.4)} months ago`; };
-const bkDue = () => marks.length + routes.length + tracks.length + catches.length > 0 && Date.now() - store.get('lastBackup', 0) >= BK_DAYS * 864e5;
+function bkHasData() {
+  if (marks.length || routes.length || tracks.length || catches.length) return true;
+  // Only count a service record the existing backup reader can include.
+  try { return !!readService(); } catch { return false; }
+}
+const bkDue = (hasData = bkHasData()) => hasData && Date.now() - store.get('lastBackup', 0) >= BK_DAYS * 864e5;
 function bkLast() {   // in Mine: when the last backup was, and a button when one is due
-  const n = marks.length + routes.length + tracks.length + catches.length, el = $('#bkLast'); if (!el) return;
-  el.parentElement.classList.toggle('bkdue', bkDue());
-  el.innerHTML = !n ? '' : `${bkDue() ? '<i class="ic ic-save" aria-hidden="true"></i> ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${bkDue() ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
+  const el = $('#bkLast'); if (!el) return;
+  const hasData = bkHasData(), due = bkDue(hasData);
+  el.parentElement.classList.toggle('bkdue', due);
+  el.innerHTML = !hasData ? '' : `${due ? '<i class="ic ic-save" aria-hidden="true"></i> ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${due ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 const LOG_PART = 'Your catch log isn’t all back yet from the copy saved inside the app', BK_PART = 'Keep your older backups.';
@@ -16566,7 +16981,7 @@ const cleanOf = {
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
   track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
     const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null, ...(p[4] === 'gap' ? ['gap'] : [])]);
-    return pts.length < 2 ? null : { id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
+    return pts.length < 2 ? null : { ...(serviceId(t.boatId) ? { boatId:t.boatId } : {}), id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
   catch: e => { const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) return null;
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
@@ -16759,6 +17174,13 @@ async function restoreItems(d, groups, quiet, okL) {
       spotMessage += ' Could not save boat fuel settings.';
     }
   }
+  if (d.service && !sum.full) {
+    try { spotMessage += serviceRestore(d.service); }
+    catch {
+      if (quiet) throw Error('Could not restore the service log.');
+      spotMessage += ' Could not restore the service log. Check phone storage.';
+    }
+  }
   if (d.packing && !sum.full) {
     try { spotMessage += packingRestore(d.packing); }
     catch {
@@ -16875,6 +17297,8 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
   offChart = pinChoices();
   if (!store.set('packing',null)) ok = false;
   packingSync(true);
+  if (!store.set('service',null)) ok = false;
+  drawService(true);
   if (!store.set('fuel',null)) ok = false;
   if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad(true);
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
@@ -17015,6 +17439,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 function setHide(v) {
   if (v) { $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
+  drawService(true);
   if (CFG.interruptedRestore) restoreNotice();
   packingSync(true);
   if (CFG.defaultSpots) {
@@ -17150,7 +17575,9 @@ async function loadStorms() {
   try { d = await fetch('data/storms.json', { cache: 'no-cache' }).then(r => { saved = r.headers.get('X-SFC-Saved') != null; return r.ok ? r.json() : null; }); } catch (e) { /* offline: the same as no answer */ }
   if (ask !== stormAsk) return;
   const built = d && d.v === 1 && Array.isArray(d.storms) ? Date.parse(String(d.built).replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN;
-  if (!(built <= Date.now() + 36e5) || built < stormsBuilt) {   // no answer, or not a storm file: what's showing stays until it's 12 hours old, marked as not checked
+  missingStormTime = !!d && !(built > 0 && built <= Date.now() + 36e5);
+  if (!d || missingStormTime || built < lastTrackTime) {
+    if (!stormsBuilt && hadTrack) stormsBuilt = lastTrackTime;   // no answer, or not a storm file: what's showing stays until it's 12 hours old, marked as not checked
     if (!stormsExpire() && stormsState !== 'old') stormsState = 'none';
     renderAlerts(); return;
   }
@@ -17158,6 +17585,11 @@ async function loadStorms() {
   stormsBuilt = built;   // v0.18.4: "no storm" and "couldn't check" must not look the same. A saved copy answers when the site can't: that's not a check either
   stormsState = saved ? 'none' : read.includes(null) ? 'part' : '';
   STORMS = read.filter(x => x && Math.min(...stormPts(x).map(p => nmToArea(p[0], p[1]))) < 900);
+  lastTrackTime = built;
+  if (STORMS.length || !read.includes(null)) {
+    hadTrack = STORMS.length > 0;
+    store.set('stormSummary', {at:built, present:hadTrack});
+  }
   if (!stormsExpire()) drawStorms();
   renderAlerts();
 }
@@ -18294,7 +18726,7 @@ function navHud(msg) {
     : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${displayBearing(navFix.cog,from,navFix.t).slice(0,5)} · ${navFix.sog.toFixed(1)} kn`;
   if (shown.length > 5) $('#navSub').append(' · True'+shown.slice(5));
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
-  boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
+  boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen, navFix.stamp);
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
   if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt() && $('#toast').hidden) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
@@ -20656,7 +21088,7 @@ function liveOnFix(p) {   // a GPS fix while sharing: your own boat on the map, 
   const c = p.coords; liveDenied = false; if (!(c.accuracy <= 500)) return;
   const ll = L.latLng(c.latitude, c.longitude), sog = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, cog = c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null;
   liveFix = { ll, sog, cog, acc: c.accuracy, t: Date.now() }; if (c.accuracy < 100) lastFix = { ll, t: fixTime(p) };
-  boatFix('live', ll, c.accuracy, sog, cog, false, fixTime(p)); liveSend();
+  boatFix('live', ll, c.accuracy, sog, cog, false, fixTime(p), true, p.timestamp); liveSend();
 }
 const liveErr = e => { if (e && e.code === 1) { liveDenied = true; boatTrouble('off'); liveWatchOff(); liveUI(); } };
 function liveWatchOn() {
@@ -21525,6 +21957,7 @@ function refreshRadarAge() {
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
   if (stormsExpire()) renderAlerts();
+  if (serviceRoot && !S.hide && !svcEdit && svcDay !== laDay(new Date())) drawService();
   if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); if (dayIdx === PASS_K) { apply(); paintStamp(); rdFresh(); } }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now()),a.onset>Date.now()+60e3]);   // (the last: a warning that has started stops saying "from")
@@ -22149,7 +22582,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, pauseMapPlay, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, homeNotices, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
+    harborAlert, areaBanners, homeNotices, harborWindAlert, stormHits, stormTitle, stormTrackNotice, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, chartDegrees, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, chartFailureText,
     get harborLoading() { return harborRequests > 0; },
     get tideLoading() { return tideOut && !tideData; }, get baitLoading() { return baitRequests > 0 && !BAIT; },
