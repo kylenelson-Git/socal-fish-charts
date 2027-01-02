@@ -1601,7 +1601,7 @@ button.beta::after { inset: -13px -8px; }
 #backHint { margin:0; line-height:1.35; }
 /* The shorter plan: one conditions box, one line of times, the places, then rows that open on a tap */
 .tripTimes { margin:4px 0 2px; display:flex; flex-wrap:wrap; gap:8px 12px; padding:5px 0; border-block:1px solid var(--line); }
-.tripTimes > div { flex:1 1 auto; display:flex; justify-content:space-between; gap:12px; } .tripTimes > div > div { flex:1 1 0; }   /* two pairs, each in two even columns: four across or two and two, never three and one */
+.tripTimes > div { flex:1 1 auto; display:flex; flex-wrap:wrap; min-width:0; justify-content:space-between; gap:12px; } .tripTimes > div > div { flex:1 1 0; min-width:min-content; }   /* keep each pair together until enlarged text needs its own line */
 .tripTimes span,.tripTimes b { display:block; }
 .tripTimes span { font-size:13px; color:var(--sub); }
 .tripTimes b { font-size:20px; line-height:1.25; font-weight:650; white-space:nowrap; font-variant-numeric:tabular-nums; }

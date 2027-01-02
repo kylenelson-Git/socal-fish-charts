@@ -813,6 +813,24 @@ async def big_text(b):
         check(f"SHORT text at {scale} times the size, 320 px: nothing runs off the side", not bad, bad)
     await pg.context.close()
 
+    # With no eligible destination, the return time is wider than a clock time.
+    pg = await open_plan(b, APR, only=["f43"])
+    await plan(pg, "no estimate", choose("Rockfish", "60"))
+    await pg.set_viewport_size({"width": 320, "height": 800})
+    edge = await pg.evaluate("""() => {
+        const times = document.querySelector('#planOut .tripTimes');
+        const all = [...times.querySelectorAll('*')];
+        const sizes = all.map(e => parseFloat(getComputedStyle(e).fontSize));
+        all.forEach((e, i) => { e.style.fontSize = 2 * sizes[i] + 'px'; });
+        const value = times.querySelector('div:last-child > div:last-child b');
+        const range = document.createRange();
+        range.selectNodeContents(value);
+        return [value.innerText, range.getBoundingClientRect().right];
+    }""")
+    check("SHORT unknown return stays visible at 320 px with doubled text",
+          edge[0] == "Unknown" and 0 < edge[1] <= 320, edge)
+    await pg.context.close()
+
 
 async def gale_arrives(b):
     """A gale folds the times and places away. The keyboard isn't dropped, and the rows are as they were once Planning details is opened."""
