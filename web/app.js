@@ -4870,7 +4870,7 @@ async function recoverTracks() {
       else if (from + x.pts.length > n) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; } else continue;
       grew = true; for (const p of x.pts) here.add(key(p)); }
     if (gap && !got) continue;   // the rest is in the database, which didn't open: left as it is for the next time
-    if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t], { act: 'add', fromLoad: true })) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
+    if (grew && pts.length > 1) { const t = trackOf({ ...recoverBoatRef(old, its), start, pts, dist }); trackIn(t); if (await tracksPut([t], { act: 'add', fromLoad: true })) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
   }
   tracksOpen = true;
   if (CFG.safeDeletes && !NATIVE) refreshTrackViews();
@@ -4914,7 +4914,7 @@ const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' :
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { era: keptRaw('tracksEmptied'), boatId: store.get('service',null)?.boatId, start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
+  rec = { era: keptRaw('tracksEmptied'), ...(pageBoat.boatId ? pageBoat : savedBoatRef({boatId:store.get('service',null)?.boatId})), start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
@@ -5000,7 +5000,7 @@ function onFix(p) {
 }
 // Every point is put away as it comes: in the small store at once, and every 25 in the database, which then clears the small store. Killed at any moment, the app finds them all
 function recSave(r) {
-  const n = r.pts.length, bit = from => ({ start: r.start, from, dist: r.dist, pts: r.pts.slice(from) }), tail = from => store.set(`tail.${r.start}.${from}`, bit(from));
+  const n = r.pts.length, bit = from => ({ ...savedBoatRef(r), start: r.start, from, dist: r.dist, pts: r.pts.slice(from) }), tail = from => store.set(`tail.${r.start}.${from}`, bit(from));
   if (r.ok && n - r.part > 100) r.part = n - 1;
   r.ok = tail(r.part); if (r.ok) r.bad = false;
   if (r.busy || (r.ok && n < r.next)) return;
@@ -5011,7 +5011,7 @@ function recSave(r) {
     if (r.pts.length === n || tail(n)) { r.part = n; r.ok = true; tailDrop(r.start, n); } }, () => {
     if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000, 'saveError'); }).finally(() => { r.busy = false; });
 }
-const trackOf = t => ({ id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: Math.max(0, t.pts[t.pts.length - 1][2]) });   // (never below zero: the clock may have been set back meanwhile)
+const trackOf = t => ({ ...savedBoatRef(t), id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: Math.max(0, t.pts[t.pts.length - 1][2]) });   // (never below zero: the clock may have been set back meanwhile)
 function detachRecording() {
   const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; wakeOff();
   map.removeLayer(r.line); map.removeLayer(r.casing); boatDone('track'); $('#recPill').classList.remove('confirm'); trackUI();
@@ -5030,7 +5030,6 @@ async function stopTrack(quiet) {
 }
 async function saveStoppedRecording(r) {
   const tr = trackOf(r);
-  if (serviceId(r.boatId)) tr.boatId = r.boatId;
   trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
   if (await tracksPut([tr], { act: 'add' })) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
@@ -6444,7 +6443,7 @@ function boatItinerary(port) {
   if (!lastPlan || lastPlan.port !== port || S.hide) return null;
   const paper = planPaper(false);
   if (!paper || paper.hidden || !paper.times.length) return null;
-  return { at: Date.now(), day: paper.day, times: paper.times,
+  return { ...pageBoat, at: Date.now(), day: paper.day, times: paper.times,
     stops: paper.stops.map(s => s.name).filter(Boolean), warnings: paper.warnings };
 }
 async function harborTiles() {
@@ -15092,7 +15091,7 @@ function openForm(ll, src, entry = null, finding = false, fast = false) {   // l
   disarmDelete();
   if (placing) placing.end(); savedOff(); if (entry && !finding && entry.cond && entry.cond.pend) finding = filling.get(entry.id) || false;   // (its first position may still be on its way; a place set by hand since is never looked for again)
   const last = S.hide && !entry ? { unit: store.get('logLast', {}).unit } : store.get('logLast', {});   // Hide my stuff: a new form says nothing about the last catch
-  form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
+  form = { ll, src, entry, boat: pageBoat, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry && !entry.obs ? entry.count : 1, kept: entry && !entry.obs ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb'),
     fast: fast && !entry, fixAt: src === 'gps' && ll && lastFix ? lastFix.t : 0, acc: null };
@@ -15482,7 +15481,7 @@ function addLater(e, d, reading) {   // reading: the form was still waiting for 
 }
 function entryOf(f, when) {   // the catch as the form shows it
   const size = parseFloat($('#lfSize').value), gauge = parseFloat($('#lfSeenF').value), seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
-  const e = { id: f.entry && !f.again ? f.entry.id : 'c' + newId(), v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
+  const e = { ...savedBoatRef(f.entry || f.boat), id: f.entry && !f.again ? f.entry.id : 'c' + newId(), v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
     species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
     size: !f.obs && Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
     bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.again ? null : f.photo, cond: f.cond };
@@ -15613,11 +15612,11 @@ function details() {   // from the fast form to the whole one, with the time it 
 async function fastSave(species, kept) {
   const f = form; if (!f || !f.fast || f.saving || typedLeft(f)) return;
   f.saving = {}; moveUp(f); const old = longAgo(f);
-  if (!await fastAdd(species, kept, { ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) formShut(); })) f.saving = null;
+  if (!await fastAdd(species, kept, { boat:f.boat, ll: old ? null : f.ll, src: f.src, acc: f.src === 'gps' ? f.acc : null, fix: f.finding || (old || f.src === 'gps' && !f.ll ? askGps() : null) }, () => { if (form === f) formShut(); })) f.saving = null;
 }
 const fastAdd = (species, how, at, stored, n = 1) => holdUpdate(async () => {   // One more can outlive the card, even before the new catch reaches filling
   const when = Date.now(), last = store.get('logLast', {}), same = (last.baitOf || last.species) === species, kept = NO_KEEP[species] ? 'released' : how;
-  const e = { id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
+  const e = { ...savedBoatRef(at.boat), id: 'c' + newId(), v: 1, t: new Date(when).toISOString(), ...placeAs(at.ll, at.src), species, count: 1, kept, size: null,
     bait: (same && !S.hide && last.bait) || '', method: (same && !S.hide && last.method) || '', notes: '', photo: null, cond: { live: true, pend: true } };
   const slow = setTimeout(() => toast('Still saving. This phone’s storage isn’t answering.', 8000), 6000);
   try { await DB.put(e); } catch (err) { console.error(err); toast('Save failed. Check Log book before logging the catch again.', 5000, 'saveError'); return false; } finally { clearTimeout(slow); }
@@ -15688,7 +15687,7 @@ $('#svMore').onclick = async () => {   // another of the same fish: a catch of i
   const s = saved; if (!s || s.busy) return; s.busy = true; clearTimeout(savedT);
   const since = s.at.since || Date.parse(s.e.t), gpsWay = s.e.src === 'gps' || s.e.src === 'none' || Math.abs(Date.now() - since) > 3e5, fresh = gpsWay && lastFix && Math.abs(Date.now() - lastFix.t) < 30000;
   const at = !gpsWay ? { ll: posOf(s.e), src: s.e.src, since } : fresh ? { ll: lastFix.ll, src: 'gps', acc: null } : { ll: null, src: 'gps', fix: s.look ? s.near.one : askGps() };
-  if (!await fastAdd(s.e.species, s.kept, at, () => {}, s.n + 1)) { s.busy = false; if (s.done) savedTimer(); }
+  if (!await fastAdd(s.e.species, s.kept, { ...at, boat:pageBoat }, () => {}, s.n + 1)) { s.busy = false; if (s.done) savedTimer(); }
 };
 $('#svDetails').onclick = () => { const s = saved, x = s && catches.find(c => c.id === s.e.id); if (x) openForm(posOf(x), 'edit', x); };
 $('#svUndo').onclick = () => holdUpdate(async () => {
@@ -15969,7 +15968,7 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 // A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
-const recPart = () => rec && rec.pts.length > 1 ? [{ ...trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist }), ...(serviceId(rec.boatId) ? { boatId:rec.boatId } : {}) }] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
+const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ ...savedBoatRef(rec), start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
 // Measured fuel rates stay separate from the speed used for navigation.
 // Only explicit boat settings go into a file. Trip inputs belong to this screen.
 // Recorded time since an owner reading is a separate estimate, never a replacement meter.
@@ -16105,7 +16104,7 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
 }
 
 // Local boat profiles. Copy only saved preferences, never a live watch, chart or trip estimate.
-const boatStateFields = ['port','speed','magnetic','planSmall','planRange','planTrip','driftMin',
+const boatStateFields = ['port','speed','magnetic','navDash','planSmall','planRange','planTrip','driftMin',
   'fm','dBand','dMin','dMax','dShallow','dShallowFt','dCont','anFt'];
 function boatPreferences(s, picked) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Cannot read boat settings.');
@@ -16119,7 +16118,7 @@ function boatPreferences(s, picked) {
       k === 'driftMin' ? [15,30,60].includes(v) :
       k === 'planTrip' ? v === null || serviceText(v,48) :
       k === 'dCont' ? serviceText(v,16) :
-      ['magnetic','planSmall','fm','dBand','dShallow'].includes(k) ? typeof v === 'boolean' :
+      ['magnetic','navDash','planSmall','fm','dBand','dShallow'].includes(k) ? typeof v === 'boolean' :
       Number.isFinite(v) && v >= 0;
     if (!valid) throw Error('Cannot read boat setting '+k+'.');
     state[k] = v;
@@ -16181,6 +16180,28 @@ async function firstBoat() {
     return result;
   });
 }
+// Local history keeps the identity at creation. Never infer ownership of an imported record.
+function savedBoatRef(row) {
+  if (!serviceId(row?.boatId)) return {};
+  const ref = {boatId:row.boatId};
+  if (serviceText(row.boatName,48) && row.boatName.trim()) ref.boatName = row.boatName;
+  return ref;
+}
+function recoverBoatRef(old, pieces) {
+  if (old) return savedBoatRef(old);
+  const ref = savedBoatRef(pieces[0]);
+  if (!ref.boatId || !pieces.every(p => p.boatId === ref.boatId)) return {};
+  if (!pieces.every(p => p.boatName === ref.boatName)) delete ref.boatName;
+  return ref;
+}
+function readPageBoat() {
+  try {
+    const raw = localStorage.getItem('sfc.boats');
+    if (raw === null) return {};
+    const d = readBoats(raw), b = d.boats.find(x => x.id === d.active);
+    return savedBoatRef({boatId:b.id,boatName:b.name});
+  } catch { return {}; }
+}
 // End local boat profiles
 
 // Service records belong to one local boat. Never infer an owner for older tracks.
@@ -16211,6 +16232,8 @@ function serviceData(d) {
   }
   return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
 }
+// Pinned for this page. Another tab's selection cannot retag a pending save.
+const pageBoat = Object.freeze(readPageBoat());
 function readService() {
   const raw = localStorage.getItem('sfc.service');
   if (raw === null) return null;
@@ -16855,10 +16878,10 @@ const cleanOf = {
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
   track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
     const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null, ...(p[4] === 'gap' ? ['gap'] : [])]);
-    return pts.length < 2 ? null : { ...(serviceId(t.boatId) ? { boatId:t.boatId } : {}), id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
+    return pts.length < 2 ? null : { ...savedBoatRef(t), id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
   catch: e => { const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) return null;
-    const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
+    const entry = { ...savedBoatRef(e), id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
       count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
       photo: typeof e.photo === 'string' && PHOTO_ID.test(e.photo) ? e.photo : null, cond: sanitizeCond(e.cond) };

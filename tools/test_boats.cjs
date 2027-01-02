@@ -8,8 +8,7 @@ function block(start, end) {
   return src.slice(i, j);
 }
 const code = block('const fuelFields =', 'function fuelBackup(') +
-  block('const serviceText =', 'function readService(') +
-  block('// Local boat profiles', '// End local boat profiles');
+  block('// Local boat profiles', 'function readService(');
 const oldId = '12000000-0000-4000-8000-000000000001';
 const fresh = '12000000-0000-4000-8000-000000000002';
 const service = {v:1, boatId:oldId, name:'Demo', engine:'Outboard', service:'', flare:'',
@@ -19,7 +18,7 @@ const fleetKey = 'sfc.boats';
 function phone() {
   const rows = new Map();
   const put = (k,v) => rows.set('sfc.'+k, JSON.stringify(v));
-  put('state',{speed:23, port:0, magnetic:false, driftMin:30, dShallow:true, planRange:40,
+  put('state',{speed:23, port:0, magnetic:false, navDash:false, driftMin:30, dShallow:true, planRange:40,
     planSmall:false, fm:false, screen:'dark', hide:true});
   put('portSet',1);
   put('service',service);
@@ -49,7 +48,7 @@ test('one atomic copy, explicit port zero and zero meter survive, old tracks unt
   const p = phone(), migrate = p.tab();
   const first = await migrate();
   assert.deepEqual(first,{v:1,rev:1,active:oldId,boats:[{
-    id:oldId, name:'Demo', engine:'Outboard', state:{speed:23,port:0,magnetic:false,driftMin:30,
+    id:oldId, name:'Demo', engine:'Outboard', state:{speed:23,port:0,magnetic:false,navDash:false,driftMin:30,
       dShallow:true,planRange:40,planSmall:false,fm:false},service,fuel
   }]});
   assert.deepEqual(JSON.parse(p.rows.get(fleetKey)),first);
@@ -124,4 +123,61 @@ test('a partial state or a mismatched log never replaces the original', async ()
   saved.boats[0].service.boatId = fresh; b.put('boats',saved);
   await assert.rejects(b.tab()(),/saved boat/);
   assert.deepEqual(b.writes,[fleetKey]);
+});
+
+const label = {boatId:oldId, boatName:'Demo'};
+function history(p) {
+  return Function('localStorage', 'navigator', 'crypto', code +
+    block('const trackOf = ', 'function detachRecording(') +
+    block('function boatItinerary(', 'async function harborTiles(') +
+    block('function entryOf(', 'async function saveOver(') +
+    block('const cleanOf = {', '}, PHOTO_ID =') +
+    '};' + testContext)(p.storage,{}, {});
+}
+const testContext = 'const fmtStamp={format:()=>"now"}, $=()=>({value:""}), newId=()=>"x", ' +
+  'sanitizeSeen=()=>null, sanitizeCond=()=>null, cleanStr=(s,n)=>String(s||"").slice(0,n), ' +
+  'okNum=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b, S={hide:false}, port={}, lastPlan={port}, ' +
+  'planPaper=()=>({times:["test"],stops:[],warnings:[]}); ' +
+  'return {trackOf, entryOf, cleanOf, boatItinerary, port, savedBoatRef, recoverBoatRef, pageBoat};';
+test('the same trip, catch and track keep a local snapshot across a rename or switch', async () => {
+  const p = phone(), fleet = await p.tab()();
+  const api = history(p);
+  assert.deepEqual(api.pageBoat,label);
+  fleet.boats[0].name = 'Changed';
+  fleet.boats.push({id:fresh, name:'Second', engine:'', state:{}, service:null, fuel:null});
+  fleet.active=fresh;
+  p.put('boats',fleet);
+  const trip = api.boatItinerary(api.port);
+  const track = api.trackOf({...label,start:1000,dist:0,pts:[[32,-117,0],[32,-117,8]]});
+  const caught = api.entryOf({boat:api.pageBoat, species:'Example'},1234);
+  for (const row of [trip, track, caught, api.cleanOf.track(track), api.cleanOf.catch(caught)])
+    assert.deepEqual(api.savedBoatRef(row),label);
+  assert.deepEqual(history(p).pageBoat,{boatId:fresh,boatName:'Second'});
+});
+test('editing or restoring an older catch never assigns this boat by default', async () => {
+  const p = phone(); await p.tab()();
+  const api = history(p);
+  for (const original of [{}, {boatId:fresh}, {boatId:fresh,boatName:'Prior'}]) {
+    const e = api.entryOf({entry:{id:'old',...original},boat:label},1001);
+    assert.deepEqual(api.savedBoatRef(e),original);
+    assert.deepEqual(api.savedBoatRef(api.cleanOf.catch(e)),original);
+  }
+  assert.deepEqual(api.savedBoatRef({boatName:'Unknown'}),{});
+  assert.deepEqual(api.savedBoatRef({boatId:fresh,boatName:'a\nb'}),{boatId:fresh});
+});
+test('recover an interrupted track only from matching saved pieces, never the selected boat', async () => {
+  const p = phone(); await p.tab()();
+  const {recoverBoatRef} = history(p);
+  assert.deepEqual(recoverBoatRef(null,[label,label]),label);
+  assert.deepEqual(recoverBoatRef(null,[{},{}]),{});
+  assert.deepEqual(recoverBoatRef(null,[label,{}]),{});
+  assert.deepEqual(recoverBoatRef(null,[label,{boatId:fresh}]),{});
+  assert.deepEqual(recoverBoatRef({},[label]),{});
+  assert.deepEqual(recoverBoatRef(label,[{boatId:fresh}]),label);
+});
+test('single-boat mode and unreadable profiles never tag a new catch', () => {
+  const p=phone();
+  assert.deepEqual(history(p).pageBoat,{});
+  p.rows.set(fleetKey,'{');
+  assert.deepEqual(history(p).pageBoat,{});
 });
