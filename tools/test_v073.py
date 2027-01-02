@@ -9,7 +9,8 @@
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v073.py http://127.0.0.1:8796/
 """
-import asyncio, json, sys
+import asyncio, json, re, sys
+from pathlib import Path
 from playwright.async_api import async_playwright
 from target_species import enable_targets
 
@@ -35,7 +36,8 @@ async def run():
         out[name] = "PASS" if ok else f"FAIL {detail}"
         if not ok: fails.append(name)
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        chrome = Path("/usr/bin/google-chrome")
+        b = await p.chromium.launch(executable_path=str(chrome) if chrome.is_file() else None, args=["--no-sandbox"])
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                                   timezone_id="America/Los_Angeles", color_scheme="dark")
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
@@ -50,7 +52,7 @@ async def run():
         # Bottom view: the fishing layers are there
         bot = await pg.evaluate(LAYERS)
         out["bottom"] = {k: v for k, v in bot.items() if k not in ("legend", "hud")}
-        check("bottom_has_fishing_layers", bot["cur"] > 0 and bot["spots"] > 0 and bot["depth"] > 0 and "150–300 ft" in bot["legend"], out["bottom"])
+        check("bottom_has_fishing_layers", bot["cur"] > 0 and bot["reefs"] > 0 and bot["spots"] > 0 and bot["depth"] > 0 and "150–300 ft" in bot["legend"], out["bottom"])
 
         # Wind view: only the weather
         await pg.click("#modes [data-mode=wind]"); await pg.wait_for_timeout(2500)
@@ -58,20 +60,27 @@ async def run():
         out["wind"] = wx
         check("wind_hides_fishing_layers", wx["cur"] == 0 and wx["spots"] == 0 and wx["reefs"] == 0 and wx["depth"] == 0 and wx["wind"] > 0, wx)
         check("wind_quiet_gray_bottom", " wx" in wx["relief"] and " gray" not in wx["relief"], wx["relief"])
-        check("wind_key_scale_only", "Seas" in wx["legend"] and not __import__('re').search(r"\d+–\d+ ft", wx["legend"]) and "reserve" not in wx["legend"] and "Current" not in wx["legend"], wx["legend"])
+        check("wind_key_scale_only", "Seas" in wx["legend"] and not re.search(r"\d+–\d+ ft", wx["legend"]) and "reserve" not in wx["legend"] and "Current" not in wx["legend"], wx["legend"])
         lines = wx["hud"].split("\n")
-        check("hud_seas_period_direction", bool(__import__('re').search(r"ft seas at \d+ s from [NESW]{1,3}", lines[0])), lines[0])   # v0.8.2: WaveWatch III
-        check("hud_leads_with_seas", __import__('re').sub(r" at \d+ s from [NESW]{1,3}( \(short and steep\))?$", "", lines[0]).endswith("ft seas") and lines[1].startswith("Wind ") and any("°F" in l for l in lines[2:]) and any(l.startswith("Current") for l in lines[2:]), lines)
-        await pg.click("#wxView [data-v=wind]"); await pg.wait_for_timeout(500)
+        check("hud_seas_period_direction", bool(re.search(r"ft seas at \d+ s from [NESW]{1,3}", lines[0])), lines[0])   # v0.8.2: WaveWatch III
+        check("hud_leads_with_seas", re.sub(r" at \d+ s from [NESW]{1,3}( \(short and steep\))?$", "", lines[0]).endswith("ft seas") and lines[1].startswith("Wind ") and any("°F" in l for l in lines[2:]) and any(re.search(r"\bCurrent\b[^\d\n]*\d+(?:\.\d+)?\s+kn\b", line) for line in lines[2:]), lines)
+        # The first tap picks Wind. Tapping the active view opens its switches.
+        await pg.click("#modes [data-mode=wind]")
+        await pg.click("#wxView [data-v=wind]")
+        await pg.wait_for_selector("#wxView [data-v=wind].on")
+        await pg.click("#optClose")
+        await pg.wait_for_selector("#optPanel", state="hidden")
         h = (await pg.text_content("#hud")) or ""
         check("hud_follows_pick", " kn" in h.split("ft")[0] or h.startswith("Calm"), h)
         geo = await pg.evaluate("() => { const a = document.querySelector('#legend').getBoundingClientRect(), b = document.querySelector('#hud').getBoundingClientRect(); return { legendBottom: a.bottom, hudTop: b.top }; }")
         check("key_clear_of_box", geo["legendBottom"] <= geo["hudTop"], geo)
 
         # v0.7.8: color is written straight into each tile (no shared scratch canvas: Safari mixed tiles up), and runs on across tile edges
-        src = open(__import__('pathlib').Path(__file__).resolve().parent.parent / 'web' / 'app.js', encoding='utf-8').read()
-        body = src[src.index('function paintWind(t, c) {'):src.index('const WindLayer = L.GridLayer.extend')]
-        check("wind_paint_has_no_scratch_canvas", 'drawImage' not in body and 'putImageData(img, 0, 0)' in body and 'wxOff' not in src)
+        src = (Path(__file__).resolve().parent.parent / 'web' / 'app.js').read_text(encoding='utf-8')
+        # The minified build has the same names and calls without spaces.
+        compact = re.sub(r'\s+', '', src)
+        body = compact[compact.index('functionpaintWind(t,c){'):compact.index('constWindLayer=L.GridLayer.extend')]
+        check("wind_paint_has_no_scratch_canvas", 'drawImage' not in body and 'putImageData(img,0,0)' in body and 'wxOff' not in src)
         seam = await pg.evaluate("""() => { const tiles = [...document.querySelectorAll('.leaflet-wind-pane canvas')].map(c => ({ c, r: c.getBoundingClientRect() })); let off = 0, pairs = 0, painted = 0;   // off: edge pixels that don't match the tile next door (a few will: an arrow or a number crossing the edge)
             for (const a of tiles) for (const b of tiles) { if (Math.abs(a.r.right - b.r.left) > 1 || Math.abs(a.r.top - b.r.top) > 1) continue;   // b sits just right of a
               const A = a.c.getContext('2d').getImageData(a.c.width - 1, 0, 1, a.c.height).data, B = b.c.getContext('2d').getImageData(0, 0, 1, b.c.height).data; pairs++;
@@ -81,6 +90,9 @@ async def run():
         check("wind_tiles_seamless", seam["pairs"] > 0 and seam["painted"] > 50 and seam["off"] <= seam["painted"] * .08, seam)
 
         # slider: the box takes the time; "Back to now" appears only off "now"
+        if await pg.get_attribute("#btnFc", "aria-expanded") != "true":
+            await pg.click("#btnFc")
+        await pg.wait_for_selector("#wxSlider")
         now_hidden = await pg.evaluate("document.querySelector('#wxNow').hidden")
         await pg.evaluate("() => { const s = document.querySelector('#wxSlider'); s.value = String(+s.value + 8); s.dispatchEvent(new Event('input', { bubbles: true })); }")
         await pg.wait_for_timeout(600)
@@ -110,8 +122,17 @@ async def run():
 
         # zoom buttons clear the round buttons
         # v0.9.7: phones have no zoom buttons (pinch); the view buttons clear the round buttons instead
-        z = await pg.evaluate("() => { const zc = document.querySelector('.leaflet-control-zoom'), b = document.querySelector('#tools').getBoundingClientRect(), m = document.querySelector('#modes').getBoundingClientRect(); return { zoomShown: getComputedStyle(zc).display !== 'none', toolsLeft: b.left, modesRight: m.right }; }")
-        check("zoom_clear_of_tools", not z["zoomShown"] and z["modesRight"] < z["toolsLeft"] - 4, z)
+        z = await pg.evaluate("""() => {
+          const zoom = document.querySelector('.leaflet-control-zoom');
+          const modes = document.querySelector('#modes').getBoundingClientRect();
+          const tools = document.querySelector('#tools').getBoundingClientRect();
+          return {zoomShown: getComputedStyle(zoom).display !== 'none',
+            visible: !!(modes.width && modes.height && tools.width && tools.height),
+            across: tools.left - modes.right, below: tools.top - modes.bottom};
+        }""")
+        # The tool rail can sit below the views. Keep more than 4 px of clearance.
+        out["gaps"] = z
+        check("zoom_clear_of_tools", not z["zoomShown"] and z["visible"] and max(z["across"], z["below"]) > 4, z)
         check("no_errors", not errs, errs[:5])
         await b.close()
     print(json.dumps(out, indent=1))
