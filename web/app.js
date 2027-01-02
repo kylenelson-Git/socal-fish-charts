@@ -4914,7 +4914,7 @@ const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' :
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { era: keptRaw('tracksEmptied'), start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
+  rec = { era: keptRaw('tracksEmptied'), boatId: store.get('service',null)?.boatId, start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
@@ -5029,7 +5029,9 @@ async function stopTrack(quiet) {
   } catch { if (!removedRecording(r)) keepSay(); }
 }
 async function saveStoppedRecording(r) {
-  const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
+  const tr = trackOf(r);
+  if (serviceId(r.boatId)) tr.boatId = r.boatId;
+  trackLead = null; trackIn(tr); renderMine(); drawSaved();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
   if (await tracksPut([tr], { act: 'add' })) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
 }
@@ -15967,7 +15969,7 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 // A backup is written in pieces, everything but the photos at one moment: [what comes before the photos, what comes after]. Put together at the end again, it took in what was saved meanwhile, past the size it had been measured at
-const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
+const recPart = () => rec && rec.pts.length > 1 ? [{ ...trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist }), ...(serviceId(rec.boatId) ? { boatId:rec.boatId } : {}) }] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
 // Measured fuel rates stay separate from the speed used for navigation.
 // Only explicit boat settings go into a file. Trip inputs belong to this screen.
 // Recorded time since an owner reading is a separate estimate, never a replacement meter.
@@ -16101,6 +16103,201 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
     if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
   });
 }
+
+// Service records belong to one local boat. Never infer an owner for older tracks.
+const serviceText = (s, max) => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f]/.test(s);
+const serviceId = id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
+function serviceDate(s) {
+  if (typeof s !== 'string' || !/^[12]\d{3}-\d\d-\d\d$/.test(s)) return false;
+  const d = new Date(s+'T12:00:00Z');
+  return Number.isFinite(+d) && d.toISOString().slice(0,10) === s;
+}
+function serviceData(d) {
+  if (d?.v !== 1 || !serviceId(d.boatId) || !serviceText(d.name,48) || !serviceText(d.engine,48) ||
+      ![d.service,d.flare].every(x => x === '' || serviceDate(x)) || !Array.isArray(d.events)) return null;
+  const events = [], ids = new Set();
+  const time = n => Number.isSafeInteger(n) && n > 0 && n < 1e14;
+  for (const e of d.events) {
+    if (!serviceId(e?.id) || ids.has(e.id) || !time(e.at)) return null;
+    ids.add(e.id);
+    const { id, kind, at } = e;
+    if (kind === 'meter') {
+      if (!Number.isFinite(e.hours) || e.hours < 0 || e.hours >= 1000000) return null;
+      events.push({ id, kind, at, hours:e.hours });
+    } else {
+      if (!['repair','work'].includes(kind) || !serviceText(e.work,160) || !e.work.trim() ||
+          !(e.done === null || time(e.done)) || (kind === 'work' && !e.done)) return null;
+      events.push({ id, kind, at, work:e.work, done:e.done });
+    }
+  }
+  return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
+}
+function readService() {
+  const raw = localStorage.getItem('sfc.service');
+  if (raw === null) return null;
+  const log = serviceData(JSON.parse(raw));
+  if (!log) throw Error('Could not read the service log.');
+  return log;
+}
+function serviceFile() {
+  const service = readService();
+  return service ? { service } : {};
+}
+function serviceRestore(source) {
+  const next = serviceData(source);
+  if (!next) return ' Invalid service log skipped.';
+  const here = readService();
+  if (here) return JSON.stringify(here) === JSON.stringify(next) ? '' : ' Existing service log kept. The file’s log was not merged.';
+  if (!store.set('service', next)) throw Error('Could not save the service log.');
+  drawService();
+  return ' Restored service log.';
+}
+const serviceRoot = $('#serviceLog');
+let svcView = null, svcEdit = '', svcBusy = false, svcDay = '';
+function serviceDay(when) {
+  return new Date(when).toLocaleDateString('en-US',{ timeZone:'America/Los_Angeles', month:'short', day:'numeric', year:'numeric' });
+}
+function serviceStatus(text) { $('#svcStatus').textContent = text; }
+function drawService(reset = false) {
+  if (!serviceRoot) return;
+  const body = $('#svcBody'), due = $('#svcDue');
+  if (reset || S.hide) { svcEdit = ''; svcView = null; serviceStatus(''); }
+  if (S.hide) {
+    due.textContent = '';
+    body.textContent = 'Service log hidden. Turn off Hide to see it.';
+    return;
+  }
+  if (svcEdit) return;
+  due.textContent = '';
+  try { svcView = readService(); } catch {
+    body.textContent = 'Could not read the service log. No entries changed.';
+    return;
+  }
+  const log = svcView || { events:[] }, today = laDay(new Date());
+  svcDay = today;
+  const reminders = [['service','Engine service'],['flare','Check flare expiry']];
+  const late = reminders.filter(([k]) => log[k] && log[k] <= today).map(([,label]) => label);
+  if (late.length) due.textContent = 'Due · '+late.join(' · ');
+  if (!serviceRoot.open) { body.replaceChildren(); return; }
+  const rows = log.events.slice().reverse(), meter = rows.find(e => e.kind === 'meter');
+  const pending = rows.filter(e => e.kind === 'repair' && !e.done);
+  const history = rows.filter(e => e.kind === 'meter' || e.done).sort((a,b) => (b.done || b.at) - (a.done || a.at));
+  const seconds = meter && tracksOpen && !tracksFail && serviceTrackSeconds(tracks, log.boatId, meter.at, Date.now());
+  const estimate = seconds ? (seconds < 180 ? 'Under 0.1 h' : '+'+(seconds/3600).toFixed(1)+' h') : 'Unavailable';
+  const button = (id,label) => '<button type="button" id="svc'+id+'">'+label+'</button>';
+  body.innerHTML = '<div class="svcHeading"><div><h3>'+esc(log.name || 'Your boat')+'</h3>'+esc(log.engine)+'</div>'+
+    button('Edit','Edit boat')+'</div><div class="svcGroup"><div class="svcHeading"><div>Engine meter<p id="svcMeter">'+(meter ? meter.hours+' h' : 'No reading')+'</p>'+
+    (meter ? 'Entered '+serviceDay(meter.at) : 'Enter the actual hours on your meter.')+'</div>'+button('Read','Enter hours')+'</div>'+
+    '<p id="svcEstimate"><strong>Track estimate · '+estimate+'</strong></p>'+
+    '<p>Saved tracks for this boat since the last reading. May include drifting and miss unrecorded time. Meter unchanged.</p></div>'+
+    '<h3>Reminders</h3><p>Check here for due dates. No notifications.</p>'+
+    reminders.map(([key,label]) => button(key,label+'<br>'+(log[key] ?
+      (log[key] <= today ? 'Due · ' : 'Remind me ')+serviceDay(log[key]+'T12:00:00Z') : 'Set date'))).join('')+
+    button('Add','+ Add service or repair')+'<h3>Open repairs</h3><div id="svcOpen">'+
+    (pending.map(e => '<div class="svcGroup">Opened '+serviceDay(e.at)+'<p>'+esc(e.work)+'</p>'+
+      '<button type="button" data-repair="'+e.id+'">Mark complete</button></div>').join('') || 'No open repairs')+
+    '</div><h3>Service history</h3><div id="svcHistory">'+
+    (history.map(e => '<div class="svcEntry">'+(e.kind === 'meter' ? 'Meter · '+e.hours+' h' :
+      (e.kind === 'repair' ? 'Repaired · ' : '')+esc(e.work))+'<br>'+serviceDay(e.done || e.at)+'</div>').join('') || 'No entries yet')+'</div>';
+}
+function serviceEditor(action) {
+  const log = svcView || {};
+  const text = (label, id, value='', max=48) => '<label>'+label+'<input type="text" maxlength="'+max+'" id="svc'+id+'" value="'+esc(value)+'"></label>';
+  let title, fields;
+  if (action === 'Edit') {
+    title = 'Edit boat';
+    fields = text('Boat name','Name',log.name)+text('Engine description','Engine',log.engine);
+  } else if (action === 'Read') {
+    title = 'Enter hours';
+    fields = '<label>Engine meter (hours)<input id="svcHours" inputmode="decimal" maxlength="8" autocomplete="off"></label>'+
+      '<p>Enter the reading now. Earlier readings stay in history.</p>';
+  } else if (action === 'Add') {
+    title = 'Service or repair';
+    fields = '<label>Entry type<select id="svcKind"><option value="work">Completed service</option><option value="repair">Open repair</option></select></label>'+
+      text('What work?', 'Work','',160);
+  } else if (['service','flare'].includes(action)) {
+    title = action === 'service' ? 'Engine service' : 'Check flare expiry';
+    fields = '<label>Remind me on (Pacific date)<input type="date" id="svcDate" value="'+(log[action] || '')+'"></label><p>Leave blank to remove this reminder.</p>';
+  } else return;
+  svcEdit = action;
+  serviceStatus('');
+  const body = $('#svcBody');
+  body.innerHTML = '<h3>'+title+'</h3>'+fields+
+    '<button type="button" id="svcSubmit">Save entry</button><button type="button" id="svcCancel">Cancel</button>';
+  body.querySelector('input, select').focus();
+}
+async function serviceCommit(repair) {
+  if (svcBusy || S.hide) return;
+  const before = svcView, edit = svcEdit;
+  // Capture this tap before waiting for another tab to release the write lock.
+  const inputs = [...serviceRoot.querySelectorAll('input, select')];
+  const values = Object.fromEntries(inputs.map(el => [el.id, el.value]));
+  const apply = () => {
+    if (S.hide || svcView !== before || svcEdit !== edit) return;
+    if (JSON.stringify(readService()) !== JSON.stringify(before)) {
+      serviceStatus('The service log changed. Cancel and reopen before saving.');
+      if (!edit) drawService();
+      return;
+    }
+    const log = before ? { ...before, events:before.events.slice() } :
+      { v:1, boatId:crypto.randomUUID(), name:'', engine:'', service:'', flare:'', events:[] };
+    const at = Date.now();
+    if (repair) {
+      const i = log.events.findIndex(e => e.id === repair && e.kind === 'repair' && !e.done);
+      if (i < 0) return;
+      log.events[i] = { ...log.events[i], done:at };
+    } else if (edit === 'Read') {
+      const v = values.svcHours.trim();
+      if (!/^\d{1,6}(\.\d)?$/.test(v)) return serviceStatus('Enter 0 to 999999.9 hours with at most one decimal place.');
+      log.events.push({ id:crypto.randomUUID(), kind:'meter', at, hours:Number(v) });
+    } else if (edit === 'Add') {
+      const work = values.svcWork.trim(), kind = values.svcKind;
+      if (!work) return serviceStatus('Describe the work first.');
+      log.events.push({ id:crypto.randomUUID(), kind, at, work, done:kind === 'work' ? at : null });
+    } else if (edit === 'Edit') {
+      log.name = values.svcName.trim();
+      log.engine = values.svcEngine.trim();
+    } else if (edit === 'service' || edit === 'flare') log[edit] = values.svcDate;
+    else return;
+    const next = serviceData(log);
+    if (!next || !store.set('service',next)) throw Error();
+    svcEdit = '';
+    drawService();
+    serviceStatus('Saved on this phone.');
+    serviceRoot.querySelector('summary').focus();
+  };
+  svcBusy = true;
+  serviceStatus('Saving…');
+  for (const el of inputs) el.disabled = true;
+  try {
+    if (navigator.locks?.request) await navigator.locks.request('sfc-service', apply);
+    else apply();
+  } catch { serviceStatus('Could not save. Check phone storage and try again.'); }
+  finally { svcBusy = false; for (const el of inputs) el.disabled = false; }
+}
+if (serviceRoot) {
+  serviceRoot.ontoggle = () => {
+    if (!serviceRoot.open) { drawService(true); return; }
+    drawService();
+    tracksReady.then(() => { if (serviceRoot.open) drawService(); });
+  };
+  serviceRoot.addEventListener('click', e => {
+    const button = e.target.closest('button');
+    if (!button || svcBusy || S.hide) return;
+    const action = button.id.slice(3);
+    if (action === 'Cancel') { drawService(true); serviceRoot.querySelector('summary').focus(); }
+    else if (action === 'Submit' || button.dataset.repair) serviceCommit(button.dataset.repair);
+    else serviceEditor(action);
+  });
+  window.addEventListener('storage', e => {
+    if (e.key && e.key !== 'sfc.service') return;
+    if (svcEdit) serviceStatus('The service log changed. Cancel and reopen before saving.');
+    else drawService(true);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !svcEdit) drawService(); });
+  drawService();
+}
+
 
 // Anchoring is a manual what-if calculation. No position, live readings, storage or alarm.
 // Use hundredths of a foot through the shortage check. Rounding a binary float
@@ -16425,7 +16622,7 @@ if ($('#packing')) {
   });
 }
 
-const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile(), ...fuelBackup(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile(), ...fuelBackup(), ...serviceFile(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -16579,7 +16776,7 @@ const cleanOf = {
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); return pts.length < 2 ? null : { id: cleanStr(r.id, 40), name: cleanStr(r.name, 80) || 'Route', pts, t: cleanStr(r.t, 40) }; },
   track: t => { if (!t || typeof t.id !== 'string' || !Array.isArray(t.pts)) return null;
     const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null, ...(p[4] === 'gap' ? ['gap'] : [])]);
-    return pts.length < 2 ? null : { id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
+    return pts.length < 2 ? null : { ...(serviceId(t.boatId) ? { boatId:t.boatId } : {}), id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }; },
   catch: e => { const noPos = !!e && e.lat === null && e.lon === null;   // saved without a position: it comes back that way
     if (!e || typeof e.id !== 'string' || (!noPos && !hasPos(e)) || isNaN(Date.parse(e.t))) return null;
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
@@ -16772,6 +16969,13 @@ async function restoreItems(d, groups, quiet, okL) {
       spotMessage += ' Could not save boat fuel settings.';
     }
   }
+  if (d.service && !sum.full) {
+    try { spotMessage += serviceRestore(d.service); }
+    catch {
+      if (quiet) throw Error('Could not restore the service log.');
+      spotMessage += ' Could not restore the service log. Check phone storage.';
+    }
+  }
   if (d.packing && !sum.full) {
     try { spotMessage += packingRestore(d.packing); }
     catch {
@@ -16888,6 +17092,8 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
   offChart = pinChoices();
   if (!store.set('packing',null)) ok = false;
   packingSync(true);
+  if (!store.set('service',null)) ok = false;
+  drawService(true);
   if (!store.set('fuel',null)) ok = false;
   if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad(true);
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
@@ -17028,6 +17234,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 function setHide(v) {
   if (v) { $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
+  drawService(true);
   if (CFG.interruptedRestore) restoreNotice();
   packingSync(true);
   if (CFG.defaultSpots) {
@@ -21538,6 +21745,7 @@ function refreshRadarAge() {
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
   if (stormsExpire()) renderAlerts();
+  if (serviceRoot && !S.hide && !svcEdit && svcDay !== laDay(new Date())) drawService();
   if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); if (dayIdx === PASS_K) { apply(); paintStamp(); rdFresh(); } }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now()),a.onset>Date.now()+60e3]);   // (the last: a warning that has started stops saying "from")
