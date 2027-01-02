@@ -238,6 +238,8 @@ body.homeon button.pname:focus-visible { outline: 3px solid #FF6A1A; outline-off
 /* the map has no tab bar: the panel only opens for Layers (its button on the right) or a section (Plan, Log book, Groups) */
 body.homeon { --peek: 0px; }
 body.homeon #sheet[data-state="closed"] { transform: translateY(100%); visibility: hidden; }
+/* Log book > Spots: open in place so Hide my stuff cannot slide past a finger. */
+body.homeon[data-sec="log"] #sheet[data-state="full"]:has(> #p-marks:not([hidden])) { transition: none; }
 body.homeon .tabs button { display: none; }
 body.homeon[data-sec="plan"] .tabs [data-tab="today"], body.homeon[data-sec="plan"] .tabs [data-tab="trip"], body.homeon[data-sec="plan"] .tabs [data-tab="spots"],
 body.homeon[data-sec="log"] .tabs [data-tab="marks"], body.homeon[data-sec="log"] .tabs [data-tab="log"] { display: block; }

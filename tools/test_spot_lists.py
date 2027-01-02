@@ -331,7 +331,21 @@ def hide_from_log(page):
     page.locator("#hlogTabs [data-lt=spots]").tap()
     log = page.locator("#hlogSpots")
     expect(log).to_contain_text(PIN, use_inner_text=True)
+    # Watch the first frame, before Playwright waits for a stable tap target.
+    log.evaluate("""el => {
+        window.hideOpening = new Promise(resolve => el.addEventListener('click', () => {
+            requestAnimationFrame(() => {
+                const sheet = document.querySelector('#sheet'), hide = document.querySelector('#hideBtn');
+                const r = hide.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+                resolve({top:r.top, onTarget:hide.contains(hit),
+                    moving:sheet.getAnimations().some(a => a.transitionProperty === 'transform')});
+            });
+        }, {once:true, capture:true}));
+    }""")
     log.locator("[data-sa=more]").tap()
+    opening = page.evaluate("window.hideOpening")
+    assert opening["onTarget"] and not opening["moving"], opening
     hide = page.locator("#hideBtn")
     expect(hide).to_have_text("Hide my stuff")
     hide.tap()
