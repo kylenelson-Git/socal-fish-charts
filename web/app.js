@@ -16284,7 +16284,7 @@ function fuelEstimate(s, t) {
       ['Trolling',fuelValue(t.Trolling,true),s.Troll],['Idle',fuelValue(t.Idling,true),s.Idle]]) {
     if (hours === null) return 'Enter '+label.toLowerCase()+' time in hours, or 0 for none.';
     if (hours === 0) continue;
-    if (!fuelValue(rate)) return 'Enter a '+label.toLowerCase()+' rate in Fuel settings.';
+    if (!fuelValue(rate)) return (label === 'Idle' ? 'Enter an ' : 'Enter a ')+label.toLowerCase()+' rate in Fuel settings.';
     const gal = hours*fuelValue(rate);
     total += gal;
     lines.push(label+' · '+show(hours)+' h × '+rate+' gal/h ≈ '+show(gal)+' gal');

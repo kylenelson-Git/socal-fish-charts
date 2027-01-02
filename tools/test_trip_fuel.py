@@ -83,7 +83,7 @@ def test(browser):
     assert p.get_by_label('Fuel aboard (US gal)',exact=True).is_visible()
     for k,v,label in [('Miles','','distance'),('Miles','0','distance'),('Miles','2e4','distance'),('Miles','1,000','distance'),
                       ('Aboard','0','aboard'),('Aboard','101','capacity'),('Split','1.1','whole'),
-                      ('Trolling','','time'),('Idling','-1','time'),('Idling','1','idle rate')]:
+                      ('Trolling','','time'),('Idling','-1','time'),('Idling','1','Enter an idle rate in Fuel settings.')]:
         field = p.locator('#fuel'+k)
         old = field.input_value()
         field.fill(v)
