@@ -32,6 +32,8 @@ def check(browser, screen, enabled=True, width=320):
             errors.append('missing Navy zones switch')
         r.fulfill(body=js, content_type='application/javascript')
     page.route('**/app.js', switch)
+    if width == 320:
+        page.route('**/data/mpa.json*', lambda r: r.fulfill(json={'areas': []}))
     state = dict(test=1, portSet=1, ver='9.9.9', tipsSeen=1, state=dict(
         port=2, mode='chart', screen='night' if screen=='nv' else screen, nightRed=screen=='nv',
         spots=False, buoys=False, breaks=False, places=False, legMini=True))
@@ -67,8 +69,41 @@ def check(browser, screen, enabled=True, width=320):
     page.locator('#sheetClose').tap()
     until(page, "()=>document.querySelectorAll('.navyZone').length===8")
     assert page.locator('#navyApprox').is_visible()
+    if width == 320:
+        warning = page.locator('#legend .dnote').filter(has_text='Protected areas not loaded')
+        warning.wait_for()
+        page.locator('#toast').wait_for(state='hidden',timeout=20000)
+        page.evaluate('document.fonts.ready.then(()=>true)')
+        shot('unavailable')
+        assert warning.evaluate('e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1')
+        bounds = page.evaluate('''() => {
+            const rect = s => document.querySelector(s).getBoundingClientRect().toJSON();
+            return [rect('#views'), rect('#legend .dnote'),rect('#lowLeft'),
+                    document.elementFromPoint(160,284).outerHTML.slice(0,100)]
+        }''')
+        assert bounds[1]['bottom'] <= 262 and bounds[2]['top'] >= 306, bounds
     card = page.locator('#navyCard')
     if width == 320 and screen == 'day':
+        centers = page.evaluate('''() => {
+            const sites = [];
+            sfcT.map.eachLayer(l => {
+                if (l.options?.icon?.options?.className === 'navyTag') sites.push([l.getElement().textContent,l.getLatLng()]);
+            });
+            return sites;
+        }''')
+        assert sorted(tag for tag, point in centers) == list('ABCDEFG')+['Wilson Cove']
+        for tag, center in centers:
+            # Separate successive taps at exactly the same pixel past Leaflet's double-tap window.
+            page.wait_for_timeout(350)
+            page.evaluate('p=>void sfcT.map.setView(p,11,{animate:false})',center)
+            assert page.evaluate('p=>sfcT.map.getZoom()===11 && sfcT.map.latLngToContainerPoint(p).distanceTo([160,284])<=2',center)
+            page.touchscreen.tap(160,284)
+            card.wait_for()
+            name = tag if tag == 'Wilson Cove' else 'Section '+tag
+            assert card.locator('h2').inner_text().endswith(name), (name, center, card.locator('h2').inner_text())
+            card.locator('button').tap()
+            until(page, "()=>!document.querySelector('.navyZone.selected')")
+        page.wait_for_timeout(350)
         # The seaward arc around the southern tip extends beyond both radial endpoints.
         page.evaluate("void sfcT.map.setView([32.755,-118.423],16,{animate:false})")
         assert page.locator('#navyApprox').is_visible(), 'southern edge missing'

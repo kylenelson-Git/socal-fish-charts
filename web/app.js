@@ -3699,14 +3699,25 @@ function legend() {
   aheadNote(); const note = aSel ? '' : curNote(); if (note) parts.push(`<div class="dnote">${note}</div>`);   // never folds away: another time's arrows are always named
   detailCheck();
   // folded, the key is one thin row: the colors on the map with their numbers, else the current arrows' colors, else just its name
-  if (parts.length && !strip && !change) strip = curShown() !== 'off' ? { name: E ? 'Current, est.' : 'Current', html: '<b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn', say: (E ? 'Current estimated for now. ' : '') + 'Current arrows: blue under half a knot, yellow to 0.8, orange above' } : shut ? { name: 'Map key', html: '<b class="shut">■</b> red: no fishing', say: 'red: no fishing' } : { name: 'Map key', html: '' };
+  // An unavailable protected-area layer alone has no key to expand. Keep the
+  // warning readable without a second control over the center of the chart.
+  const warningOnly = !!(CFG.navyZones && S.navy && lost && parts.length === 1 &&
+    !strip && !change && !shut && curShown() === 'off' && !speedOn());
+  if (!warningOnly && parts.length && !strip && !change) strip = curShown() !== 'off' ? { name: E ? 'Current, est.' : 'Current', html: '<b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn', say: (E ? 'Current estimated for now. ' : '') + 'Current arrows: blue under half a knot, yellow to 0.8, orange above' } : shut ? { name: 'Map key', html: '<b class="shut">■</b> red: no fishing', say: 'red: no fishing' } : { name: 'Map key', html: '' };
   if (speedOn()) parts.unshift(speedKey());
   else if (strip) parts.unshift(`<div class="keystrip"><b>${strip.name}</b>${strip.css ? `<span>${strip.lo}</span><i style="background:${strip.css}"></i><span>${strip.hi}</span>` : `<span class="kc">${strip.html}</span>`}${strip.note ? `<em>${strip.note}</em>` : ''}<u aria-hidden="true">▸</u></div>`);
-  el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
+  el.innerHTML = parts.join('') + (parts.length && !warningOnly && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
   el.setAttribute('aria-label', change ? 'Water temperature change, ' + changeDates() + '. Blue colder, red warmer. Stripes mean missing one or both days.' : S.legMini ? `Map key${strip && strip.css ? `, ${strip.say && strip.say !== strip.name ? `${strip.say}, ` : ''}${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, dayIdx === PASS_K && tempsOn() && S.ov === 'temp' ? 'Striped gray is cloud, not seen' : '', lost, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
   if (speedOn()) el.setAttribute('aria-label', el.querySelector('.speedKey').textContent + '. Blank water is not calm.');
+  el.classList.toggle('warningOnly', warningOnly);
+  el.tabIndex = warningOnly ? -1 : 0;
+  if (warningOnly) {
+    el.setAttribute('role','status');
+    el.removeAttribute('aria-expanded');
+    el.removeAttribute('aria-label');
+  }
   if (CFG.tempColors) {
     el.classList.toggle('customScale', customColors() && tempsOn() && S.ov === 'temp');
     colorControls();
@@ -7097,7 +7108,7 @@ function modeTip(m) {   // the first time each view is picked, one short line un
   const seen = store.get('modeTips', {}); if (!ONBOARD || tipAt >= 0 || seen[m] || !MODE_TIP[m]) return;
   seen[m] = 1; store.set('modeTips', seen); tipDraw(MODE_TIP[m], false); clearTimeout(tipTimer); tipTimer = setTimeout(() => tipDraw(''), 5000);
 }
-$('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return;
+$('#legend').addEventListener('click', e => { if (e.currentTarget.classList.contains('warningOnly') || e.target.closest('a,button,input')) return;
   if (CFG.tempColors && D && tempsOn() && S.ov === 'temp' && S.legMini) {
     colorsOpen = !colorsOpen; colorControls();
     if (colorsOpen) $('#tempColors [aria-pressed=true]').focus({ preventScroll: true });
