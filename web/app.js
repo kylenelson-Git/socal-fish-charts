@@ -15970,6 +15970,42 @@ const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "
 const recPart = () => rec && rec.pts.length > 1 ? [trackOf({ start: rec.start, pts: rec.pts.slice(), dist: rec.dist })] : [];   // the recording under way, as far as it is: it goes on, and the finished track keeps the same id
 // Measured fuel rates stay separate from the speed used for navigation.
 // Only explicit boat settings go into a file. Trip inputs belong to this screen.
+// Recorded time since an owner reading is a separate estimate, never a replacement meter.
+// Point times are seconds from track start. Ignore unknown ownership and discontinuities.
+function serviceTrackSeconds(saved, boatId, since, now) {
+  if (!Array.isArray(saved) || typeof boatId !== 'string' || !boatId ||
+      !Number.isSafeInteger(since) || since <= 0 || !Number.isSafeInteger(now) || now <= since) return null;
+  const ranges = [];
+  for (const tr of saved) {
+    if (!tr || tr.boatId !== boatId || !Number.isSafeInteger(tr.start) || tr.start <= 0 ||
+        tr.start >= now || !Array.isArray(tr.pts)) continue;
+    const first = ranges.length;
+    let last = null;
+    for (const p of tr.pts) {
+      const seconds = Array.isArray(p) ? p[2] : null;
+      const at = Number.isSafeInteger(seconds) && seconds >= 0 ? tr.start + seconds * 1000 : NaN;
+      if (!Number.isSafeInteger(at) ||
+          (last !== null && at < last)) {
+        ranges.length = first; // This track's clock cannot be trusted.
+        break;
+      }
+      if (last !== null && !p[4] && at - last <= 120000) {
+        const start = Math.max(last, since), end = Math.min(at, now);
+        if (end > start) ranges.push([start, end]);
+      }
+      last = at;
+    }
+  }
+  ranges.sort((a,b) => a[0] - b[0]);
+  let end = since, ms = 0;
+  for (const [a,b] of ranges) {
+    ms += Math.max(0, b - Math.max(end, a));
+    end = Math.max(end,b);
+  }
+  return ms ? ms / 1000 : null;
+}
+// End service track estimate
+
 const fuelFields = ['Type','Kn','Burn','Tank','Price','Reserve','Troll','Idle'];
 const fuelTrip = ['Miles','Aboard','Trolling','Idling','Split'];
 const fuelEl = k => document.getElementById('fuel'+k);
