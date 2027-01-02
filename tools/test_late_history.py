@@ -1414,7 +1414,9 @@ def large_map_keys(browser, look):
     until(page, "()=>document.querySelector('.dayHeading .dayPlay')?.innerText.includes('Play saved')")
     assert page.locator('#wbShelf .dayPlay').is_enabled()
     page.locator('#wbShelf').filter(has_text='Other days need signal.').wait_for(state='hidden')
-    page.locator('#wbShelf .dayPlay').scroll_into_view_if_needed()
+    # The offline cache scan redraws the shelf. Locate and scroll the current
+    # button in one browser task so a redraw cannot detach it between the two.
+    page.evaluate("document.querySelector('#wbShelf .dayPlay').scrollIntoView({block:'nearest', inline:'nearest'})")
     check('saved','#wbShelf .dayPlay,#tempsDay,#btnFc,#btnCatch')
     page.locator('#wbShelf .dayPlay').tap()
     until(page, "()=>document.querySelector('.dayHeading .dayPlay')?.innerText.includes('Stop')")
