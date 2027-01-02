@@ -4,7 +4,7 @@
 'use strict';
 const VERSION = '0.37.16';
 const CFG = {
-  driftPlanPage: true,
+  driftPlanPage: false,           // Trip Plan preview held for design review. Map drift stays available.
   currentSpeedColor: false,  // Layers switch, unset until chosen on this phone
   oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
@@ -16103,6 +16103,85 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
     if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
   });
 }
+
+// Local boat profiles. Copy only saved preferences, never a live watch, chart or trip estimate.
+const boatStateFields = ['port','speed','magnetic','planSmall','planRange','planTrip','driftMin',
+  'fm','dBand','dMin','dMax','dShallow','dShallowFt','dCont','anFt'];
+function boatPreferences(s, picked) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error('Cannot read boat settings.');
+  const state = {};
+  for (const k of boatStateFields) {
+    if (k === 'port' && !picked) continue;
+    if (!(k in s)) continue;
+    const v = s[k];
+    const valid = k === 'port' ? Number.isSafeInteger(v) && v >= 0 :
+      k === 'speed' ? Number.isFinite(v) && v >= 1 && v <= 99 :
+      k === 'driftMin' ? [15,30,60].includes(v) :
+      k === 'planTrip' ? v === null || serviceText(v,48) :
+      k === 'dCont' ? serviceText(v,16) :
+      ['magnetic','planSmall','fm','dBand','dShallow'].includes(k) ? typeof v === 'boolean' :
+      Number.isFinite(v) && v >= 0;
+    if (!valid) throw Error('Cannot read boat setting '+k+'.');
+    state[k] = v;
+  }
+  return state;
+}
+function readBoats(raw) {
+  const d = JSON.parse(raw);
+  if (d?.v !== 1 || !Number.isSafeInteger(d.rev) || d.rev < 1 || !Array.isArray(d.boats))
+    throw Error('Cannot read saved boats.');
+  const ids = new Set();
+  for (const b of d.boats) {
+    if (!serviceId(b?.id) || ids.has(b.id) || !serviceText(b.name,48) || !serviceText(b.engine,48) ||
+        (b.service !== null && serviceData(b.service)?.boatId !== b.id) ||
+        (b.fuel !== null && !fuelBoatData(b.fuel))) throw Error('Cannot read saved boat.');
+    boatPreferences(b.state, true);
+    ids.add(b.id);
+  }
+  if (!ids.has(d.active)) throw Error('Cannot find the selected boat.');
+  return d;
+}
+// Also check runtime activity before switching. These persisted markers survive a restart.
+function boatActivity() {
+  for (const [key, label] of [['anchor','anchor watch'],['navTo','Go To'],['drift','drift'],['trackLive','recording']]) {
+    const v = localStorage.getItem('sfc.'+key);
+    if (v !== null && !(key === 'navTo' && v === 'false')) return label;
+  }
+  for (let i = 0; i < localStorage.length; i++) {
+    if (localStorage.key(i)?.startsWith('sfc.tail.')) return 'recording';
+  }
+  return '';
+}
+async function firstBoat() {
+  // Explicit opt-in only. One replacement is the commit point. A restart needs no cleanup.
+  if (!navigator.locks?.request) throw Error('Cannot coordinate boat changes across tabs.');
+  return navigator.locks.request('sfc-boats', () => {
+    const key = 'sfc.boats', saved = localStorage.getItem(key);
+    if (saved !== null) return readBoats(saved);
+    function legacy(k, fallback, parse) {
+      const raw = localStorage.getItem('sfc.'+k);
+      if (raw === null) return fallback;
+      const value = parse(JSON.parse(raw));
+      if (value == null) throw Error('Cannot read existing '+k+'.');
+      return value;
+    }
+    const active = boatActivity();
+    if (active) throw Error('Check '+active+' before changing boats.');
+    const picked = legacy('portSet', false, v => [1,0,true,false].includes(v) ? !!v : null);
+    const state = legacy('state', {}, s => boatPreferences(s,picked));
+    if (picked && state.port === undefined) throw Error('Cannot find saved home port.');
+    const fuel = legacy('fuel', null, fuelBoatData);
+    const service = legacy('service', null, serviceData);
+    const id = service?.boatId ?? crypto.randomUUID();
+    const boat = {id, name:service?.name ?? '', engine:service?.engine ?? '', state, fuel, service};
+    const text = JSON.stringify({v:1, rev:1, active:id, boats:[boat]});
+    const result = readBoats(text);
+    localStorage.setItem(key,text);
+    if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
+    return result;
+  });
+}
+// End local boat profiles
 
 // Service records belong to one local boat. Never infer an owner for older tracks.
 const serviceText = (s, max) => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f]/.test(s);
