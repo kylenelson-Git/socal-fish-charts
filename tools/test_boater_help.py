@@ -54,17 +54,24 @@ def exercise(browser, width):
     trip()
     if width == 320:
         p.add_style_tag(content=".boatTip, .boatTip *, #fishCheck, #fishCheck * {font-size:32px!important}")
-    assert rules.is_visible() and "January" in rules.inner_text() and "closed" in rules.inner_text()
+    assert rules.is_visible() and rules.inner_text().strip() == "What’s closed in January?"
+    assert not p.locator(".boatTip[open]").count()
+    rules.locator("summary").click()
+    assert "January 2027" in rules.inner_text() and "closed" in rules.inner_text()
     assert "Nov 2, 2026" in rules.inner_text() and "internet" in rules.inner_text().lower()
     assert "bait" in rules.inner_text() and "depth" in rules.inner_text()
     assert rules.locator('a[href*="wildlife.ca.gov"]').count() >= 2
+    assert "Rockfish and lingcod are closed to boats" in rules.inner_text()
+    fit()
+    rules.locator("button").click()
     question = p.locator("#fishTip > summary")
     assert question.is_visible() and not p.locator(".boatTip[open]").count()
     question.click()
     answer = p.inner_text("#fishTip").lower()
     assert answer.index("boat") < answer.index("shore")
     assert "kelp bass" in answer and "surfperch" in answer and "sand" in answer
-    assert "Rockfish and lingcod are closed to boats" in rules.inner_text()
+    assert "check before fishing" in answer and "nov 2, 2026" in answer
+    assert "rockfish and lingcod" not in p.inner_text("#fishGuide").lower()
     fit()
     p.locator("#fishTip button").click()
     assert question.evaluate("e=>document.activeElement===e && !e.parentElement.open")
@@ -82,8 +89,11 @@ def exercise(browser, width):
     p.select_option("#planPort", "1")
     assert not question.is_visible() and not rules.is_visible()
     p.select_option("#planPort", "0")
+    rules.locator("summary").click()
     p.eval_on_selector("#planDate", "e=>{e.value='2027-04-02';e.dispatchEvent(new Event('change',{bubbles:true}))}")
-    assert "January" not in rules.inner_text() and "April" in rules.inner_text()
+    assert rules.inner_text().strip() == "What’s closed in April?"
+    rules.locator("summary").click()
+    assert "April 2027" in rules.inner_text() and "Rockfish and lingcod are closed" not in rules.inner_text()
     go("settings")
     switch.uncheck()
     trip()

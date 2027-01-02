@@ -745,7 +745,7 @@ window.sfcHomeStart = A => {
       if (never && !unchecked) rows.push({ warn: false, title: 'Checking marine warnings', detail: 'Open Plan and check NWS' });
     }
     const track = A.stormTrackNotice?.();
-    if (track) rows.push({ warn: false, title: track, detail: 'Open warnings for the last update' });
+    if (track) rows.push({ warn: false, title: track, trackNotice: true });
     if (unchecked) {
       const saved = A.alertsAt && !A.watersLost && !failed;
       if (!rows.length) {
@@ -760,13 +760,19 @@ window.sfcHomeStart = A => {
     }
     chip.hidden = !rows.length;
     if (chip.hidden) return;
-    if (A.alertsPartial) rows = [...rows, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' }];
+    if (A.alertsPartial) rows.splice(rows.length - (track ? 1 : 0), 0, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' });
     chip.className = `hchip multiple ${rows.some(r => r.warn) ? 'warn' : 'adv'}`;
     t.replaceChildren(...rows.map(r => {   // (home.css draws them as one box, whatever there is: the strongest first)
-      const row = document.createElement('span'), name = document.createElement('b'), detail = document.createElement('small');
+      const row = document.createElement('span');
+      if (r.trackNotice) {
+        row.className = 'trackNotice';
+        row.textContent = r.title + ' ›';
+        return row;
+      }
+      const name = document.createElement('b'), detail = document.createElement('small');
       row.className = (r.warn ? 'warning' : 'advisory') + (r.unsure ? ' unsure' : ''); name.textContent = r.title; detail.textContent = r.detail; row.append(name, detail); return row;
     }));
-    chip.title = `${rows.map(r => `${r.title}. ${r.detail}`).join('. ')}. Open Plan for details`;
+    chip.title = `${rows.map(r => r.trackNotice ? r.title : `${r.title}. ${r.detail}`).join('. ')}. Open Plan for details`;
     chip.setAttribute('aria-label', chip.title);
   }
   // v0.31.1 (review): warnings that couldn't be checked or drawn keep the chip up, saying so (a caution, never the "no warnings" look),

@@ -2661,26 +2661,49 @@ html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-
 #packing progress { width:100%; display:block; height:12px }
 
 /* Trip Plan: forecast and boat measurements share the map's drift model. */
-.drp { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; line-height:1.35; }
-.drp p, .drp h4 { margin:6px 0; }
-.drp .drpTabs, .drp .drpNums, .drp .drpFields:not([hidden]) { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:5px; }
-.drp button, .drp select, .drp label { box-sizing:border-box; display:block; min-width:0; width:100%; text-align:left; font:inherit; color:inherit; background:transparent; padding:6px; border:1px solid currentColor; border-radius:9px; white-space:normal; }
-.drp button { text-align:center; min-height:44px; }
-.drp select { border:none; padding:0; font-weight:bold; min-height:40px; text-overflow:ellipsis; }
-.drp [hidden] { display:none; }
-.drp button[aria-pressed=true] { background:#12314c; color:white; border-color:#71bdca; }
-.drp svg { display:block; background:#d8f1f3; width:100%; border-radius:12px; margin:6px 0; }
-.drp .drpNote { padding:12px; border:1px solid #e2a345; border-radius:10px; background:#fff3d9; color:#603000; }
-.drpNums strong { display:block; font-size:1.16em; }
-.drpNums > div + div { border-left:1px solid currentColor; padding-left:6px; }
+.drp {
+  --paper:#fff; --sea:#d1eff4; --deep:#11384e; --teal:#00685e; --reef:#a64009;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0; background:var(--panel);
+  color:var(--ink); overflow-wrap:anywhere; line-height:1.32; padding:0 12px 6px; border-radius:14px; border:1px solid var(--line);
+}
+html[data-sd="night"] .drp { --paper:#0b1c2a; --sea:#142f41; --deep:#ceeafa; --teal:#79e7ce; --reef:#ffac78; }
+html[data-sd="nv"] .drp { --paper:#000; --sea:#180400; --deep:#ff673e; --teal:#ff6037; --reef:#ff9977; background:#000; color:var(--deep); }
+html[data-sd="sun"] .drp { --sea:#e1f8ff; --deep:#001f32; --teal:#004438; --reef:#7f2a00; }
+.drp [hidden], .drp [data-chart]:empty, .drp [data-range]:empty { display:none; }
+.drp p { margin:0; }
+.drp .drpHead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px; margin:0 -12px;
+  background:var(--deep); color:var(--paper); border-radius:13px 13px 0 0; padding:10px 12px; }
+.drp .drpLead { font-size:1.17em; font-weight:600; line-height:1.2; }
+.drp .drpLead strong { color:var(--teal); }
+.drp .drpTabs:not([hidden]), .drp .drpFields:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,3.8em),1fr)); gap:4px; }
+.drp button, .drp select, .drp label, .drpHow summary { box-sizing:border-box; min-width:0; width:100%; text-align:left; font:inherit; color:inherit;
+  background:transparent; padding:6px; border:1px solid currentColor; border-radius:9px; white-space:normal; overflow-wrap:anywhere; }
+.drp button { text-align:center; min-height:44px; font-weight:600; }
+.drp select { border:none; padding:0; font-weight:bold; min-height:40px; text-overflow:ellipsis; background:var(--panel); }
+.drp [data-day] { padding:3px; background:var(--chip); border-radius:10px; }
+.drp [data-day] button { border:none; padding:3px; }
+.drp button[aria-pressed=true] { background:var(--deep); color:var(--paper); }
+.drp svg { display:block; background:var(--sea); color:var(--deep); width:calc(100% + 24px); margin:0 -12px; text-anchor:middle; font:bold 14px Barlow,sans-serif; }
+.drp .drpFt { font-size:11px; stroke:var(--sea); stroke-width:3px; paint-order:stroke; fill:currentColor; }
+.drpPin.start { color:var(--teal); }
+.drpPin.spot { color:var(--reef); }
+.drp [data-depth-note] { margin-top:6px; font-weight:600; }
+.drp .drpNote { padding:10px; margin-top:8px; border:2px solid currentColor; border-radius:10px; color:var(--reef); font-weight:600; }
+.drp button[data-show] { background:var(--teal); color:var(--paper); font-size:1.07em; padding:10px; }
+.drp button[data-trial] { border:none; color:var(--teal); text-align:left; font-size:1.08em; }
+.drp [data-trial] small { display:block; color:var(--ink); font-size:.86em; font-weight:500; }
+.drp [data-trial] span { float:right; }
+.drpHow { min-width:0; border-top:1px solid var(--line); }
+.drpHow summary { cursor:pointer; border:none; min-height:44px; padding:12px 0; font-weight:600; }
+.drpHow p, .drpHow .drpTabs { margin:6px 0; }
+.drpHow .drpTabs:not([hidden]), .drpHow .drpFields:not([hidden]) { grid-template-columns:repeat(auto-fit,minmax(min(100%,7em),1fr)); }
 
 /* In-flow questions follow the panel's own status and never cover a warning. */
-.boatTip, #fishCheck {
+.boatTip {
   margin: 12px 0; padding: 0 12px; min-width: 0; max-width: 100%;
   border-left: 3px solid currentColor; line-height: 1.45; overflow-wrap: anywhere;
   white-space: normal; text-align: start;
 }
-#fishCheck { padding-block: 6px; font-size: .94em }
 .boatTip { background: var(--chip); color: var(--ink); border-radius: 8px }
 .boatTip[open] { padding-bottom: 10px }
 .boatTip summary, .boatTip [data-fold-tip] {
@@ -2689,8 +2712,8 @@ html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-
 }
 .boatTip [data-fold-tip] { display: block; margin-top: 6px; border: none; background: transparent; text-decoration: underline }
 .boatTip ol { padding-left: 1.4em }
-.boatTip li, .boatTip p, #fishCheck p { margin: .5em 0 }
-.boatTip a, #fishCheck a { color: inherit; text-decoration: underline }
+.boatTip li, .boatTip p { margin: .5em 0 }
+.boatTip a { color: inherit; text-decoration: underline }
 @media print { .boatTip { display: none !important } }
 #stamp .sl .trackNotice { display:block; white-space:normal; overflow-wrap:anywhere; font-size:.92em; line-height:1.2; }
 #stamp:has(.trackNotice) .sl > * { white-space:normal; overflow-wrap:anywhere; line-height:1.2; }

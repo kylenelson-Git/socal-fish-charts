@@ -4,7 +4,7 @@
 'use strict';
 const VERSION = '0.37.18';
 const CFG = {
-  driftPlanPage: false,           // Trip Plan preview held for design review. Map drift stays available.
+  driftPlanPage: true,            // Trip Plan and Map share the drift model.
   currentSpeedColor: false,  // Layers switch, unset until chosen on this phone
   oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
@@ -9858,7 +9858,7 @@ function departurePort() {
   const index = $('#planPort').value;
   return SP.ports[index === '' ? S.port : Number(index)];
 }
-// Optional, local instructions. Keep restrictions, warnings and emergency controls outside tips.
+// Optional, local instructions. Keep plan warnings and emergency controls outside tips.
 function boatTip(id, question, answer) {
   return `<details class="boatTip" id="${id}" hidden>
     <summary>${question}</summary>${answer}<button type="button" id="${id}Close" data-fold-tip>Close tip</button>
@@ -9897,8 +9897,10 @@ function setupBoaterHelp() {
   $('#wholeInfo')?.insertAdjacentHTML('afterend', boatTip('offlineTip', 'What will work without signal?', `
     <p>Check the saved harbor, date, coverage and any gaps. Open the trip offline before leaving. Saved charts don’t update forecasts or warnings.</p>`));
   $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('fishTip', 'What can I fish for?', `
+    <p><b>Check before fishing</b> · Summary dated Nov 2, 2026. Check current CDFW rules for your spot.</p>
     <p><b>From the boat · Kelp bass (calico)</b><br>Look for rocky reef beside kelp in 20–80 ft of coastal water. Cast an anchovy along the kelp edge.</p>
     <p><b>From shore · Barred surfperch</b><br>Look for shallow surf over sand. Where bait collection is allowed, fish a sand crab near the bottom.</p>`));
+  $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('fishCheck', '', '<div class="fishRules"></div>'));
   $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('areaTip', 'How do I check a reserve?', `
     <p>Compare the spot with the official boundary and check the rules for your species, gear and bait. A missing line on the chart doesn’t mean fishing is allowed.</p>`));
   showBoaterHelp();
@@ -9947,7 +9949,10 @@ function fishingHelp() {
   const closed = reviewed && gfClosed(day) ? 'Rockfish and lingcod are closed to boats Jan 1–Mar 31. ' : '';
   const season = reviewed ? closed + (sheepClosed(day) ? 'Sheephead are closed to boats in January and February. ' : '') +
     'CDFW lists kelp bass and surfperch as open year-round.' : 'Check this year’s season before picking a species.';
-  $('#fishCheck').innerHTML = `<b>Southern California · ${esc(month)}</b>
+  const rules = $('#fishCheck');
+  rules.open = false;
+  rules.querySelector('summary').textContent = 'What’s closed in ' + month.split(' ')[0] + '?';
+  rules.querySelector('.fishRules').innerHTML = `<b>Southern California · ${esc(month)}</b>
     <p>${season} Check your exact spot, protected areas, depth, size and bag limits and bait collection. Applies from Point Conception to the Mexican border in California only.</p>
     <p>Regional summary dated Nov 2, 2026. Saved rules may be out of date.</p>
     <a href="${CDFW_REGS}" target="_blank" rel="noopener noreferrer">CDFW seasons</a> ·
@@ -12890,7 +12895,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     windAge: FC_SAY_H * 36e5, currentAge: CUR_OLD_H * 36e5,
     fish: P.pick, day: WEEKDAY[P.day.getUTCDay()],
     spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n, lat:s.ll.lat, lon:s.ll.lng })),
-    hours: ['08','12','16'].map((hh,i) => ({ label:['8 AM','Noon','4 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
+    hours: ['08','12','16','18'].map((hh,i) => ({ label:['8 AM','Noon','4 PM','6 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
     stamp: t => fmtStamp.format(t),
     at: (p,t) => {
       const current = fcAt(p.lat,p.lon,t);
@@ -12900,6 +12905,15 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
       return { wind, current, issued:source?.held || source?.reused ? NaN : Date.parse(source?.built), origin:current?.origin };
     },
     changeFish: () => { $('#planFish').focus(); $('#planFish').scrollIntoView({block:'center'}); },
+    showStart: start => {
+      if (!preview.isConnected || !preview.open || lastPlan !== P) return;
+      if (planClosedToday(P)) { refreshPlanWarnings(); return; }
+      const ll = L.latLng(start.lat, start.lon);
+      preview.open = false;
+      setSheet('closed');
+      map.setView(ll, Math.max(map.getZoom(), 15));
+      showReadout(ll);
+    },
     leave: () => { preview.open = false; setSheet('closed'); }
   });
   if (preview && $('#newBoater')) {

@@ -69,6 +69,19 @@ def exercise(browser, look):
             assert 0 <= a.lower().index("gale warning") < a.index(line), a
             assert el.evaluate("""e=>!e.checkVisibility() || [...e.querySelectorAll('b,small,.ht,.sl')].every(
                x=>x.scrollWidth<=x.clientWidth+2 && x.getBoundingClientRect().right<=innerWidth+1)"""), sel
+        chip = p.locator("#warnChip")
+        assert "Open warnings for the last update" not in chip.get_attribute("aria-label")
+        assert chip.get_attribute("aria-label").count(line) == 1
+        strip = chip.locator(".trackNotice")
+        assert strip.count() == 1 and strip.text_content().strip() == line + " ›"
+        if chip.is_visible():
+            assert strip.evaluate("""s => {
+              const w = s.parentElement.querySelector('.warning')
+              return w && s.getBoundingClientRect().top >= w.getBoundingClientRect().bottom - 1
+                && getComputedStyle(w).backgroundColor !== getComputedStyle(s).backgroundColor
+                && s.scrollWidth <= s.clientWidth + 2
+            }"""), strip.evaluate("""s=>[document.documentElement.dataset.sd,s.scrollWidth,s.clientWidth,
+                 getComputedStyle(s).backgroundColor,getComputedStyle(s.parentElement.querySelector('.warning')).backgroundColor]""")
         assert not p.evaluate("sfcT.STORMS.length")
 
     open_home()
@@ -99,7 +112,7 @@ def exercise(browser, look):
             p.evaluate("() => sfcT.home.go('map')")
             p.wait_for_selector(sel)
             check_line(HIDDEN)
-        p.locator(sel).click()
+        p.locator("#warnChip .trackNotice" if sel == "#warnChip" else sel).click()
         p.wait_for_selector('#alertBox')
         detail = p.inner_text('#alertBox')
         assert "Gale Warning" in detail and "11:00 AM" in detail and "Sample" not in detail, detail

@@ -48,7 +48,7 @@ HOST = r"""async compass => {
     rings:[[[-.001,-.001],[-.001,.001],[.001,.001],[.001,-.001],[-.001,-.001]]]};
   const api=SFCDrift.attach({map,COMPASS:compass,esc:String,owner:()=>owner,kept:()=>saved,
     keepOwner:v=>{owner=v;return true},keep:v=>{saved=structuredClone(v);return true},
-    keepMin:none,clear:none,aside:none,held:no,busy:no,covered:no,boat:none,boatDone:none,
+    keepMin:none,clear:none,aside:none,toastUndo:msg=>{window.endMessage=msg},held:no,busy:no,covered:no,boat:none,boatDone:none,
     seen:none,boatFix:none,boatTrouble:none,fixTime:p=>p.timestamp,wakeOn:none,wakeOff:none,
     season:none,harbor:no,border:none,groundfish:no,geas:[],gea:no,depthDoubt:no,
     areas:()=>input.reserve?[reserve]:[],land:p=>input.cut && east(p)>76,
