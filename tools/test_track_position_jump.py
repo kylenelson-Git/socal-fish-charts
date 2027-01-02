@@ -166,9 +166,12 @@ def check_history(browser, width, first):
     pick(60)
     frozen = pos.inner_text()
     assert '7:15:00' in frozen and save.is_enabled(), frozen
-    assert panel.locator('#sfPreview svg text').text_content() == 'Now'
+    preview = panel.locator('#sfPreview svg')
+    snapshot = preview.inner_html()
     step(425, 33.00425)
     panel.locator('#sfName').fill('Pick')
+    assert preview.inner_html() == snapshot, 'preview moved while naming the spot'
+    assert preview.locator('text').text_content() == 'At pick', 'the frozen endpoint is not live'
     assert pos.inner_text() == frozen and page.evaluate('jumpTest.saved()') == []
     save.click()
     panel.wait_for(state='hidden')

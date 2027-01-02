@@ -18599,7 +18599,7 @@ function spotPreview(points, chosen) {
     const x = Math.round(130 + (xy[i][0] - x0 - w / 2) * zoom);
     const y = Math.round(48 + (xy[i][1] - y0 - h / 2) * zoom);
     if (i === points.length - 1 && fix !== chosen && performance.now() - fix.up < 5000) {
-      latest = `<circle cx="${x}" cy="${y}" r="5" fill="#71cdee" stroke="white"/><text x="${x > 130 ? x - 34 : x + 34}" y="${y + 5}" text-anchor="middle" font-size="14" fill="white">Now</text>`;
+      latest = `<circle cx="${x}" cy="${y}" r="5" fill="#71cdee" stroke="white"/><text x="${x > 130 ? x - 39 : x + 39}" y="${y + 5}" text-anchor="middle" font-size="14" fill="white">At pick</text>`;
     }
     d += (last && !fix.point[4] && fix.index === last.index + 1 ? 'L' : 'M') + x + ' ' + y;
     if (fix === chosen) selected = `<circle cx="${x}" cy="${y}" r="10" fill="none" stroke="#ffad77" stroke-width="2"/><circle cx="${x}" cy="${y}" r="6" fill="#ff9456"/>`;
