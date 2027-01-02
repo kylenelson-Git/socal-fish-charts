@@ -9,6 +9,8 @@ from test_late_history import BASE, WEB, serve
 
 def local(route):
     url = urlsplit(route.request.url)
+    if url.netloc == urlsplit(BASE).netloc and url.path == '/data/mpa.json':
+        return route.fulfill(json={'areas': []})
     if url.netloc != urlsplit(BASE).netloc or url.path != '/app.js':
         return serve(route)
     source = (WEB / 'app.js').read_text(encoding='utf8').rsplit('})();', 1)[0]
@@ -125,7 +127,7 @@ def check_history(browser, width, first):
     panel = page.locator('#spotForm')
     assert panel.is_visible()
     choices = panel.locator('[data-ago]')
-    assert not page.locator('#toast').is_visible(), 'recording tip covers the preview'
+    assert not page.locator('#toast').is_visible(), 'message covering preview: ' + page.locator('#toast').inner_text()
     assert choices.count() == 5, 'Missing Now / 30s / 1m / 2m / 5m picker'
     until(page, 'jumpTest.ready()', timeout=4500)
     step(300, 33.003)

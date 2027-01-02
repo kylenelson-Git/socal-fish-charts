@@ -88,7 +88,7 @@ async def main():
                 routes.append(("https://api.weather.gov/alerts/active*", clear_alerts))
             pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000), hours)}, routes=routes)
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
-            await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
+            await plan_form(pg); await pg.select_option("#planPort", value=await pg.evaluate("String(sfcT.layers.S.port)")); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
             await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
             return await pg.evaluate("(() => { const v = document.querySelector('.planverdict'); return [v.className, v.textContent]; })()")
         # The plan defaults to tomorrow. The shorter feed ends at 10 AM Pacific, before the return.

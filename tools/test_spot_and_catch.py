@@ -21,7 +21,7 @@ NOW = datetime(2026, 12, 28, 18, tzinfo=timezone.utc)
 HERE, EAST = [33, -118], [33, -117.86]
 SHELL = set("""
 index.html boot.js fish.js home.js logpage.js pages.js friends.js native.js
-vendor/leaflet.js depth.js relief.js depthwork.js app.js vendor/leaflet.css
+vendor/leaflet.js depth.js relief.js depthwork.js drift.js app.js vendor/leaflet.css
 app.css home.css logpage.css friends.css fish.css woodcut.css
 """.split())
 DATA = {

@@ -55,6 +55,14 @@ async def visit(browser, choice):
             await pg.select_option("#planPort", label="Dana Point Harbor")
         stamp = await pg.evaluate("sfcT.plan.stamp()")
         await pg.evaluate(T.choose("Yellowtail", "50"))
+        if choice == 'unpicked':
+            await until(pg, "document.activeElement === document.querySelector('#planPort')")
+            T.check(tag + " blocks planning without a chosen departure",
+                    await pg.evaluate("""n => !sfcT.home.portSet() && sfcT.plan.stamp() === n &&
+                      !sfcT.plan.last() && !document.querySelector('#planPort').value &&
+                      document.querySelector('#planOut').innerText.includes('Choose your departure harbor.') &&
+                      !document.querySelector('#planShare') && !window.sharedTestText.length""", stamp))
+            return
         await until(pg, f"sfcT.plan.stamp() > {stamp} && sfcT.plan.last()?.spots.length")
         await pg.locator("#planOut .planverdict").first.wait_for(state="visible", timeout=8000)
         plan = await pg.evaluate("sfcT.plan.last()")
@@ -66,7 +74,7 @@ async def visit(browser, choice):
         await until(pg, "window.sharedTestText.length > 0")
         for label, words in (("Plan", seen), ("simulated share", await pg.evaluate("window.sharedTestText"))):
             lines = re.findall(r"(?:No marine warnings found[^.]*|Marine warnings checked [^.]*) PT[.]", words, re.I)
-            expected = "Marine warnings checked " if choice == "unpicked" else "No marine warnings found for the harbor’s or stops’ forecast zones, checked "
+            expected = "No marine warnings found for the harbor’s or stops’ forecast zones, checked "
             T.check(tag + " " + label + " reports a fresh check without assuming a choice",
                     len(lines) == 1 and lines[0].startswith(expected), lines)
     finally:
