@@ -6828,7 +6828,12 @@ $('#anFt').onclick = e => { const b = e.target.closest('button[data-ft]'); if (!
 $('#anGo').onclick = anStart; $('#anStop').onclick = anStop; $('#anStop2').onclick = anStop;
 $('#anOk').onclick = () => anAlarmOff(60000);   // quiet for a minute while you deal with it; still outside after that, it sounds again
 $('#anBigger').onclick = () => { if (!anchor) return; const i = AN_FT.findIndex(f => f * FT > anchor.r + 1); anchor.r = (AN_FT[i < 0 ? AN_FT.length - 1 : i]) * FT; store.set('anchor', anchor); anOut = 0; anDraw(); anBar(); toast(`Circle now ${anFt(anchor.r)}.`, 1800); };
-if (!CFG.anchorWatch) { $('#anchorBox').hidden = true; if (anchor) { anchor = null; store.set('anchor', null); } }   // on hold: no card, and no watch left running
+if (!CFG.anchorWatch) {
+  $('#anchorBox').hidden = true;
+  // A different tab can still own the watch. Do not clear its switch guard.
+  if (anchor && !boatTicket() && !pageSelection.invalid) store.set('anchor', null);
+  anchor = null;
+}
 else if (anchor) { anTrail = []; setTimeout(() => { anWatchOn(); toast('Anchor watch is still on.', 3000); }, 800); }   // picked up again after a reload
 
 $('#boatGo').onclick = async () => {
@@ -13185,7 +13190,10 @@ async function checkAlerts(retry) {
     }
     // A new bulletin can itself be more recent than the last dated list.
     alertSeen = Safety.seenFrom(seen, ALERTS, now);
-    store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
+    // A tab pinned to the previous boat can still display its own reply, but
+    // it must not replace the selected boat's cached warning list.
+    if (boatTicket() ? boatCurrent(boatTicket()) : !pageSelection.invalid && !store.get('boats'))
+      store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
     if (!late) alertsFailed=false;
   } catch(e) {
     if(request!==alertRequest)return;
