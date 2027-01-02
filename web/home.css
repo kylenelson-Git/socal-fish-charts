@@ -757,6 +757,7 @@ html[data-sd="nv"] body:has(> #hset:not([hidden])) { will-change: transform; }
 #hgrp[hidden], #hgrp [hidden] { display: none !important; }
 body.hbarup #hgrp { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hgrp > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+#hgrp[data-empty] .hgrphead #crewNew { display: none; }
 #hgrp .hgrphead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 12px; }
 #hgrp h1 { margin: 0 auto 0 0; min-width: 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; overflow-wrap: anywhere; }
 #hgrp .hgrpmark { display: block; flex: none; width: 5px; height: 34px; background: var(--pg-accent); }

@@ -146,7 +146,7 @@ window.sfcLogPage = (A, H, K) => {
   }
 
   // ---------- search and filters ----------
-  const F = { fish: new Set(), spot: new Set(), when: null, water: new Set(), tide: new Set(), moon: new Set() };
+  const F = { fish: new Set(), spot: new Set(), when: null, water: new Set(), tide: new Set(), moon: new Set(), position: new Set() };
   let q = '', limit = 40, want = null, mode = null, seenOpen = LG.openEntry, seenAsk = LG.openAsk;   // seenAsk: app.js counts each catch tapped on the map (fixes-nav: the same catch twice)
   const opened = new Set();
   const WATER = [['lt63', 'Under 63°F', f => f < 63], ['63-66', '63–66°F', f => f >= 63 && f < 66], ['66-69', '66–69°F', f => f >= 66 && f < 69], ['69+', '69°F and up', f => f >= 69]];
@@ -154,10 +154,11 @@ window.sfcLogPage = (A, H, K) => {
   const MOON = [['new', 'New moon'], ['crescent', 'Crescent'], ['half', 'Half moon'], ['gibbous', 'Gibbous'], ['full', 'Full moon']];
   const TIDE = [['incoming', 'Incoming'], ['outgoing', 'Outgoing'], ['slack-high', 'Slack (high)'], ['slack-low', 'Slack (low)']];
   const TIDE_LABEL = { incoming: 'Incoming tide', outgoing: 'Outgoing tide', 'slack-high': 'Slack (high)', 'slack-low': 'Slack (low)' };
-  const nOn = () => F.fish.size + F.spot.size + (F.when ? 1 : 0) + F.water.size + F.tide.size + F.moon.size;
+  const nOn = () => F.fish.size + F.spot.size + (F.when ? 1 : 0) + F.water.size + F.tide.size + F.moon.size + F.position.size;
   function passes(e, i) {
     const c = e.cond || {};
     if (q && !q.split(/\s+/).every(w => i.hay.includes(w))) return false;
+    if (F.position.size && LG.hasPos(e)) return false;
     if (F.fish.size && !F.fish.has(e.species)) return false;
     if (F.spot.size && !F.spot.has(i.spot)) return false;
     if (F.when) {
@@ -186,7 +187,7 @@ window.sfcLogPage = (A, H, K) => {
   const LABEL = { when: Object.fromEntries(WHEN), water: Object.fromEntries(WATER.map(w => [w[0], w[1]])), tide: TIDE_LABEL, moon: Object.fromEntries(MOON) };
   function drawActive() {
     const a = [];
-    for (const k of ['fish', 'spot', 'water', 'tide', 'moon']) for (const v of F[k]) a.push([k, v, LABEL[k] ? LABEL[k][v] : v]);
+    for (const k of ['fish', 'spot', 'water', 'tide', 'moon', 'position']) for (const v of F[k]) a.push([k, v, LABEL[k] ? LABEL[k][v] : v]);
     if (F.when) a.push(['when', F.when, LABEL.when[F.when]]);
     $('#hlogActive').innerHTML = a.map(([k, v, l]) => `<button type="button" class="hlogchip on" data-rk="${k}" data-rv="${esc(v)}" aria-label="${esc(l)}, remove filter">${esc(l)} ${svg(IC.x, 18)}</button>`).join('');
     const n = nOn(), fb = $('#hlogFilt');
@@ -267,8 +268,10 @@ window.sfcLogPage = (A, H, K) => {
       const es = t.es.filter(e => passes(e, built.info.get(e.id))); if (!es.length) continue;
       nE += es.length; nT++;
       if (shown >= limit) continue; shown++;
-      const head = `${fDayY(t.newest)}${t.spot ? ' · ' + t.spot : LG.hasPos(t.es[0]) ? '' : ' · No position'}`;
-      html.push(`<section class="hltrip" aria-label="${esc(head)}"><h2 class="hlthead"><b>${esc(head)}</b><span>${plural(t.fish, 'fish', 'fish')}</span></h2>
+      const head = `${fDayY(t.newest)}${t.spot ? ' · ' + t.spot : ''}`;
+      const missing = es.some(e => !LG.hasPos(e));
+      const filter = missing ? `<button type="button" class="hlogchip" data-no-position aria-pressed="${!!F.position.size}">No position</button>` : '';
+      html.push(`<section class="hltrip" aria-label="${esc(head)}"><h2 class="hlthead"><b>${esc(head)}</b>${filter}<span>${plural(t.fish, 'fish', 'fish')}</span></h2>
         <p class="hltcond">${esc(t.cond)}</p>${es.map(rowHtml).join('')}</section>`);
     }
     const filtered = !!q || nOn() > 0;
@@ -709,12 +712,18 @@ window.sfcLogPage = (A, H, K) => {
     redraw(); drawPanel(); const again = panel.querySelector(`[data-fk="${k}"] [data-fv="${CSS.escape(v)}"]`); if (again) again.focus({ preventScroll: true });
   });
   $('#hlogActive').onclick = guard(e => { const b = e.target.closest('[data-rk]'); if (!b) return; const k = b.dataset.rk, v = b.dataset.rv; if (k === 'when') F.when = null; else F[k].delete(v); redraw(); });
-  $('#hlogClear').onclick = guard(() => { q = ''; $('#hlogQ').value = ''; for (const k of ['fish', 'spot', 'water', 'tide', 'moon']) F[k].clear(); F.when = null; redraw(); });
+  $('#hlogClear').onclick = guard(() => { q = ''; $('#hlogQ').value = ''; for (const k of ['fish', 'spot', 'water', 'tide', 'moon', 'position']) F[k].clear(); F.when = null; redraw(); });
   $('#hlogMore').onclick = guard(() => { limit += 40; draw(); });
   $('#hlogNew').onclick = guard(() => LG.logHere());
   $('#hlogBackup').onclick = guard(() => { if (SW.logIO) { openSub('io'); return; } H.go('settings'); setTimeout(() => { const b = $('#setBackup'); if (b) b.scrollIntoView({ block: 'center' }); }, 60); });   // Back up everything and Restore a backup live in Settings until the Bring in, save out screen (slice 3)
   $('#hlogEmpty').onclick = guard(e => { const b = e.target.closest('[data-act]'); if (!b) return; if (b.dataset.act === 'new') LG.logHere(); else LG.restore(); });
   list.onclick = guard(e => {
+    if (e.target.closest('[data-no-position]')) {
+      if (F.position.size) F.position.clear(); else F.position.add('No position');
+      redraw();
+      ($('#hlogActive [data-rk="position"]') || $('#hlogFilt')).focus();
+      return;
+    }
     const act = e.target.closest('[data-act]');
     if (act) { const id = act.dataset.id; if (act.dataset.act === 'edit') LG.edit(id); else { LG.chart(id); if (H.cur === 'log') H.go('map'); } return; }
     const r = e.target.closest('.hlrow'); if (!r) return; if (SW.logDetail) openSub('detail', r.dataset.id); else toggleRow(r.dataset.id);

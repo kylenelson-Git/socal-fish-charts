@@ -82,7 +82,7 @@ async def main():
         await until(pg, "document.querySelector('#tiles [data-go=plan]')"); await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()"); await pg.wait_for_timeout(700)
         g = await boat(1e9); n = g["rec"]["n"]; check("o3_everything_stored_names_saved_area", n > 50 and g["kept"] == n and g["rec"]["failed"] == 0 and g["toast"].startswith("Offline: " + str(g["rec"]["nm"]) + " nm around " + g["rec"]["port"] + " saved") and "missing" not in g["toast"] and g["mark"] == "ok" and f"{g['rec']['nm']} nm around {g['rec']['port']} saved" in g["card"], g)
         g = await boat(12); check("o3_a_full_phone_says_so_and_how_much_is_saved", g["kept"] == 12 and "This phone is full: only 12 of" in g["toast"] and g["rec"]["failed"] == n - 12, g)
-        check("o3_a_full_phone_gets_no_tick_and_no_map_saved", g["mark"] == "old" and "only 12 of" in g["line"] and g["btn"] == "Save for offline" and "Map partly saved" in g["card"], g)
+        check("o3_a_full_phone_gets_no_tick_and_no_map_saved", g["mark"] == "old" and "only 12 of" in g["line"] and g["btn"] == f"Retry {n - 12:,} tiles" and "Map partly saved" in g["card"], g)
         k = [0]
         def one_in_five(u): k[0] += 1; return k[0] % 5 != 0
         seen = {}

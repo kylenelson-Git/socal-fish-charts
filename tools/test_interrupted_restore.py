@@ -23,10 +23,12 @@ def setup(browser, enabled=True):
     ctx.set_default_timeout(10000)
     ctx.route('**/*', serve)
     ctx.add_init_script("localStorage.setItem('sfc.test','1');localStorage.setItem('sfc.portSet','1')")
-    if enabled:
+    # The normal path must exercise the shipped script, including minification.
+    # Only override it to check the disabled fallback.
+    if not enabled:
         js = (WEB / 'app.js').read_text()
-        js = re.sub(r'\binterruptedRestore:\s*(?:false|!1)\b', 'interruptedRestore:true', js, count=1)
-        assert 'interruptedRestore:true' in js
+        js, changed = re.subn(r'\binterruptedRestore:\s*(?:true|!0)\b', 'interruptedRestore:false', js, count=1)
+        assert changed == 1
         ctx.route(re.compile(re.escape(BASE) + r'app\.js(?:\?.*)?$'),
                   lambda r: r.fulfill(content_type='application/javascript', body=js))
     return ctx
@@ -157,7 +159,7 @@ def ordinary(browser):
     settings(q)
     assert q.locator(NOTICE).count() == 0
     ctx.close()
-    print('PASS disabled by default')
+    print('PASS no marker or reminder with the feature disabled')
     ctx = setup(browser)
     p = open_app(ctx)
     settings(p)

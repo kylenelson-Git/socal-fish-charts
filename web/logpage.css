@@ -41,7 +41,7 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog #hlogCount { color: var(--pg-ink); font-weight: 600; }
 #hlog .hloglink { min-height: 44px; min-width: 44px; padding: 0 4px; border: 0; background: none; color: var(--pg-link); font: 600 16px/1 'Barlow', sans-serif; text-decoration: underline; }
 #hlog .hltrip { margin-top: 18px; }
-#hlog .hlthead { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px 7px; border-bottom: 1px solid var(--pg-line); }
+#hlog .hlthead { margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px 7px; border-bottom: 1px solid var(--pg-line); }
 #hlog .hlthead b { font: 700 18px/1.15 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; }
 #hlog .hlthead span { flex: none; font-size: 15px; font-weight: 500; color: var(--pg-ink-2); }
 #hlog .hltcond { margin: 7px 2px 2px; font-size: 15px; line-height: 1.35; color: var(--pg-ink-2); }

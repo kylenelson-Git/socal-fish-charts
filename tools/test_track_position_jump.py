@@ -3,6 +3,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
+from map_waits import until
 from test_late_history import BASE, WEB, serve
 
 
@@ -14,6 +15,10 @@ def local(route):
     source += """
       window.jumpTest = {
         start() { startTrack(); startNav([32.75, -117.8], 'Test'); },
+        ready() { return Number.isFinite(spotCard.quiet); },
+        saved() { return marks.map(m => [m.name, m.lat, m.lon]); },
+        manual() { openSpotForm([32.7, -117.5], 'where you tapped'); },
+        reset() { detachRecording(); startTrack(); saveSpotHere(null, false); },
         read() {
           return {
             boat: boatAt?.ll.lat, marker: boatM?.getLatLng().lat,
@@ -74,10 +79,120 @@ def check(browser, track_first, jump_ms):
     print('PASS', 'Track first' if track_first else 'Go To first', jump_ms, 'ms')
 
 
+def check_history(browser, width, first):
+    page = browser.new_page(service_workers='block', viewport={'width': width, 'height': 568})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.route('**/*', local)
+    page.add_init_script("""
+      Object.assign(localStorage, {'sfc.test':'1', 'sfc.portSet':'1','sfc.ver':'"9.9.9"', 'sfc.tipsSeen':'1'});
+      const watches = new Map();
+      let next = 0;
+      Object.defineProperty(navigator, 'geolocation', {value:{
+        watchPosition(cb) { watches.set(++next, cb); return next; },
+        clearWatch(i) { watches.delete(i); },
+        getCurrentPosition() {}
+      }});
+      window.step = (s, lat, first, shift) => {
+        const time = Date.parse('2027-01-01T15:10:00Z') + s * 1000 + shift;
+        Date.now = () => time;
+        performance.now = () => 1000000 + s * 1000;
+        if (!lat) return;
+        const fix = {timestamp:time, coords:{latitude:lat,longitude:-117.8,speed:3,heading:180,accuracy:5}};
+        const order = [...watches.values()];
+        if (order.length !== 2) throw Error('Expected Track and Go To');
+        for (const cb of first ? order : order.reverse()) cb(fix);
+      };
+    """)
+    page.goto(BASE+'index.html', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for(state='attached')
+    page.set_default_timeout(4500)
+    page.evaluate("document.querySelector('#mapTile').click()")
+    if width == 320:
+        page.evaluate("""
+          document.documentElement.style.fontSize = '200%';
+          for (const e of document.querySelectorAll('#spotForm *')) e.style.setProperty('font-size','24px','important');
+        """)
+
+    def step(seconds, lat=None, shift=0):
+        page.evaluate('args => step(...args)', [seconds, lat, first, shift])
+
+    step(0)
+    page.evaluate("jumpTest.start()")
+    for sec in [0, 90, 180, 240, 270]:
+        step(sec, 33 + sec / 100000)
+    page.evaluate("document.querySelector('#ndSpot').click()")
+    panel = page.locator('#spotForm')
+    assert panel.is_visible()
+    choices = panel.locator('[data-ago]')
+    assert not page.locator('#toast').is_visible(), 'recording tip covers the preview'
+    assert choices.count() == 5, 'Missing Now / 30s / 1m / 2m / 5m picker'
+    until(page, 'jumpTest.ready()', timeout=4500)
+    step(300, 33.003)
+    save = panel.locator('#sfSave')
+    pos = panel.locator('#sfPos')
+
+    def pick(seconds):
+        btn = panel.locator(f'[data-ago="{seconds}"]')
+        btn.click()
+        assert btn.get_attribute('aria-pressed') == 'true'
+        assert panel.evaluate('el => el.scrollWidth <= el.clientWidth + 1'), 'card overflow'
+        assert choices.evaluate_all('els => els.every(e => e.scrollWidth <= e.clientWidth + 1 && e.offsetHeight >= 44)')
+
+    for ago, stamp in [(30, '7:14:30'), (60, '7:14:00'), (120, '7:13:00'), (300, '7:10:00')]:
+        pick(ago)
+        assert save.is_enabled() and stamp in pos.inner_text() and '±16 ft' in pos.inner_text(), pos.inner_text()
+    pick(0)
+    assert save.is_enabled() and '7:15:00' in pos.inner_text()
+    assert panel.locator('#sfPreview svg').is_visible()
+    pick(30)
+    assert panel.locator('#sfPreview svg').evaluate('''svg => {
+        const label = svg.querySelector('text').getBBox(), marker = svg.querySelector('circle[fill="none"]').getBBox();
+        return label.x > marker.x + marker.width || label.x + label.width < marker.x ||
+               label.y > marker.y + marker.height || label.y + label.height < marker.y;
+    }''')
+    step(313)
+    pick(30)
+    assert save.is_disabled() and not panel.locator('#sfPreview svg').count()
+    pick(0)
+    assert save.is_disabled()
+    step(330, 33.055)
+    step(360, 33.0036)
+    pick(30)
+    assert save.is_disabled() and 'No recorded point' in pos.inner_text(), pos.inner_text()
+    page.evaluate("document.querySelector('#sfSave').click()")
+    assert page.evaluate('jumpTest.saved()') == []
+    step(360, shift=3600000 if first else -3600000)
+    pick(60)
+    frozen = pos.inner_text()
+    assert '7:15:00' in frozen and save.is_enabled(), frozen
+    preview = panel.locator('#sfPreview svg')
+    snapshot = preview.inner_html()
+    step(425, 33.00425)
+    panel.locator('#sfName').fill('Pick')
+    assert preview.inner_html() == snapshot, 'preview moved while naming the spot'
+    assert preview.locator('text').text_content() == 'At pick', 'the frozen endpoint is not live'
+    assert pos.inner_text() == frozen and page.evaluate('jumpTest.saved()') == []
+    save.click()
+    panel.wait_for(state='hidden')
+    assert page.evaluate('jumpTest.saved()') == [['Pick', 33.003, -117.8]]
+    page.evaluate('jumpTest.manual()')
+    assert panel.is_visible() and not choices.first.is_visible() and save.is_enabled()
+    panel.locator('#sfClose').click()
+    page.evaluate('jumpTest.reset()')
+    assert panel.is_visible() and save.is_disabled() and choices.first.is_visible()
+    assert not panel.locator('#sfPreview svg').count()
+    assert not errors, errors
+    page.close()
+    print('PASS recorded spot, rejected jump, clock shift, frozen save and manual pin', width)
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for order in (True, False):
             for ms in (0, 2100):
                 check(browser, order, ms)
+        check_history(browser, 320, True)
+        check_history(browser, 390, False)
         browser.close()

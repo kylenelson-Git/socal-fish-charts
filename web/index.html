@@ -68,7 +68,7 @@
       <button type="button" id="warnChip" class="hchip warn" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 4h13L6 9.5z" fill="currentColor"/><path d="M6 11h13L6 16.5z" fill="currentColor"/></svg><span class="ht"></span></button>
   </div>
   <section id="nextDays" class="htile" aria-label="Next days" hidden><div class="hinner">
-    <button type="button" class="hdgo" aria-label="Next days: open Plan"></button>
+    <button type="button" class="hdgo" aria-label="Next days: open Plan with warnings and wind and seas"></button>
     <div class="hdhead"><h2>Next days</h2><span class="hdmade"></span></div>
     <table aria-label="Next days: wind and seas forecast"></table>
   </div></section>
@@ -275,6 +275,7 @@
         <button type="button" data-preset="rocks"><i class="ic ic-rock" aria-hidden="true"></i> Rocks &amp; structure</button>
         <button type="button" data-preset="offshore"><i class="ic ic-temps" aria-hidden="true"></i> Offshore temps</button>
         <button type="button" data-preset="chart"><i class="ic ic-chart" aria-hidden="true"></i> Chart only</button>
+        <button type="button" id="quickUndo" hidden>Undo</button>
       </div>
       <div id="targetSpecies" hidden>
       <h2>Target species</h2>
@@ -425,11 +426,13 @@
   <div class="panel" id="p-today" hidden>
     <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
     <section class="curbox boatbox" id="boatBox">
-      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Offline</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
+      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Offline</h2></div>
+      <div id="boatTrip"></div>
+      <button type="button" class="btn" id="boatGo">Save trip</button>
       <div id="boatOutside" hidden><span id="boatCount"></span></div>
       <ul class="boatlist" id="boatList"></ul>
       <p id="boatRange" class="fine" hidden></p>
-      <p class="fine"><b>Save for offline</b> uses the distance in Trip plan › <b>Run up to</b>. Save on Wi-Fi the night before.</p>
+      <p class="fine"><b>Save trip</b> uses the distance in Trip plan › <b>Run up to</b>. Save on Wi-Fi and check coverage before leaving.</p>
       <p class="fine" id="wholeOffer" hidden></p>
       <div class="wholerow"><button type="button" class="btn ghost" id="wholeGo"><i class="ic ic-chart" aria-hidden="true"></i> Save the whole map</button><button type="button" class="linkbtn" id="wholeDel" hidden>Remove</button></div>
       <p class="fine" id="wholeInfo">The whole map: every area from the Santa Barbara Channel to Isla San Martín and out to the banks, sharper over the coast, islands and banks. It’s a big download (a couple hundred MB): use Wi-Fi. You can stop it and finish later.</p>
@@ -712,7 +715,17 @@
 
 <section id="spotForm" class="card" hidden aria-label="Save a spot">
   <div class="lf-head"><strong>Save this spot</strong><button class="x" type="button" id="sfClose" aria-label="Close">×</button></div>
-  <p class="fine" id="sfPos"></p>
+  <div id="sfHistory" hidden>
+    <div role="group" aria-label="When to mark" id="sfWhen">
+      <button type="button" data-ago="0">Now</button>
+      <button type="button" data-ago="30">30 seconds ago</button>
+      <button type="button" data-ago="60">1 min ago</button>
+      <button type="button" data-ago="120">2 min ago</button>
+      <button type="button" data-ago="300">5 min ago</button>
+    </div>
+    <div id="sfPreview" aria-hidden="true"></div>
+  </div>
+  <p class="fine" id="sfPos" role="status"></p>
   <input type="text" id="sfName" maxlength="80" placeholder="Name it (optional)" autocomplete="off" aria-label="Spot name">
   <div class="typechips" id="sfType" aria-label="Icon"></div>
   <p class="fine sfbl">What’s on the bottom here? <span>Optional. Only you see it unless you share the spot.</span></p>
