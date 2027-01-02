@@ -9833,6 +9833,7 @@ function setupBoaterHelp() {
   box.onchange = () => {
     if (!store.set('newBoater', box.checked)) toast('Help changed for now. Could not save it on this phone.');
     showBoaterHelp();
+    fishingHelp();
   };
   $('#anchorPlan')?.insertAdjacentHTML('beforeend', boatTip('anchorTip', 'How do I set an anchor?', `
     <ol>
@@ -9891,7 +9892,7 @@ function fishingHelp() {
   const here = port && Number.isFinite(port.lat) && Number.isFinite(port.lon) &&
     port.lat >= 32.54 && port.lat < 34.45 && port.lon >= -120.5 && port.lon <= -117 &&
     !inMexico(L.latLng(port.lat, port.lon));
-  group.hidden = !here || !planDay || (!portSet() && $('#planPort').value === '');
+  group.hidden = !$('#newBoater')?.checked || !here || !planDay || (!portSet() && $('#planPort').value === '');
   if (group.hidden) return;
   const day = dayNoon(planDay);
   const month = day.toLocaleDateString('en-US', {month:'long', year:'numeric', timeZone:'America/Los_Angeles'});

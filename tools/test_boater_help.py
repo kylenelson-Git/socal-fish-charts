@@ -42,10 +42,9 @@ def exercise(browser, width):
     trip()
     rules = p.locator("#fishCheck")
     assert not p.locator(".boatTip:visible").count()
-    assert rules.is_visible() and "January" in rules.inner_text() and "closed" in rules.inner_text()
-    assert "Nov 2, 2026" in rules.inner_text() and "internet" in rules.inner_text().lower()
-    assert "bait" in rules.inner_text() and "depth" in rules.inner_text()
-    assert rules.locator('a[href*="wildlife.ca.gov"]').count() >= 2
+    assert not rules.is_visible(), "Help off must preserve the original plan"
+    p.locator("#anchorPlan > summary").click()
+    assert "Planning only" in p.inner_text("#anchorPlan") and not p.locator("#anchorTip").is_visible()
     go("settings")
     switch.check()
     p.reload(wait_until="domcontentloaded")
@@ -55,6 +54,10 @@ def exercise(browser, width):
     trip()
     if width == 320:
         p.add_style_tag(content=".boatTip, .boatTip *, #fishCheck, #fishCheck * {font-size:32px!important}")
+    assert rules.is_visible() and "January" in rules.inner_text() and "closed" in rules.inner_text()
+    assert "Nov 2, 2026" in rules.inner_text() and "internet" in rules.inner_text().lower()
+    assert "bait" in rules.inner_text() and "depth" in rules.inner_text()
+    assert rules.locator('a[href*="wildlife.ca.gov"]').count() >= 2
     question = p.locator("#fishTip > summary")
     assert question.is_visible() and not p.locator(".boatTip[open]").count()
     question.click()
@@ -84,7 +87,7 @@ def exercise(browser, width):
     go("settings")
     switch.uncheck()
     trip()
-    assert not p.locator(".boatTip:visible").count() and rules.is_visible()
+    assert not p.locator(".boatTip:visible").count() and not rules.is_visible()
     assert not errors, errors[:2]
     ctx.close()
     print(width, "offline settings, dates, area, links, focus, layout and hazards passed")
