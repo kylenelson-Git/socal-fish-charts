@@ -4912,9 +4912,24 @@ function trackTell(r, gap) {
 }
 const trackWhy = (r, off) => off ? 'Track not saved: location was turned off.' : r.pts.length ? (trackGap(r) ? 'Track not saved: only one good GPS position came in.' : 'Track not saved, it was too short. Record a little longer.')
   : r.rough ? `Track not saved: the GPS was too rough (±${Math.round(r.rough.acc)} m). A track takes only positions good to 60 m.` : 'Track not saved: no GPS position came in.';
+let trackPending = false;
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { era: keptRaw('tracksEmptied'), ...(pageBoat.boatId ? pageBoat : savedBoatRef({boatId:store.get('service',null)?.boatId})), start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
+  if (rec || trackPending) return;
+  const ticket = boatTicket();
+  if (!ticket) return beginRecording();
+  // Before the first GPS fix there is no track tail for another tab to see.
+  // Hold a shared lock until Stop (or the browser closes this tab).
+  if (!navigator.locks?.request) { toast('Cannot coordinate recording across tabs.'); return; }
+  trackPending = true;
+  navigator.locks.request('sfc-boat-recording',{mode:'shared',ifAvailable:true}, lock => {
+    trackPending = false;
+    if (!lock || !boatCurrent(ticket)) { toast('Check the selected boat before recording.'); return; }
+    return new Promise(resolve => beginRecording(resolve));
+  }).catch(() => { trackPending = false; toast('Could not start recording.'); });
+}
+function beginRecording(releaseBoat) {
+  rec = { releaseBoat, era: keptRaw('tracksEmptied'), ...(pageBoat.boatId ? pageBoat : savedBoatRef({boatId:store.get('service',null)?.boatId})), start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false, at: Date.now(), up: performance.now(), seen: Date.now() };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
@@ -5013,7 +5028,7 @@ function recSave(r) {
 }
 const trackOf = t => ({ ...savedBoatRef(t), id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: Math.max(0, t.pts[t.pts.length - 1][2]) });   // (never below zero: the clock may have been set back meanwhile)
 function detachRecording() {
-  const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; wakeOff();
+  const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; r.releaseBoat?.(); wakeOff();
   map.removeLayer(r.line); map.removeLayer(r.casing); boatDone('track'); $('#recPill').classList.remove('confirm'); trackUI();
   return r;
 }
@@ -16131,13 +16146,13 @@ function readBoats(raw) {
     throw Error('Cannot read saved boats.');
   const ids = new Set();
   for (const b of d.boats) {
-    if (!serviceId(b?.id) || ids.has(b.id) || !serviceText(b.name,48) || !serviceText(b.engine,48) ||
+    if (!serviceId(b?.id) || ids.has(b.id) || (b.archived != null && typeof b.archived !== 'boolean') || !serviceText(b.name,48) || !serviceText(b.engine,48) ||
         (b.service !== null && serviceData(b.service)?.boatId !== b.id) ||
         (b.fuel !== null && !fuelBoatData(b.fuel))) throw Error('Cannot read saved boat.');
     boatPreferences(b.state, true);
     ids.add(b.id);
   }
-  if (!ids.has(d.active)) throw Error('Cannot find the selected boat.');
+  if (!ids.has(d.active) || d.boats.find(b => b.id === d.active).archived) throw Error('Cannot find the selected boat.');
   return d;
 }
 // Also check runtime activity before switching. These persisted markers survive a restart.
@@ -16194,12 +16209,74 @@ function recoverBoatRef(old, pieces) {
   if (!pieces.every(p => p.boatName === ref.boatName)) delete ref.boatName;
   return ref;
 }
-function readPageBoat() {
+// A page can act only on the profile revision it loaded. Switching away and back
+// still invalidates work that started in the earlier session.
+function boatTicket() { return pageSelection.ticket; }
+function boatCurrent(ticket) {
+  if (!ticket || ticket !== boatTicket()) return false;
+  try {
+    const d = JSON.parse(localStorage.getItem('sfc.boats'));
+    return d?.v === 1 && d.active === ticket.active && d.rev === ticket.rev;
+  } catch { return false; }
+}
+function busyBoat() {
+  if (anchor) return 'anchor watch';
+  if (navTo) return 'Go To';
+  if (rec) return 'recording';
+  if (DRIFT?.on()) return 'drift';
+  return boatActivity();
+}
+async function changeBoat(ticket, action) {
+  if (!navigator.locks?.request) throw Error('Cannot coordinate boat changes across tabs.');
+  return navigator.locks.request('sfc-boats', () =>
+    navigator.locks.request('sfc-boat-recording',{ifAvailable:true}, lock => {
+      if (!lock) throw Error('Stop recording before changing boats.');
+      return commitBoatChange(ticket, action);
+    }));
+}
+function commitBoatChange(ticket, action) {
+  const key = 'sfc.boats', before = localStorage.getItem(key);
+  const stale = 'Your boats changed. Reopen before saving.';
+  if (!boatCurrent(ticket)) throw Error(stale);
+  const d = readBoats(before);
+  if (d.rev !== ticket.rev || d.active !== ticket.active) throw Error(stale);
+  const busy = busyBoat();
+  if (busy) throw Error('Check '+busy+' before changing boats.');
+  const {kind,id} = action;
+  const b = d.boats.find(row => row.id === id && !row.archived);
+  if (kind !== 'add' && !b) throw Error('That boat is unavailable.');
+  if (kind === 'add' || kind === 'rename') {
+    const name = typeof action.name === 'string' ? action.name.trim() : '';
+    if (!name || !serviceText(name,48)) throw Error('Enter a boat name up to 48 characters.');
+    if (d.boats.some(row => (kind === 'add' || row !== b) && !row.archived && row.name.trim().toLowerCase() === name.toLowerCase()))
+      throw Error('Choose a different boat name.');
+    if (kind === 'add') {
+      d.boats.push({id:crypto.randomUUID(),name,engine:'',state:{},service:null,fuel:null});
+    } else {
+      b.name = name;
+      if (b.service) b.service.name = name;
+    }
+  } else if (kind === 'select') {
+    if (id === d.active) return d;
+    d.active = id;
+  } else if (kind === 'archive') {
+    if (id === d.active) throw Error('Select another boat before archiving this one.');
+    b.archived = true;
+  } else throw Error('Unknown boat change.');
+  d.rev++;
+  const text = JSON.stringify(d);
+  const next = readBoats(text);
+  if (localStorage.getItem(key) !== before) throw Error(stale);
+  localStorage.setItem(key,text);
+  if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
+  return next;
+}
+function readBoatSession() {
   try {
     const raw = localStorage.getItem('sfc.boats');
     if (raw === null) return {};
     const d = readBoats(raw), b = d.boats.find(x => x.id === d.active);
-    return savedBoatRef({boatId:b.id,boatName:b.name});
+    return {ref:savedBoatRef({boatId:b.id,boatName:b.name}), ticket:Object.freeze({active:d.active,rev:d.rev})};
   } catch { return {}; }
 }
 // End local boat profiles
@@ -16233,7 +16310,7 @@ function serviceData(d) {
   return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
 }
 // Pinned for this page. Another tab's selection cannot retag a pending save.
-const pageBoat = Object.freeze(readPageBoat());
+const pageSelection = readBoatSession(), pageBoat = Object.freeze(pageSelection.ref || {});
 function readService() {
   const raw = localStorage.getItem('sfc.service');
   if (raw === null) return null;

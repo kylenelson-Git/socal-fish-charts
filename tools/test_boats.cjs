@@ -34,7 +34,11 @@ function phone() {
     setItem(k,v) { writes.push(k); rows.set(k,v); }
   };
   let turn = Promise.resolve();
-  const locks = {request(key,fn) {
+  const locks = {request(key,fn,workWithLock) {
+    if (key==='sfc-boat-recording') {
+      assert.equal(fn.ifAvailable,true);
+      return workWithLock({});
+    }
     assert.equal(key,'sfc-boats');
     const work = turn.then(fn); turn = work.catch(()=>{}); return work;
   }};
@@ -42,7 +46,7 @@ function phone() {
     return Function('localStorage','navigator','crypto', code + '\nreturn firstBoat;')(
       storage,{locks:guard},{randomUUID:()=>id});
   }
-  return {rows,put,storage,tab,writes,original};
+  return {rows,put,storage,tab,writes,original,locks};
 }
 test('one atomic copy, explicit port zero and zero meter survive, old tracks untouched', async () => {
   const p = phone(), migrate = p.tab();
@@ -180,4 +184,87 @@ test('single-boat mode and unreadable profiles never tag a new catch', () => {
   assert.deepEqual(history(p).pageBoat,{});
   p.rows.set(fleetKey,'{');
   assert.deepEqual(history(p).pageBoat,{});
+});
+
+function session(p, runtime={}) {
+  const sandbox = 'let rec, anchor, navTo, DRIFT; const $=()=>null;\n' +
+    '({rec,anchor,navTo,DRIFT}=runtime);\n';
+  return Function('localStorage','navigator','crypto','runtime',sandbox+code+
+    '\nreturn {changeBoat,boatTicket,boatCurrent};')(p.storage,{locks:p.locks},{randomUUID:()=>fresh},runtime);
+}
+async function twoBoats() {
+  const p = phone(), one = await p.tab()();
+  const add = session(p), next = await add.changeBoat(add.boatTicket(),{kind:'add',name:'  Second  '});
+  return {p, one, next};
+}
+test('adding a boat never copies another boat’s readings, gear, speed or fuel',async()=>{
+  const {p,one,next}=await twoBoats();
+  assert.equal(next.active,oldId);
+  assert.equal(next.rev,one.rev+1);
+  assert.deepEqual(next.boats,[one.boats[0],{id:fresh,name:'Second',engine:'',state:{},service:null,fuel:null}]);
+  assert.equal(p.rows.get('sfc.service'),JSON.stringify(service));
+});
+test('a completed switch invalidates queued edits even after switching back',async()=>{
+  const {p,one}=await twoBoats();
+  const a=session(p), b=session(p);
+  const before=a.boatTicket(), x=b.boatTicket();
+  const switched=await b.changeBoat(x,{kind:'select',id:fresh});
+  assert.equal(switched.active,fresh);
+  assert.equal(a.boatCurrent(before),false);
+  await assert.rejects(a.changeBoat(before,{kind:'rename',id:fresh,name:'Wrong'}),/changed/);
+  const c=session(p);
+  await c.changeBoat(c.boatTicket(),{kind:'select',id:oldId});
+  assert.equal(a.boatCurrent(before),false);
+  assert.deepEqual(JSON.parse(p.rows.get(fleetKey)).boats[0],one.boats[0]);
+});
+test('a persisted activity in a different tab blocks selection without ending it',async()=>{
+  for(const [k,word] of [['anchor',/anchor watch/],['navTo',/Go To/],['drift',/drift/],
+      ['tail.123.5',/recording/],['trackLive',/recording/]]) {
+    const {p}=await twoBoats(), api=session(p);
+    const queued=api.changeBoat(api.boatTicket(),{kind:'select',id:fresh});
+    p.put(k,{active:1});
+    const before=[...p.rows];
+    await assert.rejects(queued,word);
+    assert.deepEqual([...p.rows],before);
+    p.rows.delete('sfc.'+k);
+    assert.equal((await api.changeBoat(api.boatTicket(),{kind:'select',id:fresh})).active,fresh);
+  }
+});
+test('local activity blocks changes before the first fix or after a storage error',async()=>{
+  for(const live of [{rec:{}},{anchor:{}},{navTo:{}},{DRIFT:{on:()=>true}}]) {
+    const {p}=await twoBoats(), api=session(p,live), before=[...p.rows];
+    await assert.rejects(api.changeBoat(api.boatTicket(),{kind:'select',id:fresh}),/before changing/);
+    assert.deepEqual([...p.rows],before);
+  }
+});
+test('a full disk, missing target or invalid name never changes the selected boat',async()=>{
+  const {p}=await twoBoats(), a=session(p), before=[...p.rows];
+  for(const op of [{kind:'select',id:'gone'}, {kind:'add',name:'  '},
+      {kind:'rename',id:fresh,name:'demo'}, {kind:'archive',id:oldId}])
+    await assert.rejects(a.changeBoat(a.boatTicket(),op));
+  p.storage.setItem=()=>{ throw Error('full'); };
+  await assert.rejects(a.changeBoat(a.boatTicket(),{kind:'select',id:fresh}),/full/);
+  assert.deepEqual([...p.rows],before);
+});
+test('rename and archive keep stable IDs, history and the last active boat',async()=>{
+  const {p,one}=await twoBoats();
+  const apply = op=>{const a=session(p);return a.changeBoat(a.boatTicket(),op);};
+  const renamed=await apply({kind:'rename',id:oldId,name:'Renamed'});
+  assert.equal(renamed.boats[0].name,'Renamed');
+  assert.equal(renamed.boats[0].service.name,'Renamed');
+  await apply({kind:'select',id:fresh});
+  const out=await apply({kind:'archive',id:oldId});
+  assert.equal(out.boats[0].archived,true);
+  assert.deepEqual(out.boats[0].service.events,one.boats[0].service.events);
+  await assert.rejects(apply({kind:'select',id:oldId}));
+  assert.equal(JSON.parse(p.rows.get(fleetKey)).active,fresh);
+});
+
+test('another tab recording without a position blocks the switch immediately', async () => {
+  const {p}=await twoBoats();
+  const original=p.locks.request;
+  p.locks.request=(key,opt,run)=>key==='sfc-boat-recording' ? run(null) : original(key,opt,run);
+  const a=session(p), before=[...p.rows];
+  await assert.rejects(a.changeBoat(a.boatTicket(),{kind:'select',id:fresh}),/recording/);
+  assert.deepEqual([...p.rows],before);
 });
