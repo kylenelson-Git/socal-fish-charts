@@ -11,6 +11,8 @@ function part(begin, end) {
 const code = [
   part('const bearing =', 'const brg3 ='),
   part('let gpsLag =', 'let clockOff ='),
+  'const pinsStarted = false;', // These synthetic phones never mount the map pin layer.
+  part('function pinProtection()', 'function changePin('),
   part('let navTo = store.get(', 'function navWatchOn('),
   part('const navFromOk =', '// End asks first'),
   part('function stopNav()', '// Full map (Kyle'),
@@ -328,11 +330,20 @@ for (const gap of ['lost', 'rough', 'stop', 'expired']) {
 // Only the phone, map, recording sink and DOM are in memory. Read immediately
 // after delivery: calling navHud from this test would mask a missed redraw.
 const watches = [
+  // Single-boat phone with no saved profile. Load the same recording helpers as the app.
+  'const pageSelection = {ticket:null}, pageBoat = {};',
+  part('const serviceText =', 'function serviceDate('),
+  part('function savedBoatRef(', 'function recoverBoatRef('),
+  part('function boatTicket()', 'function boatCurrent('),
+  part('let trackPending =', 'function startTrack()'),
   part('const nmBetween =', 'const fmtDur ='),
   part('const fmtHM =', '\n'),
   part('function startTrack()', '// Every point is put away'),
+  part('function rememberSpotPoint(', 'function spotPreview('),
   part('const boatUsers =', '// the map goes along'),
   part('function boatDone(', '// ---------- copy the boat'),
+  'const pinsStarted = false;', // These synthetic phones never mount the map pin layer.
+  part('function pinProtection()', 'function changePin('),
   part('let navTo = store.get(', 'const navFromOk ='),
   part('const navHid =', 'function navShow('),
   part('function navDoubt()', "window.addEventListener('pagehide', rememberStep)"),
