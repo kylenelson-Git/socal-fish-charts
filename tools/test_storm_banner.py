@@ -62,7 +62,7 @@ async def open_home(b, alerts=(), storms=None, look="day", width=390, height=844
 
 
 READ = """() => { const c = document.querySelector('#warnChip'), rows = c.hidden ? [] : [...c.querySelectorAll('.ht > span')], s = document.querySelector('#stamp');
-  return { home: rows.map(r => r.querySelector('b').textContent), red: rows.map(r => r.classList.contains('warning')), detail: rows.map(r => r.querySelector('small').textContent), say: c.getAttribute('aria-label') || '',
+  return { home: rows.map(r => r.classList.contains('trackNotice') ? r.textContent.replace(/ ›$/, '') : r.querySelector('b').textContent), red: rows.map(r => r.classList.contains('warning')), detail: rows.map(r => r.classList.contains('trackNotice') ? '' : r.querySelector('small').textContent), say: c.getAttribute('aria-label') || '',
     cut: rows.some(r => [...r.children].some(e => e.scrollWidth > e.clientWidth + 1)) || document.documentElement.scrollWidth > innerWidth,
     stamp: s.textContent.trim(), stampCut: false, stampRed: s.classList.contains('warn'), stampSay: s.getAttribute('aria-label') || '' }; }"""
 

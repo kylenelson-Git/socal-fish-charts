@@ -128,7 +128,7 @@ async def main():
             return pg
         async def plan(pg, fish='Yellowtail', rng='15', port='Dana Point Harbor', offshore=False):
             await pg.evaluate("v=>document.querySelector('#planOffshore').checked=v", offshore)
-            await pg.evaluate("v => { const s = document.querySelector('#port'); if (s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", pg.ports[port]); await pg.wait_for_timeout(500)
+            await pg.evaluate("v => { const s = document.querySelector('#port'); if (s.value !== v || !sfcT.home.portSet()) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", pg.ports[port]); await pg.wait_for_timeout(500)
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")

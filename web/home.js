@@ -27,6 +27,8 @@ window.sfcHomeStart = A => {
     harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curNow, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
+  // Keep an existing pre-Home harbor even if Home itself is switched off.
+  if (store.get('portSet', null) == null && VER_BEFORE && verLess(VER_BEFORE, '0.29.0')) store.set('portSet', 1);
   const brand = $('#brandHome');
   if (!CFG.homeScreen) { $('#home').hidden = true; return; }   // switched off: the SD mark stays the name (a disabled button), the tab bar stays, nothing below runs
 
@@ -60,7 +62,6 @@ window.sfcHomeStart = A => {
   brand.disabled = false; brand.setAttribute('aria-label', 'Saltwater Dashboard Home');
 
   // ---------- the home port: asked once, on a phone that never ran the app; phones from before v0.29 keep theirs ----------
-  if (store.get('portSet', null) == null && VER_BEFORE && verLess(VER_BEFORE, '0.29.0')) store.set('portSet', 1);
   for (const s of ['#port', '#port2']) listen($(s), 'change', e => portKeep(+e.target.value));   // Settings or Plan picks it too
   let dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length), failed = false;   // failed: today's data didn't load (app.js said 'ready' without it)
   let earlyPorts = null;

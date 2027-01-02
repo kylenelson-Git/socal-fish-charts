@@ -416,14 +416,13 @@ const toastSpot = t => {
     low = (kb || H - (parseFloat(getComputedStyle(t).scrollMarginBottom) || 0)) - h - gap;   // (scroll-margin-bottom only carries --safe-b here, worked out in pixels)
   let best = top, least = Infinity;
   for (const y of [low, ...on.map(o => o[0] - h), ...on.map(o => o[1]), top].filter(y => y >= top && y <= low).sort((a, b) => b - a)) { const c = cost(y); if (c < least - .5) { least = c; best = y; } }
-  // Try a tighter gap before covering a control. Only trim the padding on
-  // plain notes, never the text size or the Undo button's tap target.
+  // Trim the outer gap only. Keep Undo's own tap target and the type size.
   if (least > 0) {
     const bottom = low + h, edges = [bottom, ...on.map(([a]) => a + gap - 1)].sort((a, b) => b - a);
     const fit = height => edges.find(y => y <= bottom && y - height >= top &&
       on.every(([a, b, weight]) => weight < 1 || y <= a + gap - 1 || y - height >= b - gap + 1));
     let height = h, edge = fit(height);
-    if (edge === undefined && !t.querySelector('button')) {
+    if (edge === undefined) {
       t.style.paddingBlock = '4px'; t.style.lineHeight = '1.25';
       height = t.offsetHeight; edge = fit(height);
       if (edge === undefined) { t.style.paddingBlock = ''; t.style.lineHeight = ''; }
@@ -4424,11 +4423,12 @@ function showReadout(ll, spot = null, buoy = null, tripPort = null) {
     entry.onclick = () => openBottom3D(ll, spot && !spot.private && SP.spots.includes(spot.original || spot) ? (spot.original || spot).n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
     entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
   }
-  meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; b3dFit(); lineSet(ahead); if (ahead) r.scrollTop = aheadAt; if (aheadKey) $('#rdAhead')?.focus({ preventScroll: true }); if (r.querySelector('#rdAheadBox')) lineAsk(); rdDist(); rdFrom(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; b3dFit(); lineSet(ahead); if (aheadKey) $('#rdAhead')?.focus({ preventScroll: true }); if (r.querySelector('#rdAheadBox')) lineAsk(); rdDist(); rdFrom(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   if (r.querySelector('#driftIt')) r.querySelector('#driftIt').onclick = () => DRIFT.plan(ll, S.driftMin);
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (spot?.mine && spot.mark) markActions(r, spot.mark);
   if (spot) spotDetails(r, spot);
+  if (ahead) r.scrollTop = aheadAt;   // wait for the spot controls to restore the full scroll range
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
@@ -12878,7 +12878,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   h.push('</div>');
   if (priorityAlert) h.push('</details>');
   if (CFG.driftPlanPage && DRIFT && !P.season && P.spots.some(s => !S.hide || !s.mine))
-    h.push('<details id="driftPlanPage" data-row="drift-plan"><summary>Drift plan</summary></details>');
+    h.push('<details id="driftPlanPage" class="planrow" data-row="drift-plan"><summary>Drift plan</summary></details>');
   h.push(`<div class="row planshare"><button type="button" class="btn ghost" id="planShare" aria-describedby="planShareHint"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div><p id="planShareHint" role="status" class="fine"></p>`);
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
@@ -12894,7 +12894,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     keep: driftChoice,
     windAge: FC_SAY_H * 36e5, currentAge: CUR_OLD_H * 36e5,
     fish: P.pick, day: WEEKDAY[P.day.getUTCDay()],
-    spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n, lat:s.ll.lat, lon:s.ll.lng })),
+    spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n + reserveNote(s), lat:s.ll.lat, lon:s.ll.lng })),
     hours: ['08','12','16','18'].map((hh,i) => ({ label:['8 AM','Noon','4 PM','6 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
     stamp: t => fmtStamp.format(t),
     at: (p,t) => {

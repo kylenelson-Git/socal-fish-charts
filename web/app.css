@@ -260,7 +260,7 @@ body.navigating #readout:has(#rdAhead) { scroll-padding-top: 58px; }
 #readout.me .row { display: flex; gap: 8px; } #readout.me .row .btn { flex: 1 1 0; width: auto; min-height: 50px; padding: 0 6px; font-size: 16px; } #readout.me #meHere { background: var(--chip); color: var(--ink); }
 #readout.me .row:has(#meDistress) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-inline: -4px; }
 #readout.me .row:has(#meDistress) .btn { min-width: 0; padding: 2px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
-#readout.me #meDistress { border: 2px solid var(--sd-text-accent, currentColor); }
+html:not([data-sd]) #readout.me #meDistress { border: 2px solid var(--sd-text-accent, currentColor); }
 @media (min-height: 481px) {
   body:not(.navigating) #readout.me .row:has(#meDistress) { grid-template-columns: 1fr 1fr; gap: 6px; margin-inline: 0; }
   body:not(.navigating) #readout.me #meHere { grid-column: 1 / -1; }
@@ -2693,6 +2693,19 @@ html[data-sd="sun"] .drp { --sea:#e1f8ff; --deep:#001f32; --teal:#004438; --reef
 .drp button[data-trial] { border:none; color:var(--teal); text-align:left; font-size:1.08em; }
 .drp [data-trial] small { display:block; color:var(--ink); font-size:.86em; font-weight:500; }
 .drp [data-trial] span { float:right; }
+/* On a finished plan, keep the three extra tools together. Each expands to full width. */
+#hpage #planBox:has(.plantitle):has(#planForm[hidden]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); column-gap:5px; }
+#hpage #planBox:has(.plantitle):has(#planForm[hidden]) > * { grid-column:1 / -1; min-width:0; }
+#hpage #planBox:has(.plantitle):has(#planForm[hidden]) > :is(.fuel,#packing):not([open]) { grid-column:auto; padding:0; margin:4px 0; }
+#hpage #planBox:has(.plantitle):has(#planForm[hidden]) > :is(.fuel,#packing):not([open]) > summary { font-size:16px; padding:4px; line-height:1.2; min-height:48px; }
+#hpage #planOut .planrows:not(:has([open])) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:8px; }
+#hpage #planOut .planrows:not(:has([open])) .planrow > summary { display:flex; flex-flow:column; align-items:start; justify-content:center; padding:3px 14px 3px 0; line-height:1.16; }
+#hpage #planOut .planrows:not(:has([open])) .planrow > summary span { flex:none; max-width:100%; text-align:left; line-height:1.16; }
+#hpage #planOut .planrows:not(:has([open])) .planrow:last-child:nth-child(odd) { grid-column:1/-1; }
+#hpage #planOut > :is(.fine, .planbite, .tripTimes, h3, .planverdict, .plantitle) { margin-block:3px; }
+#hpage #planOut :is(.fine, .planchk, .planrule, .planspots li) { line-height:1.22; }
+#hpage #planOut .planspots li { margin-block:2px; padding-block:2px; }
+#driftPlanPage .drp :is(svg, .drpFt, small) { font-size:max(15px, .9em); }
 .drpHow { min-width:0; border-top:1px solid var(--line); }
 .drpHow summary { cursor:pointer; border:none; min-height:44px; padding:12px 0; font-weight:600; }
 .drpHow p, .drpHow .drpTabs { margin:6px 0; }

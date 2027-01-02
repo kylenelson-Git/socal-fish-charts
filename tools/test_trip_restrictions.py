@@ -208,7 +208,7 @@ async def limited_areas(b):
             lat, lon = inside(ring)
             marks.append(dict(id=f"m{i}", name=f"Mark in {n}", type="pin", lat=lat, lon=lon))
         pg = await open_app(b, APR, only=["coronados"], marks=marks)
-        await pg.evaluate("""n => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => o.textContent.includes(n)).value; }""", port)
+        await pg.evaluate("""n => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => o.textContent.includes(n)).value; p.dispatchEvent(new Event('change',{bubbles:true})); }""", port)
         for fish in ("Yellowtail", "White seabass", "Rockfish", "Halibut"):
             r = await run(pg, choose(fish, rng))
             named = [x["n"] for x in r["P"]["spots"] + r["P"]["all"] + r["P"]["backups"] if x["n"]]
@@ -334,7 +334,7 @@ async def allowed_marks(b):
     """Your own mark where hook and line is allowed can be a stop, unnamed in the share and with its note."""
     marks = [dict(id="dp", name="Private point mark", type="pin", lat=33.4600, lon=-117.7200)]
     pg = await open_app(b, APR, only=["coronados"], marks=marks)
-    await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
+    await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; p.dispatchEvent(new Event('change',{bubbles:true})); })()")
     r = await run(pg, choose("Yellowtail", "15"))
     check("a mark in the Dana Point conservation area is a stop, never silently dropped", any(s["mine"] for s in r["P"]["spots"]), r["plan"][-600:])
     check("its share is unnamed and says nothing about the area", "Private point mark" not in r["share"] and "name hidden)" in r["share"] and "onservation" not in r["share"], r["share"][:900])
@@ -513,7 +513,7 @@ async def farnsworth(b):
         tag = " (reserve map missing)" if no_mpa else ""
         pg = await open_app(b, APR, only=["farns"], no_mpa=no_mpa)
         await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
-        await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
+        await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; p.dispatchEvent(new Event('change',{bubbles:true})); })()")
         for fish in ["Yellowtail", "Halibut", "Rockfish"]:
             r = await run(pg, choose(fish))
             check(f"{fish}: Farnsworth is never ranked, a backup or shared{tag}", not any("Farnsworth" in (x["n"] or "")
@@ -566,7 +566,7 @@ async def changes(b):
     await pg.context.close()
 
     pg = await open_app(b, APR, marks=marks[1:], no_mpa=True)
-    await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
+    await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; p.dispatchEvent(new Event('change',{bubbles:true})); })()")
     r = await run(pg, choose("Yellowtail"))
     check("without the reserve map the share says places are unchecked", "reserve map didn" in r["share"], r["share"][:400])
     await pg.unroute("**/data/mpa.json*")

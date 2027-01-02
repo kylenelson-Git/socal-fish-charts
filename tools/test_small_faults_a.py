@@ -114,7 +114,7 @@ class TripPlanNotes(unittest.TestCase):
                         querySelector: selector => selector === 'summary > span' ? hint : null}};
                 }}
             }};
-            const document = {{}}, $ = () => out, $$ = selector => selector.endsWith('[open]') && !row.open ? [] : [row];
+            const document = {{activeElement:{{closest:()=>null}}}}, $ = selector => selector === '#driftPlanPage' ? null : out, $$ = selector => selector.endsWith('[open]') && !row.open ? [] : [row];
             function render(sameplan) {{
                 {restore}
             }}

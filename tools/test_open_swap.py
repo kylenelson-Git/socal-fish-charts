@@ -107,7 +107,7 @@ async def main():
 
         # 17. the phone's chart is whole but can't be drawn, and there's no signal: once there is, Refresh brings the site's
         bad = json.loads(chart(old)); bad['contFm'] = [{'label': 50, 'lines': None}]; c, pg = await phone(http_, chart(old)); await pg.evaluate("t => caches.open('sfc-data').then(k => k.put(new URL('data/app.json', document.baseURI).href, new Response(t, { headers: { 'Content-Type': 'application/json' } })))", json.dumps(bad))
-        OFF.add('data/app.json'); await pg.goto(http_, wait_until='commit'); said = await until(pg, "/Couldn’t load today’s data/.test((document.querySelector('#toast') || {}).textContent)", 20); OFF.clear(); SWAP['data/app.json'] = chart(new); await pg.evaluate(TAP)
+        OFF.add('data/app.json'); await pg.goto(http_, wait_until='commit'); said = await until(pg, "/Today’s readings(?: and chart)? didn’t load[.]/.test((document.querySelector('#toast') || {}).textContent)", 20); OFF.clear(); SWAP['data/app.json'] = chart(new); await pg.evaluate(TAP)
         check('17 the site’s chart is up and the app is ready', said and await until(pg, built(new), 20) and await until(pg, ready, 5), [said, await pg.evaluate("[document.body.dataset.ready, sfcT.D && sfcT.D.built]")]); await c.close()
     done()
 if __name__ == '__main__': asyncio.run(main())
