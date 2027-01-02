@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.16';
 const CFG = {
+  navyZones: false,              // Optional San Clemente layer, unchecked until selected
   currentSpeedColor: false,  // Layers switch, unset until chosen on this phone
   oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
@@ -3791,6 +3792,7 @@ function apply() {
   for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [tracksL, S.tracks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
+  navy?.sync();
   lineRules();
   if (pipeLook() !== pipeWas) { pipeWas = pipeLook(); drawPipeLayer(); }
   if (map.hasLayer(spotsL) !== cynSig) { const first = cynSig === null; cynSig = map.hasLayer(spotsL); if (!first) drawPlaces(); }   // a pinned canyon's name comes and goes with its pin
@@ -4432,7 +4434,8 @@ map.on('click', e => {
   if (window.innerWidth < 900 && $('#sheet').dataset.state !== 'closed') { setSheet('closed'); return; }
   // a finger just beside a small dot means the dot
   if (!measuring && map.getZoom() < 10 && e.containerPoint && map.hasLayer(spotsL)) { const n = spotsL.getLayers().map(m => [map.latLngToContainerPoint(m.getLatLng()).distanceTo(e.containerPoint), m]).sort((a, b) => a[0] - b[0])[0]; if (n && n[0] <= 11) { n[1].sfcTap(); return; } }
-  if (measuring) { addRoutePt(e.latlng); return; } showReadout(e.latlng); });
+  if (measuring) { addRoutePt(e.latlng); return; }
+  if (!navy?.tap(e.latlng)) showReadout(e.latlng); });
 map.on('contextmenu', e => { if (placing) return; openSpotForm(e.latlng, 'where you pressed'); });
 async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (e) { toast(text, 6000); } }
 
@@ -16875,6 +16878,87 @@ const PWORD = { sewer: 'Sewer pipe', intake: 'Intake pipe', oil: 'Oil or gas lin
 // their own pane, above the canvases in 'lines' (the top one of those takes every tap, even where it draws nothing), as SVG whose
 // blank space lets taps through (app.css), each with an invisible 20-pixel strip so a finger can find a 2-pixel line
 const pipeSvg = L.svg({ pane: 'pipes', padding: .3 });
+// San Clemente Island, 33 CFR 165.1141(a)(1)–(8). Each item is a label point
+// and a ring. Retain the published radial endpoints, including the D/E mismatch.
+// Between them approximate the high-tide line and its 3 NM offset from the
+// USGS/NOAA relief outline. These are display shapes, never a clearance check.
+function navySections() {
+  return [
+  [[33.0527329,-118.5597038],[[33.0341667,-118.5975],[33.0821667,-118.6178333],[33.0837691,-118.6165811],[33.0864724,-118.6077338],[33.0885553,-118.5896],[33.0874296,-118.5773686],[33.0813311,-118.5541098],[33.0767127,-118.5429305],[33.070233,-118.5331378],[33.0560933,-118.5167609],[33.0493725,-118.5113244],[33.047,-118.5108333],[33.0215,-118.5646667],[33.0246049,-118.562994],[33.0307216,-118.5723495],[33.0342834,-118.5745382],[33.0306496,-118.579216],[33.0309734,-118.583293],[33.0286347,-118.5876274],[33.0297501,-118.5900736],[33.0342475,-118.5920048],[33.0384568,-118.5899019],[33.0380251,-118.5922194],[33.0357945,-118.5926485],[33.0360823,-118.5959101],[33.0341667,-118.5975]]],
+  [[32.9421448,-118.4597288],[[32.955,-118.5146667],[32.9933333,-118.4721667],[32.9766259,-118.4600084],[32.9635764,-118.4478295],[32.9521899,-118.4274772],[32.9428059,-118.4157628],[32.9305,-118.4036667],[32.8921667,-118.442],[32.9005965,-118.4527016],[32.9083431,-118.4589243],[32.9148281,-118.4670782],[32.9222493,-118.4826994],[32.9291295,-118.491497],[32.9414838,-118.5038137],[32.955,-118.5146667]]],
+  [[32.8626642,-118.3579431],[[32.8921667,-118.442],[32.9305,-118.4036667],[32.8769676,-118.3299031],[32.8536905,-118.3031437],[32.8450722,-118.295922],[32.829985,-118.2893982],[32.814372,-118.2887141],[32.7993406,-118.2937695],[32.790268,-118.3001793],[32.7878333,-118.3038333],[32.8183333,-118.3508333],[32.8206408,-118.3478165],[32.8201358,-118.351078],[32.8212539,-118.3508635],[32.8217948,-118.3530521],[32.8397891,-118.3697462],[32.8442601,-118.3790159],[32.8482982,-118.3821058],[32.8529129,-118.3903456],[32.8555446,-118.3917618],[32.857203,-118.3965683],[32.8681254,-118.4082842],[32.8706486,-118.413434],[32.8889213,-118.4363079],[32.8921667,-118.442]]],
+  [[32.7949874,-118.411251],[[32.8183333,-118.3508333],[32.7878333,-118.3038333],[32.7846588,-118.3059321],[32.7778121,-118.3149989],[32.7725066,-118.3245907],[32.7683382,-118.335591],[32.7654937,-118.3534589],[32.7657906,-118.3626113],[32.7679153,-118.3741193],[32.7644199,-118.3830704],[32.7564518,-118.3960041],[32.7530006,-118.40527],[32.7504314,-118.4174547],[32.7500774,-118.4300079],[32.7544134,-118.4522894],[32.7606357,-118.4663638],[32.7676484,-118.4758092],[32.778781,-118.4849704],[32.7899295,-118.4984956],[32.8063333,-118.5281667],[32.845,-118.4895],[32.8436111,-118.4887075],[32.8442601,-118.484931],[32.8425294,-118.4843302],[32.84289,-118.4817553],[32.841628,-118.4807682],[32.840979,-118.4753609],[32.8369045,-118.4705114],[32.8339837,-118.4696102],[32.8306662,-118.4611988],[32.8274928,-118.4589672],[32.8261585,-118.4554052],[32.81909,-118.4496546],[32.8199916,-118.4446335],[32.8142571,-118.4387541],[32.8164211,-118.4360933],[32.8152669,-118.4335184],[32.8100731,-118.4311152],[32.80744,-118.4279823],[32.8041937,-118.4321022],[32.8015243,-118.4320164],[32.8036526,-118.4292269],[32.8027869,-118.4264803],[32.8000454,-118.4257078],[32.8016326,-118.4236479],[32.8046626,-118.4233904],[32.8066104,-118.4164381],[32.80946,-118.4163952],[32.8112273,-118.4145498],[32.8098567,-118.4096575],[32.8117684,-118.4029198],[32.8204604,-118.4009886],[32.8212539,-118.3959246],[32.8236701,-118.3945084],[32.8244275,-118.3924055],[32.8243554,-118.3807325],[32.8192703,-118.3711624],[32.8193063,-118.3615065],[32.8178637,-118.3574724],[32.8155555,-118.3557558],[32.8183333,-118.3508333]]],
+  [[32.8693377,-118.5432676],[[32.845,-118.4895],[32.8008333,-118.528],[32.805073,-118.5268831],[32.8166363,-118.543373],[32.8249636,-118.551438],[32.8509556,-118.5647289],[32.8576776,-118.5708736],[32.8675223,-118.5766664],[32.8807415,-118.5909328],[32.8936667,-118.5988333],[32.9355,-118.5491667],[32.9330917,-118.5498619],[32.9243026,-118.5448837],[32.9194754,-118.5455704],[32.9180705,-118.5477591],[32.9169177,-118.5461283],[32.9179264,-118.5443258],[32.9161251,-118.5408926],[32.9097122,-118.5424376],[32.9084512,-118.5396481],[32.9056769,-118.538146],[32.9071181,-118.5355711],[32.9036952,-118.5303783],[32.8925249,-118.524456],[32.8901826,-118.5216665],[32.8871554,-118.5206366],[32.8870473,-118.5190487],[32.8847409,-118.5208511],[32.8846688,-118.5186195],[32.8780374,-118.5083199],[32.8729194,-118.508234],[32.8711532,-118.5103369],[32.8712253,-118.5088778],[32.862358,-118.5043287],[32.86088,-118.5022259],[32.8550399,-118.4999084],[32.8523,-118.5016251],[32.850209,-118.4934711],[32.8474689,-118.4902096],[32.845,-118.4895]]],
+  [[32.9557628,-118.5960162],[[32.9355,-118.5491667],[32.8936667,-118.5988333],[32.904581,-118.6050053],[32.9244148,-118.6084134],[32.9319537,-118.6170116],[32.9407534,-118.6238165],[32.9602537,-118.6345429],[32.9715199,-118.6381005],[32.9766624,-118.646416],[32.9844804,-118.6549391],[32.9936367,-118.6613161],[32.9991667,-118.6628333],[33.018,-118.6055],[33.0173362,-118.6069393],[33.0142775,-118.6071539],[33.0137017,-118.604064],[33.0152131,-118.5965109],[33.0124422,-118.5945797],[33.0098871,-118.588872],[33.0060003,-118.587842],[33.0022214,-118.5843658],[32.9977584,-118.5841084],[32.9841521,-118.5782719],[32.9799042,-118.5793018],[32.9812001,-118.5783577],[32.9806242,-118.5775852],[32.9786441,-118.5780573],[32.9787521,-118.5793018],[32.9635586,-118.5708904],[32.9614342,-118.5661268],[32.9566811,-118.5623503],[32.9575093,-118.5615349],[32.9548446,-118.5591316],[32.9541244,-118.5600758],[32.952756,-118.557415],[32.9486146,-118.5544538],[32.9460576,-118.5544109],[32.947102,-118.5537672],[32.944401,-118.551836],[32.9447611,-118.5538101],[32.942096,-118.5509777],[32.9363334,-118.5503769],[32.9355,-118.5491667]]],
+  [[33.0388799,-118.6339311],[[33.018,-118.60555],[32.9991667,-118.6628333],[33.0063333,-118.6658434],[33.0308355,-118.6692084],[33.0435931,-118.667872],[33.0533323,-118.6640584],[33.0642543,-118.6561228],[33.0731237,-118.6451609],[33.0796494,-118.6311974],[33.0821667,-118.6178333],[33.0341667,-118.5975],[33.0328443,-118.6098146],[33.0301099,-118.6058664],[33.0190635,-118.6070251],[33.018,-118.6055]]],
+  [[32.9974174,-118.511571],[[33.0213333,-118.5646667],[33.047,-118.5108333],[33.0445175,-118.5084494],[33.0364518,-118.5052392],[33.0237945,-118.4945696],[33.0119018,-118.4895819],[32.9933333,-118.4721667],[32.955,-118.5146667],[32.96039,-118.5169029],[32.9707237,-118.5286188],[32.9761241,-118.5311937],[32.9782481,-118.5359573],[32.9826041,-118.5411501],[32.9910995,-118.5461283],[33.0015015,-118.547802],[33.0061443,-118.5534239],[33.0052085,-118.5569429],[33.0061803,-118.5587883],[33.0213333,-118.5646667]]]
+  ];
+}
+
+function makeNavyLayer() {
+  const reserve = $('#lMpa').closest('label');
+  reserve.insertAdjacentHTML('afterend', '<label class="check"><input type="checkbox" id="lNavy"> Navy zones · approximate boundaries</label>');
+  $('#scaleNm').insertAdjacentHTML('beforebegin', '<span id="navyApprox" hidden>Approximate boundaries</span>');
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="navyCard" aria-labelledby="navyTitle">
+    <header><h2 id="navyTitle"></h2><button type="button" aria-label="Close">×</button></header>
+    <div class="navyDetails">
+      <p class="navyStatus">The app doesn’t know whether entry is allowed today.</p>
+      <p id="navyRule"></p>
+      <p>Approximate boundaries. Check notices to mariners.</p>
+      <footer><a href="http://www.scisland.org/" target="_blank" rel="noopener noreferrer">Navy schedule ↗</a>
+        <a href="https://www.ecfr.gov/current/title-33/section-165.1141" target="_blank" rel="noopener noreferrer">33 CFR 165.1141 ↗</a></footer>
+    </div></dialog>`);
+  const toggle = $('#lNavy'), card = $('#navyCard'), note = $('#navyApprox');
+  const layer = L.layerGroup(), labels = L.layerGroup();
+  let sections, selected;
+  function draw() {
+    const renderer = L.svg({ pane:'lines' });
+    sections = navySections().map(([center, ring], i) => {
+      const tag = i === 7 ? 'Wilson Cove' : 'ABCDEFG'[i];
+      const shape = L.polygon(ring, { renderer, className:'navyZone', interactive:false,
+        color:'#35445f', weight:2, dashArray:'5 4', fillOpacity:0, smoothFactor:.3 }).addTo(layer);
+      const icon = L.divIcon({ className:'navyTag', iconSize:[0,0], html:'<span>'+tag+'</span>' });
+      const marker = L.marker(center, { icon, pane:'tags', interactive:false, keyboard:false }).addTo(labels);
+      return { ring, shape, marker, name:i === 7 ? tag : 'Section '+tag, permanent:i >= 6 };
+    });
+  }
+  function sync() {
+    toggle.checked = S.navy === true;
+    if (toggle.checked && !sections) draw();
+    const bounds = map.getBounds();
+    const show = toggle.checked && S.mode !== 'wind' && sections.some(s => bounds.intersects(s.shape.getBounds()));
+    note.hidden = !show;
+    if (show) layer.addTo(map); else layer.remove();
+    if (show && map.getZoom() >= 11) labels.addTo(map); else labels.remove();
+    if (!show && card.open) card.close();
+  }
+  toggle.onchange = () => { S.navy = toggle.checked; apply(); };
+  map.on('moveend', sync);
+  card.querySelector('button').onclick = () => card.close();
+  card.onclose = () => {
+    selected?.shape.getElement()?.classList.remove('selected');
+    selected?.marker.getElement()?.classList.remove('selected');
+    selected = null;
+  };
+  function tap(ll) {
+    if (!map.hasLayer(layer)) return false;
+    const area = sections.find(s => inRing(s.ring, ll.lat, ll.lng));
+    if (!area) return false;
+    selected = area;
+    area.shape.getElement().classList.add('selected');
+    area.marker.getElement()?.classList.add('selected');
+    $('#navyTitle').textContent = 'Navy safety zone · '+area.name;
+    $('#navyRule').textContent = area.permanent
+      ? 'Permission is required at all times to enter '+area.name+'.'
+      : 'Permission is required to enter unless the Coast Guard announces a temporary suspension for '+area.name+'.';
+    card.showModal();
+    card.querySelector('.navyDetails').scrollTop = 0;
+    return true;
+  }
+  return { sync, tap };
+}
+const navy = CFG.navyZones ? makeNavyLayer() : null;
+
 const structL = L.layerGroup(), mpaL = L.layerGroup(), structCv = L.canvas({ pane: 'lines', padding: .3 }), mpaCv = L.canvas({ pane: 'lines', padding: .3 });
 const BLET = { 'b-rock': 'R', 'b-gravel': 'G', 'b-sand': 'S', 'b-mud': 'M' };
 // words shown beside the symbols when zoomed in close

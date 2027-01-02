@@ -2596,3 +2596,31 @@ html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdn
 #packing .packCaution { border-inline-start:4px solid currentColor; padding-inline-start:10px }
 #packing p { margin:8px 0 }
 #packing progress { width:100%; display:block; height:12px }
+
+/* San Clemente Island. Dashes are approximate, gold indicates selection only. */
+.navyZone { filter:drop-shadow(0 0 1px #fff) }
+.navyZone.selected { fill:#f4b042; fill-opacity:.86; stroke:#865307 }
+.navyTag span, #navyApprox {
+  background:var(--panel); color:var(--ink); border:1px solid currentColor; border-radius:6px;
+  font:700 12px/1.15 system-ui,sans-serif; padding:3px 5px; pointer-events:none;
+}
+.navyTag span { display:inline-block; transform:translate(-50%,-50%); white-space:nowrap }
+.navyTag.selected span { background:#10273c; color:white }
+#lowLeft #navyApprox { pointer-events:none; grid-column:1/-1; max-width:100%; box-sizing:border-box }
+#navyCard {
+  position:fixed; inset:auto 0 calc(10px + var(--safe-b)); margin:0 auto; padding:0;
+  width:min(420px,calc(100% - 20px)); max-height:calc(94dvh - var(--safe-t) - var(--safe-b));
+  box-sizing:border-box; background:var(--panel); color:var(--ink); border:2px solid currentColor;
+  border-radius:14px; font:inherit; font-size:15px; overflow-wrap:anywhere;
+}
+#navyCard[open] { display:flex; flex-direction:column }
+#navyCard::backdrop { background:rgba(0,0,0,.12) }
+#navyCard header { display:flex; gap:4px; align-items:flex-start; padding:5px 4px 0 12px }
+#navyCard h2 { margin:8px 0; flex:1; font-size:1.1em; line-height:1.16 }
+#navyCard button { min-width:44px; min-height:44px; color:inherit; border:0; background:none; font-size:24px }
+.navyDetails { padding:0 12px 5px; overflow:auto; overscroll-behavior:contain; line-height:1.25 }
+.navyDetails p { margin:0 0 9px }
+.navyStatus { border-left:4px solid #c6800f; padding:6px 9px; font-weight:700; background:#f9edcc; color:#102338 }
+.navyDetails footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 12px; border-top:1px solid var(--line) }
+.navyDetails a { color:inherit; font-weight:700; min-height:44px; display:flex; align-items:center }
+html[data-sd="nv"] :is(#navyCard,.navyTag,.navyZone) { filter:url(#sdnv) }
