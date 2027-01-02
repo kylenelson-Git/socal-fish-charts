@@ -9400,7 +9400,17 @@ function renderTides() {
   svg += `<line class="tc-now" x1="${X(nowMin).toFixed(1)}" x2="${X(nowMin).toFixed(1)}" y1="2" y2="${H - bot}"/></svg>`;
   $('#tideChart').innerHTML = svg;
   // Plan and Log tables retain the instant, even when two Pacific hours read alike.
-  const away = e => Number.isFinite(e.utc) ? Math.floor(e.utc / 60000) - Math.floor(+now / 60000) : e.x - nowMin;
+  // The plot uses wall time, but the two-hour history window uses elapsed minutes.
+  const away = e => {
+    let at = e.utc;
+    if (!Number.isFinite(at)) {
+      const local = e.t.slice(0, 16).replace(' ', 'T');
+      at = laInputMs(local);
+      // A local-only table cannot disambiguate a repeated hour. Keep its wall order.
+      if (!Number.isFinite(at) || toLocalInput(at) !== local || toLocalInput(at + 36e5) === local) return e.x - nowMin;
+    }
+    return Math.floor(at / 60000) - Math.floor(+now / 60000);
+  };
   const upcoming = ev.filter(e => away(e) >= -120).slice(0, 6);
   const dayName = e => { const k = dayIdx(e.t); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : WEEKDAY[new Date(Date.parse(e.t.slice(0, 10)) + 43200000).getUTCDay()]; };
   $('#tideList').innerHTML = upcoming.map(e => `<li class="${away(e) < 0 ? 'past' : ''}"><b>${e.h ? 'High' : 'Low'}</b> ${e.v.toFixed(1)} ft · ${clock12(e.t.slice(11, 16))} <small>${dayName(e)}</small></li>`).join('');
@@ -21944,6 +21954,8 @@ function hourTurn() {
   renderNow(); if (wxLiveOn()) drawWx(); if (S.mode === 'wind') wxUI();
   if (mfAsked) renderMarine();
   if (day === hourDay) return; hourDay = day;
+  // The open picker can have no forecast or generated plan. Its own rollover keeps trips underway.
+  if (planDay) planDaysUI();
   if (!$('#p-today').hidden) renderBoat();
   if (tideDue()) loadTides();
 }
