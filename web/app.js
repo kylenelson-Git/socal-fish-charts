@@ -4450,7 +4450,7 @@ function showReadout(ll, spot = null, buoy = null, tripPort = null) {
     entry.onclick = () => openBottom3D(ll, spot && !spot.private && SP.spots.includes(spot.original || spot) ? (spot.original || spot).n : buoy ? 'Buoy ' + buoy.id : '', 'readout');
     entry.hidden = $('#b3dMenu').hidden || rdLand || (ftNow == null && placeOnLand(ll));
   }
-  meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; b3dFit(); lineSet(ahead); if (ahead) r.scrollTop = aheadAt; if (aheadKey) $('#rdAhead')?.focus({ preventScroll: true }); if (r.querySelector('#rdAheadBox')) lineAsk(); rdDist(); rdFrom(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  meC = null; r.classList.remove('me', 'dp'); r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; b3dFit(); lineSet(ahead); boatMapContext(); if (ahead) r.scrollTop = aheadAt; if (aheadKey) $('#rdAhead')?.focus({ preventScroll: true }); if (r.querySelector('#rdAheadBox')) lineAsk(); rdDist(); rdFrom(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   if (r.querySelector('#driftIt')) r.querySelector('#driftIt').onclick = () => DRIFT.plan(ll, S.driftMin);
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (spot?.mine && spot.mark) markActions(r, spot.mark);
@@ -4582,7 +4582,7 @@ function driftOn() {   // what drift.js needs from here
   DRIFT = window.SFCDrift ? SFCDrift.attach({ map, esc, COMPASS, locBtn, locHelp, fixTime, boatFix, boatDone, boatTrouble, wakeOn, wakeOff, toastUndo, startNav, stopNav, navHide, depthDoubt, groundfish, gea: inGroundfishArea, geas: GEA_RINGS.map(r => ({ name: 'Groundfish Exclusion Area', noTake: true, rings: [r] })), keep: k => store.set('drift', k), kept: () => store.get('drift', null),
     keepOwner: id => store.set('driftOwner', id), owner: () => store.get('driftOwner', null), say: msg => toast(msg),
     covered: e => { const n = $('#navbar'); if (!navTo || navTo.hid || e.hidden || !n.getClientRects().length) return false; const a = n.getBoundingClientRect(), b = e.getBoundingClientRect(); return b.height > 0 && a.bottom > b.top + 4 && a.top < b.bottom && a.right > b.left + 4 && a.left < b.right - 4; }, border: () => SP.boundary,
-    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: rdAside, has3d: () => !!CFG.bottom3d && !no3d, bottom3d: () => openBottom3D(map.getCenter(), '', 'drift'), held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
+    MEXICO: 'each person needs a Mexican fishing permit (CONAPESCA). Mexican rules apply, not California’s.', aside: () => { rdAside(); queueMicrotask(boatMapContext); }, has3d: () => !!CFG.bottom3d && !no3d, bottom3d: () => openBottom3D(map.getCenter(), '', 'drift'), held: () => Date.now() - userMoved < 20000, busy: () => !!placing || measuring, seen: (ll, t) => { lastFix = { ll, t }; }, clock: t => fmtStamp.format(t), land: p => onLand(p.lat, p.lon),
     depth: (ll, boat) => {   // { ft }, or { k, get } to load it. The app's own close-ups first, whatever the zoom. Where the boat is, NOAA is only ever asked for a wide zoom-9 tile, never one that pins it
       for (const z of [15, 14]) { const p = map.project(ll, z), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256); if (!DL.usgsOf(z, x, y)) continue; const g = DL.peek(z, x, y); if (!g) { if (!ownBad.has(`${z}/${x}/${y}`)) return { k: `${z}/${x}/${y}`, get: () => DL.ownOnly(z, x, y).catch(() => { ownBad.add(`${z}/${x}/${y}`); setTimeout(() => ownBad.delete(`${z}/${x}/${y}`), 30000); }) }; continue; }
         const ft = DL.sample(g, p.x - x * 256, p.y - y * 256); if (ft != null) return { ft }; }
@@ -16616,7 +16616,45 @@ function boatRows(root, boats, edit) {
     root.append(row);
   }
 }
+// One boat keeps the existing screen. Personal names follow Hide.
+function boatContextName() {
+  if (S.hide || !boatTicket()) return '';
+  try { return selectorBoats().length > 1 ? pageBoat.boatName || 'Your boat' : ''; }
+  catch { return ''; }
+}
+function boatContextLabel(name, pick = false) {
+  const el = document.createElement(pick ? 'button' : 'div');
+  el.className = 'boatContext';
+  el.textContent = name;
+  if (pick) {
+    el.type = 'button';
+    el.setAttribute('aria-label','Choose boat, '+name);
+    el.onclick = showBoatPicker;
+  }
+  return el;
+}
+function boatMapContext() {
+  const card = $('#readout');
+  card.querySelector('.boatContext')?.remove();
+  if (card.hidden) return;
+  const name = boatContextName();
+  if (!name) return;
+  const drift = card.querySelector('#dpN'), go = card.querySelector('#goIt');
+  if (drift) drift.before(boatContextLabel(name, DRIFT?.state()?.mode === 'plan'));
+  else if (go) go.closest('.row')?.before(boatContextLabel(name));
+}
+function boatContexts() {
+  const name = boatContextName();
+  for (const id of ['planBoat','fuelSettings','fuelPlan','anchorPlan','serviceLog']) {
+    const block = $('#'+id);
+    block?.querySelector('.boatContext')?.remove();
+    if (name) block?.querySelector('summary')?.after(boatContextLabel(name));
+  }
+  boatMapContext();
+}
+
 function drawBoatSelector() {
+  boatContexts();
   const root = $('#boatSelector'), add = $('#boatAdd'), heading = $('#boatHeading');
   if (!root) return;
   $('#serviceLog').after(add);
@@ -16735,6 +16773,7 @@ function boatForm(kind,b) {
 }
 if (typeof window !== 'undefined') window.addEventListener('pageshow', () => {
   try {
+    boatContexts();
     const rev = sessionStorage.getItem('sfc.boatSwitch');
     if (!rev) return;
     sessionStorage.removeItem('sfc.boatSwitch');
@@ -17596,7 +17635,7 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
       try {
         if (S.hide) throw Error();
         if (selected.ids) {
-          if (await addFleet(review,selected.ids)) restored = ['fleet'];
+          if (await addFleet(review,selected.ids)) { restored = ['fleet']; drawBoatSelector(); }
         } else if (!boatCurrent(review.ticket)) throw Error();
         else if (selected.name) {
           await changeBoat(review.ticket, {kind:'add',name:selected.name,imported:{file:d,selected:selected.keys}});
