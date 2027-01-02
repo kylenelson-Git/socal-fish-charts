@@ -620,6 +620,10 @@ function attach(A) {
   // Only the preview is local. Never replace a running watch, write a spot, or start navigation.
   function planner(host, opt) {
     const { spots, hours, stamp } = opt, $p = s => host.querySelector(s);
+    const pacific = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles', weekday: 'short', hour: 'numeric', minute: '2-digit'
+    });
+    const dayTime = t => pacific.format(t).replace(',', '').replace(':00', '');
     const choices = rows => rows.map((s, i) => `<option value="${i}">${esc(s)}</option>`).join('');
     let measured = !!D?.watch, index = 0, slot = hours.findIndex(h => h.time >= now()), timer;
     if (slot < 0) slot = 1;
@@ -660,7 +664,8 @@ function attach(A) {
       if (!from) return { reason: 'No start outside the harbor.' };
       const c = vec(current.u, current.v);
       return { v, from, source: `Wind ${Math.round(wind.kt)} kn${wind.kt ? ' from ' + comp(wind.dir) : ''} · Current ${kn(c)}.
-        Wind forecast issued ${stamp(issued)} Pacific. Radar hour ${stamp(origin)} Pacific.` };
+        Wind forecast issued ${stamp(issued)} Pacific.
+        Current forecast for ${dayTime(h.time)} · Based on ${dayTime(origin)} radar.` };
     }
 
     function measurement() {
