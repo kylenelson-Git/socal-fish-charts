@@ -1159,14 +1159,31 @@ const stateDefaults = { screen: 'auto', nightRed: false, cvd: false, mode: 'temp
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 };
 const S = { ...stateDefaults, ...store.get('state', {}) };
+// Compare with what THIS tab last saved, even if it slept through every storage event.
+// Never copy a different tab's values into the live map merely to persist a setting.
+let stateSaved = JSON.parse(JSON.stringify(S));
+function persistSettings() {
+  const local = JSON.parse(JSON.stringify(S));
+  const removed = Object.keys(stateSaved).filter(k => !Object.hasOwn(local, k));
+  const changed = Object.keys(local).filter(k => JSON.stringify(local[k]) !== JSON.stringify(stateSaved[k]));
+  // Read after computing the changes. A redraw with no edits should not write at all.
+  const latest = store.get('state', null);
+  if (latest && Object.hasOwn(latest, 'port') && !changed.length && !removed.length) return true;
+  const next = { ...stateDefaults, ...latest };
+  for (const k of removed) delete next[k];
+  for (const k of changed) next[k] = local[k];
+  if (!store.set('state', next)) return false;
+  stateSaved = local;
+  return true;
+}
 if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
 let harborsIn = false, boatShow = false; const boatWas = { port: S.port, speed: S.speed };   // home port and cruising speed as last saved: the two settings a person's devices share
 function boatJoin() {   // another copy of the app changed one of the two: taken in here, never undone by this copy's next save
   const s = store.get('state', null); const took = []; if (!s) return;
-  for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { S[k] = boatWas[k] = s[k]; took.push(k); }
+  for (const [k, ok] of [['port', v => Number.isInteger(v) && v >= 0 && (!harborsIn || v < SP.ports.length)], ['speed', v => v >= 1 && v <= 99]]) if (typeof s[k] === 'number' && ok(s[k]) && s[k] !== boatWas[k] && S[k] === boatWas[k]) { stateSaved[k] = S[k] = boatWas[k] = s[k]; took.push(k); }
   if (took.length && harborsIn) setTimeout(() => { const p = S.port; boatShow = true; try { if (took.includes('port')) { S.port = -1; setPort(p); } if (took.includes('speed') && !setSpeed(S.speed)) planTripUI(); } finally { S.port = p; boatShow = false; } }, 0);   // the screens that show them; nothing is saved by that (an answer to another copy's save could undo its next one)
 }
-const save = () => { if (boatShow) return true; boatJoin(); const ok = store.set('state', S);
+const save = () => { if (boatShow) return true; boatJoin(); const ok = persistSettings();
   if (ok && portPicked && !store.get('portSet', 0) && store.get('state', null)?.port === S.port) store.set('portSet', 1);
   if (ok) for (const k of ['port', 'speed']) if (boatWas[k] !== S[k]) { boatWas[k] = S[k]; said('setting', k, 'change'); } return ok; };
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
@@ -16286,11 +16303,16 @@ function fuelDraw() {
   fuelEl('Boat').textContent = s ? s.Type+' · '+s.Kn+' kn · '+s.Burn+' US gal/h' : '';
   fuelEl('Result').textContent = dirty ? (fuelError(fuelRead(fuelFields)) || 'Save changes in Fuel settings for this estimate.') : fuelEstimate(s,fuelRead(fuelTrip));
 }
-function fuelLoad(reset = false) {
+let fuelBase = {};
+function fuelLoad(reset = false, keepEdits = false) {
   const s = fuelBoatData(store.get('fuel',null));
-  for (const k of fuelFields) fuelEl(k).value = s?.[k] || '';
+  for (const k of fuelFields) {
+    const el = fuelEl(k), value = s?.[k] || '';
+    if (!keepEdits || !s || el.value.trim() === fuelBase[k]) el.value = value;
+    fuelBase[k] = value;
+  }
   if (reset) for (const k of fuelTrip) fuelEl(k).value = '';
-  fuelEl('Note').textContent = '';
+  fuelEl('Note').textContent = fuelFields.some(k => fuelEl(k).value.trim() !== fuelBase[k]) ? 'Unsaved changes. Save to update your estimate.' : '';
   fuelDraw();
 }
 if (fuelEl('Plan') && fuelEl('Settings')) {
@@ -16299,8 +16321,17 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
   fuelEl('Plan').ontoggle = fuelDraw;
   fuelEl('Settings').oninput = () => { fuelEl('Note').textContent = 'Unsaved changes. Save to update your estimate.'; fuelDraw(); };
   fuelEl('Save').onclick = () => {
-    const s = fuelRead(fuelFields);
-    fuelEl('Note').textContent = fuelError(s) || (store.set('fuel',s) ? 'Saved on this phone.' : 'Could not save. Check phone storage.');
+    const s = fuelRead(fuelFields), latest = fuelBoatData(store.get('fuel',null));
+    // The other tab can save between the last storage event and this click.
+    if (!latest && fuelBase.Type) { fuelLoad(true); return; }
+    if (latest) for (const k of fuelFields) if (s[k] === fuelBase[k]) s[k] = latest[k];
+    const error = fuelError(s);
+    if (!error && store.set('fuel',s)) {
+      fuelLoad();
+      fuelEl('Note').textContent = 'Saved on this phone.';
+      return;
+    }
+    fuelEl('Note').textContent = error || 'Could not save. Check phone storage.';
     fuelDraw();
   };
   fuelEl('Edit').onclick = () => {
@@ -16310,7 +16341,7 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
     requestAnimationFrame(() => { el.querySelector('summary').focus(); el.scrollIntoView({block:'center'}); });
   };
   window.addEventListener('storage', e => {
-    if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
+    if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue, true);
   });
 }
 
@@ -17269,8 +17300,8 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
   } else if (kind === 'photo') { for (const id of gone) { await DB.delPhoto(id); out.done.push(id); } }
   else if (kind === 'setting') for (const [id, x] of add) {
     if (!may(id, boatNow().find(q => q.id === id))) continue; const v = id === 'port' ? x.i : x.v;
-    if (!store.set('state', { ...S, [id]: v })) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
-    boatWas[id] = v; if (id === 'port') { store.set('portSet', 1); if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } boatWas[id] = S[id];
+    if (!store.set('state', { ...store.get('state', {}), [id]: v })) { out.full = true; out.done = out.done.filter(q => q !== id); continue; }
+    stateSaved[id] = boatWas[id] = v; if (id === 'port') { store.set('portSet', 1); if (S.port !== v) setPort(v); } else if (!setSpeed(v)) { S.speed = v; save(); planTripUI(); } boatWas[id] = S[id];
   }
   return out;
 }
