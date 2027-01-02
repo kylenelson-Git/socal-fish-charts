@@ -59,7 +59,13 @@ async def leave_play(browser):
 
     # The tab bar and browser history both change sections without a Home tap.
     for via in ('tab', 'back', 'background', 'pagehide'):
+        # history.back() queues a traversal. Let Play's first read finish on
+        # Map so the two actions cannot race before the popstate event.
+        if via == 'back':
+            previous = await page.evaluate("sfcT.layers.reading(33,-118).day")
         await page.locator('#wbShelf .dayPlay').tap()
+        if via == 'back':
+            await until_async(page, "sfcT.layers.reading(33,-118).day !== " + json.dumps(previous))
         await until_async(page, "document.querySelector('#wbShelf .dayPlay')?.innerText.includes('Stop')")
         selected = await page.evaluate("""how => {
           const day = sfcT.layers.reading(33,-118).day;
