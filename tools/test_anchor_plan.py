@@ -73,6 +73,43 @@ def check(browser):
     assert p.get_attribute('#apDirection','visibility') == 'visible'
     print('PASS default on, disabled fallback, separate watch, shortage, high-water scope, low-water swing')
 
+    # Sample the rendered hull across the line of pull, independently of its rotation.
+    directions = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+    wrong = []
+    for i, toward in enumerate(directions):
+        p.click('#apLine')
+        p.select_option('#apWind', directions[(i + 4) % 8])
+        p.select_option('#apCurrent', toward)
+        p.click('#apSwing')
+        assert 'may move the boat ' + toward + '.' in p.inner_text('#apSet')
+        shape = p.locator('#apDirection').evaluate("""(g, i) => {
+            const [line, hull] = g.querySelectorAll('path');
+            const angle = i * Math.PI / 4, dx = Math.sin(angle), dy = -Math.cos(angle);
+            const toDiagram = g.ownerSVGElement.getCTM().inverse().multiply(line.getCTM());
+            const start = line.getPointAtLength(0).matrixTransform(toDiagram);
+            const end = line.getPointAtLength(line.getTotalLength()).matrixTransform(toDiagram);
+            const toHull = hull.getCTM().inverse().multiply(g.ownerSVGElement.getCTM());
+            const inside = (along, across) => hull.isPointInFill(new DOMPoint(
+                end.x + dx*along - dy*across, end.y + dy*along + dx*across
+            ).matrixTransform(toHull));
+            const section = distance => [-3, 0, 3].map(side => inside(distance, side));
+            return {
+                visible: getComputedStyle(g).visibility === 'visible',
+                fromAnchor: Math.hypot(start.x-150, start.y-80) < .1,
+                downwind: Math.hypot(end.x-150-48*dx, end.y-80-48*dy) < .1,
+                bow: section(1), stern: section(19)
+            };
+        }""", i)
+        if shape != dict(visible=True, fromAnchor=True, downwind=True,
+                         bow=[False, True, False], stern=[True, True, True]):
+            wrong.append((toward, shape))
+    assert not wrong, ('Anchor line must meet the pointed bow', wrong)
+    print('PASS bow toward anchor, stern downwind in all eight directions')
+    p.click('#apLine')
+    p.select_option('#apWind', 'W')
+    p.select_option('#apCurrent', 'E')
+    p.click('#apSwing')
+
     def fit():
         for w in (320, 390):
             p.set_viewport_size(dict(width=w, height=844))
