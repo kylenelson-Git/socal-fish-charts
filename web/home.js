@@ -476,7 +476,12 @@ window.sfcHomeStart = A => {
   }
   let tilesWas = null;
   const tripTab = () => { if ($('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; } };   // a plan made: Plan opens on it
-  onClick($('#nextDays .hdgo'), () => { tripTab(); go('plan'); });
+  onClick($('#nextDays .hdgo'), () => {
+    lastTab.plan = 'today';
+    go('plan');
+    // Start at the top so opening the forecast never skips a warning.
+    if (PG) { PG.reveal('alertBox'); PG.reveal('fcBox'); }
+  });
   onClick($('#tiles'), e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
     if (b.dataset.go === 'plan') tripTab();
