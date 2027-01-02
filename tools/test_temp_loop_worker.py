@@ -27,6 +27,7 @@ function memoryCache() {
   return {
     async put(req, response) { rows.set(key(req), response.clone()); },
     async delete(req) { return rows.delete(key(req)); },
+    async keys() { return [...rows.keys()].map(url => new Request(url)); },
     async match(req, opts) {
       for (const [url, response] of rows)
         if (key(url, opts) === key(req, opts)) return response.clone();
@@ -36,6 +37,7 @@ function memoryCache() {
 const caches = {
   async keys() { return [...stores.keys()]; },
   async has(name) { return stores.has(name); },
+  async delete(name) { return stores.delete(name); },
   async open(name) {
     if (!stores.has(name)) stores.set(name, memoryCache());
     return stores.get(name);
@@ -104,6 +106,18 @@ async function request(url, reply, timers = []) {
   assert.deepEqual(calls.slice(start), [['GET', url]], 'expected exactly one stub GET');
   assert.ok(response instanceof Response);
   return response;
+}
+
+// The moment a new version takes over.
+async function activate() {
+  let handler; const waits = [];
+  const scope = {location, caches, URL, Request, Response, Headers, TextDecoder, Uint8Array, setTimeout, clearTimeout, AbortController,
+    addEventListener(type, fn) { if (type === 'activate') handler = fn; }, clients:{async claim() {}},
+    async fetch() { throw new Error('an update asked the network for saved days'); }};
+  scope.self = scope;
+  worker.runInNewContext(scope, {timeout:2000});
+  handler({waitUntil(value) { waits.push(value); }});
+  await Promise.all(waits);
 }
 
 async function check(region) {
@@ -213,6 +227,31 @@ async function check(region) {
   }
   console.log('PASS', paths.length, 'files without an installed shell');
   console.log('Synthetic fetch calls:', calls.length);
+  // An update must not take away the saved days: last night's were opened at home, and the new version arrives at the dock.
+  for (const full of [false, true]) try {
+    stores.clear();
+    const now = await caches.open(SOURCE.match(/sfc-shell-v\d+/)[0]), was = await caches.open('sfc-shell-v1'), kept = await caches.open('sfc-data');
+    await now.put(new URL('sfc-set.json', location), json({n:1, at:1, ok:1}));
+    await was.put(new URL('app.js', location), json({old:true}));
+    const list = {}, name = (region, day) => new URL(root + region + '/' + index(region, day).days[0].file, location).href;
+    for (const region of ['main', 'baja', 'color', 'color-baja']) {
+      list[region] = index(region, 11); list[region].days.push(...index(region, 12).days);
+      await kept.put(new URL(root + region + '/index.json', location), json(list[region]));
+      for (const day of [10, 11, 12]) await was.put(name(region, day), json({region, day}));
+    }
+    await now.put(name('main', 12), json({newer:true}));
+    if (full) now.put = async () => { throw new Error('QuotaExceededError'); };
+    await activate();
+    assert.equal(await caches.has('sfc-shell-v1'), false, 'the old version stayed on the phone');
+    assert.equal(await now.match(new URL('app.js', location)), undefined, 'an old file of the app came along');
+    if (!full) for (const region of Object.keys(list)) {
+      const r = await request(name(region, 11), down);
+      assert.deepEqual(r.ok && await r.json(), {region, day:11}, region + ': a saved day was lost in the update');
+      assert.equal(await now.match(name(region, 10)), undefined, region + ': a day the list no longer has was carried along');
+    }
+    assert.deepEqual(await (await now.match(name('main', 12))).json(), {newer:true}, 'a saved day replaced one of the version in use');
+    console.log('PASS the saved days', full ? 'on a full phone: the update still finishes' : 'outlive an update');
+  } catch (error) { console.error('FAIL saved days and an update', full ? '(full phone)' : '', error); process.exitCode = 1; }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
 
