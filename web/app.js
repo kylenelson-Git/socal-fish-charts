@@ -4888,7 +4888,7 @@ function startTrack() {
   rec.tick = setInterval(trackUI, 1000); const r = rec, lit = wakeOn(); trackUI(); userMoved = 0;
   boatUsers.add('track'); boatPaint();
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true, lastFix.t, false);   // the boat shows right away where it was last seen
-  soon(lit, 1000).then(() => { if (rec === r) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
+  soon(lit, 1000).then(() => { if (rec === r && $('#spotForm').hidden) toast(`Recording. The red arrow is your boat: tap it to copy your position. Keep the app open${wake ? ': the screen stays on' : ' and the screen on: this phone may turn it off by itself'}.`, 5500); });   // (a phone low on power, or an older one, refuses: NAV-7)
 }
 // A storage clear, failed removal or ordinary track change is not a
 // completed Remove. Check here too if the window missed the storage event.
@@ -4946,7 +4946,12 @@ function onFix(p) {
   }
   rec.pointTime = t; rec.pointSpeed = kn == null ? null : c.speed; rec.pointAcc = c.accuracy;
   rec.pts.push(point);
-  if (!behind && !(kn > 60) && !(navFix?.spike && navFix.stamp === p.timestamp)) lastFix = { ll, t };   // the track can trail Go To without rewinding the shared position
+  if (!behind && !(kn > 60) && !(navFix?.spike && navFix.stamp === p.timestamp)) {
+    lastFix = { ll, t };   // the track can trail Go To without rewinding the shared position
+    if (Number.isFinite(measured) && Number.isFinite(c.accuracy) && c.accuracy >= 0 && now - measured < 301000) {
+      rememberSpotPoint(point, measured, up - (now - measured), c.accuracy);
+    }
+  }
   for (const line of [rec.line, rec.casing]) {
     if (split) {
       const parts = line.getLatLngs();
@@ -18574,12 +18579,75 @@ function aheadWords(clear, take) {   // "No prediction" written on the stripes: 
 
 // ---------- spots: one-tap save, paste or import, share by link ----------
 const inBox = (la, lo) => la >= 21.5 && la <= 35.5 && lo >= -123.5 && lo <= -108.5;   // southern California and Baja, to Cabo and the East Cape
+// Keep measurement time and accuracy only for the active track, never in exported points.
+// Match elapsed seconds on the monotonic clock. A wall-clock edit cannot retime an old fix.
+function rememberSpotPoint(point, stamp, up, accuracy) {
+  const points = rec.spotPoints ||= [];
+  points.push({ point, stamp, up, accuracy, index: rec.pts.length - 1 });
+  while (points.length > 2048 || points[0].up < up - 301000) points.shift();
+}
+function spotPreview(points, chosen) {
+  // North up. Break the line at every recorded gap and every skipped track point.
+  const scale = Math.cos(chosen.point[0] * Math.PI / 180);
+  const xy = points.map(({point: [lat, lon]}) => [lon * scale, -lat]);
+  const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  const w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
+  const zoom = Math.min(236 / w, 66 / h, 1e6);
+  let d = '', selected = '', latest = '', last;
+  points.forEach((fix, i) => {
+    const x = Math.round(130 + (xy[i][0] - x0 - w / 2) * zoom);
+    const y = Math.round(48 + (xy[i][1] - y0 - h / 2) * zoom);
+    if (i === points.length - 1 && fix !== chosen && performance.now() - fix.up < 5000) {
+      latest = `<circle cx="${x}" cy="${y}" r="5" fill="#71cdee" stroke="white"/><text x="${x > 130 ? x - 34 : x + 34}" y="${y + 5}" text-anchor="middle" font-size="14" fill="white">Now</text>`;
+    }
+    d += (last && !fix.point[4] && fix.index === last.index + 1 ? 'L' : 'M') + x + ' ' + y;
+    if (fix === chosen) selected = `<circle cx="${x}" cy="${y}" r="10" fill="none" stroke="#ffad77" stroke-width="2"/><circle cx="${x}" cy="${y}" r="6" fill="#ff9456"/>`;
+    last = fix;
+  });
+  $('#sfPreview').innerHTML = `<svg viewBox="0 0 260 96"><path d="${d}" fill="none" stroke="#71cdee" stroke-width="3"/>${latest}${selected}</svg>`;
+}
+function pickSpotTime(seconds) {
+  const now = performance.now(), points = (rec?.spotPoints || []).filter(f => now >= f.up && now - f.up < 301000);
+  // A time button matches only that elapsed second, never a nearby point across a gap.
+  let fix;
+  for (const f of points) {
+    const age = now - f.up;
+    if (seconds ? Math.round(age / 1000) === seconds : age < 5000) fix = f;
+  }
+  for (const b of $$('#sfWhen button')) b.setAttribute('aria-pressed', String(+b.dataset.ago === seconds));
+  $('#sfPreview').replaceChildren();
+  $('#sfSave').disabled = !fix;
+  $('#sfSave').textContent = fix ? 'Save spot' : 'Save spot unavailable';
+  spotLL = fix ? L.latLng(fix.point[0], fix.point[1]) : null;
+  if (!fix) {
+    $('#sfPos').textContent = seconds ? 'No recorded point then. Try Now for a current GPS fix.' : 'No current recorded point. Try an earlier time or tap Now after a new GPS fix.';
+    return;
+  }
+  const date = new Date(fix.stamp);
+  const time = date.toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const day = date.toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric' });
+  $('#sfPos').textContent = `Recorded at ${time} PT\n${day} · GPS accuracy ±${Math.round(fix.accuracy / .3048)} ft\n${gps(spotLL)}`;
+  spotPreview(points, fix);
+}
+$('#sfWhen').onclick = e => {
+  const b = e.target.closest('button[data-ago]');
+  if (b) { dropRemovedRecording(); pickSpotTime(+b.dataset.ago); }
+};
 let spotLL = null, spotType = 'pin', pendingShare = null;
 let spotLook = false, spotFrom = null;   // a GPS look is on; what had the keyboard before the card
 const keyBack = from => { if (from && from.isConnected && from !== document.body && from.checkVisibility()) from.focus({ preventScroll: true }); };
 async function saveSpotHere(from, cross = S.cross) {   // cross: the map's middle, when the crosshair marks it (never from Go To's own button: that one is where the boat is)
   if (spotLook) return;
   let ll, how; spotFrom = from;
+  if (!cross) dropRemovedRecording();
+  if (!cross && rec) {
+    // The recording tip can cover the entire preview. Leave warnings and Undo alone.
+    if (toast.message?.startsWith('Recording. The red arrow')) dismissToast();
+    openSpotForm(null, 'track');
+    if (navTo) hush(spotCard);
+    return;
+  }
   if (cross) { ll = map.getCenter(); how = 'at the crosshair'; }
   else if (lastFix && Math.abs(Date.now() - lastFix.t) < 5000) { ll = lastFix.ll; how = 'your GPS position'; }   // (older, the boat has moved on: the phone is asked again. SP5)
   else {
@@ -18603,12 +18671,20 @@ $('#spotForm').addEventListener('click', e => { if (touchedAt(e) < spotCard.quie
 function openSpotForm(ll, how, name = '', type = 'pin') {
   savedOff();   // (on an upright iPad the last fish's card would stand over Save spot)
   drafts.delete($('#sfName'));
-  spotLL = L.latLng(ll); spotType = TYPES[type] ? type : 'pin';
+  spotLL = ll && L.latLng(ll); spotType = TYPES[type] ? type : 'pin';
   $$('#sfBot button').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
-  $('#sfPos').textContent = `${gps(spotLL)} · ${how}`;
+  $('#sfHistory').hidden = how !== 'track';
+  if (how === 'track') pickSpotTime(0);
+  else {
+    $('#sfPreview').replaceChildren();
+    $('#sfSave').disabled = false;
+    $('#sfSave').textContent = 'Save spot';
+    $('#sfPos').textContent = `${gps(spotLL)} · ${how}`;
+  }
   $('#sfName').value = name || '';
   $$('#sfType button').forEach(b => b.classList.toggle('on', b.dataset.t === spotType));
   $('#spotForm').hidden = false;
+  $('#spotForm').scrollTop = 0;
 }
 $('#sfType').innerHTML = Object.entries(TYPES).map(([k, v]) => `<button type="button" data-t="${k}">${emo(v[0])}<small>${esc(v[1].split(' ')[0])}</small></button>`).join('');
 $('#sfType').onclick = e => { const b = e.target.closest('button[data-t]'); if (!b) return; spotType = b.dataset.t; $$('#sfType button').forEach(x => x.classList.toggle('on', x === b)); };
