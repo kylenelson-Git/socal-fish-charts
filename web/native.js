@@ -126,14 +126,20 @@
   // ---------- location: the iPhone's own location service. In a web view, navigator.geolocation adds a second prompt
   // ("localhost would like to use your current location") on top of iOS's own, and can ask again later; the plugin asks once, as iOS.
   if (typeof C.nativeCallback === 'function') {
-    const pos = p => ({ timestamp: p.timestamp || Date.now(), coords: { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy,
+    const pos = p => ({ timestamp: p.timestamp, coords: { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy,
       altitude: p.coords.altitude ?? null, altitudeAccuracy: p.coords.altitudeAccuracy ?? null, heading: p.coords.heading ?? null, speed: p.coords.speed ?? null } });
     const err = e => { const m = String((e && (e.message || e.errorMessage)) || e || 'Location unavailable');
       return { code: /denied|permission|not authorized|disabled/i.test(m) ? 1 : /time ?out/i.test(m) ? 3 : 2, message: m, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }; };
     const opts = o => ({ enableHighAccuracy: !!(o && o.enableHighAccuracy), timeout: (o && o.timeout) || 10000, maximumAge: (o && o.maximumAge) || 0 });
+    // Receipt time cannot establish fix age. Report POSITION_UNAVAILABLE for
+    // an undated fix, and preserve the observation time for each caller's age check.
+    function deliver(p, ok, fail) {
+      if (p?.coords && Number.isFinite(p.timestamp) && p.timestamp > 0) ok(pos(p));
+      else if (fail) fail(err(null));
+    }
     const geo = {
-      getCurrentPosition(ok, fail, o) { call('Geolocation', 'getCurrentPosition', opts(o)).then(p => ok(pos(p)), e => { if (fail) fail(err(e)); }); },
-      watchPosition(ok, fail, o) { return C.nativeCallback('Geolocation', 'watchPosition', opts(o), (p, e) => { if (e) { if (fail) fail(err(e)); } else if (p && p.coords) ok(pos(p)); }); },
+      getCurrentPosition(ok, fail, o) { call('Geolocation', 'getCurrentPosition', opts(o)).then(p => deliver(p, ok, fail), e => { if (fail) fail(err(e)); }); },
+      watchPosition(ok, fail, o) { return C.nativeCallback('Geolocation', 'watchPosition', opts(o), (p, e) => { if (e) { if (fail) fail(err(e)); } else if (p && p.coords) deliver(p, ok, fail); }); },
       clearWatch(id) { if (id != null) call('Geolocation', 'clearWatch', { id: String(id) }).catch(() => {}); },
     };
     try { Object.defineProperty(navigator, 'geolocation', { value: geo, configurable: true }); } catch (e) { /* keep the web view's */ }
