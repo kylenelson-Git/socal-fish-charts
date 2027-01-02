@@ -117,8 +117,21 @@ const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nat
 self.addEventListener('install', e => e.waitUntil(using().then(newSet).then(() => { usingP = null; takeOver(); return self.skipWaiting(); })));
 // Chrome now and then forgets the request when the install ends while the page is still busy loading: the new worker then waits although nothing holds it. So it is made again a few times.
 function takeOver() { for (const s of [1, 2, 4, 8, 15]) setTimeout(() => { if (self.registration.waiting) self.skipWaiting().catch(() => {}); }, s * 1000); }
+// The days opened on this phone (the row of days, Play) lie beside the old version's files. A new version leaves the ones the saved lists still name where they are and takes
+// only the rest away, so an update at the dock doesn't cost them before a trip. Nothing is copied: it needs no room, and one cut short has lost nothing (a page is answered from every version's cache).
+const DAYS = /\/data\/temp-loop\/(main|baja|color|color-baja)\/\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/;
+async function onlyDays(k, cur) {   // true: some are left
+  const o = await caches.open(k), c = await caches.open(cur), d = await caches.open(DATA), lists = {}, go = []; let left = false;
+  for (const q of await o.keys()) {
+    const cut = q.url.lastIndexOf('/') + 1, dir = q.url.slice(0, cut); let keep = DAYS.test(new URL(q.url).pathname);
+    if (keep && !(dir in lists)) { const r = await d.match(dir + 'index.json', { ignoreSearch: true }); lists[dir] = r ? await r.text() : ''; }
+    keep = keep && lists[dir].includes(q.url.slice(cut)) && !await c.match(q);
+    if (keep) left = true; else go.push(q);
+  }
+  if (left) await Promise.all(go.map(q => o.delete(q))); return left;
+}
 self.addEventListener('activate', e => e.waitUntil(Promise.all([caches.keys(), using()])   // drops old caches, including v0.1's opaque tile cache
-  .then(([ks, cur]) => Promise.all(ks.filter(k => ![...(cur ? [cur.k] : [SHELL, SPARE]), DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(k => caches.delete(k))))
+  .then(([ks, cur]) => Promise.all(ks.filter(k => ![...(cur ? [cur.k] : [SHELL, SPARE]), DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(async k => { if (!cur || !/^sfc-shell-v/.test(k) || !await onlyDays(k, cur.k).catch(() => true)) await caches.delete(k); })))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
   .then(() => caches.open(TILES)).then(c => c.keys().then(ks => Promise.all(ks.filter(r => r.url.includes('DEM_global_mosaic_hillshade') && r.url.includes('format=png')).map(r => c.delete(r)))))
   .catch(() => {})
@@ -197,7 +210,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   // Only dated chart files may be kept here with a private response. No-store always wins.
-  const dated = /\/data\/temp-loop\/(main|baja|color|color-baja)\/\d{4}-\d\d-\d\d\.[a-f0-9]{16}\.json$/.test(u.pathname);
+  const dated = DAYS.test(u.pathname);
   e.respondWith(shellHit(req).then(hit => {
     const net = fetch(req).then(r => {
       const policy = r.headers.get('Cache-Control') || '';
