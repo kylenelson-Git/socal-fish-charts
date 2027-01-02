@@ -1,0 +1,34 @@
+{
+  "title": "San Clemente 3 NM Safety Zone",
+  "scope": "Reference transcription only. Not for navigation, entry decisions, or determining current enforcement.",
+  "source": "33 CFR 165.1141(a), eCFR through 2026-12-30",
+  "url": "https://www.ecfr.gov/current/title-33/section-165.1141",
+  "figure": "https://img.federalregister.gov/ER20MY10.000/ER20MY10.000_original_size.png",
+  "coordinateCheck": "https://www.govinfo.gov/content/pkg/CFR-2025-title33-vol2/xml/CFR-2025-title33-vol2-sec165-1141.xml",
+  "coordinates": "North latitude then west longitude, degrees and decimal minutes. Preserve published precision, including the return point.",
+  "extent": "High tide line to 3 nautical miles seaward, surface to bottom.",
+  "legs": ["To second point", "Parallel to shore approximately 3 NM from high tide line to third point", "To fourth point", "Along shoreline to return point"],
+  "caution": "These are not straight-edged polygons. No digitized high tide line or intermediate vertices are specified. Do not snap or close discrepancies.",
+  "enforcement": {
+    "(c)(1)": "Always enforced. Permission required before entering.",
+    "(c)(2)": "Permission required unless the Coast Guard announces a temporary suspension for that section and time.",
+    "(c)(3)": "Check Coast Guard broadcast and local notices to mariners and the published schedule. No status data here.",
+    "(d)(2)": "Request transit authorization from STARBURST on VHF 82A or 619-313-2293. Notify STARBURST promptly upon completing transit."
+  },
+  "scheduleLinkOnly": "http://www.scisland.org",
+  "sections": [
+    {"name":"Section A","line":"(a)(1)","rule":"(c)(2)","points":["33°02.05 118°35.85","33°04.93 118°37.07","33°02.82 118°30.65","33°01.29 118°33.88","33°02.05 118°35.85"]},
+    {"name":"Section B","line":"(a)(2)","rule":"(c)(2)","points":["32°57.30 118°30.88","32°59.60 118°28.33","32°55.83 118°24.22","32°53.53 118°26.52","32°57.30 118°30.88"]},
+    {"name":"Section C","line":"(a)(3)","rule":"(c)(2)","points":["32°53.53 118°26.52","32°55.83 118°24.22","32°47.27 118°18.23","32°49.10 118°21.05","32°53.53 118°26.52"]},
+    {"name":"Section D","line":"(a)(4)","rule":"(c)(2)","points":["32°49.10 118°21.05","32°47.27 118°18.23","32°48.38 118°31.69","32°50.70 118°29.37","32°49.10 118°21.05"]},
+    {"name":"Section E","line":"(a)(5)","rule":"(c)(2)","points":["32°50.70 118°29.37","32°48.05 118°31.68","32°53.62 118°35.93","32°56.13 118°32.95","32°50.70 118°29.37"]},
+    {"name":"Section F","line":"(a)(6)","rule":"(c)(2)","points":["32°56.13 118°32.95","32°53.62 118°35.93","32°59.95 118°39.77","33°01.08 118°36.33","32°56.13 118°32.95"]},
+    {"name":"Section G","line":"(a)(7)","rule":"(c)(1)","points":["33°01.08 118°36.333","32°59.95 118°39.77","33°04.93 118°37.07","33°02.05 118°35.85","33°01.08 118°36.33"]},
+    {"name":"Wilson Cove","line":"(a)(8)","rule":"(c)(1)","points":["33°01.28 118°33.88","33°02.82 118°30.65","32°59.60 118°28.33","32°57.30 118°30.88","33°01.28 118°33.88"]}
+  ],
+  "differences": [
+    "A and Wilson Cove share an offshore point but their shore latitudes differ by 0.01 minute.",
+    "D and E share a shore point but their offshore latitudes differ by 0.33 minute and longitudes by 0.01 minute.",
+    "G starts 0.003 minute farther west than its own return and F's shore point."
+  ]
+}
