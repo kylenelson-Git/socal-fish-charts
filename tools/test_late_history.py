@@ -1349,11 +1349,89 @@ def partial_archive(browser, width, height):
     page.close()
 
 
+def large_map_keys(browser, look):
+    """The first tip, four views, Forecast and Play saved at doubled phone text."""
+    page = browser.new_page(viewport={'width':320, 'height':568}, is_mobile=True,
+                            has_touch=True, service_workers='block', timezone_id='America/Los_Angeles')
+    page.emulate_media(reduced_motion='reduce')
+    page.clock.set_fixed_time(DAY)
+    page.set_default_timeout(8000)
+    page.route('**/*', serve)
+    days = [loop_day(f'2026-12-{n}', 112+n) for n in (21,22,23)]
+    def answer(route):
+        name = urlsplit(route.request.url).path.split('/')[-1]
+        if name == 'index.json':
+            return route.fulfill(json=dict(v=1,region='main',days=days,missing=[]))
+        route.fulfill(body=LOOP[name], content_type='application/json')
+    page.route('**/data/temp-loop/main/**', answer)
+    state = dict(mode='temps',ov='temp',mpa=False,cur='off',port=0,screen='night' if look=='nv' else look,nightRed=look=='nv')
+    page.add_init_script("""Object.defineProperty(navigator,'onLine',{get:()=>!window.lost});
+        for(const [k,v] of Object.entries({test:1,portSet:1,tipsSeen:1,ver:'9.9.9',state:%s}))
+            localStorage.setItem('sfc.'+k,JSON.stringify(v));""" % json.dumps(state))
+    page.goto(BASE+'index.html#map', wait_until='domcontentloaded')
+    page.locator('body[data-ready="1"]').wait_for()
+    page.evaluate("""() => {
+      document.documentElement.style.webkitTextSizeAdjust='200%';
+      document.querySelector('#mapTile').click();
+      document.querySelector('#tipsOpen').click();
+      return document.fonts.ready.then(()=>true);
+    }""")
+    page.locator('#toast').wait_for(state='hidden', timeout=22000)
+    page.evaluate("""async names => {
+        const cache = await caches.open('small-phone');
+        for (const name of names) {
+          const path = 'data/temp-loop/main/' + name;
+          await cache.put(path, await fetch(path));
+        }
+    }""", [d['file'] for d in days])
+    issues = []
+    def check(label, selector):
+        page.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
+        failed = page.locator(selector).evaluate_all("""nodes => nodes.flatMap(b=>{
+          const r=b.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          const fails=[];
+          if (!r.width || r.left<0 || r.top<0 || r.right>innerWidth+1 || r.bottom>innerHeight) fails.push('bounds');
+          if (b.scrollWidth>b.clientWidth+1) fails.push('width');
+          if (b.scrollHeight>b.clientHeight+1) fails.push('height');
+          if (!b.contains(hit)) fails.push('center');
+          return fails.length ? [{button:b.id || b.innerText, fails,
+            bounds:[r.left,r.top,r.right,r.bottom], viewport:[innerWidth,innerHeight],
+            scroll:[b.scrollWidth,b.scrollHeight], client:[b.clientWidth,b.clientHeight],
+            center:hit && [hit.tagName,hit.id,hit.className,hit.closest('button')?.id]}] : [];
+        })""")
+        if failed:
+            issues.append((label,failed))
+    check('tips','#tipClose,#tipNext')
+    page.locator('#tipClose').tap()
+    page.locator('#tipStrip').wait_for(state='hidden')
+    check('views','#modes button')
+    check('water','#btnFc,#btnTemps,#btnCur,#btnCatch')
+    page.locator('#btnFc').tap()
+    page.locator('#tempsDay').tap()
+    page.locator('#wbShelf [data-day="2026-12-22"]').tap()
+    until(page, "()=>document.querySelector('#wbShelf .backToday')")
+    page.evaluate("window.lost=true;dispatchEvent(new Event('offline'))")
+    until(page, "()=>document.querySelector('.dayHeading .dayPlay')?.innerText.includes('Play saved')")
+    assert page.locator('#wbShelf .dayPlay').is_enabled()
+    page.locator('#wbShelf').filter(has_text='Other days need signal.').wait_for(state='hidden')
+    page.locator('#wbShelf .dayPlay').scroll_into_view_if_needed()
+    check('saved','#wbShelf .dayPlay,#tempsDay,#btnFc,#btnCatch')
+    page.locator('#wbShelf .dayPlay').tap()
+    until(page, "()=>document.querySelector('.dayHeading .dayPlay')?.innerText.includes('Stop')")
+    page.context.close()
+    for day in days:
+        LOOP.pop(day['file'], None)
+    assert not issues, (look,issues)
+    print('PASS doubled map keys',look,flush=True)
+
+
 def main():
     failures = []
     fresh_hour = (int(DAY.timestamp() // 3600) - 24) * 3600000
     with sync_playwright() as p:
         browser = p.chromium.launch(args=['--disable-background-networking'])
+        for look in ('day','sun','night','nv'):
+            large_map_keys(browser, look)
         saved_changes(browser)
         baja_replace(browser)
         temperature_colors(browser, 390, 844)

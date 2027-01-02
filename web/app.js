@@ -851,6 +851,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), act = $('#ndAct'), over = [$('#lowLeft'), $('#mapAt'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
+    document.body.classList.toggle('largeMapKeys', innerWidth <= 390 && innerHeight > 480 && parseFloat(getComputedStyle($('#btnTemps b')).fontSize) > 16);
     if (!nav.hidden) {
       const size = parseFloat(getComputedStyle($('#navEnd')).fontSize), scroll = $('#navScroll');
       // Short phones held sideways can still fit the three rows of helm tiles at 150%.
