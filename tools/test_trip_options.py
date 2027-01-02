@@ -267,7 +267,13 @@ async def late_trip(b):
     await pg.locator("#planShare").evaluate("el => el.click()")
     await pg.wait_for_function("() => !!window.tripText")
     shared = await pg.evaluate("window.tripText")
-    times = await pg.locator(".tripTimes b").all_text_contents()
+    # A late protected-area response can replace the plan between sharing and reading.
+    # Wait for the row and read all its cells in one browser turn, without waiting for specific values.
+    async def trip_times():
+        return await pg.locator("#planOut .tripTimes").evaluate(
+            "row => Array.from(row.querySelectorAll('b'), cell => cell.textContent)")
+
+    times = await trip_times()
     print("Late trip", times)
     await pg.locator("#planOut .planning-details > summary").first.tap()
     await shot(pg, ".tripTimes", "late-return")
@@ -282,7 +288,7 @@ async def late_trip(b):
     stamp = await pg.evaluate("sfcT.plan.stamp()")
     await pg.tap("#planGo")
     await plan_ready(pg, stamp)
-    assert (await pg.locator(".tripTimes b").all_text_contents())[-1] == "8:00 PM"
+    assert (await trip_times())[-1] == "8:00 PM"
     text = await pg.inner_text("#planOut")
     assert "The run out and back" in text and warning not in text
     await pg.context.close()

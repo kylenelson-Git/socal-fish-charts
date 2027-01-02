@@ -284,7 +284,8 @@ async def no_home(b):
     await pg.clock.set_fixed_time(DEC)
     await pg.route("**/*", lambda q: q.continue_() if q.request.url.startswith(T.BASE) else q.abort())
     await pg.route("**/sw.js", lambda q: q.abort())
-    await pg.add_init_script(TESTING)
+    # Home is off, so its pre-0.29 port migration never runs. Use an already chosen harbor.
+    await pg.add_init_script(TESTING + "localStorage.setItem('sfc.portSet', '1');")
 
     async def off(route):
         got = await route.fetch()
