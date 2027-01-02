@@ -64,7 +64,7 @@ async def main():
         # and while it's still loading
         held = []
         async def slow(r): held.append(r)
-        ctx, pg = await phone(hold=slow); await pg.wait_for_selector("#portBtn", timeout=30000); await pg.wait_for_timeout(1500); await pg.click("#portBtn"); await pg.wait_for_timeout(400); s = await look(pg); check("still_loading_the_port_button_says_so", not s["asks"] and "still loading" in s["said"], s)
+        ctx, pg = await phone(hold=slow); await pg.wait_for_selector("#portBtn", timeout=30000); await pg.wait_for_timeout(1500); await pg.click("#portBtn"); await pg.wait_for_timeout(400); s = await look(pg); check("still_loading_the_port_button_says_so", not s["asks"] and s["said"] == "Loading harbors… Stay on Home to choose yours.", s)
         for r in held: await r.continue_()
         await ready(pg); s = await look(pg); check("still_loading_then_it_asks", s["asks"], s); check("still_loading_no_page_errors", not pg.errs, pg.errs); await ctx.close(); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ""), flush=True); sys.exit(1 if fails else 0)

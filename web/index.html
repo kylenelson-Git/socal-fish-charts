@@ -27,7 +27,17 @@
 <link rel="stylesheet" href="woodcut.css">
 </head>
 <body>
-<svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
+<svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>
+<!-- Invert the paper to red on black. Dim the map and its scale together without changing their hues. -->
+<filter id="sdPaper" color-interpolation-filters="sRGB" primitiveUnits="objectBoundingBox">
+  <feColorMatrix type="matrix" values="-.213 -.715 -.072 0 1  -.026 -.086 -.008 0 .12  0 0 0 0 0  0 0 0 1 0" result="paper"/>
+  <feFlood result="chart"/>
+  <feFlood result="scale"/>
+  <feComposite in="chart" in2="scale" operator="over" result="areas"/>
+  <feColorMatrix in="SourceGraphic" type="matrix" values=".55 0 0 0 0  0 .55 0 0 0  0 0 .55 0 0  0 0 0 1 0"/>
+  <feComposite in2="areas" operator="in"/>
+  <feComposite in2="paper" operator="over"/>
+</filter></svg>
 <section id="home" aria-label="Home">
   <header class="hhead">
     <h1 class="hname" aria-label="Saltwater Dashboard" tabindex="-1"><i class="hbar" aria-hidden="true"></i><span class="hfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></h1>
@@ -110,8 +120,9 @@
   <button type="button" id="btnLayers" aria-label="Layers" title="Layers" aria-haspopup="dialog" aria-expanded="false" aria-controls="optPanel">
     <i class="ic ic-layers" aria-hidden="true"></i>
   </button>
-  <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
+  <button type="button" id="btnLocate" aria-describedby="locateNote" aria-label="Show my position" title="My position">
     <i class="ic ic-locate" aria-hidden="true"></i>
+    <span id="locateNote" hidden role="status"></span>
   </button>
   <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
     <i class="ic ic-mark" aria-hidden="true"></i>
@@ -434,8 +445,9 @@
       <div class="planhead"><h2><i class="ic ic-calendar" aria-hidden="true"></i> Plan for</h2><button id="planCurrents" class="linkbtn" type="button">Currents ›</button></div>
       <div class="plandays" id="planDays" role="group" aria-label="Day to plan for"></div>
       <label class="trip-port" for="planPort">Leave from
-        <select id="planPort" aria-describedby="tripPortNote"></select>
+        <select id="planPort" aria-describedby="tripPortNote departureNote"></select>
       </label>
+      <p class="fine" id="departureNote" role="status" hidden></p>
       <p class="fine" id="tripPortNote" hidden>For this trip only. Your home port stays the same.</p>
       <div class="plantrip" id="planTrip" role="group" aria-label="Trip length">
         <button type="button" data-trip="half"><b>Half day</b><small>30 min out</small></button><button type="button" data-trip="full"><b>Full day</b><small>1½ h out</small></button><button type="button" data-trip="long"><b>Long day</b><small>3 h out</small></button>

@@ -67,6 +67,58 @@ async def main():
         async def opened(): await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
         async def restore(marks): await pg.evaluate("async t => { await sfcT.imp.restore(t); }", json.dumps({"app": "socal-fish-charts", "v": 1, "marks": marks})); await pg.wait_for_timeout(200); return await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')")
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await opened()
+        # One waypoint can mark both fishing ground and a hazard. GPX has no permanent app IDs.
+        def waypoint(name, symbol, lat="32.810000"):
+            return f'<wpt lat="{lat}" lon="-117.35"><name>{name}</name><sym>{symbol}</sym></wpt>'
+        reef = waypoint("Shelf", "Reef")
+        gpx = ('<gpx version="1.1" creator="test">' + reef + waypoint("Shelf", "Danger Area")
+               + waypoint("Edge", "Reef", "32.8100002") + reef + waypoint("", "Kelp") + '</gpx>')
+
+        async def read_gpx(data=gpx):
+            await pg.evaluate("text => sfcT.imp.gpx(text)", data)
+            return await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')"), await pg.text_content("#toast")
+
+        first, said = await read_gpx()
+        check("gpx_keeps_both_icons_and_both_names_at_one_position",
+              [(m["name"], m["type"]) for m in first] == [("Shelf", "reef"), ("Shelf", "hazard"), ("Edge", "reef"), ("Imported 4", "kelp")]
+              and all(m["lat"] == 32.81 and m["lon"] == -117.35 for m in first), first)
+        check("gpx_counts_only_the_exact_repeat", "Added 4 spots" in said and "1 already here" in said, said)
+        check("gpx_ids_are_distinct", len({m.get("id") for m in first if m.get("id")}) == 4, first)
+        await pg.reload(wait_until="domcontentloaded"); await opened()
+        again, said = await read_gpx()
+        check("gpx_repeat_after_reopen_preserves_every_id_and_unnamed_mark",
+              again == first and "already here (5)" in said, [again, said])
+        # A real name can be the same as a label made up for an unnamed point.
+        async def set_marks(items):
+            await pg.evaluate("x => localStorage.setItem('sfc.marks', JSON.stringify(x))", items)
+            await pg.reload(wait_until="domcontentloaded"); await opened()
+
+        async def import_pair(label, names):
+            await set_marks([])
+            def file(*values):
+                pts = ''.join(waypoint(n, "Reef").replace("<name>", "<time>2026-12-11T19:00:00Z</time><name>") for n in values)
+                return f'<gpx version="1.1" creator="test">{pts}</gpx>'
+            for n in names:
+                await read_gpx(file(n))
+                await pg.reload(wait_until="domcontentloaded"); await opened()
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks'))")
+            check(label + "_both_saved", [m["name"] for m in saved] == [n or f"Imported {i+1}" for i, n in enumerate(names)]
+                  and len({m.get("id") for m in saved}) == 2, saved)
+            again, said = await read_gpx(file(*reversed(names)))
+            check(label + "_both_repeats", again == saved and "already here (2)" in said, [again, said])
+            exported = await pg.evaluate("sfcT.plotterFile('gpx')")
+            again, said = await read_gpx(exported)
+            check(label + "_own_gpx_repeats", again == saved and "already here (2)" in said, [again, said])
+            for part, initial in (("empty", []), ("first", saved[:1]), ("last", saved[1:])):
+                await set_marks(initial)
+                restored = await restore(saved)
+                again, said = await read_gpx(file(*names))
+                check(label + "_restore_" + part,
+                      len(restored) == 2 and {m["id"] for m in restored} == {m["id"] for m in saved}
+                      and again == restored and "already here (2)" in said, [restored, again, said])
+
+        await import_pair("literal_first", ["Imported 42", ""])
+        await import_pair("unnamed_first", ["", "Imported 1"])
         for name, have, file, want in CASES:
             await pg.evaluate("m => { for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.gone.')) localStorage.removeItem(k); localStorage.setItem('sfc.marks', JSON.stringify(m)); }", have); await pg.reload(wait_until="domcontentloaded"); await opened()
             got = await restore(file); said = await pg.evaluate("document.querySelector('#toast').textContent"); check(name, key(got) == key(want), key(got))
