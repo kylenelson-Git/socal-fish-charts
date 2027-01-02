@@ -67,7 +67,12 @@ class Watch {
   state(t) {
     if (!this.seen) return { st: this.roughAt ? 'rough' : 'wait', min: 0, passes: this.passes };
     if (t < this.seen || this.ahead === this.seen) return { st: 'lost', min: 0, future: true };
-    if (t - this.seen > OLD * 1000) return { st: this.roughAt > this.seen && t - this.roughAt <= OLD * 1000 ? 'rough' : 'lost', min: 0 };
+    if (t - this.seen > OLD * 1000) {
+      this.expired = this.seen;
+      return { st: this.roughAt > this.seen && t - this.roughAt <= OLD * 1000 ? 'rough' : 'lost', min: 0 };
+    }
+    // A clock correction cannot make a fix that already expired live again.
+    if (this.expired === this.seen) return { st: 'lost', min: 0, future: true };
     return this.upTo();
   }
   upTo() {   // what the positions so far say, however old the last one is
@@ -382,7 +387,8 @@ function attach(A) {
   function show() {
     soon = 0; if (!D) return;
     if (D.watch && !D.claim && ended(A.owner(), D.owner)) { close(); return; } if (D.mode === 'plan' && D.going && up() && !ours()) D.going = false;   // the trip to the start is over: its card closes like any other
-    if (D.watch?.seen > now() && D.watch.ahead !== D.watch.seen) {
+    const expired = D.watch?.seen && D.watch.expired === D.watch.seen;
+    if ((D.watch?.seen > now() || (expired && now() - D.watch.seen <= OLD * 1000)) && D.watch.ahead !== D.watch.seen) {
       D.watch.ahead = D.watch.seen; D.kept = 0;
     }
     G.clearLayers(); const s = D.watch ? D.watch.state(now()) : null;
