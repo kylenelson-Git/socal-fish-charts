@@ -2643,3 +2643,22 @@ html[data-sd="nv"] #apNeed.short, html[data-sd="nv"] #anchorPlan .apModes [aria-
 .drp .drpNote { padding:12px; border:1px solid #e2a345; border-radius:10px; background:#fff3d9; color:#603000; }
 .drpNums strong { display:block; font-size:1.16em; }
 .drpNums > div + div { border-left:1px solid currentColor; padding-left:6px; }
+
+/* In-flow questions follow the panel's own status and never cover a warning. */
+.boatTip, #fishCheck {
+  margin: 12px 0; padding: 0 12px; min-width: 0; max-width: 100%;
+  border-left: 3px solid currentColor; line-height: 1.45; overflow-wrap: anywhere;
+  white-space: normal; text-align: start;
+}
+#fishCheck { padding-block: 6px; font-size: .94em }
+.boatTip { background: var(--chip); color: var(--ink); border-radius: 8px }
+.boatTip[open] { padding-bottom: 10px }
+.boatTip summary, .boatTip [data-fold-tip] {
+  cursor: pointer; font: inherit; font-weight: 700; white-space: normal;
+  min-height: 44px; padding: 10px 0; color: inherit; text-align: start;
+}
+.boatTip [data-fold-tip] { display: block; margin-top: 6px; border: none; background: transparent; text-decoration: underline }
+.boatTip ol { padding-left: 1.4em }
+.boatTip li, .boatTip p, #fishCheck p { margin: .5em 0 }
+.boatTip a, #fishCheck a { color: inherit; text-decoration: underline }
+@media print { .boatTip { display: none !important } }

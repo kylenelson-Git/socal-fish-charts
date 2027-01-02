@@ -500,6 +500,7 @@
       </section>
       <p class="fine" id="planNote" role="status"></p>
       <div id="planOut" aria-live="polite" role="region" aria-label="Your plan" tabindex="-1"></div>
+      <aside id="fishGuide" hidden aria-label="Species guide"><div id="fishCheck"></div></aside>
       <details class="fuel" id="fuelPlan">
         <summary>Fuel estimate</summary>
         <button class="btn ghost" type="button" id="fuelEdit">Fuel settings</button>
@@ -829,6 +830,8 @@
   <label class="check"><input type="checkbox" id="lRed"> <i class="swk red" aria-hidden="true"></i> Red at night (red menus and panels; the map keeps its real colors)</label>
   <label class="check"><input type="checkbox" id="lCvd"> <i class="ic ic-eye" aria-hidden="true"></i> Color-blind safe colors for depth, water temperature and wind</label>
   <p class="fine">Auto is Day by day and Night after dark.</p>
+  <label class="check"><input type="checkbox" id="newBoater"> New boater help</label>
+  <p class="fine">Show optional tips on this phone. The tips work offline.</p>
   <h2>Your boat</h2>
   <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
   <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>

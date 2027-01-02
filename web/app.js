@@ -6331,6 +6331,10 @@ function locHelp(what) {
     <p class="locstill" id="locStill" hidden></p>
     <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
     ${P.more ? `<details><summary>${P.more[0]}</summary><p>${P.more[1]}</p>${P.more[2] ? '<div class="row"><button type="button" class="btn ghost" id="locBk"><i class="ic ic-save" aria-hidden="true"></i> Back up everything</button></div>' : ''}</details>` : ''}`;
+  if (el.querySelector('#locDistress') && $('#newBoater')) {
+    el.insertAdjacentHTML('beforeend', boatTip('radioTip', 'Where is the radio script?', '<p>Open Distress call above to read it offline. The card sends nothing.</p>'));
+    showBoaterHelp();
+  }
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; };
   const bk = el.querySelector('#locBk'); if (bk) bk.onclick = () => { el.hidden = true; backupAll(); };
@@ -9809,6 +9813,103 @@ function departurePort() {
   const index = $('#planPort').value;
   return SP.ports[index === '' ? S.port : Number(index)];
 }
+// Optional, local instructions. Keep restrictions, warnings and emergency controls outside tips.
+function boatTip(id, question, answer) {
+  return `<details class="boatTip" id="${id}" hidden>
+    <summary>${question}</summary>${answer}<button type="button" id="${id}Close" data-fold-tip>Close tip</button>
+  </details>`;
+}
+function showBoaterHelp() {
+  const enabled = $('#newBoater')?.checked;
+  for (const tip of $$('.boatTip')) {
+    tip.hidden = !enabled;
+    if (!enabled) tip.open = false;
+  }
+}
+function setupBoaterHelp() {
+  const box = $('#newBoater');
+  if (!box) return;
+  box.checked = store.get('newBoater', false) === true;
+  box.onchange = () => {
+    if (!store.set('newBoater', box.checked)) toast('Help changed for now. Could not save it on this phone.');
+    showBoaterHelp();
+  };
+  $('#anchorPlan')?.insertAdjacentHTML('beforeend', boatTip('anchorTip', 'How do I set an anchor?', `
+    <ol>
+      <li>Check the chart, bottom and restrictions. Allow a full circle clear of boats and hazards.</li>
+      <li>Wear life jackets. In <b>Line aboard</b>, compare the length you have with the length to let out. Measure depth from the bow cleat to the bottom at high water.</li>
+      <li>Secure the end that stays aboard to a bow cleat. Stand clear of loops. Face into wind or current, lower the anchor from the bow and ease back. <strong>Never anchor from the stern. The boat can swamp.</strong></li>
+      <li>Let out the planned length, tie off at the bow and check the set. Recheck bearings to two fixed landmarks for dragging.</li>
+    </ol>
+    <a href="https://boatus.org/study-guide/navigation-maneuvering/anchoring-mooring/" target="_blank" rel="noopener noreferrer">BoatUS</a> ·
+    <a href="https://www.uscgboating.org/assets/1/AssetManager/Boaters-Guide-to-Federal-Requirements-for-Receational-Boats-20231108.pdf#page=40" target="_blank" rel="noopener noreferrer">Coast Guard p. 40</a> · Internet required`));
+  $('#fcBox')?.insertAdjacentHTML('beforeend', boatTip('weatherTip', 'Which time matters?', `
+    <p>Compare the day, hour and time zone. A forecast describes the selected hour. A buoy reading describes conditions when it was measured. A refresh can leave either one unchanged. Check for fog and warnings before leaving.</p>
+    <a href="https://www.weather.gov/safety/safeboating-before" target="_blank" rel="noopener noreferrer">Weather Service</a> · Internet required`));
+  $('#packing')?.insertAdjacentHTML('beforeend', boatTip('packTip', 'What do I check before leaving?', `
+    <p>Wear a fitted life jacket. Check the radio and how to call for help. Tell someone ashore your plan and return time. Keep looking and listening for traffic underway.</p>`));
+  $('#wholeInfo')?.insertAdjacentHTML('afterend', boatTip('offlineTip', 'What will work without signal?', `
+    <p>Check the saved harbor, date, coverage and any gaps. Open the trip offline before leaving. Saved charts don’t update forecasts or warnings.</p>`));
+  $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('fishTip', 'What can I fish for?', `
+    <p><b>From the boat · Kelp bass (calico)</b><br>Look for rocky reef beside kelp in 20–80 ft of coastal water. Cast an anchovy along the kelp edge.</p>
+    <p><b>From shore · Barred surfperch</b><br>Look for shallow surf over sand. Where bait collection is allowed, fish a sand crab near the bottom.</p>`));
+  $('#fishGuide')?.insertAdjacentHTML('beforeend', boatTip('areaTip', 'How do I check a reserve?', `
+    <p>Compare the spot with the official boundary and check the rules for your species, gear and bait. A missing line on the chart doesn’t mean fishing is allowed.</p>`));
+  showBoaterHelp();
+  document.addEventListener('click', e => {
+    const tip = e.target.closest('[data-fold-tip]')?.closest('.boatTip');
+    if (!tip) return;
+    tip.open = false;
+    tip.querySelector('summary').focus();
+  });
+  // Watch for a page change only while a tip is open. The contents of a folded
+  // details element can still have layout boxes in Chromium.
+  new MutationObserver(() => {
+    for (const tip of $$('.boatTip[open]')) tip.open = false;
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
+  const leaving = new MutationObserver(() => {
+    const open = $$('.boatTip[open]');
+    for (const tip of open) {
+      if (tip.parentElement.closest('[hidden], details:not([open])') || !tip.getClientRects().length) tip.open = false;
+    }
+    if (!open.length) leaving.disconnect();
+  });
+  document.addEventListener('toggle', e => {
+    if (!e.target.matches('.boatTip')) return;
+    if (e.target.open) leaving.observe(document.body, {
+      subtree:true, attributes:true, attributeFilter:['hidden', 'open']
+    });
+    else if (!$('.boatTip[open]')) leaving.disconnect();
+  }, true);
+}
+
+function fishingHelp() {
+  const group = $('#fishGuide');
+  if (!group) return;
+  const port = departurePort();
+  // Southern California examples only. A departure never establishes the legality of a spot.
+  const here = port && Number.isFinite(port.lat) && Number.isFinite(port.lon) &&
+    port.lat >= 32.54 && port.lat < 34.45 && port.lon >= -120.5 && port.lon <= -117 &&
+    !inMexico(L.latLng(port.lat, port.lon));
+  group.hidden = !here || !planDay || (!portSet() && $('#planPort').value === '');
+  if (group.hidden) return;
+  const day = dayNoon(planDay);
+  const month = day.toLocaleDateString('en-US', {month:'long', year:'numeric', timeZone:'America/Los_Angeles'});
+  if (group.dataset.month === month) return;
+  group.dataset.month = month;
+  const reviewed = planDay.startsWith('2027-');
+  const closed = reviewed && gfClosed(day) ? 'Rockfish and lingcod are closed to boats Jan 1–Mar 31. ' : '';
+  const season = reviewed ? closed + (sheepClosed(day) ? 'Sheephead are closed to boats in January and February. ' : '') +
+    'CDFW lists kelp bass and surfperch as open year-round.' : 'Check this year’s season before picking a species.';
+  $('#fishCheck').innerHTML = `<b>Southern California · ${esc(month)}</b>
+    <p>${season} Check your exact spot, protected areas, depth, size and bag limits and bait collection. Applies from Point Conception to the Mexican border in California only.</p>
+    <p>Regional summary dated Nov 2, 2026. Saved rules may be out of date.</p>
+    <a href="${CDFW_REGS}" target="_blank" rel="noopener noreferrer">CDFW seasons</a> ·
+    <a href="${CDFW_GF}" target="_blank" rel="noopener noreferrer">Groundfish</a> ·
+    <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">Area map</a> · Internet required`;
+}
+setupBoaterHelp();
+
 function planFcEnd() {   // how far the NWS wind forecast on this phone reaches (ms): the harbor's point forecast or the wind map, whichever is longer
   let end = W && W.T.length ? W.T[W.T.length - 1] + 3 * 36e5 : 0;
   const p = harborPoint(3, departurePort()), f = p ? fcSaved(`fc.${p.lat},${p.lng}`) : null;
@@ -9826,6 +9927,7 @@ function planDaysUI() {   // "Plan for": today, each day the forecast reaches, a
     if (rolled && planRevision) invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.');
   }
   packingSync();
+  fishingHelp();
   syncAnchorPlan?.();
   const end = planFcEnd(); let n = end ? 1 : 5;   // no forecast on the phone yet: offer the usual 5 days
   if (end) for (let k = 2; k <= 7; k++) { if (+dayNoon(dayAdd(today, k)) - 2 * 36e5 <= end) n = k; else break; }   // a day counts when the forecast covers its morning
@@ -9858,7 +9960,7 @@ function planBoatUI() {   // the closed row says its settings
   const t = $('#backTime').value, [h, m] = t.split(':');
   planPart('#planBoatNow', el => { el.innerHTML = [`${$('#planSpeed').value || S.speed || 20} kn`, t ? `back by ${+h % 12 || 12}:${m} ${+h < 12 ? 'AM' : 'PM'}` : 'return estimated', $('#planBay').checked ? 'in the bay' : '', `small boat ${$('#planSmall').checked ? 'on' : 'off'}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · '); });
 }
-const planPortUI = () => planPart('#tripPortNote', el => { el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
+const planPortUI = () => planPart('#tripPortNote', el => { fishingHelp(); el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
 function planTripUI() {
   const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -12730,6 +12832,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
+  // A new warning can fold rows above a reader. Keep the focused tip in view
+  // while the live plan region announces the warning.
+  const reading = sameplan && document.activeElement.closest('#planBox .boatTip[open]');
+  const tipTop = reading && document.activeElement.getBoundingClientRect().top;
   const driftChoice = sameplan ? $('#driftPlanPage')?.driftChoice?.() : null;
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
   const preview = $('#driftPlanPage');
@@ -12750,8 +12856,14 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     changeFish: () => { $('#planFish').focus(); $('#planFish').scrollIntoView({block:'center'}); },
     leave: () => { preview.open = false; setSheet('closed'); }
   });
+  if (preview && $('#newBoater')) {
+    preview.querySelector('[data-trial]')?.insertAdjacentHTML('beforebegin', boatTip('driftTip', 'Can I rely on this drift?', '<p>This is an estimate. Check hazards and compare it with your measured drift before using it.</p>'));
+    const tip = preview.querySelector('#driftTip');
+    if (tip) tip.dataset.row = 'drift-tip';
+    showBoaterHelp();
+  }
   for (const d of $$('#planOut details[data-row]')) {
-    if (openRows.includes(d.dataset.row)) d.open = true;
+    if (openRows.includes(d.dataset.row) && !d.hidden) d.open = true;
     if (d.dataset.row === 'skipped') {
       const hint = d.querySelector('summary > span');
       d.ontoggle = () => { hint.hidden = d.open; };
@@ -12759,6 +12871,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     }
   }
   if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
+  if (reading && document.activeElement.closest('.boatTip')?.id === reading.id) {
+    const page = document.activeElement.closest('#hpage, #p-today');
+    if (page) page.scrollTop += document.activeElement.getBoundingClientRect().top - tipTop;
+  }
   $$('[data-plan-bk], [data-plan-spot], [data-plan-skip]').forEach(b => b.onclick = () => {
     if (!b.isConnected || lastPlan !== P) return;
     if (planClosedToday(P)) { refreshPlanWarnings(); return; }   // a tap can beat the midnight timer
