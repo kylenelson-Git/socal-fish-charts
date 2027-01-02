@@ -3798,7 +3798,8 @@ function apply() {
   $$('#modes button').forEach(b => { const on = b.dataset.mode === base; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); if (on) b.setAttribute('aria-expanded', trayOn); else b.removeAttribute('aria-expanded'); });
   $$('#tones button').forEach(b => b.classList.toggle('on', b.dataset.tone === S.tone));
   $$('#overlays button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
-  $$('#presets button').forEach(b => b.classList.toggle('on', b.dataset.preset === S.preset));
+  syncQuickUndo();
+  $$('#presets button[data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === S.preset));
   $$('#dCont button').forEach(b => b.classList.toggle('on', b.dataset.c === String(S.dCont)));
   $$('#dQuick button').forEach(b => b.classList.toggle('on', S.dBand && b.dataset.r === `${S.dMin},${S.dMax}`));
   $('#contrast').value = S.contrast; $('#contrastOut').textContent = `${(+S.contrast).toFixed(1)}×`;
@@ -4031,7 +4032,32 @@ function shutToday(p) {
   const n = PRESET_SP[p], s = n && seasonIssue(n, new Date()); if (!s) return '';
   return `⚠️ ${n}: ${s.k !== 'closed' ? s.txt : `${NO_KEEP[n] ? '' : 'closed today. '}${s.txt.match(/^.*?\.(?= |$)/)[0]}`}`;
 }
+// Keep a single in-memory undo for the settings a quick view actually changed.
+// Never restore a whole phone state over later edits, including a different layer selection.
+let quickUndo = null;
+function syncQuickUndo() {
+  if (quickUndo && (ovBack !== false || S.preset !== quickUndo.name ||
+      quickUndo.changes.some(({ key, after }) => S[key] !== after))) quickUndo = null;
+  $('#quickUndo').hidden = !quickUndo;
+}
+function undoQuickView() {
+  syncQuickUndo();
+  if (!quickUndo) return;
+  const { name, changes, back } = quickUndo;
+  quickUndo = null;
+  for (const { key, before, present } of changes) {
+    if (present) S[key] = before;
+    else delete S[key];
+  }
+  ovBack = back;
+  paintPreset(S.preset);
+  $('#presets [data-preset="' + name + '"]').focus({ preventScroll: true });
+}
 function setPreset(p) {
+  const keys = [...Object.keys(PRESETS[p]), 'preset', 'mq', 'under', 'temps', 'beforeTarget', 'pausedTarget'];
+  const prior = targetIds.has(p) ? null : keys.map(key => ({ key, before: S[key], present: Object.hasOwn(S, key) }));
+  const back = ovBack;
+  quickUndo = null;
   if (targetIds.has(p)) {
     if (!CFG.targetSpecies) return;
     // Remove the previous fish first. Depth presets leave currents alone and temperature
@@ -4042,8 +4068,16 @@ function setPreset(p) {
   ovBack = false;
   S.mq = null; Object.assign(S, PRESETS[p], { preset: p });   // a view is a whole look of its own: the picks of the last one go with it (water that matches)
   if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
+  paintPreset(p);
+  if (prior) {
+    const changes = prior.filter(x => S[x.key] !== x.before).map(x => ({ ...x, after: S[x.key] }));
+    if (changes.length || back) quickUndo = { name: p, changes, back };
+    syncQuickUndo();
+  }
+}
+function paintPreset(p) {
   if (CH) buildLines();
-  const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
+  const shut = shutToday(p); if (shut) toast(shut, 9000); else if (PRESETS[p]?.dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
   apply(); if (D) { computeRange(); water.redraw(); legend(); }
 }
 
@@ -7025,7 +7059,8 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
       loadWind().then(ok => { if (!ok && S.mode === 'wind') toast(orNo('wind', 'The wind forecast isn’t available right now. Try again in a little while.'), 4000); else if (ok && S.mode === 'wind') wxGo(go); }); }
     else wxGo(go);
     loadLive(); wxUI(); legend(); hud(); } };
-$('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
+$('#quickUndo').onclick = undoQuickView;
+$('#presets').onclick = e => { const b = e.target.closest('button[data-preset]'); if (b) setPreset(b.dataset.preset); };
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
@@ -21743,7 +21778,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     get countsLoading() { return countRequests > 0 && !LAND; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get nowFailed() { return nowTried && !nowPending && !NOW; }, get nowSaved() { return nowSaved; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
+    alertsCurrent, get alertsAt() { return alertsAt; }, get alertsTried() { return alertsDue(); }, get watersLost() { return watersLost(); }, get homeMx() { return homeMx(); }, get alertUpdateFailed() { return alertsFailed; }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts || watersLost(); }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     recentItems: CFG.safeDeletes ? retained : null, bringBack, purgeRecent,
     log: { get loaded() { return logLoaded; }, get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, show: () => setHide(false), get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f), onWater: f => waterSubs.push(f),

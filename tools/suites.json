@@ -24,6 +24,7 @@
     "test_tide_file.py",
     "test_tide_book.py",
     "test_weather_asks.py",
+    "test_four_cleanups.py",
     "test_warning_connection.py",
     "test_wind_together.py",
     "test_ocean_refused.py",

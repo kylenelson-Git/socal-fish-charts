@@ -146,6 +146,9 @@ async def open_phone(browser, origin, look, size, standalone):
     )
     state = {"port": 0, "screen": "night" if look == "nv" else look, "nightRed": look == "nv", "navDash": True}
     saved = {
+        # Measure the header action in the state that uses it. Empty Groups has its own in-card action.
+        "crews": json.dumps([{"i": "A" * 22, "k": "B" * 43, "j": "C" * 22, "n": "Test boat",
+                              "at": int(FIXED.timestamp() * 1000), "own": True}]),
         "test": "1", "portSet": "1", "ver": '"9.9.9"', "tipsSeen": "1",
         "lastBackup": str(int(FIXED.timestamp() * 1000)), "state": json.dumps(state),
         "sd": json.dumps({"s": [look], "t": []}), "crewApi": json.dumps(origin.rstrip("/") + "/fixture-groups"),
