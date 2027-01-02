@@ -817,6 +817,7 @@
   <div class="row" id="bkChoices"><button type="button" class="btn big" id="bkShare"><i class="ic ic-share" aria-hidden="true"></i> Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown"><i class="ic ic-download" aria-hidden="true"></i> Download</button></div>
 </section>
 
+<dialog id="boatDialog" aria-labelledby="boatTitle"></dialog>
 <section id="setCard" class="card setcard" hidden aria-label="Settings">
   <div class="lf-head"><strong><i class="ic ic-settings" aria-hidden="true"></i> Settings</strong><button class="x" type="button" id="setClose" aria-label="Close">×</button></div>
   <h2>Screen</h2>
@@ -829,7 +830,8 @@
   <label class="check"><input type="checkbox" id="lRed"> <i class="swk red" aria-hidden="true"></i> Red at night (red menus and panels; the map keeps its real colors)</label>
   <label class="check"><input type="checkbox" id="lCvd"> <i class="ic ic-eye" aria-hidden="true"></i> Color-blind safe colors for depth, water temperature and wind</label>
   <p class="fine">Auto is Day by day and Night after dark.</p>
-  <h2>Your boat</h2>
+  <h2 id="boatHeading">Your boat</h2>
+  <div id="boatSelector"></div>
   <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
   <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>
   <p class="fine">Distances, tides and forecasts are from your home port. Run times and arrival times use your cruising speed until the boat is moving.</p>
@@ -861,6 +863,7 @@
     <div id="svcBody"></div>
     <p id="svcStatus" role="status"></p>
   </details>
+  <button type="button" id="boatAdd" hidden>+ Add a boat</button>
   <h2>Navigation</h2>
   <label class="check"><input type="checkbox" id="setDash"> <i class="ic ic-tripplan" aria-hidden="true"></i> Open the big dashboard when I tap Go to (heading, speed, time to go)</label>
   <button type="button" class="btn ghost setbtnrow" id="setLoc"><i class="ic ic-mark" aria-hidden="true"></i> Location not working? Show me how to turn it on</button>

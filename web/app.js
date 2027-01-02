@@ -16581,6 +16581,168 @@ function serviceData(d) {
   }
   return { v:1, boatId:d.boatId, name:d.name, engine:d.engine, service:d.service, flare:d.flare, events };
 }
+// Local boat selector. Keep the page pinned until a verified change and a full reload.
+function selectorBoats() {
+  const raw = localStorage.getItem('sfc.boats');
+  if (raw === null && !boatTicket() && !pageSelection.invalid) return [];
+  if (!boatCurrent(boatTicket())) throw Error('Reopen your boats before making changes.');
+  return readBoats(raw).boats.filter(b => !b.archived);
+}
+function boatRows(root, boats, edit) {
+  for (const b of boats) {
+    const active = b.id === boatTicket().active, name = b.name || 'Your boat';
+    const row = document.createElement('div');
+    row.className = 'boatRow';
+    let engine = b.engine;
+    try {
+      const saved = localStorage.getItem('sfc.boat.'+b.id+'.service');
+      if (saved !== null) {
+        const log = serviceData(JSON.parse(saved));
+        engine = log?.boatId === b.id && log.engine;
+      }
+    } catch { engine = ''; }
+    const detail = [active && 'Selected', engine].filter(Boolean).join(' · ');
+    row.innerHTML = '<button type="button" class="boatChoice" aria-pressed="'+active+'">'+icon('boat')+
+      '<span><b>'+esc(name)+'</b><small>'+esc(detail)+'</small></span><i aria-hidden="true">'+(active?'✓':'')+'</i></button>';
+    row.firstChild.onclick = () => active ? $('#boatDialog').close() : boatForm('select',b);
+    if (edit) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Edit';
+      button.setAttribute('aria-label','Edit '+name);
+      button.onclick = () => boatForm('rename',b);
+      row.append(button);
+    }
+    root.append(row);
+  }
+}
+function drawBoatSelector() {
+  const root = $('#boatSelector'), add = $('#boatAdd'), heading = $('#boatHeading');
+  if (!root) return;
+  $('#serviceLog').after(add);
+  root.replaceChildren();
+  heading.textContent = 'Your boat';
+  add.hidden = true;
+  if (S.hide) {
+    $('#boatDialog').close();
+    $('#boatDialog').replaceChildren();
+    return;
+  }
+  try {
+    const boats = selectorBoats(), active = boats.find(b => b.id === boatTicket()?.active);
+    if (boats.length > 1) {
+      heading.textContent = 'Your boats';
+      root.innerHTML = '<p>Choose the boat for your next trip.</p>';
+      boatRows(root,boats,true);
+      root.append(add);
+      const title = document.createElement('h3');
+      title.textContent = (active.name || 'Your boat')+' settings';
+      root.append(title);
+    } else if (active) {
+      root.innerHTML = '<button type="button">Edit '+esc(active.name || 'your boat')+'</button>';
+      root.firstChild.onclick = () => boatForm('rename',active);
+    }
+    add.hidden = false;
+    add.onclick = () => boatForm('add');
+  } catch (e) { root.textContent = e.message; }
+}
+function showBoatPicker() {
+  if (S.hide) return;
+  try {
+    const boats = selectorBoats();
+    if (boats.length < 2) return;
+    boatRows(boatBox('Your boats'),boats,false);
+  } catch (e) { toast(e.message); }
+}
+function boatBox(title) {
+  const box = $('#boatDialog');
+  // Home marks background dialogs inert. Only lift that state for the open picker.
+  box.inert = false;
+  if (box.dataset.atHid) box.removeAttribute('aria-hidden');
+  box.innerHTML = '<h2 id="boatTitle">'+esc(title)+'</h2><div></div><p role="alert"></p>'+
+    '<button type="button" class="btn ghost">Cancel</button>';
+  box.lastChild.onclick = () => box.close();
+  box.onclose = () => {
+    if (box.open) return;
+    box.replaceChildren();
+    if (box.dataset.atHid) { box.inert = true; box.setAttribute('aria-hidden','true'); }
+  };
+  if (!box.open) box.showModal();
+  box.lastChild.focus();
+  return box.querySelector('div');
+}
+function boatForm(kind,b) {
+  if (S.hide) return;
+  const name = b?.name || 'Your boat', editing = kind === 'rename', adding = kind === 'add';
+  const titles = {add:'Add a boat', rename:'Edit boat', select:'Switch to '+name+'?', archive:'Archive '+name+'?'};
+  const labels = {add:'Add boat', rename:'Save name', select:'Switch boat', archive:'Confirm archive'};
+  const form = boatBox(titles[kind]), box = $('#boatDialog'), ticket = boatTicket();
+  const note = adding ? 'Keep your current boat selected. Save the new boat on this phone.' :
+    editing ? (b.id === boatTicket().active ? 'Select another boat before archiving this one.' : '') :
+    kind === 'archive' ? 'Remove this boat from the list. Its records and history stay on this phone.' :
+    'Reload with this boat’s settings, fuel and service log. Unsaved changes will be lost.';
+  form.innerHTML = (adding || editing ? '<label>Boat name<input maxlength="48" autocomplete="off"></label>' : '')+
+    (note ? '<p>'+note+'</p>' : '')+'<button type="button" class="btn">'+labels[kind]+'</button>';
+  const field = form.querySelector('input'), save = form.querySelector('button');
+  if (field) { field.value = b?.name || ''; field.focus(); }
+  if (editing && b.id !== boatTicket().active) {
+    const archive = document.createElement('button');
+    archive.className = 'btn ghost';
+    archive.textContent = 'Archive boat';
+    archive.onclick = () => boatForm('archive',b);
+    form.append(archive);
+  }
+  save.onclick = async () => {
+    if (S.hide || save.disabled) return;
+    const buttons = box.querySelectorAll('button');
+    buttons.forEach(el => el.disabled = true);
+    box.oncancel = e => e.preventDefault();
+    try {
+      if (ticket !== boatTicket() || (ticket && !boatCurrent(ticket))) throw Error('Reopen your boats before making changes.');
+      const busy = busyBoat();
+      if (busy) throw Error('Check '+busy+' before changing boats.');
+      if (svcEdit || svcBusy) throw Error('Finish editing the service log first.');
+      const fuel = store.get('fuel',null);
+      if (fuelFields.some(k => fuelEl(k).value.trim() !== (fuel?.[k] || '')))
+        throw Error('Save your fuel settings first.');
+      const value = field?.value.trim();
+      if (field && !value) throw Error('Enter a boat name.');
+      if (adding && !ticket) {
+        selectorBoats();
+        if (readService()?.name.trim().toLowerCase() === value.toLowerCase()) throw Error('Choose a different boat name.');
+        const first = await firstBoat();
+        if (first.rev !== 1) throw Error('Reopen your boats before making changes.');
+        // The first profile is already committed. Even a failed Add must reopen
+        // that profile before the page can edit its settings or records.
+        pageSelection.ticket = Object.freeze({active:first.active,rev:first.rev});
+      }
+      const next = await changeBoat(boatTicket(),{kind,id:b?.id,name:value});
+      if (kind === 'select') {
+        try { sessionStorage.setItem('sfc.boatSwitch',String(next.rev)); } catch {}
+      }
+      location.reload();
+    } catch (e) {
+      if (!box.open) return;
+      box.querySelector('[role=alert]').textContent = e.message;
+      if (!ticket && boatTicket()) {
+        box.lastChild.textContent = 'Reopen current boat';
+        box.lastChild.disabled = false;
+        box.onclose = () => location.reload();
+      } else buttons.forEach(el => el.disabled = false);
+      box.oncancel = null;
+    }
+  };
+}
+if (typeof window !== 'undefined') window.addEventListener('pageshow', () => {
+  try {
+    const rev = sessionStorage.getItem('sfc.boatSwitch');
+    if (!rev) return;
+    sessionStorage.removeItem('sfc.boatSwitch');
+    if (!S.hide && boatCurrent(boatTicket()) && rev === String(boatTicket().rev))
+      toast((pageBoat.boatName || 'Your boat')+' selected.');
+  } catch {}
+});
+
 function readService() {
   if (boatTicket() || pageSelection.invalid) return readBoatRecord('service');
   const raw = localStorage.getItem('sfc.service');
@@ -17817,6 +17979,7 @@ $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLa
 function setHide(v) {
   if (v) { $('#boatRestore')?.close(); $('#pinList').close(); $('#pinList').replaceChildren(); }
   S.hide = v;
+  drawBoatSelector();
   drawService(true);
   if (CFG.interruptedRestore) restoreNotice();
   packingSync(true);
@@ -22589,6 +22752,7 @@ if (CFG.bearingChoice) {
   };
 }
 function setOpen() {
+  drawBoatSelector();
   $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
   $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
