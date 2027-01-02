@@ -81,6 +81,34 @@ async def main():
         whole = lambda log, ph: sorted(e["photo"] for e in log.values() if e["photo"]) == sorted(ph)   # each photo belongs to a catch, and each catch has its own
         note = lambda pg: pg.evaluate("document.querySelector('#lfNotes').value")
 
+        async def split_photo():
+            ctx, one, two = await phone(log=[entry('c1',30,'p1')])
+            try:
+                await one.evaluate("sfcT.v036.edit('c1')")
+                await photo(one)
+                await one.wait_for_function("()=>document.querySelector('#lfThumb').src.startsWith('blob:')")
+                await one.evaluate('''() => {
+                    const proto = IDBObjectStore.prototype, put = proto.put;
+                    window.halfWrites = 0;
+                    proto.put = function(item,...args) {
+                      if (this.name === 'log' && item.photo && item.photo !== 'p1') {
+                        halfWrites++;
+                        throw new DOMException('Synthetic full phone','QuotaExceededError');
+                      }
+                      return put.call(this,item,...args);
+                    };
+                }''')
+                await tap(one, '#lfSave')
+                await one.wait_for_function("()=>window.halfWrites && !document.querySelector('#lfSave').disabled && document.querySelector('#toast.saveError:not([hidden])')")
+                log, photos = await look(two)
+                check('photo_and_catch_rollback_edit',
+                      sorted(log)==['c1'] and log['c1']['photo']=='p1' and photos==['p1'] and await opened(one),
+                      [list(log),photos])
+            finally:
+                await ctx.close()
+
+        await split_photo()
+
         async def saves():
             ctx, one, two = await phone(log=[entry('c1', 30, 'p1'), entry('c2', 31), entry('c3', 32)]); was = (await look(one))[0]
             await sleep(two); await edit(two, 'c1'); await edit(one, 'c1'); await photo(one); await one.fill('#lfBait', 'Squid'); await save(one); new = (await look(one))[0]['c1']['photo']

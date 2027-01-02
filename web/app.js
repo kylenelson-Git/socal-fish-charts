@@ -14594,7 +14594,7 @@ const DB = (() => {
     return mine; };
   const once = (name, mode, fn) => { let mine = null; return new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
     const h = setTimeout(() => { over = true; try { if (tx) tx.abort(); } catch (e) { /* it had finished */ } rej(new Error('no answer')); }, 20000), end = (f, v) => { if (over) return; over = true; clearTimeout(h); f(v); };
-    (mine = open()).then(db => { if (over) return; tx = db.transaction(name, mode); const rq = fn(tx.objectStore(name)); tx.oncomplete = () => end(res, rq ? rq.result : undefined); tx.onerror = tx.onabort = () => end(rej, tx.error || new Error('not saved')); })
+    (mine = open()).then(db => { if (over) return; tx = db.transaction(name, mode); const rq = fn(tx.objectStore(Array.isArray(name) ? name[0] : name)); tx.oncomplete = () => end(res, rq ? rq.result : undefined); tx.onerror = tx.onabort = () => end(rej, tx.error || new Error('not saved')); })
       .catch(e => { try { if (tx) tx.abort(); } catch (e2) { /* it had finished */ } end(rej, e); }); }).catch(e => { if (dbp === mine) dbp = null; throw e; }); };
   const run = (name, mode, fn) => once(name, mode, fn).catch(e => { if (e.message === 'no answer') throw e; return once(name, mode, fn); });   // one more try on a fresh connection, as the tracks have: iPhones drop it now and then
   async function changeCatch(item, photo, restoring, missing = null) {
@@ -14731,9 +14731,28 @@ const DB = (() => {
     });
   }
 
+  // The log and its new photo commit together. Reject a photo ID collision
+  // instead of replacing the image of another entry.
+  const catchStores = pic => pic ? ['log', 'photos'] : 'log';
+  function putCatch(log, e, pic) {
+    if (pic) log.transaction.objectStore('photos').add(pic, e.photo);
+    return log.put(e);
+  }
   return { changeCatch, count: name => run(name, 'readonly', s => s.count()),
-    all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
-    mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
+    all: () => run('log', 'readonly', s => s.getAll()).then(l => (kept = l)), put: (e, pic) => run(catchStores(pic), 'readwrite', s => putCatch(s, e, pic)), del: id => run('log', 'readwrite', s => s.delete(id)),
+    mend: (id, fn, pic) => {
+      let written;
+      return run(catchStores(pic), 'readwrite', s => {
+        written = false;
+        const q = s.get(id);
+        q.onsuccess = () => {
+          try {
+            const e = q.result && fn(q.result);
+            if (e) { putCatch(s, e, pic); written = true; }
+          } catch { s.transaction.abort(); }
+        };
+      }).then(() => written);
+    },
     step: (ids, fn, start) => { let bad = null; return run('log', 'readwrite', s => { bad = null; start(); for (const id of ids) { const q = s.get(id); q.onsuccess = () => {   // several in one step: all of it is saved, or none. fn gets each as it is now: what to save, null to delete, or nothing. start: a try begins (a second one starts over)
       if (bad) return; const x = fn(id, q.result || null); try { if (x) s.put(x); else if (x === null) s.delete(id); } catch (e) { bad = e; s.transaction.abort(); } }; } }).catch(e => { throw bad || e; }); },
     empty: () => Promise.all(['log', 'photos'].map(n => run(n, 'readwrite', s => s.clear()))).then(() => { kept = []; }), photoIds: () => run('photos', 'readonly', s => s.getAllKeys()),
@@ -15704,11 +15723,11 @@ function entryOf(f, when) {   // the catch as the form shows it
   if (f.obs) e.obs = true; if (seen) e.seen = seen; return e;
 }
 // An edit puts only what was changed in its form on the entry as it's stored now, in one step: another open copy may have changed the rest meanwhile. Gives what was saved, or null when that catch is gone
-async function saveOver(f, e, reviewed) {
+async function saveOver(f, e, reviewed, pic) {
   f.keptConflict = null;
   const b = f.base, differ = (x, y) => JSON.stringify(x || null) !== JSON.stringify(y || null), set = Object.keys({ ...b, ...e }).filter(k => k !== 'cond' && differ(e[k], b[k])), any = l => l.some(k => set.includes(k));
   const WHERE = ['lat', 'lon', 'src'], FISH = ['species', 'count', 'kept', 'size', 'obs']; let out = null, old = null;
-  await DB.mend(e.id, x => {
+  const written = await DB.mend(e.id, x => {
     // Choosing Coho can leave Released unchanged in this form while the stored catch became Kept.
     // Check and write in the same transaction. A confirmation applies only to the row just reviewed.
     const conflict = !x.obs && !e.obs && any(['species']) && e.species === 'Coho salmon' &&
@@ -15736,7 +15755,8 @@ async function saveOver(f, e, reviewed) {
     if (!any(['t', 'lat', 'lon'])) y.cond = unread(x.cond) && wetHere && e.cond && e.lat != null && sameWhere(x, e) ? (readingsIn() ? e.cond : { ...e.cond, pend: true }) : x.cond || e.cond;   // (tapped a moment ago, its readings still to come: the form's own, and the tap adds what isn't in yet; without a place or the app's data yet, the tap goes on looking)
     else if (['t', 'lat', 'lon'].every(k => put.has(k) || x[k] === f.entry[k])) y.cond = e.cond;
     else { const ll = posOf(y), when = Date.parse(y.t), mo = moon(new Date(when)); y.cond = condOf(x, ll, when, { live: false, ...(ll ? { sun: sunPhase(ll.lat, ll.lng, when) } : {}), moon: { name: mo.name, lit: Math.round(mo.lit * 100) } }); }   // moved in one copy and re-timed in the other: neither's readings belong to it, and the Log book fills in what it can
-    return y; });
+    return y; }, pic);
+  if (!written) return null;
   if (out) for (const p of new Set([f.photo, old])) if (p && p !== out.photo) dropPhoto(p);   // (the old photo goes only once the catch is saved with the new one)
   return out;
 }
@@ -15759,12 +15779,10 @@ async function saveForm(quick, reviewed) {
     let e = entryOf(f, when); const pic = f.newPhoto || (f.again && f.pic), old = f.again ? null : f.entry; if (late && reading) e.cond = condSoFar(late);
     const soonYet = !wetHere && hasPos(e) && Math.abs(Date.now() - when) < 6 * 36e5; if (soonYet) e.cond = { ...e.cond, pend: true }; const cond = e.cond;   // (saved before the app's data is in: its water is read when it comes, by pendFinish)
     f.writing = true;   // from here it's being saved: nothing starts it a second time
-    if (pic) { const pid = 'p' + newId(); await DB.putPhoto(pid, pic); e.photo = pid; }
+    if (pic) e.photo = 'p' + newId();
     if (old) {
-      const pid = e.photo;
-      e = await saveOver(f, e, reviewed);
+      e = await saveOver(f, e, reviewed, pic);
       if (!e) {
-        if (pic) DB.delPhoto(pid).catch(() => {});
         if (form === f && f.keptConflict) {
           f.writing = false; stopSave(); f.ask = 'kept'; hush(f);
           $('#lfAskT').textContent = 'This catch was saved as Kept in another window. You chose Released here.';
@@ -15772,7 +15790,7 @@ async function saveForm(quick, reviewed) {
         } else if (form === f) askGone(f);
         return;
       }
-    } else await DB.put(e);
+    } else await DB.put(e, pic);
     if (pic) said('photo', e.photo, 'add'); said('catch', e.id, old ? 'change' : 'add');
     const id = e.id, was = lates.get(id), seen = e.seen; if (soonYet) wetIn.then(() => { if (wetHere) pendFinish(); }); else if (late && e.cond === cond) addLater(e, late, reading); else if (was) { if (sameWhere(was, e)) was.write(); else lates.delete(id); }
     remember('logBaits', e.bait); remember('logMethods', e.method);
