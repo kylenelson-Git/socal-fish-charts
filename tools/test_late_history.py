@@ -16,6 +16,19 @@ DAY = datetime(2026, 12, 25, 20, tzinfo=timezone.utc)
 BASE = 'http://127.0.0.1:8796/'
 
 
+def page_asset(path):
+    """Serve only the local app shell. The gate links each entry into its web folder."""
+    if not path.is_relative_to(WEB):
+        return False
+    parts = path.relative_to(WEB).parts
+    if not parts or '..' in parts or not path.is_file():
+        return False
+    if len(parts) == 1:
+        return path.suffix in {'.js', '.html', '.css', '.webmanifest'}
+    return (parts[0] in {'vendor', 'icons', 'fonts', 'fish'}
+            and path.resolve().is_relative_to((WEB / parts[0]).resolve()))
+
+
 def packed(kind, value):
     return kind + ':' + base64.b64encode(bytes([value]) * 25).decode()
 

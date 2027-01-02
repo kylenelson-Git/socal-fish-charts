@@ -179,7 +179,8 @@ self.addEventListener('fetch', e => {
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
-    const last = async () => SITE.build && await caches.open(DATA).then(c => c.match(NO)) ? undefined : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
+    const openFile = ['storms','accuracy','tides'].some(name => u.pathname === at('data/' + name + '.json').pathname);
+    const last = async () => SITE.build && !openFile && await caches.open(DATA).then(c => c.match(NO)) ? undefined : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     // O2: the answer counts once all of it is here. The 9 seconds start over with every piece that arrives, so a slow download gets through and one that stops doesn't.
     // Once one file has given way, the others asked for in the next minute wait 3 seconds; the day's chart always gets its 9 (the rest is asked for while it's still coming, and its next try is half a minute later).
     let done, t = 0; const answer = new Promise(ok => { done = ok; });

@@ -105,7 +105,7 @@ async def storms_go_on(b):   # tropical storms are warnings: read again while th
     first = len(n); await pg.clock.fast_forward(31 * 60000); await pg.clock.run_for(2000); check("storms_are_read_again", first >= 1 and len(n) > first, (first, len(n))); await ctx.close()
 async def a_fault(b):
     ctx = await phone(b, status=503, site=False); pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e))); await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_timeout(2500)
-    t = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#home').innerText, document.querySelector('#homeRetry').textContent]"); check("a_server_fault_is_said_as_before", t[0] == "Couldn’t load today’s data" and "Couldn’t load today’s data. The map still works." in t[1] and t[2] == "Try again", t); await ctx.close()
+    t = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#home').innerText, document.querySelector('#homeRetry').textContent]"); check("a_server_fault_is_said_as_before", t[0] == "Couldn’t load today’s data" and "Today’s readings didn’t load. The chart is available." in t[1] and t[2] == "Try again", t); await ctx.close()
 
 # the chart's own shapes and names (Dec 26): the coastline, the depth lines, the rough depths and every name on the map come with the app, in data/chart.json,
 # so they stay when the day's ocean data is refused. That file never holds a temperature or anything else that changes from day to day

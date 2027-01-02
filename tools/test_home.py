@@ -607,7 +607,7 @@ async def main():
             await pg.wait_for_selector('#line .hfail', timeout=60000); await pg.wait_for_timeout(400)
             h = await pg.evaluate("({ line: document.querySelector('#line .hfail').textContent, again: (b => !!b && !b.hidden && b.offsetHeight >= 44)(document.querySelector('#homeRetry')), port: document.querySelector('#portBtn .hpn').textContent })")
             await pg.click('#portBtn'); await pg.wait_for_timeout(300); picker = await pg.evaluate("document.querySelector('#ports').hidden ? 0 : document.querySelectorAll('#portList button').length")   # never an empty list: the harbors' own file came, or nothing opens
-            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == "Couldn’t load today’s data. The map still works." and h["again"] and h["port"] == want and (picker > 5 if f == "app.json" else picker == 0), {"h": h, "picker": picker})
+            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == ("Today’s readings didn’t load. The chart is available." if f == "app.json" else "Harbors didn’t load.") and h["again"] and h["port"] == want and (picker > 5 if f == "app.json" else picker == 0), {"h": h, "picker": picker})
             if picker: await pg.click('#portsClose'); await pg.wait_for_timeout(300)
             await pg.unroute(f"**/data/{f}"); await pg.click('#homeRetry')
             await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
