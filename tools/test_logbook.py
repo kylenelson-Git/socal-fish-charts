@@ -311,6 +311,8 @@ async def main():
         try:
             async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogBkNow')
             name = (await dl.value).suggested_filename
+            check("reminder_until_confirmed", await pg.is_visible("#hlogDue") and await pg.is_visible("#bkConfirm"))
+            await pg.click("#bkConfirm")
         except Exception as e: name = f"no download: {str(e)[:80]}"
         await pg.wait_for_timeout(600)
         gone = await pg.evaluate("(n => !n || n.hidden)(document.querySelector('#hlogDue'))")

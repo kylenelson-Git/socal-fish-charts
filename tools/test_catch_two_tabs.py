@@ -133,7 +133,9 @@ async def main():
             ctx, one, two = await phone(tracks=[track('t1', 'Morning run', 1), track('t2', 'Evening run', 2)]); await sleep(one); await sleep(two)
             async def saved(pg):
                 async with pg.expect_download() as d: await tap(pg, '#setBackup')
-                j = json.loads(open(await (await d.value).path()).read()); await pg.wait_for_timeout(200); return [t["name"] for t in j["tracks"]], await toast(pg)
+                j = json.loads(open(await (await d.value).path()).read())
+                await pg.click("#bkConfirm")
+                return [t["name"] for t in j["tracks"]], await toast(pg)
             await one.evaluate("t => sfcT.imp.restore(t)", backup(tracks=[track('t3', 'Night run', 3)])); await one.wait_for_timeout(300); got, say = await saved(two)
             check("a_track_from_the_other_copy_is_in_the_backup", got == ['Morning run', 'Evening run', 'Night run'] and '3 tracks' in say, [got, say])
             await tap(one, '#trackList [data-tdel=t1]')
