@@ -121,12 +121,30 @@ def check(browser):
     absent()
     fix()
     assert 'Current GPS' in card.inner_text()
+    # Two evenly delayed positions look like phone clock skew to the map.
+    # Copy must agree with the distress card about the original GPS time.
+    fix(lat=33.2501, age=90000)
+    p.clock.fast_forward(2200)
+    fix(lat=33.2502, age=90000)
+    absent()
+    p.locator('#distressClose').tap()
+    p.evaluate("sfcT.map.stop().setView([33.2502,-117.75],14,{animate:false})")
+    p.locator('.boat').tap()
+    assert p.evaluate('window.calls[2]') == 1, 'a repeated delay must not trigger a clean copy'
+    assert 'Not copied' in p.inner_text('#readout') and 'minute' in p.inner_text('#readout .mewhy')
+    assert 'just now' not in p.inner_text('#meAge')
+    assert p.locator('#meGo').inner_text() == 'Copy anyway'
+    fix()
+    assert 'New position' in p.inner_text('#readout')
+    assert p.evaluate('window.calls[2]') == 1, 'recovery still requires a tap'
+    show('#meDistress')
+    assert 'Current GPS' in card.inner_text()
     p.evaluate("window.lost({code:1})")
     p.clock.fast_forward(1100)
     absent()
     p.locator('#distressClose').tap()
     assert not card.is_visible() and not p.locator('#distressCoords').text_content().strip()
-    assert p.evaluate('window.calls') == [1,0,1]
+    assert p.evaluate('window.calls') == [1,1,1]
     assert not errors, errors
     print('PASS boat tap, directions, stale, rough, future, recovery and loss, no extra location or copy')
     ctx.close()

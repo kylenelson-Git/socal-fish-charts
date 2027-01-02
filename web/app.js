@@ -6089,7 +6089,8 @@ function lagLearn(stamp, at) {
   if (!was || Math.abs(lag - was.lag) > 1500 || stamp < was.stamp) { lagOf = { stamp, lag }; return; }
   if (stamp - was.stamp >= 2500) { gpsLag = lag > 45e3 ? Math.min(lag, was.lag) : 0; lagOf = { stamp, lag }; }
 }
-const fixTime = p => { const at = Date.now(), t = p.timestamp; if (!(t > at - 346e8 && t < at)) return at; lagLearn(t, at); return Math.min(at, t + gpsLag); };   // when the phone measured a position, which can be well before it's handed over (a stamp over a year old or still to come is a phone's fault, not a time)
+const plausibleStamp = (stamp, at) => stamp > at - 346e8 && stamp < at;
+const fixTime = p => { const at = Date.now(), t = p.timestamp; if (!plausibleStamp(t, at)) return at; lagLearn(t, at); return Math.min(at, t + gpsLag); };   // when the phone measured a position, which can be well before it's handed over (a stamp over a year old or still to come is a phone's fault, not a time)
 const boatAhead = f => f.bad === 'clock' || f.t > Date.now() + 1000;   // measured "later than now", or before the phone's clock was set back: nothing can be told from its time
 let clockOff = Date.now() - performance.now();
 function clockCheck() {   // the phone's clock against the time the app has been open, which nobody can set: when the clock falls behind it, no age from before can be trusted
@@ -6201,13 +6202,16 @@ const meOpen = () => !!meC && !$('#readout').hidden && $('#readout').classList.c
 const meTxt = (f, d) => `${gpsC(f.ll).replace(/′/g, "'")}${d ? ` (${d.tag})` : ''}`;   // a plain ' for the minutes: every app and plotter reads it
 const meAgo = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60); return s < 5 ? 'just now' : s < 60 ? `${s} seconds ago` : m < 60 ? `${nOf(m, 'minute')} ago` : `${nOf(h, 'hour')} ago`; };
 const meAge = (t, id = '') => `<span data-age${id} aria-live="off">${t}</span>`;   // words that change with the clock: put in place without drawing the card again, and not said aloud each time
-function boatDoubt(f) {   // null when f can be copied as where the boat is now; else { say: the card's words, tag: the copy's own }. The same limits as navDoubt
-  const age = Date.now() - f.t, when = laDay(new Date(f.t)) === laDay(new Date()) ? fmtClock.format(f.t) : fmtStamp.format(f.t), rough = f.acc > 100 ? `±${Math.round(f.acc)} m` : '', tag = `GPS from ${when}${rough && f.sure ? `, rough ${rough}` : ''}`;
+// Two delayed callbacks can look like clock skew. For sharing a position,
+// use the earlier GPS time if available, even when the map adjusted it.
+const boatCopyTime = f => f.sure && Number.isFinite(f.stamp) && plausibleStamp(f.stamp, f.t) ? f.stamp : f.t;
+function boatDoubt(f) {   // null when f can be copied as where the boat is now
+  const t = boatCopyTime(f), age = Date.now() - t, when = laDay(new Date(t)) === laDay(new Date()) ? fmtClock.format(t) : fmtStamp.format(t), rough = f.acc > 100 ? `±${Math.round(f.acc)} m` : '', tag = `GPS from ${when}${rough && f.sure ? `, rough ${rough}` : ''}`;
   const more = rough ? `, ${rough}` : ''; if (boatAhead(f)) f.bad = f.bad || 'clock';
   if (f.bad === 'off') return { say: `Location is off. This is the last position, from ${when}${more}.`, tag, off: true };
   if (f.bad === 'clock') return { say: `The phone’s clock was changed, so the age of this position isn’t known${rough ? `. It’s also rough: ${rough}` : ''}.`, tag: `GPS time not known${rough ? `, rough ${rough}` : ''}` };
   if (!f.sure) return { say: `No GPS position yet. This is where the boat was last seen, at ${when}.`, tag };
-  if (age > 60000) return { say: `This position is ${meAge(meAgo(f.t).replace(' ago', ' old'))}${rough ? `, and rough: ${rough}` : ''}.`, tag };
+  if (age > 60000) return { say: `This position is ${meAge(meAgo(t).replace(' ago', ' old'))}${rough ? `, and rough: ${rough}` : ''}.`, tag };
   if (f.bad) return { say: `The GPS has stopped answering. This is the last position, from ${when}${more}.`, tag };
   return rough ? { say: `The GPS is rough: ${rough}.`, tag: `rough GPS, ${rough}` } : null;
 }
@@ -6249,7 +6253,7 @@ async function meCopy(d) {
 function meAsk() {   // a phone lying still can stop reporting: ask it once for a new position. The answer can come after the card is gone: then it only moves the boat
   const c = meC; if (!('geolocation' in navigator)) return; c.ask = 'asking'; meDraw();
   navigator.geolocation.getCurrentPosition(p => {
-    const q = p.coords, f = { ll: L.latLng(q.latitude, q.longitude), acc: q.accuracy, t: fixTime(p), sure: true, bad: '' }; clockCheck(); c.ask = '';
+    const q = p.coords, f = { ll: L.latLng(q.latitude, q.longitude), acc: q.accuracy, t: fixTime(p), stamp: p.timestamp, sure: true, bad: '' }; clockCheck(); c.ask = '';
     if (f.acc > 100 && c.f.sure && (!c.f.bad || c.f.bad === 'lost') && c.f.acc + (Date.now() - c.f.t) / 200 < f.acc) { if (navTo && navDenied) navRetry(); c.ask = `The phone’s new one is only good to ±${Math.round(f.acc)} m.`; if (c === meC && meOpen()) meDraw(); return; }   // a guess from a cell tower can be miles off: the better one stays, for as long as a boat drifting off at 10 knots (5 m a second) would still be nearer to it
     if (navTo) { if (navDenied) navRetry(); if (!navFix || meNewer(f, { ...navFix, sure: !navFix.seen })) onNavFix(p); }   // (Go To's own watch ended when the phone refused it: it starts again)
     else if (boatM) boatFix([...boatUsers][0], f.ll, f.acc, q.speed != null && q.speed >= 0 ? q.speed * 1.94384 : null, null, false, f.t, true, p.timestamp);
@@ -6276,7 +6280,7 @@ function meDraw() {   // the card is put up once and only its words change, so a
   put('.mest', `${ic ? `<i class="ic ic-${ic}" aria-hidden="true"></i> ` : ''}${head}`).className = `mest ${cls}`;
   const w = put('.mewhy', why); w.hidden = !why; w.classList.toggle('mxrow', !!d || c.st === 'failed');
   put('.mepos', `<span>${dmStr(f.ll.lat, 'N', 'S')}</span> <span>${dmStr(f.ll.lng, 'E', 'W')}</span>`);
-  put('.mesub', `Your boat · ${f.sure ? `GPS ±${Math.round(f.acc)} m` : 'GPS accuracy not known'} · ${meAge(f.bad === 'clock' ? 'age not known' : meAgo(f.t), ' id="meAge"')}`);
+  put('.mesub', `Your boat · ${f.sure ? `GPS ±${Math.round(f.acc)} m` : 'GPS accuracy not known'} · ${meAge(f.bad === 'clock' ? 'age not known' : meAgo(boatCopyTime(f)), ' id="meAge"')}`);
   put('#meGo', c.st === 'held' ? (d ? 'Copy anyway' : 'Copy position') : c.st === 'failed' ? 'Try again' : 'Copy again');
   if (help && !r.querySelector('.lochelp')) r.querySelector('#meGo').focus({ preventScroll: true });
 }
