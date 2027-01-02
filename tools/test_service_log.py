@@ -17,6 +17,32 @@ def saved(p):
 def success(p):
     p.locator('#svcStatus').filter(has_text="Saved").wait_for()
 
+def service_reminder(browser):
+    p = open_page(browser)
+    def log():
+        p.evaluate("sfcT.home.go('log')")
+        p.locator('#hlog').wait_for()
+    log()
+    assert not p.is_visible('#hlogDue') and not p.locator('#bkNow').count()
+    show(p)
+    p.click('#svcRead')
+    p.fill('#svcHours','12.5')
+    p.click('#svcSubmit')
+    success(p)
+    log()
+    assert p.is_visible('#hlogDue'), 'service alone must trigger the Log book reminder'
+    assert p.locator('#bkLast #bkNow').count() == 1, 'Mine needs a backup action too'
+    assert not p.evaluate("localStorage.getItem('sfc.lastBackup')")
+    # Simulate the receipt timestamp only, without opening a file picker.
+    for days, due in [(1,False),(15,True)]:
+        show(p)
+        p.evaluate("days=>localStorage.setItem('sfc.lastBackup',JSON.stringify(Date.now()-days*86400000))",days)
+        log()
+        assert p.is_visible('#hlogDue') == due, days
+    assert saved(p)['events'][0]['hours'] == 12.5
+    p.context.close()
+    print('PASS service only, empty phone, recent and due backup reminders')
+
 def run(browser):
     p=open_page(browser)
     errors=[]
@@ -160,6 +186,7 @@ def coverage(browser):
 if __name__=='__main__':
     with sync_playwright() as pw:
         b=pw.chromium.launch()
+        service_reminder(b)
         run(b)
         coverage(b)
         b.close()

@@ -16150,6 +16150,7 @@ function serviceRestore(source) {
   if (here) return JSON.stringify(here) === JSON.stringify(next) ? '' : ' Existing service log kept. The file’s log was not merged.';
   if (!store.set('service', next)) throw Error('Could not save the service log.');
   drawService();
+  bkLast();
   return ' Restored service log.';
 }
 const serviceRoot = $('#serviceLog');
@@ -16263,6 +16264,7 @@ async function serviceCommit(repair) {
     if (!next || !store.set('service',next)) throw Error();
     svcEdit = '';
     drawService();
+    bkLast();
     serviceStatus('Saved on this phone.');
     serviceRoot.querySelector('summary').focus();
   };
@@ -16291,6 +16293,7 @@ if (serviceRoot) {
   });
   window.addEventListener('storage', e => {
     if (e.key && e.key !== 'sfc.service') return;
+    bkLast();
     if (svcEdit) serviceStatus('The service log changed. Cancel and reopen before saving.');
     else drawService(true);
   });
@@ -16660,11 +16663,17 @@ const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved c
 let bkState = null;
 const agoTxt = t => { if (!t) return 'never'; const d = Math.floor((Date.now() - t) / 864e5);
   return d < 1 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30.4)} months ago`; };
-const bkDue = () => marks.length + routes.length + tracks.length + catches.length > 0 && Date.now() - store.get('lastBackup', 0) >= BK_DAYS * 864e5;
+function bkHasData() {
+  if (marks.length || routes.length || tracks.length || catches.length) return true;
+  // Only count a service record the existing backup reader can include.
+  try { return !!readService(); } catch { return false; }
+}
+const bkDue = (hasData = bkHasData()) => hasData && Date.now() - store.get('lastBackup', 0) >= BK_DAYS * 864e5;
 function bkLast() {   // in Mine: when the last backup was, and a button when one is due
-  const n = marks.length + routes.length + tracks.length + catches.length, el = $('#bkLast'); if (!el) return;
-  el.parentElement.classList.toggle('bkdue', bkDue());
-  el.innerHTML = !n ? '' : `${bkDue() ? '<i class="ic ic-save" aria-hidden="true"></i> ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${bkDue() ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
+  const el = $('#bkLast'); if (!el) return;
+  const hasData = bkHasData(), due = bkDue(hasData);
+  el.parentElement.classList.toggle('bkdue', due);
+  el.innerHTML = !hasData ? '' : `${due ? '<i class="ic ic-save" aria-hidden="true"></i> ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${due ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 const LOG_PART = 'Your catch log isn’t all back yet from the copy saved inside the app', BK_PART = 'Keep your older backups.';
