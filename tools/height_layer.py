@@ -556,6 +556,12 @@ def large_letters(browser, screen):
     page.wait_for_timeout(300)
     page.evaluate(async_size, 200)
     examine('#seaNote')
+    if screen == 'sun':
+        # Wider glyphs can wrap the source heading onto a fourth line.
+        wide = page.add_style_tag(content='#seaNote b {letter-spacing:1.2px}')
+        page.evaluate('document.fonts.ready.then(() => true)')
+        examine('#seaNote')
+        wide.evaluate('e => e.remove()')
     examine('#modes')
     examine('#waterBtns')
     examine('#fcRow')

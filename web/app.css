@@ -2654,6 +2654,8 @@ html[data-sd="nv"] :is(#seaNote, #tempColors) { filter:url(#sdnv); }
 }
 
 @media (max-width:899px) and (min-height:481px) and (max-height:630px) {
+  /* Leave room for four heading lines below the stamp without shrinking its type. */
+  body.largeMapText:has(#seaNote:not([hidden])) #stamp.two .sl .wrap { line-height:1.25 }
   body.largeMapText:has(#seaNote:not([hidden])) #lowLeft { gap:4px }
   body.largeMapText:has(#seaNote:not([hidden])) #wbShelf.withDays { max-height:96px!important }
   body.largeMapText #seaNote b { font-size:12px }
