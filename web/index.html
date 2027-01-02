@@ -515,6 +515,62 @@
         <div id="fuelResult" role="status" aria-atomic="true"></div>
         <p>Estimate only. Wind, seas, load and speed can change fuel use. Check your gauge.</p>
       </details>
+      <details id="anchorPlan" class="fuel" hidden>
+        <summary>Anchoring</summary>
+        <p><strong>Planning only.</strong> This does not watch your anchor or tell you if it’s holding.</p>
+        <div class="apModes" role="group" aria-label="Anchoring view">
+          <button type="button" id="apLine" aria-pressed="true">Line aboard</button>
+          <button type="button" id="apSwing" aria-pressed="false">Swing room</button>
+        </div>
+        <div id="apInputs">
+          <div class="fuelGrid">
+            <label>Spot<select id="apSpot"><option value="">Your spot</option></select></label>
+            <label>Line aboard<select id="apKind">
+              <option value="">Choose gear</option><option>Rope</option><option>Chain</option><option>Rope and chain</option>
+            </select></label>
+          </div>
+          <p>Use the chart depth and both tide heights from the same chart datum for your whole stay. Include the minus sign for tides below datum.</p>
+          <div class="fuelGrid">
+            <label>Chart depth (ft)<input type="text" id="apDepth" inputmode="decimal" autocomplete="off"></label>
+            <label>Low tide (ft)<input type="text" id="apLow" autocomplete="off"></label>
+            <label>High tide (ft)<input type="text" id="apHigh" autocomplete="off"></label>
+            <label>Bow height above water (ft)<input type="text" id="apBow" inputmode="decimal" autocomplete="off"></label>
+            <label>Boat length (ft)<input type="text" id="apBoat" inputmode="decimal" autocomplete="off"></label>
+            <label>Usable line aboard (ft)<input type="text" id="apAboard" inputmode="decimal" autocomplete="off"></label>
+            <label>Scope (line per foot from bottom to bow)<input type="text" id="apScope" inputmode="decimal" autocomplete="off"></label>
+          </div>
+          <p>Enter your own scope for this gear and these conditions. For 7 to 1, enter 7. Count only the usable length of one connected line.</p>
+          <div class="fuelGrid">
+            <label>Wind from (optional)<select id="apWind"></select></label>
+            <label>Current toward (optional)<select id="apCurrent"></select></label>
+          </div>
+        </div>
+        <p id="apPrompt" role="status"></p>
+        <div id="apResult" hidden>
+          <p id="apSummary"></p>
+          <p id="apNeed" role="status" aria-atomic="true"></p>
+          <div id="apDiagram" hidden>
+            <svg viewBox="0 0 300 160" aria-hidden="true">
+              <circle cx="150" cy="80" r="70" fill="currentColor" opacity=".09"/>
+              <circle cx="150" cy="80" r="70" stroke="currentColor" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+              <path d="M274 24l5 -14 5 14 -5 -3Z" fill="currentColor"/>
+              <text x="279" y="39">N</text>
+              <g id="apDirection" visibility="hidden" stroke="currentColor" stroke-width="2">
+                <path d="M150 80h48"/>
+                <path d="M198 80l8 -5h12v10h-12Z" fill="var(--panel)"/>
+              </g>
+              <circle cx="150" cy="80" r="5" fill="var(--accent)" stroke="currentColor"/>
+              <text x="150" y="60">Anchor</text>
+            </svg>
+            <strong id="apRadius"></strong>
+            <p id="apSet"></p>
+          </div>
+          <dl id="apMath"></dl>
+          <p id="apBasis"></p>
+          <p>Estimate only. Allow extra room for stretch, waves, changes in tide and nearby boats. Check depth, hazards and clearance on site.</p>
+        </div>
+        <button type="button" class="btn" id="apChange">Show swing room</button>
+      </details>
       <details id="packing">
         <summary>Packing list</summary>
         <p id="packTrip"></p>

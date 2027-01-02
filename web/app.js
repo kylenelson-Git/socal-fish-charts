@@ -4,6 +4,7 @@
 'use strict';
 const VERSION = '0.37.18';
 const CFG = {
+  driftPlanPage: false,           // Trip Plan preview held for design review. Map drift stays available.
   currentSpeedColor: false,  // Layers switch, unset until chosen on this phone
   oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
@@ -65,6 +66,7 @@ const CFG = {
   stylesAutoDay: 'day',           // Auto by day: 'day' (Kyle: "Auto switches at sunset") or 'phone' (the phone's light or dark look, as the map does by day)
   hourBars: false,                 // the current forecast at a place, one bar an hour and one day at a time (spec: Current forecast, hour by hour; Kyle, Dec 25). false = the six looks
   nowEst: false,                 // the map's Now current arrows as an estimate for this hour, carried from the radar's newest one (spec: Current arrows carried to the present hour; Kyle, Dec 26). false = the last reading
+  anchorPlan: true,               // manual Trip Plan estimates only, independent of Anchor Watch
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
@@ -9801,6 +9803,7 @@ const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.sl
 const dayWk = s => WEEKDAY[dayNoon(s).getUTCDay()];
 // The selection belongs to this open planner, never to the saved Home settings.
 let pickedDeparture = null;
+let syncAnchorPlan;
 function departureChosen(port) {
   return !!port && (port === pickedDeparture || (portSet() && port === SP.ports[S.port]));
 }
@@ -9831,6 +9834,7 @@ function planDaysUI() {   // "Plan for": today, each day the forecast reaches, a
     if (rolled && planRevision) invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.');
   }
   packingSync();
+  syncAnchorPlan?.();
   const end = planFcEnd(); let n = end ? 1 : 5;   // no forecast on the phone yet: offer the usual 5 days
   if (end) for (let k = 2; k <= 7; k++) { if (+dayNoon(dayAdd(today, k)) - 2 * 36e5 <= end) n = k; else break; }   // a day counts when the forecast covers its morning
   const days = []; for (let k = 0; k <= n; k++) days.push(dayAdd(today, k));
@@ -11010,6 +11014,7 @@ const planNo = () => !D && noSea() ? `${noSea()}. A trip plan is made from it.` 
 const planPart = (id, put) => { const el = $(id); if (el) put(el); };   // a page saved before these parts has none of them
 const drawn = el => el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null;
 function planFormUI() {
+  syncAnchorPlan?.();
   const made = !!lastPlan && !planStatus;
   planPart('#planForm', el => { el.hidden = planForm === 'folded' && (made || planStatus === 'Working it out…'); });
   planPart('#planWhy', el => { el.textContent = planDropped ? planStatus : planNo(); });
@@ -12727,11 +12732,32 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     h.push(row('about', 'About this plan', 'sources and age', body)); }
   h.push('</div>');
   if (priorityAlert) h.push('</details>');
+  if (CFG.driftPlanPage && DRIFT && !P.season && P.spots.some(s => !S.hide || !s.mine))
+    h.push('<details id="driftPlanPage" data-row="drift-plan"><summary>Drift plan</summary></details>');
   h.push(`<div class="row planshare"><button type="button" class="btn ghost" id="planShare" aria-describedby="planShareHint"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div><p id="planShareHint" role="status" class="fine"></p>`);
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
+  const driftChoice = sameplan ? $('#driftPlanPage')?.driftChoice?.() : null;
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
+  const preview = $('#driftPlanPage');
+  if (preview) DRIFT.planner(preview, {
+    keep: driftChoice,
+    windAge: FC_SAY_H * 36e5, currentAge: CUR_OLD_H * 36e5,
+    fish: P.pick, day: WEEKDAY[P.day.getUTCDay()],
+    spots: P.spots.filter(s => !S.hide || !s.mine).map(s => ({ name:s.n, lat:s.ll.lat, lon:s.ll.lng })),
+    hours: ['08','12','16'].map((hh,i) => ({ label:['8 AM','Noon','4 PM'][i], time:laInputMs(P.dayStr+'T'+hh+':00') })),
+    stamp: t => fmtStamp.format(t),
+    at: (p,t) => {
+      const current = fcAt(p.lat,p.lon,t);
+      const f = W?.T?.length ? W.T.reduce((b,x,i) => Math.abs(x-t) < Math.abs(W.T[b]-t) ? i : b, 0) : -1;
+      const wind = f >= 0 && Math.abs(W.T[f]-t) <= 3*36e5 && !W.held && !W.reused ? wxPoint(L.latLng(p.lat,p.lon), f) : null;
+      const source = wind?.far ? W.far : W;
+      return { wind, current, issued:source?.held || source?.reused ? NaN : Date.parse(source?.built), origin:current?.origin };
+    },
+    changeFish: () => { $('#planFish').focus(); $('#planFish').scrollIntoView({block:'center'}); },
+    leave: () => { preview.open = false; setSheet('closed'); }
+  });
   for (const d of $$('#planOut details[data-row]')) {
     if (openRows.includes(d.dataset.row)) d.open = true;
     if (d.dataset.row === 'skipped') {
@@ -16062,6 +16088,154 @@ if (fuelEl('Plan') && fuelEl('Settings')) {
     if (!e.key || e.key === 'sfc.fuel') fuelLoad(!e.newValue);
   });
 }
+
+// Anchoring is a manual what-if calculation. No position, live readings, storage or alarm.
+// Use hundredths of a foot through the shortage check. Rounding a binary float
+// just above an exact whole foot can otherwise turn enough line into a shortage.
+function anchorEstimate(v) {
+  const values = {};
+  for (const [key, label] of Object.entries({Depth:'chart depth', Low:'low tide', High:'high tide',
+    Bow:'bow height', Boat:'boat length', Aboard:'usable line aboard', Scope:'your scope setting'})) {
+    const raw = v[key].trim().replace(/^−/, '-');
+    const tide = key === 'Low' || key === 'High';
+    if (!raw) return {key, error:'Enter ' + label + '.'};
+    if (!/^[+-]?(?:\d{1,4}(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw))
+      return {key, error:'Check ' + label + '. Use up to four digits and two decimal places.'};
+    const n = Math.round(Number(raw) * 100);
+    if (key === 'Scope' && (n <= 100 || n >= 10000))
+      return {key, error:'Enter a scope over 1 and below 100. For 7 to 1, enter 7.'};
+    if (!tide && (n < 0 || (!n && key !== 'Aboard')))
+      return {key, error:'Check ' + label + '. Enter ' + (key === 'Aboard' ? 'zero or more.' : 'a positive value.')};
+    values[key] = n;
+  }
+  if (!v.Kind) return {key:'Kind', error:'Choose the kind of line you have aboard.'};
+  const {Depth, Low, High, Bow, Boat, Aboard, Scope} = values;
+  if (Low > High) return {key:'Low', error:'Low tide cannot be higher than high tide.'};
+  if (Depth + Low <= 0) return {key:'Low', error:'No water at low tide with these entries. Check the chart depth and tide.'};
+  const high = Depth + High + Bow, low = Depth + Low + Bow;
+  const line = Math.ceil(high * Scope / 10000);
+  const reach = Math.sqrt(line ** 2 - (low / 100) ** 2);
+  return {values, high, low, line, short:Math.max(0, line * 100 - Aboard), radius:Math.ceil(reach + Boat / 100)};
+}
+
+function setupAnchorPlan(box) {
+  const field = key => $('#ap' + key);
+  const spot = field('Spot'), result = field('Result'), math = field('Math'), prompt = field('Prompt');
+  const directions = ['N','NE','E','SE','S','SW','W','NW'];
+  for (const key of ['Wind','Current']) {
+    field(key).add(new Option('Unknown', ''));
+    for (const dir of directions) field(key).add(new Option(dir, dir));
+  }
+  const clearResult = () => {
+    result.hidden = true;
+    math.replaceChildren();
+    for (const key of ['Radius','Set','Summary','Basis','Need']) field(key).textContent = '';
+    field('Direction').setAttribute('visibility', 'hidden');
+    const previous = box.querySelector('[aria-invalid]');
+    if (previous) {
+      previous.removeAttribute('aria-invalid');
+      previous.removeAttribute('aria-describedby');
+    }
+  };
+  function draw(swing = false, focusError = false) {
+    clearResult();
+    const v = Object.fromEntries([...box.querySelectorAll('input,select')].map(el => [el.id.slice(2), el.value]));
+    const a = anchorEstimate(v);
+    swing = swing && !a.error;
+    field('Inputs').hidden = swing;
+    field('Line').setAttribute('aria-pressed', String(!swing));
+    field('Swing').setAttribute('aria-pressed', String(swing));
+    field('Change').textContent = swing ? 'Change depth or line aboard' : 'Show swing room';
+    field('Diagram').hidden = !swing;
+    prompt.textContent = a.error || '';
+    if (a.error) {
+      if (focusError) {
+        const el = field(a.key);
+        el.setAttribute('aria-invalid','true');
+        el.setAttribute('aria-describedby',prompt.id);
+        el.focus();
+      }
+      return;
+    }
+    const {Depth, Low, High, Bow, Boat, Aboard, Scope} = a.values;
+    const ft = n => n / 100 + ' ft';
+    const sum = (tide, total) => Depth/100 + (tide < 0 ? ' − ' : ' + ') + Math.abs(tide)/100 +
+      ' + ' + Bow/100 + ' = ' + ft(total);
+    field('Summary').textContent = spot.selectedOptions[0].text + ' · ' + v.Kind + ' · ' + ft(Aboard) + ' aboard';
+    const need = field('Need'), heading = document.createElement('strong');
+    need.classList.toggle('short', a.short > 0);
+    heading.textContent = a.short ? ft(a.short) + ' short at high water' : a.line + ' ft of line at high water';
+    need.append(heading, document.createElement('br'), 'Your ' + Scope/100 + ':1 setting needs ' + a.line +
+      ' ft of line. You have ' + ft(Aboard) + ' aboard.');
+    const product = a.high * Scope / 10000;
+    for (const [label, value] of [
+      ['High water to bow', sum(High, a.high)],
+      ['Line at your setting', a.high/100 + ' × ' + Scope/100 + ' = ' + product + ' ft' +
+        (a.line === product ? '' : ' · round up to ' + a.line + ' ft')],
+      ['Low water to bow', sum(Low, a.low)]
+    ]) {
+      const row = document.createElement('div'), term = document.createElement('dt'), amount = document.createElement('dd');
+      term.textContent = label; amount.textContent = value;
+      row.append(term, amount); math.append(row);
+    }
+    field('Basis').textContent = 'The swing estimate uses the required ' + a.line +
+      ' ft of line pulled straight at low water, plus a ' + ft(Boat) + ' boat.' +
+      (a.short ? ' You do not have that much line aboard.' : '');
+    if (swing) {
+      field('Radius').textContent = a.radius + ' ft estimated radius';
+      field('Basis').textContent += ' Radius in feet, rounded up from √(' + a.line + '² − ' +
+        a.low/100 + '²) + ' + Boat/100 + '.';
+      const aligned = v.Wind && v.Current && (directions.indexOf(v.Wind) + 4) % 8 === directions.indexOf(v.Current);
+      if (aligned) {
+        const arrow = field('Direction');
+        arrow.setAttribute('transform', 'rotate(' + (directions.indexOf(v.Current)*45 - 90) + ' 150 80)');
+        arrow.setAttribute('visibility', 'visible');
+      }
+      field('Set').textContent = aligned
+        ? 'Wind from ' + v.Wind + ' and current toward ' + v.Current + ' may move the boat ' + v.Current + '. Direction only.'
+        : 'The boat may swing all the way around. No direction estimate without matching wind and current.';
+    }
+    result.hidden = false;
+  }
+  function resetWater() {
+    for (const key of ['Depth','Low','High','Wind','Current']) field(key).value = '';
+    draw();
+  }
+  let context;
+  function sync() {
+    // Public trip stops are labels only. Never carry water or direction entries
+    // across trips, or use a private stop in a second part of the page.
+    const stops = S.hide ? [] : (lastPlan?.spots || []).filter(s => !s.mine && s.n);
+    const next = JSON.stringify([planDay, $('#planPort')?.value, S.port, S.hide, stops.map(s => [s.n, s.ll?.lat, s.ll?.lng])]);
+    if (next === context) return;
+    context = next;
+    spot.length = 1;
+    stops.forEach((s,i) => spot.add(new Option(s.n, String(i))));
+    spot.selectedIndex = 0;
+    resetWater();
+  }
+  let gear = field('Kind').value;
+  box.oninput = e => { if (e.target.tagName === 'INPUT') draw(); };
+  box.onchange = e => {
+    if (e.target === field('Kind')) {
+      if (gear && gear !== e.target.value) field('Aboard').value = field('Scope').value = '';
+      gear = e.target.value;
+    }
+    if (e.target === spot) resetWater();
+    else if (e.target.tagName === 'SELECT') draw();
+  };
+  field('Swing').onclick = () => draw(true, true);
+  field('Line').onclick = () => draw();
+  field('Change').onclick = () => {
+    const edit = field('Inputs').hidden;
+    draw(!edit, true);
+    if (!result.hidden) field(edit ? 'Depth' : 'Swing').focus();
+  };
+  box.ontoggle = () => { if (box.open) { sync(); draw(field('Inputs').hidden); } };
+  box.hidden = false;
+  return sync;
+}
+if (CFG.anchorPlan && $('#anchorPlan')) syncAnchorPlan = setupAnchorPlan($('#anchorPlan'));
 
 // U.S. recreational powerboats only. Checked 2026-12-31 Pacific.
 // Wearable count and additional throwable at 16 ft, with exemptions:
