@@ -492,11 +492,11 @@ def large_letters(browser, screen):
     before = page.evaluate(async_size, 100)
     after = page.evaluate(async_size, 200)
     assert all(abs(b-2*a)<.1 for a,b in zip(before,after)), (before,after)
-    def examine(query):
+    def examine(query, phase=None):
         page.wait_for_timeout(300)
         if os.getenv("LARGE_SHOTS"):
             page.screenshot(path=os.path.join(os.environ["LARGE_SHOTS"],screen+query[1:]+".png"))
-        errors.extend(page.evaluate("""async query=>{
+        errors.extend(page.evaluate("""async ([query,phase])=>{
           const panel=document.querySelector(query), box=e=>e.getBoundingClientRect();
           const failures=[], name=e=>(e.innerText || e.tagName).slice(0,20);
           if(document.documentElement.dataset.sd==='nv' && ['#seaNote','#tempColors'].includes(query)
@@ -506,7 +506,9 @@ def large_letters(browser, screen):
             failures.push(['note cut',box(panel).bottom]);
           const overlaps=(a,b)=>a.top<b.bottom-1 && a.bottom>b.top+1 && a.left<b.right-1 && a.right>b.left+1;
           if(query==='#seaNote') {
-            if(box(panel.querySelector('b')).bottom>box(panel).bottom) failures.push(['note heading cut']);
+            const heading=box(panel.querySelector('b')), bounds=box(panel);
+            if(heading.bottom>bounds.bottom) failures.push(['note heading cut',phase,
+              {panel:bounds.toJSON(),heading:heading.toJSON(),fontStatus:document.fonts.status}]);
             for(const edge of [0,panel.scrollHeight]) {
               panel.scrollTop=edge;
               const credit=panel.querySelector('small');
@@ -547,20 +549,24 @@ def large_letters(browser, screen):
             if(!e.contains(document.elementFromPoint(x,y))) failures.push([name(e),'covered',x,y]);
           }
           return failures;
-        }""",query))
-    examine("#seaNote")
+        }""",[query,phase]))
+    examine("#seaNote", "days open")
     examine("#wbShelf")
     page.evaluate("document.querySelector('#tempsDay').click()")
     # Enlarging the warning can move the key without changing its height.
     page.evaluate(async_size, 100)
     page.wait_for_timeout(300)
     page.evaluate(async_size, 200)
-    examine('#seaNote')
+    examine('#seaNote', 'days closed')
     if screen == 'sun':
         # Wider glyphs can wrap the source heading onto a fourth line.
         wide = page.add_style_tag(content='#seaNote b {letter-spacing:1.2px}')
         page.evaluate('document.fonts.ready.then(() => true)')
-        examine('#seaNote')
+        examine('#seaNote', 'wide heading')
+        # Check a shorter visible area with the same doubled text.
+        page.set_viewport_size(dict(width=320, height=548))
+        examine('#seaNote', 'wide heading at 320x548')
+        page.set_viewport_size(dict(width=320, height=568))
         wide.evaluate('e => e.remove()')
     examine('#modes')
     examine('#waterBtns')
