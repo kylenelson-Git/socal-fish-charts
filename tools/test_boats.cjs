@@ -520,7 +520,7 @@ test('new-boat import cannot absorb an existing record or survive a full-disk fa
 function fleetSession(p, runtime={}) {
   return Function('localStorage','navigator','crypto','runtime',
     'let {rec,anchor,navTo,DRIFT}=runtime;\n'+code+
-    '\nreturn {fleetFile,reviewFleet,addFleet};')(p.storage,{locks:p.locks},{randomUUID:()=>fresh},runtime);
+    '\nreturn {fleetFile,reviewFleet,addFleet,current:()=>pageBoat,service:()=>readBoatRecord("service")};')(p.storage,{locks:p.locks},{randomUUID:()=>fresh},runtime);
 }
 test('fleet file includes inactive and archived profiles, overriding stale seed values and omitting common data', async()=>{
   const {p,next}=await twoBoats();
@@ -596,4 +596,28 @@ test('fleet restore never switches during a watch, loses an update or partly wri
   dest.put('boat.'+fresh+'.fuel',fuel);
   await assert.rejects(a.addFleet(plan,[fresh]));
   assert.equal(dest.rows.get(fleetKey),before.find(([k])=>k===fleetKey)[1]);
+});
+
+test('first fleet import immediately binds future saves to the retained local boat', async()=>{
+  const {p}=await twoBoats(), file=fleetSession(p).fleetFile();
+  const dest=phone(), a=fleetSession(dest);
+  const old=a.current();
+  assert.deepEqual(old,{});
+  const review=a.reviewFleet(file);
+  assert.equal(await a.addFleet(review,[fresh]),1);
+  assert.deepEqual(a.current(),{boatId:oldId,boatName:'Demo'});
+  assert.deepEqual(old,{});
+  assert.equal(a.service().name,'Demo');
+  assert.equal(a.fleetFile().fleet.boats.length,2);
+});
+test('a fuel-only file cannot repeatedly create new boats without an ID after a rename',async()=>{
+  const {p}=await twoBoats(), a=session(p,{},thirdId);
+  const spec={kind:'add',name:'Another',imported:{file:{fuel:{...fuel,Tank:'47'}},selected:['fuel']}};
+  await a.changeBoat(a.boatTicket(),spec);
+  const b=session(p);
+  await b.changeBoat(b.boatTicket(),{kind:'rename',id:thirdId,name:'Renamed'});
+  const c=session(p,{},'12000000-0000-4000-8000-000000000004');
+  const before=[...p.rows];
+  await assert.rejects(c.changeBoat(c.boatTicket(),spec),/already/i);
+  assert.deepEqual([...p.rows],before);
 });

@@ -159,7 +159,13 @@ const boatStateFields = ['port','speed','magnetic','navDash','planSmall','planRa
 const serviceText = (s, max) => typeof s === 'string' && s.length <= max && !/[\u0000-\u001f]/.test(s);
 const serviceId = id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
 // Pinned for this page. Another tab's selection cannot retag a pending save.
-const pageSelection = readBoatSession(), pageBoat = Object.freeze(pageSelection.ref || {});
+const pageSelection = readBoatSession();
+let pageBoat = Object.freeze(pageSelection.ref || {});
+function bindFirstBoat() {
+  // New forms get this identity. A form opened before opt-in keeps its original reference.
+  Object.assign(pageSelection,readBoatSession());
+  pageBoat = Object.freeze(pageSelection.ref || {});
+}
 const store = {
   get(k, d) { try {
     if ((k === 'fuel' || k === 'service') && (boatTicket() || pageSelection.invalid)) return readBoatRecord(k) ?? d;
@@ -16271,6 +16277,10 @@ function newBoatOptions(file, boats) {
   if (service && boats.some(b => b.id === service.boatId)) throw Error('That boat is already on this phone.');
   const fuel = fuelBoatData(file.fuel);
   if (!service && !fuel) throw Error('No boat details to restore.');
+  // Only compare a previous anonymous import's original fuel values. An
+  // independent boat can have identical fuel settings without sharing an ID.
+  if (!service && boats.some(b => b.legacyFuelOnly && JSON.stringify(fuelBoatData(b.fuel)) === JSON.stringify(fuel)))
+    throw Error('Already added these fuel settings from a file without a boat ID.');
   return {service,fuel};
 }
 function importedBoat(name, imported, boats) {
@@ -16283,7 +16293,8 @@ function importedBoat(name, imported, boats) {
       ['service','fuel'].some(k => localStorage.getItem('sfc.boat.'+id+'.'+k) !== null))
     throw Error('This phone already has data for that boat.');
   const service = selected.includes('service') ? {...options.service,name} : null;
-  return {id,name,engine:service?.engine || '',state:{},service,fuel:selected.includes('fuel') ? options.fuel : null};
+  return {id,name,engine:service?.engine || '',state:{},service,fuel:selected.includes('fuel') ? options.fuel : null,
+    ...(!options.service ? {legacyFuelOnly:true} : {})};
 }
 function commitBoatChange(ticket, action) {
   const key = 'sfc.boats', before = localStorage.getItem(key);
@@ -16465,7 +16476,7 @@ async function addFleet(plan, ids) {
       if (before !== localStorage.getItem(key)) throw Error('Boats changed.');
       localStorage.setItem(key,text);
       if (localStorage.getItem(key) !== text) throw Error('Could not verify saved boats.');
-      Object.assign(pageSelection,readBoatSession());
+      bindFirstBoat();
       return add.length;
     }));
 }
@@ -16752,7 +16763,7 @@ function boatForm(kind,b) {
         if (first.rev !== 1) throw Error('Reopen your boats before making changes.');
         // The first profile is already committed. Even a failed Add must reopen
         // that profile before the page can edit its settings or records.
-        pageSelection.ticket = Object.freeze({active:first.active,rev:first.rev});
+        bindFirstBoat();
       }
       const next = await changeBoat(boatTicket(),{kind,id:b?.id,name:value});
       if (kind === 'select') {
