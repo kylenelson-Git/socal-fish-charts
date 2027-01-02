@@ -6786,7 +6786,7 @@ $('#boatGo').onclick = async () => {
     }
     const miss = rec.failed, lost = miss - failed;
     const { count } = boatStatus(P.port, rec);
-    const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : rec.plan ? 'and trip plan saved' : 'saved · chart only';
+    const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : rec.plan ? 'and trip plan saved' : 'saved';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
       : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.`
       : `Offline: ${P.nm} nm around ${P.port.n} ${result}.${count ? ' ' + count : ''}`, partSaved(rec) ? 9000 : 5000);
