@@ -85,6 +85,7 @@ class TideClock(unittest.TestCase):
             bindings("fmtWkd", "wkOld"),
             bindings("PAST_STEP", "hourOf"),
             part("function sunTimes(", "const tideStation"),
+            part("const pad2", "function openForm("),
             part("function tideRun(", "function renderTides("),
             part("function renderTides(", "setInterval("),
             part("function upcomingTide(", "function nextMorning(", home),
@@ -164,6 +165,7 @@ class BookClock(unittest.TestCase):
             bindings("fmtWkd", "wkOld"),
             bindings("PAST_STEP", "hourOf"),
             part("function sunTimes(", "const tideStation"),
+            part("const pad2", "function openForm("),
             part("function tideRun(", "function renderTides("),
             part("function renderTides(", "setInterval("),
             part("function upcomingTide(", "function nextMorning(", HOME),
@@ -221,6 +223,73 @@ class BookClock(unittest.TestCase):
 
     def test_second_high_still_ahead(self):
         self.check_displays("09:30", "08:45", "High 5.0 ft 1:30 AM", False)
+
+
+
+class PacificRollover(unittest.TestCase):
+    def test_open_plan_midnight(self):
+        code = "\n".join([
+            bindings("TZ", "WEEKDAY"),
+            part("const pad2", "function openForm("),
+            part("const dayAdd", "let pickedDeparture"),
+            part("function planDaysUI(", "function pickPlanDay("),
+            part("function hourTurn(", "let displayedRadar"),
+            """
+            let time, hourWas, hourDay, planDay, planDaysSig, lastPlan, planHeld, packed;
+            const NativeDate=Date;
+            global.Date=class extends NativeDate {
+              constructor(...a){ super(...(a.length?a:[time])); }
+              static now(){return time;}
+            };
+            const els={}, $=k=>els[k]??={hidden:true}, WEEKDAY=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+            const noop=()=>{}, wxTurn=noop, wxLiveOn=noop, tideDue=noop, renderNow=noop,
+              planFcEnd=noop, fishingHelp=noop, syncAnchorPlan=noop, harborPoint=noop,
+              S={}, LIVE=[], NOW=null, displayedRequest=0, liveAt=0, mfAsked=false,
+              lab=String, planRevision=0, packingSync=()=>{packed=planDay};
+            const results=[];
+            for(const [midnight, prior] of [['2027-03-14T08:00Z','2027-03-13'],['2027-03-15T07:00Z','2027-03-14']]){
+              for(const underway of [false,true]){
+                time=Date.parse(midnight)-60000; hourDay=prior; hourWas=''; planDay=prior;
+                lastPlan=underway?{dayStr:prior,travel:{back:time+6*3600000}}:null;
+                planDaysUI(); time+=60000; hourTurn();
+                results.push([$('#planDays').innerHTML.match(/data-day="([^"]+)"/)[1],planDay,packed]);
+              }
+            }
+            console.log(JSON.stringify(results));
+            """
+        ])
+        self.assertEqual(run_js(code, "Asia/Tokyo"), [
+            ["2027-03-14","2027-03-15","2027-03-15"], ["2027-03-14","2027-03-13","2027-03-13"],
+            ["2027-03-15","2027-03-16","2027-03-16"], ["2027-03-15","2027-03-14","2027-03-14"]])
+
+    def test_local_tide_two_hour_cutoff(self):
+        code = "\n".join([
+            "const " + part('TZ="America/Los_Angeles"', "function unpack(") if 'TZ="America/Los_Angeles"' in APP else part("const TZ =", "function unpack("),
+            part("const pad2", "function openForm("),
+            bindings("fmtWkd", "wkOld"), bindings("PAST_STEP", "hourOf"),
+            part("function sunTimes(", "const tideStation"),
+            part("function renderTides(", "setInterval("),
+            """
+            let time;
+            const NativeDate=Date;
+            global.Date=class extends NativeDate {
+              constructor(...a){super(...(a.length?a:[time]));}
+              static now(){return time;}
+            };
+            const SP={ports:[{n:'Example',lat:33,lon:-118}]}, S={port:0}, tideStation=()=>['mock','Example'];
+            const els={}, $=s=>els[s]??={dataset:{}}, esc=String, results=[];
+            for (const [local,utc] of [['2027-03-14 01:30','2027-03-14T09:30Z'],['2027-11-07 00:30','2027-11-07T07:30Z']]){
+              tideData=[{t:local,h:true,v:5},{t:local.slice(0,10)+' 06:30',h:false,v:1}];
+              for (const elapsed of [90,120,121]){
+                time=Date.parse(utc)+elapsed*60000;
+                renderTides();
+                results.push($('#tideList').innerHTML.includes('High'));
+              }
+            }
+            console.log(JSON.stringify(results));
+            """
+        ])
+        self.assertEqual(run_js(code, "UTC"), [True,True,False,True,True,False])
 
 
 if __name__ == "__main__":
