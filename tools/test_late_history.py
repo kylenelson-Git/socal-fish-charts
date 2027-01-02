@@ -1374,12 +1374,18 @@ def large_map_keys(browser, look):
     issues = []
     def check(label, selector):
         page.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))')
-        failed = page.locator(selector).evaluate_all("""nodes => nodes.filter(b=>{
-          const r=b.getBoundingClientRect();
-          return !r.width || r.left<0 || r.right>innerWidth+1 || r.bottom>innerHeight ||
-            b.scrollWidth>b.clientWidth+1 || b.scrollHeight>b.clientHeight+1 ||
-            !b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
-        }).map(b=>b.id || b.innerText)""")
+        failed = page.locator(selector).evaluate_all("""nodes => nodes.flatMap(b=>{
+          const r=b.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          const fails=[];
+          if (!r.width || r.left<0 || r.top<0 || r.right>innerWidth+1 || r.bottom>innerHeight) fails.push('bounds');
+          if (b.scrollWidth>b.clientWidth+1) fails.push('width');
+          if (b.scrollHeight>b.clientHeight+1) fails.push('height');
+          if (!b.contains(hit)) fails.push('center');
+          return fails.length ? [{button:b.id || b.innerText, fails,
+            bounds:[r.left,r.top,r.right,r.bottom], viewport:[innerWidth,innerHeight],
+            scroll:[b.scrollWidth,b.scrollHeight], client:[b.clientWidth,b.clientHeight],
+            center:hit && [hit.tagName,hit.id,hit.className,hit.closest('button')?.id]}] : [];
+        })""")
         if failed:
             issues.append((label,failed))
     check('tips','#tipClose,#tipNext')

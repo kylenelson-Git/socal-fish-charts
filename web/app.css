@@ -2603,16 +2603,19 @@ html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdn
 .largeMapKeys #topLeft > #views #modes button::before, .largeMapKeys #topLeft > #views #modes button .ic { display: none; }
 .largeMapKeys #tipStrip { width: calc(100vw - 72px - var(--safe-l) - var(--safe-r)); flex-wrap: wrap; justify-content: space-between; }
 .largeMapKeys #tipStrip .tiptext { flex-basis: 100%; max-height: 16dvh; overflow-y: auto; line-height: 1.1; }
-.largeMapKeys #tipStrip button { line-height: 1; min-height: 48px; }
+.largeMapKeys #tipStrip button { line-height: normal; min-height: 48px; }
 .largeMapKeys #waterBtns { flex-wrap: wrap; gap: 3px; }
 .largeMapKeys #waterBtns .wb, .largeMapKeys .wbon, .largeMapKeys #btnFc, .largeMapKeys #fcRow button {
   height: auto; min-height: 48px; max-width: 100%; white-space: normal; line-height: 1.08;
 }
+/* Let the font supply its ascent and descent on the close glyph and stacked labels. */
+.largeMapKeys #waterBtns .wbon, .largeMapKeys #fcRow .wbday { line-height: normal; }
 .largeMapKeys #btnFc { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; }
 .largeMapKeys #wbShelf .dayHeading.withBack:has([data-compare]) { flex-wrap: wrap; }
 .largeMapKeys #wbShelf .dayHeading.withBack button { flex: 1 0 max-content; max-width: 100%; height: auto; white-space: normal; }
 .largeMapKeys #stamp .sl > * { line-height: 1.08; }
 .largeMapKeys #legend .keystrip { line-height: 1.1; }
 @media (max-height: 680px) {
+  .largeMapKeys #tipStrip .tiptext { max-height: 13dvh; max-height: min(2lh, 13dvh); }
   .largeMapKeys:has(#wbShelf.withDays:not([hidden])) #topLeft > #views #modes { display: none; }
 }
