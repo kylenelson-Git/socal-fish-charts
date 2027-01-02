@@ -830,6 +830,7 @@
   <label class="check"><input type="checkbox" id="lCvd"> <i class="ic ic-eye" aria-hidden="true"></i> Color-blind safe colors for depth, water temperature and wind</label>
   <p class="fine">Auto is Day by day and Night after dark.</p>
   <h2>Your boat</h2>
+  <button type="button" class="btn ghost setbtnrow" id="setDistress" aria-haspopup="dialog">Distress call card · VHF 16</button>
   <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
   <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>
   <p class="fine">Distances, tides and forecasts are from your home port. Run times and arrival times use your cruising speed until the boat is moving.</p>
@@ -878,6 +879,48 @@
 </section>
 
 <section id="locCard" class="card loccard" hidden aria-label="Turn on location" aria-live="polite"></section>
+
+<dialog id="distress" aria-labelledby="distressTitle">
+  <header>
+    <strong id="distressTitle">Distress call</strong>
+    <span>Offline</span>
+    <button type="button" id="distressClose" aria-label="Close distress call card" autofocus>×</button>
+  </header>
+  <div id="distressBody" tabindex="0" role="region" aria-label="Radio instructions">
+    <div>
+      <h2>Marine VHF · Channel 16</h2>
+      <p><strong>Grave and imminent danger only.</strong><br>Turn on your radio and tune to 16. This card sends nothing.</p>
+    </div>
+    <div>
+      <h3>Hold transmit · Speak slowly</h3>
+      <p><strong>MAYDAY, MAYDAY, MAYDAY.</strong></p>
+      <p>THIS IS [boat name], [boat name], [boat name].</p>
+      <p>[Call sign or registration number].</p>
+      <p>MAYDAY [boat name].</p>
+    </div>
+    <div class="distressFix">
+      <h3 id="distressStatus" role="status">No current GPS</h3>
+      <div id="distressPosition" hidden>
+        <span id="distressAge"></span>
+        <p>Our position is</p>
+        <strong id="distressCoords"></strong>
+      </div>
+      <p id="distressLandmark">Do not wait for GPS. Describe your position. Give the distance and bearing to a known landmark if possible. Say whether the bearing is true or magnetic.</p>
+      <p>Add your course, speed and destination if known.</p>
+    </div>
+    <div>
+      <p>[Number] people aboard.</p>
+      <p>[What’s wrong].</p>
+      <p>We need [help needed].</p>
+      <p>[Number needing medical attention, boat length, hull color and other identifying details].</p>
+      <p><strong>OVER.</strong></p>
+    </div>
+    <div>
+      <p><strong>Release transmit and listen.</strong> Repeat the call and message at intervals until answered.</p>
+      <small id="distressEnd">U.S. Coast Guard · Boater’s Guide, p. 47</small>
+    </div>
+  </div>
+</dialog>
 
 <section id="crewCard" class="card" hidden aria-label="Code group" aria-live="polite"></section>
 <section id="baitCard" class="card" hidden aria-label="Bait report" aria-live="polite"></section>

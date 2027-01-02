@@ -4956,7 +4956,7 @@ function onFix(p) {
     navSignalLost(false, true, t);
     return;
   }
-  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t);   // the boat shows even while the fix is too rough to add to the line
+  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true, t, true, p.timestamp);   // the boat shows even while the fix is too rough to add to the line
   else if (!navTo && c.accuracy > 300) wayPaint(false);   // too rough to move the marker or keep projecting its course
   if (navTo && c.accuracy > 100) {
     // Track can retire steering, but cannot restart a lost or refused Go To watch.
@@ -6157,12 +6157,12 @@ function boatReject(t, acc) {
   if (navLost && t <= navLostAt && !boatAhead({ t: navLostAt })) return true;
   return b?.sure && !boatAhead(b) && (t < b.t || t === b.t && (b.bad || b.acc > 100 && acc <= 100));
 }
-function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true) {   // sog in knots, cog in degrees true; either may be unknown
+function boatFix(who, ll, acc, sog = null, cog = null, follow = false, t = Date.now(), sure = true, stamp = null) {   // sog in knots, cog in degrees true; either may be unknown
   clockCheck(); boatUsers.add(who); const b = boatAt, same = !!b && b.sure === sure && b.t === t && b.ll.equals(ll) && !(acc > 100 && b.acc <= 100);
   if ((navTo || rec) && boatReject(t, acc)) return;
-  if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, sure, bad: '' };
+  if (!b || !same && (sure ? !b.sure || boatAhead(b) || t >= b.t && !boatAhead({ t }) : t > b.t && map.distance(b.ll, ll) > 1)) boatAt = { ll: L.latLng(ll), acc, t, stamp, sure, bad: '' };
   else if (boatM && !same) return;   // an older position (Go To draws its own again): the boat stays where the newest one put it, so what's drawn is always what a tap copies
-  if (!same) { boatAt.course = boatCourse(boatAt, sog, cog); wayLearn(boatAt, sog); }
+  if (!same) { boatAt.course = boatCourse(boatAt, sog, cog); wayLearn(boatAt, sog); drawDistress(); }
   if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
   if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
@@ -6189,10 +6189,10 @@ function boatKeep(ll) {
 }
 function boatDone(who) {
   boatUsers.delete(who); if (boatUsers.size) { boatPaint(); return; } boatWay = 0; boatRef = null; wayPaint(false);
-  for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null;
+  for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = boatAt = null; drawDistress();
 }
 function boatTrouble(bad) {   // the GPS answered with an error: the position on the map and on the card is no longer where the boat is now, until a new one comes
-  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; boatRef = null; boatPaint(); if (meOpen()) meDraw();
+  for (const f of [boatAt, meC && meC.f]) if (f) f.bad = bad; boatRef = null; boatPaint(); drawDistress(); if (meOpen()) meDraw();
 }
 // ---------- copy the boat's position (Kyle, Dec 23: "I want to be able to easily copy my current coordinates") ----------
 // A tap on the boat copies where it is and opens a short card in the spot panel's place. The numbers on the card are the ones copied, so they hold
@@ -6223,7 +6223,7 @@ function boatUnder(x, y) {   // what a tap there would reach without the boat on
   return near && { mark: () => 0, tap: () => near.fire('click', { latlng: near.getLatLng() }) };
 }
 function boatTaps() {   // (while a place or a route is being chosen, app.css lets every touch through the boat: to the map, or to a point that's being dragged)
-  const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
+  const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position and open the menu for the distress call card'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
   let down = null; el.addEventListener('pointerdown', e => { down = e; });
   boatM.on('click', e => {
@@ -6253,7 +6253,7 @@ function meAsk() {   // a phone lying still can stop reporting: ask it once for 
     const q = p.coords, f = { ll: L.latLng(q.latitude, q.longitude), acc: q.accuracy, t: fixTime(p), sure: true, bad: '' }; clockCheck(); c.ask = '';
     if (f.acc > 100 && c.f.sure && (!c.f.bad || c.f.bad === 'lost') && c.f.acc + (Date.now() - c.f.t) / 200 < f.acc) { if (navTo && navDenied) navRetry(); c.ask = `The phone’s new one is only good to ±${Math.round(f.acc)} m.`; if (c === meC && meOpen()) meDraw(); return; }   // a guess from a cell tower can be miles off: the better one stays, for as long as a boat drifting off at 10 knots (5 m a second) would still be nearer to it
     if (navTo) { if (navDenied) navRetry(); if (!navFix || meNewer(f, { ...navFix, sure: !navFix.seen })) onNavFix(p); }   // (Go To's own watch ended when the phone refused it: it starts again)
-    else if (boatM) boatFix([...boatUsers][0], f.ll, f.acc, q.speed != null && q.speed >= 0 ? q.speed * 1.94384 : null, null, false, f.t);
+    else if (boatM) boatFix([...boatUsers][0], f.ll, f.acc, q.speed != null && q.speed >= 0 ? q.speed * 1.94384 : null, null, false, f.t, true, p.timestamp);
     if (c !== meC || !meOpen()) return; if (c.st === 'held') { if (meNewer(f, c.f)) { c.f = f; c.fresh = true; } else if (!c.fresh) c.ask = 'none'; } meDraw();
   }, e => { if (e.code === 1) { boatTrouble('off'); c.f.bad = 'off'; } if (c !== meC || !meOpen()) return; c.ask = 'none'; meDraw(); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
 }
@@ -6265,8 +6265,8 @@ function meDraw() {   // the card is put up once and only its words change, so a
   const [cls, ic, head] = c.st === 'copied' ? ['ok', 'ok', c.d ? 'Copied, with its warning' : 'Copied'] : c.st === 'failed' ? ['bad', 'alert', 'Couldn’t copy'] : c.st === 'busy' ? ['', '', 'Copying…'] : d || !c.fresh ? ['bad', 'alert', 'Not copied'] : ['', '', 'New position'];
   const why = c.st === 'held' && d ? `${d.say} ${d.off ? locBtn(navTo ? 'nav' : 'locate') : c.ask === 'asking' ? 'Asking the phone for a new one…' : c.ask === 'none' ? 'The phone has no new one yet.' : c.ask}` : c.st === 'held' ? (c.fresh ? 'The GPS is back. Not copied yet.' : '') : c.st === 'failed' ? `${d ? d.say : 'The phone didn’t allow it.'} Press and hold the numbers to copy them.` : c.st === 'copied' && c.d ? `The copy says “${esc(c.d.tag)}”.` : '';
   if (!r.querySelector('#meGo')) {
-    r.innerHTML = '<div class="pos"><b class="mest"></b><button class="x" type="button" id="meX" aria-label="Close">×</button></div><div class="mewhy" hidden></div><div class="mepos"></div><div class="mesub"></div><div class="row"><button class="btn big" type="button" id="meGo"></button><button class="btn ghost big" type="button" id="meHere">What’s here</button></div>';
-    r.querySelector('#meX').onclick = () => { r.hidden = true; }; r.querySelector('#meGo').onclick = () => { if (meC.st === 'held') meCopy(boatDoubt(meC.f)); else meTake(); }; r.querySelector('#meHere').onclick = meHere; c.put = {};
+    r.innerHTML = '<div class="pos"><b class="mest"></b><button class="x" type="button" id="meX" aria-label="Close">×</button></div><div class="mewhy" hidden></div><div class="mepos"></div><div class="mesub"></div><div class="row"><button class="btn big" type="button" id="meGo"></button><button type="button" class="btn ghost big" id="meDistress" aria-haspopup="dialog">Distress card</button><button class="btn ghost big" type="button" id="meHere">What’s here</button></div>';
+    r.querySelector('#meX').onclick = () => { r.hidden = true; }; r.querySelector('#meGo').onclick = () => { if (meC.st === 'held') meCopy(boatDoubt(meC.f)); else meTake(); }; r.querySelector('#meHere').onclick = meHere; r.querySelector('#meDistress').onclick = openDistress; c.put = {};
   }
   const put = (q, html) => {   // (an age counts in its own place, so the words around it aren't drawn or said again)
     const el = r.querySelector(q), ages = [], key = html.replace(/(<span data-age[^>]*>)([^<]*)/g, (m, a, t) => { ages.push(t); return a; });
@@ -6286,8 +6286,41 @@ function meHere() {   // what a tap there opens without the boat on top: the spo
   if (boatM && map.distance(boatM.getLatLng(), ll) < 30) { const b = boatM.getElement().getBoundingClientRect(), u = boatUnder(b.left + b.width / 2, b.top + b.height / 2); if (u) { u.tap(); return; } }
   showReadout(ll);
 }
-setInterval(() => { clockCheck(); if (rec || navTo || boatUsers.has('drift')) boatPaint(); if (meOpen()) meDraw(); }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; clockCheck(); boatPaint(); if (meOpen()) meDraw(); });
+// The radio card borrows the marker's latest measurement. Never use the frozen
+// copy, a home port, or a timestamp repaired by fixTime for a faulty phone clock.
+function drawDistress() {
+  if (!$('#distress').open) return;
+  const f = boatAt, age = f && Date.now() - f.stamp;
+  const current = !!(document.visibilityState === 'visible' && f?.sure && !f.bad &&
+    Number.isFinite(f.stamp) && f.stamp > 0 && age >= 0 && age <= GPS_LATE && f.stamp <= f.t &&
+    Number.isFinite(f.acc) && f.acc > 0 && f.acc <= 100 && !boatAhead(f) && !(navTo && navDoubt()) &&
+    Math.abs(f.ll.lat) <= 90 && Math.abs(f.ll.lng) <= 180);
+  const coords = $('#distressCoords'), status = $('#distressStatus');
+  const text = current ? dmStr(f.ll.lat, 'North', 'South') + '\n' + dmStr(f.ll.lng, 'East', 'West') : '';
+  if (coords.textContent !== text) coords.textContent = text;
+  $('#distressAge').textContent = current ? meAgo(f.stamp) + ' · ±' + Math.ceil(f.acc) + ' m' : '';
+  $('#distressPosition').hidden = !current;
+  $('#distressLandmark').hidden = current;
+  const label = current ? 'Current GPS' : 'No current GPS';
+  if (status.textContent !== label) status.textContent = label;
+}
+function openDistress() {
+  clockCheck();
+  $('#distress').showModal();
+  $('#distressBody').scrollTop = 0;
+  drawDistress();
+}
+$('#setDistress').onclick = openDistress;
+$('#distressClose').onclick = () => $('#distress').close();
+$('#distress').onclose = () => {
+  if ($('#distress').open) return;
+  $('#distressCoords').textContent = $('#distressAge').textContent = '';
+  $('#distressPosition').hidden = true;
+  $('#distressLandmark').hidden = false;
+  $('#distressStatus').textContent = 'No current GPS';
+};
+setInterval(() => { clockCheck(); if (rec || navTo || boatUsers.has('drift')) boatPaint(); if (meOpen()) meDraw(); drawDistress(); }, 1000);
+document.addEventListener('visibilitychange', () => { clockCheck(); drawDistress(); if (document.visibilityState !== 'visible') return; boatPaint(); if (meOpen()) meDraw(); });
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
 const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
@@ -6326,6 +6359,7 @@ function locHelp(what) {
   locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
   const uses = CFG.anchorWatch ? 'navigate to a spot, record a track and watch your anchor' : 'navigate to a spot and record a track';
   el.innerHTML = `<div class="lf-head"><strong><i class="ic ic-mark" aria-hidden="true"></i> Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
+    <button type="button" class="btn ghost setbtnrow" id="locDistress" aria-haspopup="dialog">Distress call card · VHF 16</button>
     <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : `Saltwater Dashboard needs your location to show the boat, ${uses}.`} ${P.lead || ''} Here’s how to turn it on:</p>
     <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
     <p class="locstill" id="locStill" hidden></p>
@@ -6333,6 +6367,7 @@ function locHelp(what) {
     ${P.more ? `<details><summary>${P.more[0]}</summary><p>${P.more[1]}</p>${P.more[2] ? '<div class="row"><button type="button" class="btn ghost" id="locBk"><i class="ic ic-save" aria-hidden="true"></i> Back up everything</button></div>' : ''}</details>` : ''}`;
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; };
+  el.querySelector('#locDistress').onclick = openDistress;
   const bk = el.querySelector('#locBk'); if (bk) bk.onclick = () => { el.hidden = true; backupAll(); };
   el.querySelector('#locTry').onclick = () => {
     const b = el.querySelector('#locTry'); if (locBusy || !('geolocation' in navigator)) return; locBusy = true; b.disabled = true; b.textContent = 'Checking…';
@@ -6368,7 +6403,7 @@ $('#btnLocate').onclick = () => {
   watch = navigator.geolocation.watchPosition(p => {
     if (run !== locateRun) return;
     const ll = L.latLng(p.coords.latitude, p.coords.longitude), c = p.coords;
-    boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix, fixTime(p));
+    boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix, fixTime(p), true, p.timestamp);
     if (p.coords.accuracy < 100) lastFix = { ll, t: fixTime(p) };
     if (firstFix) { locateNote(); rdHeld = true; if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}. Tap the boat to copy your position.`, 4500); }
   }, err => { if (run !== locateRun) return; locateRun++; boatTrouble(err.code === 1 ? 'off' : 'lost'); if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); locateNote(); boatDone('locate');
@@ -18271,7 +18306,7 @@ function navHud(msg) {
     : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${displayBearing(navFix.cog,from,navFix.t).slice(0,5)} · ${navFix.sog.toFixed(1)} kn`;
   if (shown.length > 5) $('#navSub').append(' · True'+shown.slice(5));
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
-  boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen);
+  boatFix('nav', from, navFix.acc, navFix.rawSpeed, navFix.rawHeading, false, navFix.t, !navFix.seen, navFix.stamp);
   if (!navFitted && !map._animatingZoom) { navFitted = true; if (!(navHid() && userMoved)) navFrame(L.latLngBounds([from, T])); }   // (a map still zooming ignores a move: the next position tries again)
   if (navHere(nm) && !navArrived && !navFix.seen && !navDoubt() && $('#toast').hidden) { toast(`🎯 You’re at ${navSay()}.`, 6000); navArrived = toast.h; try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
@@ -20633,7 +20668,7 @@ function liveOnFix(p) {   // a GPS fix while sharing: your own boat on the map, 
   const c = p.coords; liveDenied = false; if (!(c.accuracy <= 500)) return;
   const ll = L.latLng(c.latitude, c.longitude), sog = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, cog = c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null;
   liveFix = { ll, sog, cog, acc: c.accuracy, t: Date.now() }; if (c.accuracy < 100) lastFix = { ll, t: fixTime(p) };
-  boatFix('live', ll, c.accuracy, sog, cog, false, fixTime(p)); liveSend();
+  boatFix('live', ll, c.accuracy, sog, cog, false, fixTime(p), true, p.timestamp); liveSend();
 }
 const liveErr = e => { if (e && e.code === 1) { liveDenied = true; boatTrouble('off'); liveWatchOff(); liveUI(); } };
 function liveWatchOn() {
