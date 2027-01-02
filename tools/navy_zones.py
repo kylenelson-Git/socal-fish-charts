@@ -74,6 +74,11 @@ def check(browser, screen, enabled=True, width=320):
         warning.wait_for()
         page.locator('#toast').wait_for(state='hidden',timeout=20000)
         page.evaluate('document.fonts.ready.then(()=>true)')
+        # Wider fonts can put the warning stamp on one more line than on Linux.
+        # Reserve less room for the words to exercise that layout on every host.
+        if screen == 'day':
+            page.add_style_tag(content='#stamp .sl { max-width: 156px }')
+            page.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))')
         shot('unavailable')
         assert warning.evaluate('e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1')
         bounds = page.evaluate('''() => {
@@ -81,7 +86,9 @@ def check(browser, screen, enabled=True, width=320):
             return [rect('#views'), rect('#legend .dnote'),rect('#lowLeft'),
                     document.elementFromPoint(160,284).outerHTML.slice(0,100)]
         }''')
-        assert bounds[1]['bottom'] <= 262 and bounds[2]['top'] >= 306, bounds
+        assert max(bounds[0]['bottom'], bounds[1]['bottom']) <= 262 and bounds[2]['top'] >= 306, bounds
+        assert page.evaluate('''() => [262,284,305].every(y=>[138,160,181].every(x=>
+            document.elementFromPoint(x,y)?.closest('#map')))'''), bounds
     card = page.locator('#navyCard')
     if width == 320 and screen == 'day':
         centers = page.evaluate('''() => {

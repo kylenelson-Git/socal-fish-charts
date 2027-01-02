@@ -2601,6 +2601,14 @@ html[data-sd="nv"] :is(#placeEditor, #deleteAsk, #spotListEnd) { filter:url(#sdn
 #views #legend.warningOnly { padding: 0; cursor: default; }
 #legend.warningOnly::after { display: none; }
 #legend.warningOnly .dnote { white-space: normal; line-height: 1.1; margin: 0; padding: 3px 8px; }
+/* Keep the full warning above the chart's center even with a six-line stamp.
+   Only trim spacing, and only for the missing-area key on a short phone. */
+@media (max-height: 640px) and (max-width: 390px) {
+  body:has(#views #legend.warningOnly) #stamp { padding: 1px 5px; gap: 3px; }
+  body:has(#views #legend.warningOnly) #stamp .sl > * { line-height: 1; }
+  #topLeft > #views #legend.warningOnly { padding: 0; }
+  #topLeft #legend.warningOnly .dnote { padding-block: 1px; }
+}
 .navyZone { filter:drop-shadow(0 0 1px #fff) }
 .navyZone.selected { fill:#f4b042; fill-opacity:.86; stroke:#865307 }
 .navyTag span, #navyApprox {
