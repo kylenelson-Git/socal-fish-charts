@@ -361,6 +361,7 @@ def baja(browser, width, height, fault=None):
         return
     stamp.filter(has_text="Dec 10").wait_for()
     assert 'estimate' in stamp.inner_text().lower(), stamp.inner_text()
+    assert 'Dec 10 · 1 day old' in stamp.inner_text(), stamp.inner_text()
     assert page.evaluate('sfcT.colorReading(27.4791666667,-115.5208333333)') is None
     assert 'mg/m³' not in page.evaluate('chlTest.read(27.4791666667,-115.5208333333)')
     before = page.evaluate('chlTest.read(27.55,-115.5)')
@@ -387,6 +388,7 @@ def baja(browser, width, height, fault=None):
     pick(8).tap()
     stamp.filter(has_text='Dec 8').wait_for()
     assert 'Dec 8' in page.evaluate('chlTest.read(27.55,-115.5)')
+    assert 'Dec 8 · 3 days old' in stamp.inner_text(), stamp.inner_text()
     assert 'estimate' in shelf.inner_text() and 'clear view' not in shelf.inner_text()
     assert page.evaluate('chlTest.range()') == [math.log10(.05), math.log10(.5)]
     if os.getenv('COLOR_SHOTS'):

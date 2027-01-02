@@ -199,6 +199,19 @@ def check_held_wind(context):
     expect(page.locator("#wxSlider")).to_have_value("1")
     expect(page.locator("#wxLabel")).to_contain_text("6 AM")
     expect(page.locator("#wxNow")).to_be_hidden()
+    # Straddle expiry without changing the nearest frame.
+    key = page.locator("#legend")
+    last = first + timedelta(hours=3 * (len(times) - 1))
+    for minutes in (-30, 30):
+        page.clock.set_system_time(last + timedelta(minutes=minutes))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(page.locator("#wxSlider")).to_have_value(str(len(times) - 1))
+        expect(key).to_contain_text("NWS forecast")
+        if minutes < 0:
+            expect(key).to_contain_text("next 5 days")
+        else:
+            expect(page.locator("#wxLabel")).to_contain_text("old forecast")
+            expect(key).not_to_contain_text("next 5 days")
 
 
 def check_ended_wind(context, mode):
@@ -246,6 +259,9 @@ def check_ended_wind(context, mode):
         page.locator("#btnFc").click()
     expect(page.locator("#wxSlider")).to_have_value("3")   # its last hour, called old: never the hour left on the slider
     expect(page.locator("#wxLabel")).to_contain_text("old forecast")
+    key = page.locator("#legend")
+    expect(key).to_contain_text("NWS forecast")
+    expect(key).not_to_contain_text("next 5 days")
     assert not errors, errors
 
 

@@ -13632,7 +13632,7 @@ function paintStamp() {
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), ah = aSel ? AHEAD.start[aSel.part] : null, one = dayIdx === PASS_K ? dayTag(PASS).replace(/^Today/, 'today') : '', past = ah || (!one && dayOn() ? dayOn().day : null), heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   // (Go To's panel takes the color key away, so on a single pass the label itself says what the stripes are)
-  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = ah ? `Predicted from ${dayWord(ah)} ${lab(ah)}` : bad || (southColor ? (estimateDay() ? 'Baja estimate '+lab(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${chartDate(past)}` : layer ? layer.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt && !(CFG.bajaPassCheck && one && PASS.region === 'baja') ? [`${map} · ${stampTxt}`, map] : [map];
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : noSea() || 'Loading today’s data…', map = ah ? `Predicted from ${dayWord(ah)} ${lab(ah)}` : bad || (southColor ? (estimateDay() ? 'Baja estimate '+chartDate(estimateDay()) : 'Baja color unavailable') : shownColor ? `Color ${lab(shownColor.day)}` + (daysSince(shownColor.day)<0 ? '' : ' · '+daysOld(daysSince(shownColor.day))) : change ? 'Change · ' + changeDates() : one ? `${PASS.region === 'baja' ? 'Baja' : 'Temps'} ${one}` : past ? `${HIST?.region === 'baja' ? 'Baja' : 'Satellite map'}, ${dayWord(past)} ${chartDate(past)}` : layer ? layer.label : tempsLabel()), bare = one && !bad && document.body.classList.contains('navigating'), age = !map ? [] : southColor || shownColor || past || bad ? [map] : bare ? [`${map} · stripes: cloud`, `${dayTag(PASS)} · stripes: cloud`, ...(/^today/.test(one) ? [`${fmtClock.format(PASS.t)} · stripes: cloud`] : [])] : stampTxt && !(CFG.bajaPassCheck && one && PASS.region === 'baja') ? [`${map} · ${stampTxt}`, map] : [map];
   if (speedOn()) age.splice(0, age.length, 'Currents · speed', 'Currents');
   const ageSaid = speedOn() ? 'Current speed in knots.' : ah ? `The map shows our estimate for ${dayWord(aSel.day)} ${lab(aSel.day)}, ${A_PART[aSel.part].says}, starting from satellite readings through ${dayWord(ah)} ${lab(ah)}.` : bad ? `${bad.replace('…', '')}.` : southColor || shownColor ? map+'.' : change ? 'Water temperature change, ' + changeDates() + '.' : one ? `The map shows one satellite pass, ${one}.${bare ? ' Striped gray is cloud, not seen.' : ''}` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : layer?.color ? layer.label + '.' : t && t.late ? `${layer ? 'Baja’s water' : 'Water'} temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past && !one));
@@ -13938,10 +13938,17 @@ function seasTxt(p, withFt = true) {
 }
 const wxNowIdx = () => { if (!W) return 0; const now = Date.now(); let b = 0; W.T.forEach((t, i) => { if (Math.abs(t - now) < Math.abs(W.T[b] - now)) b = i; }); return b; };
 // "now" in the Wind view is one frame for the colors, the arrows, the label and a tap: it moves for all of them together (requirement W4)
-let wxAtNow = null;
+let wxAtNow = null, wxWasOld = false;
+const wxExpired = () => W.T[W.T.length - 1] < Date.now();
 function wxTurn() {   // true when the clock has reached the next frame
-  if (!W) return false; const i = wxNowIdx(), was = wxAtNow; wxAtNow = i; if (was === i || was == null) return false;
-  if (S.mode === 'wind' && wxF == null) { windL.repaint(); wxRO(); legend(); hud(); } return true;
+  if (!W) return false; const i = wxNowIdx(), was = wxAtNow; wxAtNow = i;
+  // The last frame stays selected on both sides of the forecast's end.
+  const expired = wxExpired(), crossed = expired !== wxWasOld;
+  wxWasOld = expired;
+  if (was == null || (was === i && !crossed)) return false;
+  if (S.mode === 'wind' && wxF == null) { windL.repaint(); wxRO(); legend(); hud(); }
+  else if (S.mode === 'wind' && crossed) legend();
+  return true;
 }
 const wxFrame = () => !W ? 0 : wxF == null ? (S.mode === 'wind' && wxAtNow != null && wxAtNow < W.t.length ? wxAtNow : wxNowIdx()) : Math.min(wxF, W.t.length - 1);
 const wxLiveOn = () => S.wind || (S.mode === 'wind' && wxF == null);
@@ -14108,7 +14115,7 @@ function wxUI() {
   bar.hidden = !show; fcUI(); if (!show) wxStop(); if (S.mode !== 'wind' || !W) return;
   wxTurn(); const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
   sl.max = n - 1; sl.value = f;
-  const old = W.T[n - 1] < Date.now();
+  const old = wxExpired();
   const others = !document.body.matches('.navdash, .opt-open') ? [] : awayLayers().filter(x => x.k !== 'wind' && !(x.k === 'cur' && x.back && f !== now && Math.abs(curSel.t - W.T[f]) <= 90 * 6e4)), apart = others.map(x => x.t).join(' · ');   // where the day buttons are away, another layer's own time is named here; currents within an hour and a half of the picked wind hour go with it, but not beside "now"
   $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : Date.now() - Date.parse(W.built) > FC_SAY_H * 36e5 ? ` · forecast from ${fmtWkd.format(Date.parse(W.built))}` : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}${apart ? ` · ${apart}` : ''}`; bar.classList.toggle('apart', !!apart);
   setIc($('#wxPlay'), wxPlayT ? '⏸' : '▶'); $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
@@ -14133,7 +14140,7 @@ function wxLegend() {
   const V = WXV[S.wxv] || WXV.wind;
   return `<div class="sc"><div class="lt">${esc(V.title)}</div><div class="bar" style="background:${V.css}"></div><div class="ticks">${V.ticks.map(([v, l]) => `<span style="left:${(v / V.top * 100).toFixed(1)}%">${l}</span>`).join('')}</div></div>`
     + (V.k === 'r' ? wxRainNote() : '') + (V.k === 'w' && W && W.p ? '<div class="fine">4′ 9s = 4 ft at 9 seconds apart. Arrows: the way the waves are heading.</div>' : '')
-    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast${wxAge()} · tap the water, then More, for that spot’s next 5 days</div>`;
+    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast${wxAge()}${wxExpired() ? '' : ' · tap the water, then More, for that spot’s next 5 days'}</div>`;
 }
 function wxAge() { const h = (Date.now() - Date.parse(W.built)) / 36e5; return h > 4 ? ` from ${fmtStamp.format(Date.parse(W.built))}` : ''; }
 function wxRainNote() {   // an empty rain map looks broken: say there's none, and when the next chance is
