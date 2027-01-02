@@ -17072,7 +17072,7 @@ if ($('#packing')) {
   });
 }
 
-const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile(), ...fuelBackup(), ...serviceFile(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
+const backupEnds = (log, all = tracks) => { const g = JSON.stringify(groupsOut()); return [`${JSON.stringify({ app: 'socal-fish-charts', v: 1, ...(SITE.edition ? { from: SITE.edition } : {}), exported: new Date().toISOString(), marks, routes, tracks: tracksOut(all), log, ...fileSpotChanges(), ...pinFile(), ...fleetFile(), ...packingFile() }).slice(0, -1)},"photos":{`, `}${g === '{}' ? '' : ',' + g.slice(1, -1)}}`]; };
 // A photo as a restore takes it: a picture, with something in it. One that lost its kind in the phone's storage (written as "octet-stream", or as nothing) is known by its first letters; null: not a photo
 const photoSrc = s => { const c = typeof s === 'string' ? s.indexOf(',') : -1; if (c < 0 || c === s.length - 1) return null; if (s.startsWith('data:image/')) return s;
   const kind = /^data:(?:application\/octet-stream)?;base64$/.test(s.slice(0, c)) && [['/9j/', 'jpeg'], ['iVBOR', 'png'], ['UklGR', 'webp']].find(([k]) => s.startsWith(k, c + 1)); return kind ? `data:image/${kind[1]};base64,${s.slice(c + 1)}` : null; };
@@ -17084,7 +17084,11 @@ async function backupAll() {
   let part = [tracksFail || !okT || (NATIVE && (!(await mirrorFill()) || fillGave)) ? 'Some of your saved tracks couldn’t be opened and aren’t in it.' : '', okL ? '' : `${LOG_PART}, so some catches or photos aren’t in it.`].filter(Boolean).join(' ');   // everything else is backed up, and it says so
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
   // the newest catches' photos first: what doesn't fit in one file any more is the oldest ones', and each that's left out is counted and said
-  const lines = [...tracks, ...recPart()], [head, tail] = backupEnds(log, lines), pics = [], counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(lines.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
+  const lines = [...tracks, ...recPart()];
+  let head, tail;
+  try { [head,tail] = backupEnds(log,lines); }
+  catch { toast('Could not verify all saved items. No backup made. Reopen the app and check your boats.',9000); return; }
+  const pics = [], counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(lines.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   let room = bkMax - new Blob([head, tail]).size, unread = 0, gone = 0, over = 0; const huge = room < 0;
   for (const e of log.filter(e => e.photo).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))) if (!inIt.has(e.photo)) try {
     const b = await DB.photo(e.photo); if (!b || !b.size) { gone++; continue; }
@@ -17318,6 +17322,31 @@ if (CFG.interruptedRestore) {
   window.addEventListener('storage', e => { if (!e.key || e.key === 'sfc.' + restoreKey) restoreNotice(); });
   window.addEventListener('pageshow', restoreNotice);
 }
+function confirmFleet(plan) {
+  return new Promise(resolve => {
+    const box = document.createElement('dialog');
+    box.id = 'boatRestore';
+    box.setAttribute('aria-labelledby','boatRestoreTitle');
+    const title = b => esc(b.name || 'Unnamed boat');
+    box.innerHTML = '<h2 id="boatRestoreTitle">Boats in this file</h2>'+
+      '<p>Only checked boats will be added. Keep your current boat and all its settings. Continue also restores other saved items.</p>'+
+      plan.skipped.map(b => '<section><strong>'+title(b)+'</strong><p>'+b.reason+'</p></section>').join('')+
+      plan.add.map(b => '<section><label><input type="checkbox" value="'+esc(b.id)+'">'+title(b)+
+        (b.archived ? ' (archived)' : '')+'</label><p>Settings'+(b.fuel ? ', fuel details' : '')+
+        (b.service ? ', service log ('+b.service.events.length+')' : '')+'</p></section>').join('')+
+      '<button type="button" id="boatContinue" class="btn">Continue</button>'+
+      '<button type="button" id="boatCancel" class="btn ghost">Cancel</button>';
+    box.querySelector('#boatContinue').onclick = () => box.close('continue');
+    box.querySelector('#boatCancel').onclick = () => box.close();
+    box.onclose = () => {
+      const ids = Array.from(box.querySelectorAll('input:checked'), el => el.value);
+      box.remove();
+      resolve(box.returnValue === 'continue' ? {ids} : null);
+    };
+    document.body.append(box);
+    box.showModal();
+  });
+}
 function reviewBoatFile(plan,file) {
   const boats = readBoats(localStorage.getItem('sfc.boats')).boats;
   let options;
@@ -17381,7 +17410,16 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
   if (SITE.edition && d.from !== SITE.edition) groups = false;   // another edition's file: its fishing groups stay out
   const okL = own || await logSettled(); if (!okL && !logIn && !logGave) return no(`⚠️ Nothing was restored. ${LOG_PART}. Try again in a few minutes.`, 9000);   // (what's in the file would win over newer notes and photos)
   let review, selected, boatIssue;
-  if (!own && !quiet && boatTicket() && (d.fuel != null || d.service != null)) {
+  if (Object.hasOwn(d,'fleet')) {
+    if (own || quiet) return no('Review the boats in this file before restoring.');
+    if (S.hide) return no('Turn off Hide to review boat details before restoring.');
+    if ($('#boatRestore')) return no('Finish reviewing the other file first.');
+    try {
+      review = reviewFleet(d);
+      selected = await confirmFleet(review);
+    } catch { return no('Could not verify the boats in this file. Nothing restored.'); }
+    if (!selected) return;
+  } else if (!own && !quiet && boatTicket() && (d.fuel != null || d.service != null)) {
     if (S.hide) return no('Turn off Hide to review boat details before restoring.');
     if ($('#boatRestore')) return no('Finish reviewing the other file first.');
     try {
@@ -17394,8 +17432,11 @@ async function restoreFile(file, { groups = true, quiet = false, own = false } =
     let restored = [];
     if (review) {
       try {
-        if (S.hide || !boatCurrent(review.ticket)) throw Error();
-        if (selected.name) {
+        if (S.hide) throw Error();
+        if (selected.ids) {
+          if (await addFleet(review,selected.ids)) restored = ['fleet'];
+        } else if (!boatCurrent(review.ticket)) throw Error();
+        else if (selected.name) {
           await changeBoat(review.ticket, {kind:'add',name:selected.name,imported:{file:d,selected:selected.keys}});
           restored = ['newBoat', ...selected.keys];
         } else {
@@ -17492,7 +17533,8 @@ async function restoreItems(d, groups, quiet, okL, restored = []) {
     try { await DB.put(entry); added.catch++; if (entry.photo) { added.photo++; said('photo', entry.photo, 'restore'); } said('catch', entry.id, 'restore'); } catch (err) { bad++; full(err); } }
   failed.catch += bad; failed.photo += noPhoto;
   const ng = sum.groups = groups ? groupsIn(d) : of('groups').filter(keysOk).length;   // (left out: how many the file had)
-  let spotMessage = restored.includes('newBoat') ? ' Added a boat. Your current boat is unchanged.' : '';
+  let spotMessage = restored.includes('fleet') ? ' Selected boats added. Reopen to see your boats.' :
+    restored.includes('newBoat') ? ' Added a boat. Your current boat is unchanged.' : '';
   try { restorePins(d.hiddenPins); }
   catch {
     if (quiet) throw Error('Could not restore hidden spots.');
