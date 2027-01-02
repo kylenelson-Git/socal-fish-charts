@@ -1019,3 +1019,9 @@ body.hbarup :is(#hpage, #hset, #hgrp, #hlog) {
   #hch-now .hclab { flex: none; }
   #hch-now .hcaside { white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* Let a long home port wrap onto its own header row before shrinking its text column. */
+@media (max-width: 380px) {
+  #home .hhead #portBtn { flex: 0 0 auto; max-width: 100%; }
+  #home #portBtn .hpn { min-width: 0; overflow-wrap: anywhere; }
+}

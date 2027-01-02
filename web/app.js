@@ -13064,6 +13064,18 @@ const watersLost = () => !SP.ports.length && !(homeWaters && homeWaters.port ===
 const homeMx = () => (SP.ports.length ? !!(SP.ports[S.port] && SP.ports[S.port].mx) : !watersLost() && !homeWaters.z.length);   // a Mexican harbor: the Weather Service has no zones there
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
+// Remember that a track was drawable, never its name, position or path. A newer
+// empty file also has a time so an older cache cannot revive a cleared storm.
+const lastTracks = store.get('stormSummary');
+let lastTrackTime = Number.isFinite(lastTracks?.at) && lastTracks.at > 0 &&
+  lastTracks.at <= Date.now() + 36e5 && typeof lastTracks.present === 'boolean' ? lastTracks.at : 0;
+let hadTrack = !!lastTrackTime && lastTracks.present, missingStormTime = false;
+function stormTrackNotice() {
+  if (!hadTrack) return '';
+  if (stormsState === 'old') return 'Storm tracks hidden · Data 12+ hours old';
+  if (stormsState === 'none' && (missingStormTime || !STORMS.length)) return 'Storm tracks couldn’t be checked';
+  return '';
+}
 let alertDamage=false, ALERTS=[], stampTxt='', alertsAt=0, alertsTried=false, alertsFailed=false;
 let alertNotices=[], alertRequest=0, alertApplied=0, alertsAsked=0, alertsBusy=false, alertsLate=false, alertSeen=0, alertHistory=[], partialAlerts=false;
 try {
@@ -13292,7 +13304,7 @@ function homeNotices(now) {
       if (zones.some(z => timing(z) !== timing(zones[0]))) detail.push('Times vary by area');
     }
     return { title, detail: detail.join(' · ') || 'See all areas', warn: a.rank > 2, unsure: maybe || old,
-      soon: !Number.isFinite(from) || from <= now + 12 * 3600e3 };
+      soon: group.some(x => x.a.rank > 2 && !(x.a.onset >= now + 12 * 36e5)) };   // (any red one of them in effect or due within 12 hours puts the line before a tropical storm)
   });
 }
 
@@ -13408,6 +13420,13 @@ function stampSay(...a) {   // with nothing given, the same words again: the roo
   el.innerHTML = `${ic(icon)}<span class="sl">${first.length ? '<b></b>' : ''}${storm.length ? `<b class="st">${ic('storm')}<span></span></b>` : ''}${age.length ? '<small></small>' : ''}</span>${ic(bell ? 'alerts' : '')}`; el.classList.toggle('two', !!first.length && !!age.length);
   for (const [line, words] of [[el.querySelector('.sl b'), first], [el.querySelector('.sl .st'), storm], [el.querySelector('.sl small'), age]]) { if (!line) continue; line.classList.remove('wrap');
     const at = line.querySelector('span') || line; if (!words.some(w => { at.textContent = w; return line.scrollWidth <= line.clientWidth + .5; })) { at.textContent = words[line.tagName === 'SMALL' ? words.length - 1 : 0]; line.classList.add('wrap'); } }
+  const notice = stormTrackNotice();
+  if (notice) {
+    const line = document.createElement('span');
+    line.className = 'trackNotice';
+    line.textContent = notice;
+    el.querySelector('.sl').append(line);
+  }
   stampBox = stampSize();
 }
 if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
@@ -13435,7 +13454,8 @@ function paintStamp() {
   else if (bad) { stampSay(el, '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions.`); }
   else if (speedOn() || past || one || shownColor || southColor) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
-  else { if (map && (stampTxt || layer)) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
+  else { if ((map && (stampTxt || layer)) || stormTrackNotice() || el.querySelector('.trackNotice')) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
+  if (stormTrackNotice()) el.setAttribute('aria-label', el.getAttribute('aria-label') + ' ' + stormTrackNotice() + '. Open warnings.');
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
@@ -13445,10 +13465,11 @@ function renderAlerts() {
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = warnUnchecked(), lost = watersLost();
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt && !lost ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${lost?`The list of harbors ${loadBad ? 'didn’t load' : 'is still loading'}, so the app doesn’t know which waters are yours.`:(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
-  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
-  $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
+  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : `couldn’t be checked${stormTrackNotice() && stormsBuilt ? ` · Last update ${esc(fmtStamp.format(stormsBuilt))} PT` : ''}`}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
+  $('#alertBox').innerHTML = stormsHtml() + (stormTrackNotice() ? '' : stormNote) + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.bulletin || a.what ? `<br><span style="white-space:pre-line">${esc(a.bulletin || a.what)}</span>` : ''}</div>`).join(''):""}).join("")
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="${forecast}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
+  if (stormTrackNotice()) $('#alertBox').insertAdjacentHTML('beforeend', stormNote);
   const mx = homeMx();
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>Each person needs a Mexican fishing permit. ' + MX_PAPERS + '</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
@@ -17127,7 +17148,9 @@ async function loadStorms() {
   try { d = await fetch('data/storms.json', { cache: 'no-cache' }).then(r => { saved = r.headers.get('X-SFC-Saved') != null; return r.ok ? r.json() : null; }); } catch (e) { /* offline: the same as no answer */ }
   if (ask !== stormAsk) return;
   const built = d && d.v === 1 && Array.isArray(d.storms) ? Date.parse(String(d.built).replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN;
-  if (!(built <= Date.now() + 36e5) || built < stormsBuilt) {   // no answer, or not a storm file: what's showing stays until it's 12 hours old, marked as not checked
+  missingStormTime = !!d && !(built > 0 && built <= Date.now() + 36e5);
+  if (!d || missingStormTime || built < lastTrackTime) {
+    if (!stormsBuilt && hadTrack) stormsBuilt = lastTrackTime;   // no answer, or not a storm file: what's showing stays until it's 12 hours old, marked as not checked
     if (!stormsExpire() && stormsState !== 'old') stormsState = 'none';
     renderAlerts(); return;
   }
@@ -17135,6 +17158,11 @@ async function loadStorms() {
   stormsBuilt = built;   // v0.18.4: "no storm" and "couldn't check" must not look the same. A saved copy answers when the site can't: that's not a check either
   stormsState = saved ? 'none' : read.includes(null) ? 'part' : '';
   STORMS = read.filter(x => x && Math.min(...stormPts(x).map(p => nmToArea(p[0], p[1]))) < 900);
+  lastTrackTime = built;
+  if (STORMS.length || !read.includes(null)) {
+    hadTrack = STORMS.length > 0;
+    store.set('stormSummary', {at:built, present:hadTrack});
+  }
   if (!stormsExpire()) drawStorms();
   renderAlerts();
 }
@@ -22126,7 +22154,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, SITE, PAGES, noSea, seaNo, drawTop, drawPage: (name, root) => drawnBy('page', root, { name, root }), leftPage: name => door.tell('left', { name }), VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, portSet, portKeep, toast, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, homeNotices, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
+    harborAlert, areaBanners, homeNotices, harborWindAlert, stormHits, stormTitle, stormTrackNotice, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curNow, curDesc, laDay, laParts, laInputMs, fmtWkd, fmtClock, wxAsForecast, issuedMs, get W() { return W; }, get fcTried() { return fcTried; }, fcSaved, fcMade, fcMadeH, fcKept, fcNewest, fcNow, FC_SAY_H, windSnapshot, paintForecast, get windTried() { return windTried; },
     NATIVE, crewChat, crewPosts, crewTitle, crewWho, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, freshWind, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, chartDegrees, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, boatStatus, get lastPlan() { return lastPlan; }, chartFailureText,
     get harborLoading() { return harborRequests > 0; },
     get tideLoading() { return tideOut && !tideData; }, get baitLoading() { return baitRequests > 0 && !BAIT; },

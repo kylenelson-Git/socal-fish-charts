@@ -270,7 +270,7 @@ window.sfcHomeStart = A => {
     const open = () => { routing = true; try { tab('layers'); setSheet('half'); } finally { routing = false; } };
     if (cur !== 'map') toMap(open); else open();   // from a section whose panel is up: the map first, then its Layers
   });
-  onClick($('#stamp'), () => { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); });
+  onClick($('#stamp'), e => { if (A.stormTrackNotice?.()) return openWarningList(e); lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); });
   onClick($('#btnSet'), () => { if (cur === 'settings') back(); else go('settings'); });
   onClick($('#setClose'), () => back());
   $$('[data-set]').forEach(b => onClick(b, () => go('settings')));
@@ -496,7 +496,8 @@ window.sfcHomeStart = A => {
     if (cell?.querySelector('.hsub')?.textContent === 'Satellite blend')
       toast('Water temperature estimated from combined satellite readings.', 5000);
   });
-  onClick($('#warnChip'), e => {
+  onClick($('#warnChip'), openWarningList);
+  function openWarningList(e) {
     e.preventDefault();
     lastTab.plan = 'today';
     if (cur === 'plan') tab('today'); else go('plan');
@@ -507,7 +508,7 @@ window.sfcHomeStart = A => {
       box.focus({ preventScroll: true });
       box.scrollIntoView({ block: 'nearest' });
     }
-  });
+  }
   onClick($('#portBtn'), () => { if (choices()?.length) pickPort(false); else toast(!A.harborLoading ? 'The harbors haven’t loaded, so there’s no list to pick from yet. Tap Try again when you have a signal.' : 'Loading harbors… Stay on Home to choose yours.', 5000); });   // (no harbors to pick from until their list is in)
 
   // ---------- the next days (Kyle, Dec 23): wind and seas for the next three half-days not yet started, near port and 20 nm out ----------
@@ -737,6 +738,8 @@ window.sfcHomeStart = A => {
       rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
       if (never && !unchecked) rows.push({ warn: false, title: 'Checking marine warnings', detail: 'Open Plan and check NWS' });
     }
+    const track = A.stormTrackNotice?.();
+    if (track) rows.push({ warn: false, title: track, detail: 'Open warnings for the last update' });
     if (unchecked) {
       const saved = A.alertsAt && !A.watersLost && !failed;
       if (!rows.length) {
@@ -745,7 +748,8 @@ window.sfcHomeStart = A => {
         chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
         chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
       }
-      rows.unshift({ warn: false, title: 'Warnings couldn’t be checked',
+      const first = track && rows[0]?.warn ? 1 : 0;
+      rows.splice(first, 0, { warn: false, title: 'Warnings couldn’t be checked',
         detail: saved ? `Saved ${when(A.alertsAt)} PT · Check NWS` : 'Open Plan and check NWS' });
     }
     chip.hidden = !rows.length || !portSet();
