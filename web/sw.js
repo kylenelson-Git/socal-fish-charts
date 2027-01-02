@@ -35,7 +35,11 @@ const plain = (r, b) => { const h = new Headers(r.headers); h.delete('Content-En
 function good(path, r, b) {   // what came is what was asked for: not a login page in a file's place, and data that can be read
   if (/^text\/html\b/i.test(r.headers.get('Content-Type') || '') && !/(\/|\.html|\/[^/.]+)$/.test(path)) return false;
   if ([at('./').pathname, at('index.html').pathname].includes(path) && !text(b).includes('app.js')) return false;   // the app's own page names its scripts, a login page doesn't
-  if (path.endsWith('.json')) try { JSON.parse(new TextDecoder().decode(b)); } catch (e) { return false; }
+  if (path.endsWith('.json')) try {
+    const data = JSON.parse(new TextDecoder().decode(b));
+    // A bare {} must not displace a saved file. Empty lists can be a complete answer.
+    if (data !== null && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length === 0) return false;
+  } catch (e) { return false; }
   return b.length > 0;
 }
 const right = async (f, b) => { const want = SUMS[f === './' ? 'index.html' : f]; return !want || [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map(x => x.toString(16).padStart(2, '0')).join('') === want; };   // an old file under the new number is refused; the next opening asks again
@@ -179,7 +183,8 @@ self.addEventListener('fetch', e => {
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
-    const last = async () => SITE.build && await caches.open(DATA).then(c => c.match(NO)) ? undefined : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
+    const openFile = ['storms','accuracy','tides'].some(name => u.pathname === at('data/' + name + '.json').pathname);
+    const last = async () => SITE.build && !openFile && await caches.open(DATA).then(c => c.match(NO)) ? undefined : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
     // O2: the answer counts once all of it is here. The 9 seconds start over with every piece that arrives, so a slow download gets through and one that stops doesn't.
     // Once one file has given way, the others asked for in the next minute wait 3 seconds; the day's chart always gets its 9 (the rest is asked for while it's still coming, and its next try is half a minute later).
     let done, t = 0; const answer = new Promise(ok => { done = ok; });

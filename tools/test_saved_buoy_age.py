@@ -2,7 +2,7 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
-from test_late_history import DAY, chart
+from test_late_history import page_asset, DAY, chart
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
 BASE = 'http://127.0.0.1:7067/'
@@ -41,7 +41,7 @@ def check(browser):
             js, tail = (WEB / name).read_text(encoding='utf-8').rsplit('})();', 1)
             return route.fulfill(body=js+';window.readStation=loadNow;})();'+tail, content_type='application/javascript')
         f = WEB / name
-        if not name.startswith('data/') and f.is_file() and f.resolve().is_relative_to(WEB.resolve()):
+        if page_asset(f):
             return route.fulfill(path=f)
         return route.fulfill(status=404, body='')
 

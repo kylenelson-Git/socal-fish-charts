@@ -28,7 +28,7 @@ def production():
     picker = re.search(r"""\$\(["']#asFile["']\)\.onclick\s*=.*?pickFile\(IMPORT_TYPES,\s*importMany,\s*(?:true|!0)\)""", src)[0]
     return '\n'.join([
         block('const inBox', ';') + ';',
-        binding('nOf', 'backupEnds'), binding('esc', 'icon'),
+        binding('nOf', 'recPart'), binding('esc', 'icon'),
         'const ' + block('dmStr=', 'function download(') if 'dmStr=' in src else block('const dmStr =', 'function download('),
         block('const LATR', 'async function unzipKml('),
         'const ' + block('BTAGS=', 'const markDesc') if 'BTAGS=' in src else block('const BTAGS =', 'const markDesc'),

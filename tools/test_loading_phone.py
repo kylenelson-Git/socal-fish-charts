@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
-from test_late_history import chart
+from test_late_history import page_asset, chart
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
 DAY = datetime(2026, 12, 25, 20, tzinfo=timezone.utc)
@@ -35,7 +35,7 @@ def make(br, saved=False, marine=None):
             pending.setdefault(name[5:-5], []).append(r)
             return
         file = WEB / name
-        if not name.startswith('data/') and file.is_file() and file.resolve().is_relative_to(WEB.resolve()):
+        if page_asset(file):
             return r.fulfill(path=file)
         return r.fulfill(status=404, json={})
 
