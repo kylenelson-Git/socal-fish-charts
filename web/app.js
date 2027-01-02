@@ -6377,9 +6377,8 @@ function boatPlan() {
 async function keepTiles(urls) {   // website: move the boat's tiles out of reach of the everyday cache's trimming
   if (NATIVE || !('caches' in window)) return;
   await new Promise(r => setTimeout(r, 1500));   // the service worker stores each tile just after handing it over
-  const tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP), want = new Set(urls);
+  const tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP);
   let full = false;   // a full phone: what is on it already is still moved, nothing more is fetched
-  for (const req of await keep.keys()) if (!want.has(req.url)) { const r = await keep.match(req); if (r) await tiles.put(req, r).catch(() => {}); await keep.delete(req); }   // the last trip's area goes back to the everyday cache
   for (const u of urls) {
     if (await keep.match(u)) continue;
     let r = await tiles.match(u);
@@ -6392,9 +6391,43 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
 async function tilesKept(urls, wholeOnly = false) {
   try {
     if (NATIVE) { await new Promise(r => setTimeout(r, 1500)); return await window.SFCN.kept(urls); }   // (each tile is stored just after it is handed over)
-    const have = new Set(); for (const k of (wholeOnly ? [KEEP_ALL] : [KEEP, KEEP_ALL])) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
+    const have = new Set(); for (const k of (wholeOnly ? [KEEP_ALL] : [KEEP])) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
     return urls.filter(u => have.has(new URL(u, location.href).href)).length;
   } catch (e) { return null; }
+}
+// Protect the earlier trip through an interrupted download, failed verification or
+// full storage. Only retire its tiles after both the new map and receipt are safe.
+async function finishBoat(P, mb, done) {
+  const urls = P.jobs.map(j => j[0]);
+  const finish = async exclusive => {
+    await keepTiles(urls).catch(() => {});
+    const kept = await tilesKept(urls);
+    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon },
+      nm: P.nm, mb, z: P.zTop, near: P.near, n: urls.length };
+    if (!urls.length || done !== urls.length || !Number.isInteger(kept) || kept < 0 || kept > done) rec.unverified = true;
+    else rec.failed = done - kept;
+
+    const prior = store.get('boat', null);
+    const complete = rec.failed === 0;
+    // A single atomic phone write. Never nest an earlier failed attempt inside the next.
+    const stored = store.set('boat', !complete && prior ? { ...prior, attempt: rec } : rec);
+    if (stored && complete && !NATIVE && exclusive) {
+      // Another tab cannot be promoting its own save while this lock is held.
+      // A full everyday cache leaves extra protection in place.
+      try {
+        const want = new Set(urls.map(u => new URL(u, location.href).href));
+        const keep = await caches.open(KEEP), tiles = await caches.open(TILE_CACHE);
+        for (const req of await keep.keys()) if (!want.has(req.url)) {
+          const r = await keep.match(req);
+          if (!r) continue;
+          await tiles.put(req, r);
+          await keep.delete(req);
+        }
+      } catch { /* Leave the rest protected. */ }
+    }
+    return { rec, stored };
+  };
+  return navigator.locks?.request ? navigator.locks.request('sfc-save-boat', () => finish(true)) : finish(false);
 }
 const partSaved = rec => !!rec && rec.failed > rec.n * .1;   // the "Save for offline" record: more than a tenth of its map isn't on the phone
 const fmtN = n => n.toLocaleString('en-US');
@@ -6509,6 +6542,8 @@ function wholeReceipt() {
 }
 // Use the footprint actually saved, even after Run up to changes. Older records have only the harbor name.
 function boatStatus(port = SP.ports[S.port], rec = store.get('boat', null)) {
+  // A failed retry takes precedence over a previous success at the same harbor.
+  if (port && rec?.attempt?.port === port.n) rec = rec.attempt;
   const wm = wholeReceipt();
   const whole = !!(wm && !wm.unverified && !wm.stopped && wm.of > 0 && wm.n === wm.of);
   const samePort = rec && port && rec.port === port.n;
@@ -6671,15 +6706,17 @@ $('#boatGo').onclick = async () => {
     await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
     const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
-    btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
-    const kept = await tilesKept(P.jobs.map(j => j[0]));
-    if (kept == null) {
-      store.set('boat', { port: P.port.n, unverified: true });
+    btn.textContent = 'Finishing…';
+    const { rec, stored } = await finishBoat(P, mb, done).catch(() => ({ stored: false }));
+    if (!stored) {
+      toast('Couldn’t save the new map details. Free up space on this phone and try again.', 9000);
+      return;
+    }
+    if (rec.unverified) {
       toast('Couldn’t verify the map on this phone. Try Save for offline again.', 6000);
       return;
     }
-    const miss = done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
-    const rec = { at: Date.now(), port: P.port.n, center: { lat: P.port.lat, lon: P.port.lon }, nm: P.nm, mb, z: P.zTop, near: P.near, n: done, failed: miss }; store.set('boat', rec);
+    const miss = rec.failed, lost = miss - failed;
     const { count } = boatStatus(P.port, rec);
     const result = miss ? `· ${fmtN(miss)} map ${miss === 1 ? 'tile' : 'tiles'} missing` : 'saved';
     toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
