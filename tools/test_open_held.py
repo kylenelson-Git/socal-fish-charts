@@ -30,7 +30,7 @@ async def main():
         await pg.evaluate("document.querySelector('#planGo').click()"); made = await until(pg, f'sfcT.plan.stamp() > {n0}', 45); await asyncio.sleep(1.5); out = await pg.evaluate("document.querySelector('#planOut').textContent")
         check('2a a plan is made on the newest chart', waits and made and up and len(out) > 200 and 'Newer water maps came in' not in out, [waits, made, up, out[:200]]); check('2b no error', not pg.errs, pg.errs); await c.close()
         # 3. no saved chart, and the site's can't be drawn
-        reset(); SWAP['data/app.json'] = broken(new); c = await ctx_(http_, 'block'); pg = await c.new_page(); await pg.goto(http_, wait_until='commit'); said = await until(pg, "/Couldn’t load today’s data/.test((document.querySelector('#toast') || {}).textContent)", 20)
+        reset(); SWAP['data/app.json'] = broken(new); c = await ctx_(http_, 'block'); pg = await c.new_page(); await pg.goto(http_, wait_until='commit'); said = await until(pg, "/Today’s readings(?: and chart)? didn’t load[.]/.test((document.querySelector('#toast') || {}).textContent)", 20)
         await pg.evaluate("sfcT.home.go('map')"); await asyncio.sleep(2.5); card = await pg.evaluate("(() => { try { for (let a = 32.6; a < 33.9; a += .05) for (let o = -118.4; o < -117.1; o += .05) sfcT.short.tap(a, o); sfcT.short.tap(33.1, -117.5); return !document.querySelector('#readout').hidden; } catch (e) { return String(e); } })()"); check('3 a tap on the water opens its card', said and card is True, [said, card]); await c.close()
         # 4. a server that is behind answers twice with an older chart, the second time a Refresh
         c, pg = await phone(http_, chart(old)); await pg.evaluate(GONE); asks = []

@@ -88,7 +88,7 @@ async def main():
             await pg.evaluate("o => sfcT.plan.fix(o)", None if t is None else {'t': t, 'chl': chl, 'cur': {'u': u, 'v': u}, 'wx': {}})
         seen = []   # every plan's own words, for the season and go / no-go checks at the end
         async def plan(pg, fish='Yellowtail', rng='15', port='Dana Point Harbor', day=None):
-            await pg.evaluate("v => { const s = document.querySelector('#port'); if (s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", pg.ports[port]); await pg.wait_for_timeout(500)
+            await pg.evaluate("v => { const s = document.querySelector('#port'); if (s.value !== v || !sfcT.home.portSet()) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", pg.ports[port]); await pg.wait_for_timeout(500)
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
             if day: await pg.evaluate("d => { const e = document.querySelector(`#planDays [data-day='${d}']`); if (e) e.click(); }", day); await pg.wait_for_timeout(600 if day else 0)

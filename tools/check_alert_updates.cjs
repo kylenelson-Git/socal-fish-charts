@@ -74,7 +74,7 @@ function section(first,next) {
 }
 const ui=vm.runInNewContext([
   "let today='2026-12-21',planDay=today,planDaysSig='',planRevision=2,lastPlan={},planHeld=null;",
-  "let planForm='folded',planDropped=false; const document={},drawn=()=>true,planFormFocus=()=>{},box={contains:()=>false},$=()=>box,laDay=()=>today,dayAdd=(d,n)=>'2026-12-'+(Number(d.slice(-2))+n),planFcEnd=()=>0,dayWk=()=>'',lab=()=>'',showPlanStatus=()=>{};",
+  "let planForm='folded',planDropped=false; const document={},drawn=()=>true,planFormFocus=()=>{},packingSync=()=>{},box={contains:()=>false},$=()=>box,laDay=()=>today,dayAdd=(d,n)=>'2026-12-'+(Number(d.slice(-2))+n),planFcEnd=()=>0,dayWk=()=>'',lab=()=>'',showPlanStatus=()=>{};",
   section('function invalidateTripPlan(', 'async function makePlan('),
   section('function planDaysUI()', 'function pickPlanDay('),
   "({paint:planDaysUI,midnight:()=>{today='2026-12-22'},read:()=>[planDay,planRevision,!!lastPlan],form:()=>[planForm,planDropped]})"

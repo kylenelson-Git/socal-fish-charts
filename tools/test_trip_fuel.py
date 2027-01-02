@@ -1,7 +1,7 @@
 """Invented boat data in temporary, offline browser contexts only."""
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
-from test_late_history import WEB, BASE, chart
+from test_late_history import page_asset, WEB, BASE, chart
 
 
 def serve(route):
@@ -14,7 +14,7 @@ def serve(route):
     if name == 'data/spots.json':
         return route.fulfill(json=dict(ports=[dict(n='Test', lat=32, lon=-117)], spots=[], boundary=[]))
     path = WEB / name
-    if name.startswith('data/') or not path.is_file() or not path.resolve().is_relative_to(WEB.resolve()):
+    if not page_asset(path):
         return route.fulfill(status=404, json={})
     return route.fulfill(path=path)
 

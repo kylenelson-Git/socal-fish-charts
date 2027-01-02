@@ -51,6 +51,7 @@ async def main():
             for i in range(first, first + n): await pg.evaluate(f"fix({32.6 + i * .001:.4f}, -117.5)")
         async def snapshot(pg):
             # Capture the synthetic file in memory. No downloads or existing files.
+            last = await pg.evaluate("localStorage.getItem('sfc.lastBackup')")
             text = await pg.evaluate('''async () => {
                 const make = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
                 try {
@@ -74,7 +75,13 @@ async def main():
                     HTMLAnchorElement.prototype.click = click;
                 }
             }''')
-            return text, json.loads(text)
+            data = json.loads(text)
+            # The browser has offered the file. Only the separate receipt can
+            # acknowledge it and display the count checked by the caller.
+            await pg.locator('#bkConfirm').wait_for()
+            assert await pg.evaluate("localStorage.getItem('sfc.lastBackup')") == last
+            await pg.locator('#bkConfirm').click()
+            return text, data
         async def restore(pg, f):
             await pg.evaluate("document.querySelector('#toast').textContent = ''")
             async with pg.expect_file_chooser() as fc: await pg.evaluate("document.querySelector('#setRestore').click()")
