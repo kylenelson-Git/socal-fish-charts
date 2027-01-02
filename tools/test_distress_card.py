@@ -62,7 +62,35 @@ def check(browser):
                 style.evaluate("s=>s.remove()")
         p.set_viewport_size(dict(width=320,height=568))
 
+    def check_headings():
+        # The original 320 px phone split SETTINGS and Offline even though neither overflowed.
+        p.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
+        p.evaluate("document.fonts.ready.then(()=>true)")
+        issues = []
+        for look in ('day','sun','night','nv'):
+            p.evaluate("look=>document.documentElement.dataset.sd=look", look)
+            for label, close in (('#hsetTitle', '#setClose'), ('#distress header span', '#distressClose')):
+                if close == '#distressClose':
+                    show('#setDistress')
+                p.locator(close).scroll_into_view_if_needed()
+                result = p.locator(label).evaluate("""(el,close)=>{
+                    const r=document.createRange(), b=document.querySelector(close), box=b.getBoundingClientRect();
+                    r.selectNodeContents(el.lastChild);
+                    const lines=[...r.getClientRects()].filter(k=>k.width);
+                    const hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+                    return [lines.length,lines.every(k=>k.left>=0 && k.right<=innerWidth),
+                            b.contains(hit),el.parentElement.scrollWidth<=el.parentElement.clientWidth+1];
+                }""",close)
+                if result != [1,True,True,True]:
+                    issues.append((look,label,result))
+                if close == '#distressClose':
+                    p.locator(close).tap()
+        p.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
+        assert not issues, issues
+        print('PASS Settings and Offline stay whole, Back and Close reachable, 320 doubled, four looks')
+
     p.evaluate("sfcT.home.go('settings')")
+    check_headings()
     show('#setDistress')
     absent()
     # USCG Boater's Guide, p. 47, VHF MAYDAY steps 1–11 in order.

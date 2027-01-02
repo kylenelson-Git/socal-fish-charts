@@ -275,10 +275,11 @@ body.navigating #readout:has(#rdAhead) { scroll-padding-top: 58px; }
 }
 #distress[open] { display: flex; flex-direction: column; }
 #distress::backdrop { background: rgb(0 0 0 / .58); }
-#distress header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 4px 14px; }
+/* Wrap whole labels before splitting a word. Keep Close in its own 48 px column. */
+#distress header { position: relative; display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 60px 4px 14px; min-height: 56px; box-sizing: border-box; }
 #distress header, #distress .distressFix { background: var(--sd-raised, var(--chip)); }
 #distress header span, #distressAge, #distressEnd { color: var(--sd-ink2, var(--sub)); font-size: .9em; }
-#distressClose { flex: none; width: 48px; min-height: 48px; font-size: 26px; border: 0; background: none; }
+#distressClose { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 48px; min-height: 48px; font-size: 26px; border: 0; background: none; }
 #distressBody { overflow-y: auto; overscroll-behavior: contain; }
 #distressBody > div { padding: 14px; border-top: 1px solid var(--sd-rule, var(--line)); }
 #distress h2, #distress h3 { margin: 0; color: var(--sd-text-accent, var(--ink)); }
