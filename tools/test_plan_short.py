@@ -602,9 +602,13 @@ async def warned(b):
     await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=more, headers={"Access-Control-Allow-Origin": "*"}))
     await pg.clock.set_fixed_time(now + dt.timedelta(minutes=40))
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")   # back to the app after a while
-    await until_async(pg, "n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    # The old gale can redraw first with its 4:15 AM end. Wait for the
+    # replacement's 46-hour end on screen, regardless of the row's state.
+    await until_async(pg, r"""n => sfcT.plan.stamp() > n &&
+        /Scheduled to end Sun, Dec 13, 10:15\s*AM PT/i.test(document.querySelector('#planOut').innerText)""",
+        arg=n, timeout=20000)
     await pg.wait_for_timeout(200)
-    still = await pg.evaluate("document.querySelector('#planOut details').open")
+    still = await pg.evaluate("document.querySelector('#planOut .planning-details').open")
     check(f"SHORT {tag}: Planning details stays open when the warnings refresh", still, still)
     await pg.context.close()
 
