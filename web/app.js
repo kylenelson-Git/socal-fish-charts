@@ -4,7 +4,7 @@
 'use strict';
 const VERSION = '0.37.16';
 const CFG = {
-  driftPlanPage: true,
+  driftPlanPage: false,           // Trip Plan preview held for design review. Map drift stays available.
   currentSpeedColor: false,  // Layers switch, unset until chosen on this phone
   oldReadingClock: false,  // Separate observation times on wind and sea markers
   printTrip: true,
