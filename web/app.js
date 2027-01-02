@@ -17837,9 +17837,14 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
   offChart = pinChoices();
   if (!store.set('packing',null)) ok = false;
   packingSync(true);
-  if (!store.set('service',null)) ok = false;
+  // Fleet records, including archived profiles and migration seeds, are
+  // removed together at the final commit below. Do not mask them with nulls.
+  const hasFleet = localStorage.getItem('sfc.boats') !== null;
+  if (!hasFleet) {
+    if (!store.set('service',null)) ok = false;
+    if (!store.set('fuel',null)) ok = false;
+  }
   drawService(true);
-  if (!store.set('fuel',null)) ok = false;
   if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad(true);
   underWayOff(true); drawMarks(); drawSaved(); await loadCatches();
   if (store.get('fbQueue', []).length) { await Promise.race([fbFlush(), nap(5e3)]); store.set('fbQueue', null); }   // feedback still waiting to go gets one more try: it has the person's words and address
@@ -17857,7 +17862,10 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
     try {
       const after = await TDB.all();
       if (after.live.length || after.tracks.length || !ready()) throw Error('Tracks changed');
-      const keys = () => Object.keys(localStorage).filter(k => k === 'sfc.trackLive' || k.startsWith('sfc.tail.'));
+      const keys = () => Object.keys(localStorage).filter(k =>
+        k === 'sfc.trackLive' || k.startsWith('sfc.tail.') ||
+        k === 'sfc.boatSettings' || k.startsWith('sfc.boat.') ||
+        k === 'sfc.service' || k === 'sfc.fuel' || k === 'sfc.boats');
       for (const key of keys()) {
         const value = localStorage.getItem(key);
         if (value == null) continue;
@@ -17871,6 +17879,12 @@ async function emptyActivePhone(ready = () => true) {   // Remove from this phon
       }
       for (const part of previous.result) await TDB.piece(part);
       return false;
+    }
+    if (hasFleet) {
+      $('#boatDialog')?.close();
+      drawBoatSelector();
+      drawService(true);
+      if (fuelEl('Settings') && fuelEl('Plan')) fuelLoad(true);
     }
     tracksEra = keptRaw('tracksEmptied');
     tracks.length = 0;
