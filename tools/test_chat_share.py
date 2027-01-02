@@ -591,6 +591,9 @@ async def part_k(b):
         # return early while another is running. Observe this first share on
         # the sender before losing the reply, without sending a second time.
         await asyncio.wait_for(accepted.wait(), timeout=10)
+        # Correct the sender's clock while the reply is in flight. The next
+        # sync will measure a different offset. This exact share still arrived.
+        await later(-6 * 60000)
         seen = await patient.until(a, """async () => {
             await sfcT.chat.sync();
             return sfcT.chat.list().some(m => m.a);
@@ -601,7 +604,8 @@ async def part_k(b):
         release.set()
     await patient.until(a, "sfcT.share.state() !== 'post' && (sfcT.share.state() === 'fail' || window.__said.some(t => t.includes('Sent 2 spots')))")
     st, sd, l = await state(a), await a.evaluate(SAID), await held(c); await a.unroute(pat, late)
-    check("k_a_retry_seen_before_its_answer_is_lost_is_one_and_said_right", l == [["Test spot 2", "Test spot 1"]] and st == "" and "did go through" not in mid and "Sent 2 spots" in sd and await a.evaluate(TR) in (None, "null"), [l, st, mid, sd])
+    check("k_a_retry_seen_before_its_answer_is_lost_is_one_and_said_right", l == [["Test spot 2", "Test spot 1"]] and st == "" and "did go through" not in mid and "Sent 2 spots" in sd and not await a.locator("#shAgain").is_visible() and await a.evaluate(TR) in (None, "null"), [l, st, mid, sd])
+    await later(6 * 60000)
     # tried again and stopped long after it was sent with others: no talk of a first try
     await a.route(pat, dead); await begin("Test spot 3"); await gone_out(a); await a.unroute(pat, dead); await a.click("#shForget"); await begin("Test spot 3", "Test spot 4"); await gone_out(a); lk = await a.evaluate("JSON.parse(localStorage.getItem('sfc.shareTries')).map(t => t.looks)"); await begin("Test spot 3", "Test spot 5"); await a.click("#shStop"); await a.wait_for_timeout(300); t = await a.evaluate("document.querySelector('#toast').textContent")
     check("k_once_theyve_gone_no_more_talk_of_a_first_try", t == "Stopped. Nothing was sent." and lk == [3], [t, lk])

@@ -21435,6 +21435,10 @@ const chatWhen = ts => { if (!(Math.abs(ts) < 8.6e15)) return ''; const d = dayG
 const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts - chatSkew); };
 const chatAgain = new Set();   // chats read again from the start, once
 const chatAsked = new Map();   // group id -> when its chat was last read: every answer lists the deleted messages, so a whole check reads it too, at most every 4 minutes
+// A sync can see a share before its POST settles. Match the exact outgoing
+// message, since correcting the phone clock can make a new share look old.
+// Nothing is retained here past the request.
+const postingShares = new Set();
 async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
   const again = !!SH && !chatAgain.has(c.i) && crewChat(c.i).concat(crewKept(c.i).filter(k => srvNow() - k.ts < CHAT_DAYS * 864e5)).some(m => !m.a && typeof m.x === 'string' && m.x.endsWith(SH.tail)); if (again || shareCall('waiting', c.i)) full = true;   // one came in on an older version, which kept only its words
@@ -21445,7 +21449,14 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
     if (!j || !Array.isArray(j.chat)) throw new Error('bad answer');
     const now = srvSays(j.now);
     for (const id of Array.isArray(j.gone) ? j.gone : []) gone.add(String(id));
-    for (const p of j.chat) { if (!tsOk(p.ts, now)) continue; t = Math.max(t, p.ts); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.set(String(p.id), cleanChat(d, p)); }   // not made with this group's key: skipped
+    for (const p of j.chat) {
+      if (!tsOk(p.ts, now)) continue; t = Math.max(t, p.ts);
+      const d = await crewUnseal(c, 'chat', p); if (!d || typeof d.x !== 'string') continue;
+      const m = cleanChat(d, p); got.set(m.id, m);
+      if (m.a && m.m && m.m === c.mid) for (const post of postingShares) {
+        if (post.group === c.i && post.sealed.iv === p.iv && post.sealed.ct === p.ct) post.id = m.id;
+      }
+    }
     top = Math.max(top, t);
     if (j.chat.length < 200) { top = Math.min(Math.max(top, cl), (srvOk(j.now) ? j.now : now) - 1); break; }   // that's all of it (also when the newest one, which the posts check told of, is deleted), up to just before the server's own time: another message may still get this same thousandth of a second
     if (t <= since) break;
@@ -21470,7 +21481,20 @@ async function chatSend(c, x, g = null, a = null, last = null) {   // g (v0.30):
   const rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}), ...(a ? { a } : {}) });
   const ac = new AbortController(), hang = setTimeout(() => ac.abort(), LIVE_HANG);   // no answer in 20 s: let go, so it can be sent again (the server knows it by the same token)
   if (last) try { last(del); } catch (e) { clearTimeout(hang); throw e; }
-  crewStill(c); sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } catch (e) { sendOut.delete(del); if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return; throw e; } finally { clearTimeout(hang); sendOut.delete(del); }
+  crewStill(c); sendOut.add(del);
+  const post = a && { group: c.i, sealed }; if (post) postingShares.add(post);
+  let r;
+  try {
+    r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) });
+  } catch (e) {
+    sendOut.delete(del);
+    if (post && post.id && !(e.status >= 400 && e.status < 500)) {
+      sentGot(again, post.id, del);
+      return crewChat(c.i).some(m => m.id === post.id);
+    }
+    if (e.status !== 401 && sentAfterAll(c, again, del, crewChat(c.i))) return;
+    throw e;
+  } finally { clearTimeout(hang); sendOut.delete(del); if (post) postingShares.delete(post); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
   const kept = setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x: mx, ...(g ? { g } : {}), ...(a ? { a } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts)); return kept;
